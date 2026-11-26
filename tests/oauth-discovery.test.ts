@@ -529,7 +529,8 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       }),
     );
     expect(badStateRes.status).toBe(307);
-    expect(badStateRes.headers.get("location")).toContain("auth_error=Invalid+OAuth+state");
+    const badStateLocation = new URL(badStateRes.headers.get("location")!);
+    expect(badStateLocation.searchParams.get("auth_error")).toContain("Invalid OAuth state");
     expect(getCookieHeaderValue(badStateRes, SESSION_COOKIE_NAME)).toBeUndefined();
 
     // Direct exchangeYetVastCode also validates code/PKCE and origin consistency

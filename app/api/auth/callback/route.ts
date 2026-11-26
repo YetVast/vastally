@@ -94,13 +94,17 @@ export async function GET(request: NextRequest) {
       return redirectWithError("Identity assertion missing canonical user ID.");
     }
 
+    if (assertion.provider !== "google") {
+      return redirectWithError("Only Google authentication is supported.");
+    }
+
     const role = resolveUserRole(assertion.yvUserId);
     const sessionToken = signSessionToken({
       yvUserId: assertion.yvUserId,
       role,
       displayName: assertion.displayName,
       email: assertion.email,
-      provider: assertion.provider || "google",
+      provider: "google",
       authenticatedAt: assertion.authenticatedAt,
     });
 
