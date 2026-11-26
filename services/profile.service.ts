@@ -11,7 +11,7 @@ import {
   UpdateProfileInput,
 } from "@/types/profile";
 import { VastSessionUser } from "@/types/user";
-import crypto from "crypto";
+import { generateUUID } from "@/lib/utils/uuid";
 
 export class ProfileService {
   private get store() {
@@ -53,7 +53,7 @@ export class ProfileService {
     const details: ProfileDetailItem[] = (input.details || [])
       .filter((d) => d.label?.trim() && d.value?.trim())
       .map((d) => ({
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         label: d.label.trim(),
         value: d.value.trim(),
       }));
@@ -138,7 +138,7 @@ export class ProfileService {
     const updatedDetails: ProfileDetailItem[] = (input.details || [])
       .filter((d) => d.label?.trim() && d.value?.trim())
       .map((d) => ({
-        id: d.id || crypto.randomUUID(),
+        id: d.id || generateUUID(),
         label: d.label.trim(),
         value: d.value.trim(),
       }));

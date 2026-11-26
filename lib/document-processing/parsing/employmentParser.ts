@@ -1,5 +1,5 @@
 import { EmploymentEntry } from "@/types/biodata";
-import crypto from "crypto";
+import { generateUUID } from "@/lib/utils/uuid";
 
 const DESIGNATION_KEYWORDS = [
   "senior software engineer",
@@ -118,7 +118,7 @@ export function parseEmployment(text: string): EmploymentEntry[] {
 
     if (designation || employer) {
       entries.push({
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         designation: designation || "Professional",
         employer,
         duration,

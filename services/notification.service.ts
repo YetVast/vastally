@@ -3,7 +3,7 @@ import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
 import { AdminNotification, UserNotification } from "@/types/notification";
 import { DocumentSubmissionRecord } from "@/types/submission";
 import { VastSessionUser } from "@/types/user";
-import crypto from "crypto";
+import { generateUUID } from "@/lib/utils/uuid";
 
 export class NotificationService {
   private get store() {
@@ -21,7 +21,7 @@ export class NotificationService {
     }
 
     const notification: AdminNotification = {
-      id: crypto.randomUUID(),
+      id: generateUUID(),
       submissionId: submission.submissionId,
       subjectName: submission.biodata.fullName,
       submittingUserId: submission.userId,
@@ -65,7 +65,7 @@ export class NotificationService {
     profileId?: string;
   }): Promise<UserNotification> {
     const notification: UserNotification = {
-      id: crypto.randomUUID(),
+      id: generateUUID(),
       userId: input.userId,
       submissionId: input.submissionId,
       title: input.title,

@@ -6,7 +6,7 @@ import {
 import { extractPdf } from "@/lib/document-processing/extraction/pdfExtractor";
 
 function createMinimalPdf(text = "Name: Rajesh Kumar Sharma\nOccupation: Software Engineer"): Uint8Array {
-  const content = `BT /F1 12 Tf 50 700 Td (${text.replace(/[\r\n]+/g, ") Tj T* (")}) Tj ET`;
+  const content = `BT /F1 12 Tf 16 TL 50 700 Td (${text.replace(/[\r\n]+/g, ") Tj T* (")}) Tj ET`;
   const streamLength = content.length;
 
   const pdf = `%PDF-1.4
@@ -167,6 +167,56 @@ describe("Document Extraction Engine", () => {
       // 1x1 transparent PNG header
       const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
       expect(detectDocumentType(pngHeader, "image/png")).toBe("image");
+    });
+
+    it("successfully completes the full document extraction, parsing, and UUID generation pipeline without randomUUID runtime errors", async () => {
+      const { parseBiodata } = await import(
+        "@/lib/document-processing/parsing/biodataParser"
+      );
+      const { mapBiodataToProfileInput } = await import(
+        "@/lib/document-processing/mapping/schemaMapper"
+      );
+
+      // Valid biodata PDF containing candidate name, education, and employment
+      const pdfBytes = createMinimalPdf(
+        "Candidate Name: Priya Patel\nEducation: Bachelor of Technology\nOccupation: Software Engineer at Infosys Technologies"
+      );
+      const stages: string[] = [];
+      const result = await extractDocument(
+        pdfBytes,
+        "sample-biodata.pdf",
+        "application/pdf",
+        (update) => {
+          stages.push(update.stage);
+        }
+      );
+
+      expect(result.success).toBe(true);
+      expect(stages).toContain("DOCUMENT_UPLOADED");
+      expect(stages).toContain("EXTRACTING_CONTENT");
+
+      // Verify parsing and deterministic extraction
+      const parsed = parseBiodata(result.extractedText);
+      expect(parsed.fullName).toBe("Priya Patel");
+
+      // Education and employment must have valid UUIDs generated without error
+      expect(parsed.education.length).toBeGreaterThanOrEqual(1);
+      const uuidV4Regex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      for (const edu of parsed.education) {
+        expect(edu.id).toMatch(uuidV4Regex);
+        expect(edu.qualification).toMatch(/bachelor\s*of\s*technology/i);
+      }
+
+      expect(parsed.employment.length).toBeGreaterThanOrEqual(1);
+      for (const emp of parsed.employment) {
+        expect(emp.id).toMatch(uuidV4Regex);
+        expect(emp.employer).toBe("Infosys Technologies");
+      }
+
+      // Verify mapping to profile input
+      const profileInput = mapBiodataToProfileInput(parsed);
+      expect(profileInput.name).toBe("Priya Patel");
+      expect(profileInput.details?.length).toBeGreaterThanOrEqual(2);
     });
   });
 });

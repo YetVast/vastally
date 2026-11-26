@@ -4,6 +4,7 @@ import { useState } from "react";
 import { EducationEntry, EmploymentEntry, StructuredBiodata } from "@/types/biodata";
 import { validateName } from "@/lib/document-processing/validation/nameValidator";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
+import { generatePrefixedId } from "@/lib/utils/uuid";
 import styles from "./DocumentProcessing.module.css";
 import {
   AlertCircle,
@@ -93,7 +94,7 @@ export function BiodataReviewEditor({
   // Education list management
   const handleAddEducation = () => {
     const newEntry: EducationEntry = {
-      id: "edu-" + Math.random().toString(36).substring(2, 9),
+      id: generatePrefixedId("edu"),
       qualification: "",
       institution: "",
       graduationYear: "",
@@ -122,7 +123,7 @@ export function BiodataReviewEditor({
   // Employment list management
   const handleAddEmployment = () => {
     const newEntry: EmploymentEntry = {
-      id: "emp-" + Math.random().toString(36).substring(2, 9),
+      id: generatePrefixedId("emp"),
       designation: "",
       employer: "",
       duration: "",

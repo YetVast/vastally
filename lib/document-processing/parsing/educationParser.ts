@@ -1,5 +1,5 @@
 import { EducationEntry } from "@/types/biodata";
-import crypto from "crypto";
+import { generateUUID } from "@/lib/utils/uuid";
 
 const DEGREE_PATTERNS = [
   /\b(?:b\.?\s*tech|bachelor\s*of\s*technology)\b/i,
@@ -123,7 +123,7 @@ export function parseEducation(text: string): EducationEntry[] {
 
     if (qualification) {
       entries.push({
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         qualification,
         institution,
         graduationYear,

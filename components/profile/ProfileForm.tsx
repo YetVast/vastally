@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ProfileRecord } from "@/types/profile";
 import { VastSessionUser } from "@/types/user";
+import { generatePrefixedId } from "@/lib/utils/uuid";
 import styles from "./ProfileForm.module.css";
 import { Check, Edit3, Plus, Trash2 } from "lucide-react";
 
@@ -79,7 +80,7 @@ export function ProfileForm({
     setDetails((prev) => [
       ...prev,
       {
-        id: "new-" + Math.random().toString(36).substring(2, 9),
+        id: generatePrefixedId("new"),
         label: "",
         isCustom: false,
         customLabel: "",
@@ -287,13 +288,12 @@ export function ProfileForm({
         {profile && (
           <div className={styles.statusArea}>
             <span
-              className={`${styles.badge} ${
-                profile.status === "VERIFIED"
+              className={`${styles.badge} ${profile.status === "VERIFIED"
                   ? styles.badgeVerified
                   : profile.status === "IGNORED"
-                  ? styles.badgeIgnored
-                  : styles.badgePending
-              }`}
+                    ? styles.badgeIgnored
+                    : styles.badgePending
+                }`}
             >
               {profile.status}
             </span>

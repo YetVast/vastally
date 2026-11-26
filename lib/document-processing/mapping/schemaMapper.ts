@@ -1,6 +1,5 @@
 import { StructuredBiodata } from "@/types/biodata";
-import { CreateProfileInput, ProfileDetailItem } from "@/types/profile";
-import crypto from "crypto";
+import { CreateProfileInput } from "@/types/profile";
 
 /**
  * Maps structured biodata into the authoritative VastAlliance profile schema.

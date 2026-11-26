@@ -12,6 +12,7 @@ import {
 } from "@/types/submission";
 import { ProfileDetailItem, ProfileRecord } from "@/types/profile";
 import { VastSessionUser } from "@/types/user";
+import { generateUUID } from "@/lib/utils/uuid";
 import crypto from "crypto";
 
 export class SubmissionService {
@@ -168,7 +169,7 @@ export class SubmissionService {
       }
 
       const details: ProfileDetailItem[] = (profileInput.details || []).map((d) => ({
-        id: crypto.randomUUID(),
+        id: generateUUID(),
         label: d.label,
         value: d.value,
       }));
