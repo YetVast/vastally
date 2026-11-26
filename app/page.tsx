@@ -1,6 +1,7 @@
 import { getSessionUser } from "@/lib/auth/session";
 import { profileService } from "@/services/profile.service";
-import { ProfileForm } from "@/components/profile/ProfileForm";
+import { submissionService } from "@/services/submission.service";
+import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
 import Link from "next/link";
 import { AlertCircle, ShieldAlert, Sparkles, UserCheck } from "lucide-react";
 
@@ -13,8 +14,10 @@ export default async function HomePage({
   const { auth_error } = await searchParams;
 
   let initialProfile = null;
+  let initialSubmissions: any[] = [];
   if (user) {
     initialProfile = await profileService.getOwnProfile(user);
+    initialSubmissions = await submissionService.listUserSubmissions(user);
   }
 
   return (
@@ -178,9 +181,10 @@ export default async function HomePage({
             </div>
           )}
 
-          <ProfileForm
+          <ProfileWorkflowContainer
             currentUser={user}
             initialProfile={initialProfile}
+            initialSubmissions={initialSubmissions}
           />
         </div>
       )}

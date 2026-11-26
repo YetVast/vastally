@@ -1,0 +1,44 @@
+import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
+import { ISubmissionStore } from "./submission-types";
+
+export class InMemorySubmissionStore implements ISubmissionStore {
+  private submissions = new Map<string, DocumentSubmissionRecord>();
+
+  async saveSubmission(submission: DocumentSubmissionRecord): Promise<void> {
+    this.submissions.set(submission.submissionId, JSON.parse(JSON.stringify(submission)));
+  }
+
+  async getSubmissionById(submissionId: string): Promise<DocumentSubmissionRecord | null> {
+    const sub = this.submissions.get(submissionId);
+    if (!sub) return null;
+    return JSON.parse(JSON.stringify(sub));
+  }
+
+  async listSubmissionsByUserId(userId: string): Promise<DocumentSubmissionRecord[]> {
+    const all = Array.from(this.submissions.values()).filter((s) => s.userId === userId);
+    all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return JSON.parse(JSON.stringify(all));
+  }
+
+  async listAllSubmissions(status?: SubmissionStatus): Promise<DocumentSubmissionRecord[]> {
+    let all = Array.from(this.submissions.values());
+    if (status) {
+      all = all.filter((s) => s.status === status);
+    }
+    all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return JSON.parse(JSON.stringify(all));
+  }
+
+  async hasActivePendingSubmission(userId: string): Promise<boolean> {
+    for (const sub of Array.from(this.submissions.values())) {
+      if (sub.userId === userId && sub.status === "PENDING_REVIEW") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async clearAll(): Promise<void> {
+    this.submissions.clear();
+  }
+}

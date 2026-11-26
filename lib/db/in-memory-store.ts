@@ -1,5 +1,43 @@
-import { AdminStats, ProfileListQuery, ProfileListResult, ProfileRecord } from "@/types/profile";
+import {
+  AdminStats,
+  ProfileListQuery,
+  ProfileListResult,
+  ProfileRecord,
+  PublicProfileItem,
+  PublicProfileListResult,
+} from "@/types/profile";
 import { IProfileStore } from "./types";
+
+const SENSITIVE_LABELS = new Set([
+  "phone",
+  "mobile",
+  "contact",
+  "contact number",
+  "email",
+  "e-mail",
+  "address",
+  "full address",
+  "tel",
+  "document url",
+  "storage path",
+]);
+
+function projectPublicProfile(profile: ProfileRecord): PublicProfileItem {
+  return {
+    profileId: profile.profileId,
+    name: profile.name,
+    details: (profile.details || [])
+      .filter((d) => !SENSITIVE_LABELS.has(d.label.toLowerCase()))
+      .map((d) => ({
+        id: d.id,
+        label: d.label,
+        value: d.value,
+      })),
+    tags: [...profile.tags],
+    createdAt: profile.createdAt,
+    updatedAt: profile.updatedAt,
+  };
+}
 
 export class InMemoryProfileStore implements IProfileStore {
   private profiles = new Map<string, ProfileRecord>();
@@ -63,6 +101,49 @@ export class InMemoryProfileStore implements IProfileStore {
 
     return {
       profiles: JSON.parse(JSON.stringify(paginated)),
+      total,
+      page,
+      limit,
+      totalPages,
+    };
+  }
+
+  async listPublicProfiles(query: {
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<PublicProfileListResult> {
+    // Strictly filter to VERIFIED and not deleted profiles
+    let verified = Array.from(this.profiles.values()).filter(
+      (p) => !p.isDeleted && p.status === "VERIFIED"
+    );
+
+    if (query.search && query.search.trim()) {
+      const term = query.search.trim().toLowerCase();
+      verified = verified.filter(
+        (p) =>
+          p.name.toLowerCase().includes(term) ||
+          p.profileId.toLowerCase().includes(term) ||
+          p.details.some(
+            (d) =>
+              !SENSITIVE_LABELS.has(d.label.toLowerCase()) &&
+              (d.value.toLowerCase().includes(term) || d.label.toLowerCase().includes(term))
+          )
+      );
+    }
+
+    // Sort by createdAt descending
+    verified.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const page = Math.max(1, query.page || 1);
+    const limit = Math.max(1, Math.min(50, query.limit || 12));
+    const total = verified.length;
+    const totalPages = Math.ceil(total / limit) || 1;
+    const startIndex = (page - 1) * limit;
+    const paginated = verified.slice(startIndex, startIndex + limit);
+
+    return {
+      profiles: paginated.map(projectPublicProfile),
       total,
       page,
       limit,

@@ -68,3 +68,20 @@ export interface ProfileListResult {
   limit: number;
   totalPages: number;
 }
+
+export interface PublicProfileItem {
+  profileId: string;
+  name: string;
+  details: Array<{ id: string; label: string; value: string }>;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicProfileListResult {
+  profiles: PublicProfileItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}

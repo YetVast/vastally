@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // VastAlliance Private Document Storage Policy
+    // Direct client-side access to private source documents is strictly forbidden.
+    // All original documents are stored, managed, and verified exclusively through
+    // authorized Next.js server endpoints using Firebase Admin SDK.
+    // Uploaded documents remain strictly confidential, including after profile approval.
+    // They are never exposed publicly or accessible through client-side storage reads.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

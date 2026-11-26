@@ -1,4 +1,10 @@
-import { AdminStats, ProfileListQuery, ProfileListResult, ProfileRecord } from "@/types/profile";
+import {
+  AdminStats,
+  ProfileListQuery,
+  ProfileListResult,
+  ProfileRecord,
+  PublicProfileListResult,
+} from "@/types/profile";
 
 export interface IProfileStore {
   saveProfile(profile: ProfileRecord): Promise<void>;
@@ -6,6 +12,7 @@ export interface IProfileStore {
   getActiveProfileByUserId(userId: string): Promise<ProfileRecord | null>;
   checkProfileIdExists(profileId: string): Promise<boolean>;
   listProfiles(query: ProfileListQuery): Promise<ProfileListResult>;
+  listPublicProfiles(query: { search?: string; page?: number; limit?: number }): Promise<PublicProfileListResult>;
   getStats(): Promise<AdminStats>;
   clearAll?(): Promise<void>;
 }

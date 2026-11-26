@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { AdminStats, CreationSource, ProfileRecord, ProfileStatus } from "@/types/profile";
+import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { VastSessionUser } from "@/types/user";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import styles from "./AdminDashboard.module.css";
@@ -10,6 +11,8 @@ import {
   Clock,
   Edit2,
   Eye,
+  FileCheck,
+  FileText,
   Plus,
   RefreshCw,
   Search,
@@ -47,6 +50,17 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
   const [modTargetStatus, setModTargetStatus] = useState<ProfileStatus>("VERIFIED");
   const [modReason, setModReason] = useState("");
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
+
+  // Active Tab: Profiles vs Submissions
+  const [activeTab, setActiveTab] = useState<"profiles" | "submissions">("profiles");
+
+  // Document Submissions State
+  const [submissions, setSubmissions] = useState<DocumentSubmissionRecord[]>([]);
+  const [subStatusFilter, setSubStatusFilter] = useState<string>("");
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
+  const [reviewingSubmission, setReviewingSubmission] = useState<DocumentSubmissionRecord | null>(null);
+  const [reviewRemarks, setReviewRemarks] = useState("");
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // Fetch Dashboard Stats
   const fetchStats = useCallback(async () => {
@@ -90,10 +104,62 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
     }
   }, [statusFilter, sourceFilter, searchQuery, page]);
 
+  // Fetch Document Submissions
+  const fetchSubmissions = useCallback(async () => {
+    setLoadingSubmissions(true);
+    try {
+      const url = subStatusFilter
+        ? `/api/admin/submissions?status=${subStatusFilter}`
+        : "/api/admin/submissions";
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        setSubmissions(data.submissions || []);
+      }
+    } catch (err) {
+      console.error("Failed to load submissions:", err);
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }, [subStatusFilter]);
+
   useEffect(() => {
     fetchStats();
     fetchProfiles();
-  }, [fetchStats, fetchProfiles]);
+    fetchSubmissions();
+  }, [fetchStats, fetchProfiles, fetchSubmissions]);
+
+  // Handle Review Action (Approve or Reject)
+  const handleReviewAction = async (action: "APPROVE" | "REJECT") => {
+    if (!reviewingSubmission) return;
+    setIsSubmittingReview(true);
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          submissionId: reviewingSubmission.submissionId,
+          action,
+          remarks: reviewRemarks.trim() || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Review action failed");
+      }
+
+      setReviewingSubmission(null);
+      setReviewRemarks("");
+      fetchStats();
+      fetchProfiles();
+      fetchSubmissions();
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   // Handle Quick Moderation (Verify or Ignore)
   const handleQuickModerate = async (profileId: string, action: "VERIFY" | "IGNORE") => {
@@ -226,8 +292,32 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
         </div>
       )}
 
-      {/* Filters and Search Toolbar */}
-      <div className={styles.toolbar}>
+      {/* Tab Navigation */}
+      <div className={styles.tabNav}>
+        <button
+          className={`${styles.tabBtn} ${activeTab === "profiles" ? styles.activeTabBtn : ""}`}
+          onClick={() => setActiveTab("profiles")}
+        >
+          Candidate Profiles
+          <span className={`${styles.tabBadge} ${activeTab === "profiles" ? styles.activeTabBadge : ""}`}>
+            {stats?.totalProfiles || 0}
+          </span>
+        </button>
+        <button
+          className={`${styles.tabBtn} ${activeTab === "submissions" ? styles.activeTabBtn : ""}`}
+          onClick={() => setActiveTab("submissions")}
+        >
+          Document Submissions
+          <span className={`${styles.tabBadge} ${activeTab === "submissions" ? styles.activeTabBadge : ""}`}>
+            {submissions.filter((s) => s.status === "PENDING_REVIEW").length} pending
+          </span>
+        </button>
+      </div>
+
+      {activeTab === "profiles" && (
+        <>
+          {/* Filters and Search Toolbar */}
+          <div className={styles.toolbar}>
         <div className={styles.searchBox}>
           <Search size={18} color="var(--muted-foreground)" />
           <input
@@ -453,6 +543,114 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
           </button>
         </div>
       </div>
+    </>
+  )}
+
+  {/* Document Submissions View */}
+  {activeTab === "submissions" && (
+    <>
+      <div className={styles.toolbar}>
+        <div className={styles.filterGroup}>
+          <select
+            className={styles.filterSelect}
+            value={subStatusFilter}
+            onChange={(e) => setSubStatusFilter(e.target.value)}
+          >
+            <option value="">All Submission Statuses</option>
+            <option value="PENDING_REVIEW">Pending Review</option>
+            <option value="APPROVED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+
+          <button
+            className={styles.iconBtn}
+            title="Refresh submissions"
+            onClick={fetchSubmissions}
+          >
+            <RefreshCw size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.tableContainer}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>Submission ID</th>
+              <th>Submitted</th>
+              <th>Subject Name</th>
+              <th>Submitting User</th>
+              <th>Source File</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loadingSubmissions ? (
+              <tr>
+                <td colSpan={7} style={{ textAlign: "center", padding: "2rem" }}>
+                  Loading submissions...
+                </td>
+              </tr>
+            ) : submissions.length === 0 ? (
+              <tr>
+                <td colSpan={7} style={{ textAlign: "center", padding: "2.5rem" }}>
+                  No document submissions found.
+                </td>
+              </tr>
+            ) : (
+              submissions.map((sub) => (
+                <tr key={sub.submissionId}>
+                  <td>
+                    <span className={styles.profileIdText}>{sub.submissionId}</span>
+                  </td>
+                  <td style={{ fontSize: "0.8rem" }}>
+                    {new Date(sub.submittedAt).toLocaleDateString()}
+                  </td>
+                  <td style={{ fontWeight: 600 }}>{sub.biodata.fullName}</td>
+                  <td>
+                    <span style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+                      {sub.userDisplayName || sub.userId}
+                    </span>
+                  </td>
+                  <td>
+                    <span style={{ fontSize: "0.8rem" }}>
+                      {sub.documentFileName} ({(sub.documentFileSize / 1024).toFixed(1)} KB)
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className={`${styles.badge} ${
+                        sub.status === "APPROVED"
+                          ? styles.badgeVerified
+                          : sub.status === "REJECTED"
+                          ? styles.badgeIgnored
+                          : styles.badgePending
+                      }`}
+                    >
+                      {sub.status === "PENDING_REVIEW" ? "Pending Review" : sub.status}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      className={styles.secondaryBtn}
+                      style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
+                      onClick={() => {
+                        setReviewingSubmission(sub);
+                        setReviewRemarks(sub.reviewRemarks || "");
+                      }}
+                    >
+                      <Eye size={14} style={{ marginRight: "4px" }} /> Review
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )}
 
       {/* Add Profile Modal */}
       {showAddModal && (
@@ -655,6 +853,168 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Review Submission Modal */}
+      {reviewingSubmission && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent} style={{ maxWidth: "800px" }}>
+            <h2 className={styles.modalTitle}>Review Document Submission</h2>
+            <p className={styles.modalSubtitle}>
+              Submission: <strong>{reviewingSubmission.submissionId}</strong> • Candidate:{" "}
+              <strong>{reviewingSubmission.biodata.fullName}</strong>
+            </p>
+
+            <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
+              <span
+                className={`${styles.badge} ${
+                  reviewingSubmission.status === "APPROVED"
+                    ? styles.badgeVerified
+                    : reviewingSubmission.status === "REJECTED"
+                    ? styles.badgeIgnored
+                    : styles.badgePending
+                }`}
+              >
+                {reviewingSubmission.status}
+              </span>
+              <span style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", alignSelf: "center" }}>
+                Source: {reviewingSubmission.documentFileName} (Private Document)
+              </span>
+            </div>
+
+            <div
+              style={{
+                maxHeight: "350px",
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: "1rem",
+                marginBottom: "1.5rem",
+              }}
+            >
+              <div>
+                <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Personal Information</h4>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: "0.5rem",
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  <div>
+                    <strong>DOB:</strong> {reviewingSubmission.biodata.personalInfo.dateOfBirth || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Gender:</strong> {reviewingSubmission.biodata.personalInfo.gender || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Location:</strong> {reviewingSubmission.biodata.personalInfo.location || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Marital Status:</strong>{" "}
+                    {reviewingSubmission.biodata.personalInfo.maritalStatus || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Religion/Community:</strong>{" "}
+                    {reviewingSubmission.biodata.personalInfo.religion || "N/A"}{" "}
+                    {reviewingSubmission.biodata.personalInfo.community
+                      ? `(${reviewingSubmission.biodata.personalInfo.community})`
+                      : ""}
+                  </div>
+                  <div>
+                    <strong>Phone:</strong> {reviewingSubmission.biodata.personalInfo.phone || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Email:</strong> {reviewingSubmission.biodata.personalInfo.email || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Native Place:</strong>{" "}
+                    {reviewingSubmission.biodata.personalInfo.nativePlace || "N/A"}
+                  </div>
+                </div>
+              </div>
+
+              {reviewingSubmission.biodata.education.length > 0 && (
+                <div>
+                  <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Education Qualifications</h4>
+                  {reviewingSubmission.biodata.education.map((edu, idx) => (
+                    <div key={idx} style={{ fontSize: "0.85rem", padding: "0.25rem 0" }}>
+                      • <strong>{edu.qualification}</strong>{" "}
+                      {edu.specialization ? `in ${edu.specialization}` : ""}{" "}
+                      {edu.institution ? `from ${edu.institution}` : ""}{" "}
+                      {edu.graduationYear ? `(${edu.graduationYear})` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {reviewingSubmission.biodata.employment.length > 0 && (
+                <div>
+                  <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Employment History</h4>
+                  {reviewingSubmission.biodata.employment.map((emp, idx) => (
+                    <div key={idx} style={{ fontSize: "0.85rem", padding: "0.25rem 0" }}>
+                      • <strong>{emp.designation}</strong>{" "}
+                      {emp.employer ? `at ${emp.employer}` : ""}{" "}
+                      {emp.duration ? `(${emp.duration})` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className={styles.modalFormGroup}>
+              <label className={styles.modalLabel}>Administrative Remarks / Audit Notes</label>
+              <textarea
+                className={styles.modalTextarea}
+                placeholder="Add reviewer notes or remarks..."
+                value={reviewRemarks}
+                onChange={(e) => setReviewRemarks(e.target.value)}
+              />
+            </div>
+
+            <div className={styles.modalActions}>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={isSubmittingReview}
+                onClick={() => setReviewingSubmission(null)}
+              >
+                Close
+              </button>
+
+              {reviewingSubmission.status !== "REJECTED" && (
+                <button
+                  type="button"
+                  style={{
+                    padding: "0.6rem 1.25rem",
+                    backgroundColor: "rgba(198, 40, 40, 0.1)",
+                    color: "var(--destructive)",
+                    border: "1px solid var(--destructive)",
+                    borderRadius: "var(--radius-md)",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                  disabled={isSubmittingReview}
+                  onClick={() => handleReviewAction("REJECT")}
+                >
+                  {isSubmittingReview ? "Processing..." : "Reject Submission"}
+                </button>
+              )}
+
+              {reviewingSubmission.status !== "APPROVED" && (
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={isSubmittingReview}
+                  onClick={() => handleReviewAction("APPROVE")}
+                >
+                  {isSubmittingReview ? "Approving..." : "Approve & Publish to Feed"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

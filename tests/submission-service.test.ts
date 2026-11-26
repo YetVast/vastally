@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { submissionService } from "@/services/submission.service";
+import { notificationService } from "@/services/notification.service";
+import {
+  setNotificationStoreForTesting,
+  setProfileStoreForTesting,
+  setSubmissionStoreForTesting,
+  getProfileStore,
+} from "@/lib/db";
+import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
+import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
+import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
+import { VastSessionUser } from "@/types/user";
+import { StructuredBiodata } from "@/types/biodata";
+
+describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
+  let profileStore: InMemoryProfileStore;
+  let submissionStore: InMemorySubmissionStore;
+  let notificationStore: InMemoryNotificationStore;
+
+  const seeker1: VastSessionUser = {
+    yvUserId: "seeker1",
+    role: "MATCH_SEEKER",
+    displayName: "Karan Patel",
+    email: "karan@example.com",
+    provider: "google",
+    authenticatedAt: "2026-11-26T12:00:00Z",
+  };
+
+  const seeker2: VastSessionUser = {
+    yvUserId: "seeker2",
+    role: "MATCH_SEEKER",
+    displayName: "Neha Sharma",
+    email: "neha@example.com",
+    provider: "google",
+    authenticatedAt: "2026-11-26T12:00:00Z",
+  };
+
+  const admin: VastSessionUser = {
+    yvUserId: "admin_yv",
+    role: "ADMIN",
+    displayName: "Admin Yagnik",
+    email: "admin@example.com",
+    provider: "google",
+    authenticatedAt: "2026-11-26T12:00:00Z",
+  };
+
+  const validBiodata: StructuredBiodata = {
+    fullName: "Karan Patel",
+    candidateNames: ["Karan Patel"],
+    personalInfo: {
+      fullName: "Karan Patel",
+      dateOfBirth: "1995-04-12",
+      gender: "Male",
+      location: "Ahmedabad, Gujarat",
+      phone: "+919876543210",
+      email: "karan.private@example.com",
+      religion: "Hindu",
+    },
+    education: [
+      {
+        id: "edu-1",
+        qualification: "B.Tech",
+        specialization: "Computer Science",
+        institution: "Nirma University",
+        graduationYear: "2017",
+      },
+    ],
+    employment: [
+      {
+        id: "emp-1",
+        designation: "Lead Engineer",
+        employer: "TechCorp Global",
+      },
+    ],
+    provenance: {},
+    rawExtractedText: "Raw biodata text",
+  };
+
+  beforeEach(() => {
+    profileStore = new InMemoryProfileStore();
+    submissionStore = new InMemorySubmissionStore();
+    notificationStore = new InMemoryNotificationStore();
+
+    setProfileStoreForTesting(profileStore);
+    setSubmissionStoreForTesting(submissionStore);
+    setNotificationStoreForTesting(notificationStore);
+  });
+
+  it("submits structured biodata and generates an admin notification", async () => {
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan_biodata.pdf",
+      documentFileSize: 102400,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan_123.pdf",
+      biodata: validBiodata,
+    });
+
+    expect(sub.submissionId).toMatch(/^SUB_/);
+    expect(sub.status).toBe("PENDING_REVIEW");
+    expect(sub.userId).toBe("seeker1");
+    expect(sub.biodata.fullName).toBe("Karan Patel");
+
+    // Notification created
+    const notifs = await notificationService.listAdminNotifications(admin);
+    expect(notifs).toHaveLength(1);
+    expect(notifs[0].submissionId).toBe(sub.submissionId);
+    expect(notifs[0].subjectName).toBe("Karan Patel");
+    expect(notifs[0].isRead).toBe(false);
+  });
+
+  it("prevents duplicate pending submissions for the same Match Seeker", async () => {
+    await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan1.pdf",
+      documentFileSize: 50000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan1.pdf",
+      biodata: validBiodata,
+    });
+
+    // 2nd attempt while 1st is still PENDING_REVIEW must fail
+    await expect(
+      submissionService.createSubmission(seeker1, {
+        documentFileName: "karan2.pdf",
+        documentFileSize: 60000,
+        documentMimeType: "application/pdf",
+        documentStoragePath: "private/karan2.pdf",
+        biodata: validBiodata,
+      })
+    ).rejects.toThrow(/already have a pending biodata submission/i);
+  });
+
+  it("enforces submission privacy: Match Seeker cannot read another user's submission", async () => {
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan.pdf",
+      documentFileSize: 50000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan.pdf",
+      biodata: validBiodata,
+    });
+
+    // Seeker 1 can read own submission
+    const readBySelf = await submissionService.getSubmissionById(sub.submissionId, seeker1);
+    expect(readBySelf.submissionId).toBe(sub.submissionId);
+
+    // Seeker 2 is forbidden
+    await expect(
+      submissionService.getSubmissionById(sub.submissionId, seeker2)
+    ).rejects.toThrow(/Forbidden/i);
+
+    // Admin can read
+    const readByAdmin = await submissionService.getSubmissionById(sub.submissionId, admin);
+    expect(readByAdmin.submissionId).toBe(sub.submissionId);
+  });
+
+  it("admin approval projects profile into public feed and strips sensitive contact info", async () => {
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan.pdf",
+      documentFileSize: 50000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan.pdf",
+      biodata: validBiodata,
+    });
+
+    // Before approval: public feed is empty
+    const feedBefore = await profileStore.listPublicProfiles({});
+    expect(feedBefore.profiles).toHaveLength(0);
+
+    // Admin approves submission
+    const approvedSub = await submissionService.reviewSubmission(sub.submissionId, admin, {
+      action: "APPROVE",
+      remarks: "Document verified and approved.",
+    });
+
+    expect(approvedSub.status).toBe("APPROVED");
+    expect(approvedSub.reviewedBy).toBe("Admin Yagnik");
+    expect(approvedSub.profileId).toBeDefined();
+
+    // After approval: public feed contains the approved profile
+    const feedAfter = await profileStore.listPublicProfiles({});
+    expect(feedAfter.profiles).toHaveLength(1);
+    const pub = feedAfter.profiles[0];
+    expect(pub.name).toBe("Karan Patel");
+    expect(pub.tags).toContain("Verified by Admin");
+
+    // Sensitive contact information MUST be stripped from public projection
+    const labels = pub.details.map((d) => d.label.toLowerCase());
+    expect(labels).not.toContain("phone");
+    expect(labels).not.toContain("email");
+    expect(labels).not.toContain("document url");
+    expect(labels).not.toContain("storage path");
+
+    // Non-sensitive details are preserved
+    expect(labels).toContain("occupation");
+    expect(labels).toContain("education");
+    expect(labels).toContain("location");
+  });
+
+  it("admin rejection keeps submission private and does not publish to feed", async () => {
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan.pdf",
+      documentFileSize: 50000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan.pdf",
+      biodata: validBiodata,
+    });
+
+    const rejectedSub = await submissionService.reviewSubmission(sub.submissionId, admin, {
+      action: "REJECT",
+      remarks: "Illegible document scan.",
+    });
+
+    expect(rejectedSub.status).toBe("REJECTED");
+    expect(rejectedSub.reviewRemarks).toBe("Illegible document scan.");
+
+    // Public feed remains empty
+    const feed = await profileStore.listPublicProfiles({});
+    expect(feed.profiles).toHaveLength(0);
+
+    // Profile record was not created
+    const profile = await profileStore.getActiveProfileByUserId("seeker1");
+    expect(profile).toBeNull();
+  });
+});

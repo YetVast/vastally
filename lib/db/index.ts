@@ -1,19 +1,30 @@
 import { FirestoreProfileStore } from "./firestore-store";
 import { InMemoryProfileStore } from "./in-memory-store";
 import { IProfileStore } from "./types";
+import { ISubmissionStore } from "./submission-types";
+import { InMemorySubmissionStore } from "./in-memory-submission-store";
+import { FirestoreSubmissionStore } from "./firestore-submission-store";
+import { INotificationStore } from "./notification-types";
+import { InMemoryNotificationStore } from "./in-memory-notification-store";
+import { FirestoreNotificationStore } from "./firestore-notification-store";
 
 let currentStore: IProfileStore | null = null;
+let currentSubmissionStore: ISubmissionStore | null = null;
+let currentNotificationStore: INotificationStore | null = null;
+
+function hasFirebase(): boolean {
+  return (
+    Boolean(process.env.FIREBASE_PROJECT_ID) &&
+    (Boolean(process.env.FIREBASE_CLIENT_EMAIL) || Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS))
+  );
+}
 
 export function getProfileStore(): IProfileStore {
   if (currentStore) {
     return currentStore;
   }
 
-  const hasFirebaseConfig =
-    Boolean(process.env.FIREBASE_PROJECT_ID) &&
-    (Boolean(process.env.FIREBASE_CLIENT_EMAIL) || Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS));
-
-  if (hasFirebaseConfig && process.env.NODE_ENV === "production") {
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
     try {
       currentStore = new FirestoreProfileStore();
       return currentStore;
@@ -28,4 +39,48 @@ export function getProfileStore(): IProfileStore {
 
 export function setProfileStoreForTesting(store: IProfileStore | null) {
   currentStore = store;
+}
+
+export function getSubmissionStore(): ISubmissionStore {
+  if (currentSubmissionStore) {
+    return currentSubmissionStore;
+  }
+
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
+    try {
+      currentSubmissionStore = new FirestoreSubmissionStore();
+      return currentSubmissionStore;
+    } catch (err) {
+      console.warn("Failed to initialize FirestoreSubmissionStore, falling back to in-memory store:", err);
+    }
+  }
+
+  currentSubmissionStore = new InMemorySubmissionStore();
+  return currentSubmissionStore;
+}
+
+export function setSubmissionStoreForTesting(store: ISubmissionStore | null) {
+  currentSubmissionStore = store;
+}
+
+export function getNotificationStore(): INotificationStore {
+  if (currentNotificationStore) {
+    return currentNotificationStore;
+  }
+
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
+    try {
+      currentNotificationStore = new FirestoreNotificationStore();
+      return currentNotificationStore;
+    } catch (err) {
+      console.warn("Failed to initialize FirestoreNotificationStore, falling back to in-memory store:", err);
+    }
+  }
+
+  currentNotificationStore = new InMemoryNotificationStore();
+  return currentNotificationStore;
+}
+
+export function setNotificationStoreForTesting(store: INotificationStore | null) {
+  currentNotificationStore = store;
 }

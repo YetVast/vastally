@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  detectDocumentType,
+  extractDocument,
+} from "@/lib/document-processing/extraction/documentExtractor";
+import { extractPdf } from "@/lib/document-processing/extraction/pdfExtractor";
+
+function createMinimalPdf(text = "Name: Rajesh Kumar Sharma\nOccupation: Software Engineer"): Uint8Array {
+  const content = `BT /F1 12 Tf 50 700 Td (${text.replace(/[\r\n]+/g, ") Tj T* (")}) Tj ET`;
+  const streamLength = content.length;
+
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length ${streamLength} >>
+stream
+${content}
+endstream
+endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000068 00000 n 
+0000000127 00000 n 
+0000000251 00000 n 
+0000000344 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+425
+%%EOF`;
+
+  return new TextEncoder().encode(pdf);
+}
+
+function createMultiPagePdf(): Uint8Array {
+  const page1Content = `BT /F1 12 Tf 50 700 Td (Candidate Name: Priya Patel) Tj T* (DOB: 15-08-1995) Tj ET`;
+  const page2Content = `BT /F1 12 Tf 50 700 Td (Education: Bachelor of Technology) Tj T* (Company: Infosys) Tj ET`;
+
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj
+5 0 obj << /Length ${page1Content.length} >>
+stream
+${page1Content}
+endstream
+endobj
+6 0 obj << /Length ${page2Content.length} >>
+stream
+${page2Content}
+endstream
+endobj
+7 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 8
+0000000000 65535 f 
+trailer << /Size 8 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+
+  return new TextEncoder().encode(pdf);
+}
+
+describe("Document Extraction Engine", () => {
+  describe("detectDocumentType", () => {
+    it("detects PDF from magic bytes %PDF-", () => {
+      const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
+      expect(detectDocumentType(bytes)).toBe("pdf");
+    });
+
+    it("detects PNG from magic bytes", () => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+      expect(detectDocumentType(bytes)).toBe("image");
+    });
+
+    it("detects JPEG from magic bytes", () => {
+      const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      expect(detectDocumentType(bytes)).toBe("image");
+    });
+
+    it("falls back to file extension or mime type", () => {
+      const empty = new Uint8Array([0x00, 0x00]);
+      expect(detectDocumentType(empty, "application/pdf")).toBe("pdf");
+      expect(detectDocumentType(empty, "image/jpeg")).toBe("image");
+      expect(detectDocumentType(empty, undefined, "sample.png")).toBe("image");
+      expect(detectDocumentType(empty, undefined, "unknown.docx")).toBe("unknown");
+    });
+  });
+
+  describe("extractDocument validation & error handling", () => {
+    it("rejects empty files with descriptive error", async () => {
+      const empty = new Uint8Array(0);
+      const result = await extractDocument(empty, "empty.pdf");
+      expect(result.success).toBe(false);
+      expect(result.errors?.[0]).toMatch(/empty/i);
+    });
+
+    it("rejects unsupported file formats gracefully", async () => {
+      const docx = new Uint8Array([0x50, 0x4b, 0x03, 0x04]); // zip/docx header
+      const result = await extractDocument(docx, "resume.docx");
+      expect(result.success).toBe(false);
+      expect(result.documentType).toBe("unknown");
+      expect(result.errors?.[0]).toMatch(/Unsupported file format/i);
+    });
+
+    it("handles corrupt PDF files gracefully without crashing", async () => {
+      const corruptPdf = new TextEncoder().encode("%PDF-1.4 corrupt junk random binary data that fails parsing");
+      const result = await extractDocument(corruptPdf, "corrupt.pdf");
+      expect(result.success).toBe(false);
+      expect(result.errors?.[0]).toMatch(/corrupt|failed|invalid/i);
+    });
+  });
+
+  describe("PDF text extraction", () => {
+    it("extracts embedded digital text from a valid single-page PDF", async () => {
+      const pdfBytes = createMinimalPdf("Candidate: Amit Vikram Joshi\nOccupation: Systems Architect");
+      const result = await extractPdf(pdfBytes, "sample.pdf");
+
+      expect(result.success).toBe(true);
+      expect(result.documentType).toBe("pdf");
+      expect(result.extractionMethod).toBe("embedded_text");
+      expect(result.pages).toHaveLength(1);
+      expect(result.pages[0].method).toBe("embedded_text");
+      expect(result.extractedText).toContain("Amit Vikram Joshi");
+      expect(result.extractedText).toContain("Systems Architect");
+    });
+
+    it("extracts text across multi-page PDFs preserving page boundaries", async () => {
+      const multiPdf = createMultiPagePdf();
+      const result = await extractPdf(multiPdf, "multipage.pdf");
+
+      expect(result.success).toBe(true);
+      expect(result.pages).toHaveLength(2);
+      expect(result.extractedText).toContain("--- Page 1 ---");
+      expect(result.extractedText).toContain("Priya Patel");
+      expect(result.extractedText).toContain("--- Page 2 ---");
+      expect(result.extractedText).toContain("Bachelor of Technology");
+    });
+
+    it("emits progress updates during extraction", async () => {
+      const pdfBytes = createMinimalPdf();
+      const stages: string[] = [];
+
+      await extractDocument(pdfBytes, "sample.pdf", "application/pdf", (update) => {
+        stages.push(update.stage);
+      });
+
+      expect(stages).toContain("DOCUMENT_UPLOADED");
+      expect(stages).toContain("EXTRACTING_CONTENT");
+    });
+  });
+});

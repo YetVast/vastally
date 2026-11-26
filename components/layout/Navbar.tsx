@@ -32,6 +32,13 @@ export function Navbar({ user }: NavbarProps) {
             My Profile
           </Link>
 
+          <Link
+            href="/feed"
+            className={`${styles.navLink} ${pathname === "/feed" ? styles.activeNavLink : ""}`}
+          >
+            Public Feed
+          </Link>
+
           {user?.role === "ADMIN" && (
             <Link
               href="/adminDahsboard"
