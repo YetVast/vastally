@@ -56,6 +56,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
 
   // Document Submissions State
   const [submissions, setSubmissions] = useState<DocumentSubmissionRecord[]>([]);
+  const [adminNotifications, setAdminNotifications] = useState<{ id: string; isRead: boolean }[]>([]);
   const [subStatusFilter, setSubStatusFilter] = useState<string>("");
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [reviewingSubmission, setReviewingSubmission] = useState<DocumentSubmissionRecord | null>(null);
@@ -123,11 +124,24 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
     }
   }, [subStatusFilter]);
 
+  const fetchAdminNotifications = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/notifications");
+      if (res.ok) {
+        const data = await res.json();
+        setAdminNotifications(data.notifications || []);
+      }
+    } catch (err) {
+      console.warn("Failed to load admin notifications:", err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchStats();
     fetchProfiles();
     fetchSubmissions();
-  }, [fetchStats, fetchProfiles, fetchSubmissions]);
+    fetchAdminNotifications();
+  }, [fetchStats, fetchProfiles, fetchSubmissions, fetchAdminNotifications]);
 
   // Handle Review Action (Approve or Reject)
   const handleReviewAction = async (action: "APPROVE" | "REJECT") => {
@@ -311,6 +325,21 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
           <span className={`${styles.tabBadge} ${activeTab === "submissions" ? styles.activeTabBadge : ""}`}>
             {submissions.filter((s) => s.status === "PENDING_REVIEW").length} pending
           </span>
+          {adminNotifications.filter((n) => !n.isRead).length > 0 && (
+            <span
+              style={{
+                marginLeft: "0.4rem",
+                padding: "0.15rem 0.45rem",
+                borderRadius: "9999px",
+                fontSize: "0.75rem",
+                backgroundColor: "var(--destructive)",
+                color: "white",
+                fontWeight: 700,
+              }}
+            >
+              {adminNotifications.filter((n) => !n.isRead).length} new
+            </span>
+          )}
         </button>
       </div>
 
@@ -935,6 +964,28 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                     {reviewingSubmission.biodata.personalInfo.nativePlace || "N/A"}
                   </div>
                 </div>
+
+                {reviewingSubmission.documentStoragePath && (
+                  <div style={{ marginTop: "0.75rem", paddingTop: "0.5rem", borderTop: "1px dashed var(--border)" }}>
+                    <a
+                      href={`/api/submissions/${reviewingSubmission.submissionId}/document`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.4rem",
+                        fontSize: "0.85rem",
+                        color: "var(--primary)",
+                        textDecoration: "underline",
+                        fontWeight: 600,
+                      }}
+                    >
+                      <FileText size={15} />
+                      View Stored Document ({reviewingSubmission.documentFileName})
+                    </a>
+                  </div>
+                )}
               </div>
 
               {reviewingSubmission.biodata.education.length > 0 && (

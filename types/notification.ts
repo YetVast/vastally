@@ -9,3 +9,17 @@ export interface AdminNotification {
   createdAt: string;
   navLink: string;
 }
+
+export interface UserNotification {
+  id: string;
+  userId: string;
+  submissionId: string;
+  title: string;
+  message: string;
+  status: "APPROVED" | "REJECTED";
+  remarks?: string;
+  profileId?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+

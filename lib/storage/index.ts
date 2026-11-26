@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { IDocumentStorage, StoredDocument } from "./types";
+import { FirebasePrivateDocumentStorage } from "./firebase-storage";
 
 /**
  * Local private filesystem document storage.
@@ -84,12 +85,30 @@ export class LocalPrivateDocumentStorage implements IDocumentStorage {
   }
 }
 
+function hasFirebase(): boolean {
+  return (
+    Boolean(process.env.FIREBASE_PROJECT_ID) &&
+    (Boolean(process.env.FIREBASE_CLIENT_EMAIL) || Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS))
+  );
+}
+
 let storageInstance: IDocumentStorage | null = null;
 
 export function getDocumentStorage(): IDocumentStorage {
-  if (!storageInstance) {
-    storageInstance = new LocalPrivateDocumentStorage();
+  if (storageInstance) {
+    return storageInstance;
   }
+
+  if (hasFirebase() && (process.env.NODE_ENV === "production" || Boolean(process.env.FIREBASE_STORAGE_BUCKET))) {
+    try {
+      storageInstance = new FirebasePrivateDocumentStorage();
+      return storageInstance;
+    } catch (err) {
+      console.warn("Failed to initialize FirebasePrivateDocumentStorage, falling back to local private storage:", err);
+    }
+  }
+
+  storageInstance = new LocalPrivateDocumentStorage();
   return storageInstance;
 }
 

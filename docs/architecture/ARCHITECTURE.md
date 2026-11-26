@@ -49,7 +49,7 @@ flowchart TD
 - **Runtime:** Node.js (>=20.9.0)
 - **Styling:** Pure CSS Modules + Canonical YVS Design Tokens (No Tailwind CSS)
 - **Iconography:** Lucide React (Official YVS icon standard)
-- **Authentication:** Official `@yetvast/auth` (v0.2.0) via GitHub Packages (`npm.pkg.github.com`)
+- **Authentication:** Official `@yetvast/auth` (`^0.3.0`, origin-based discovery via `createYetVastAuthClient`) via GitHub Packages (`npm.pkg.github.com`)
 - **Data Persistence:** Cloud Firestore (Firebase Admin SDK) with local transactional memory fallback for development/testing
 - **Quality Gates:** Vitest, ESLint, TypeScript (`tsc --noEmit`), Next.js Production Build
 

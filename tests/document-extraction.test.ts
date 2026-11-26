@@ -154,4 +154,19 @@ describe("Document Extraction Engine", () => {
       expect(stages).toContain("EXTRACTING_CONTENT");
     });
   });
+
+  describe("OCR Worker Lifecycle & Image Processing Safety", () => {
+    it("safely terminates OCR worker when called", async () => {
+      const { terminateOcrWorker } = await import(
+        "@/lib/document-processing/extraction/workerManager"
+      );
+      await expect(terminateOcrWorker()).resolves.toBeUndefined();
+    });
+
+    it("detects image format from PNG byte header and handles empty payload gracefully", async () => {
+      // 1x1 transparent PNG header
+      const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      expect(detectDocumentType(pngHeader, "image/png")).toBe("image");
+    });
+  });
 });

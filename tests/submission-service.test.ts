@@ -221,4 +221,139 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     const profile = await profileStore.getActiveProfileByUserId("seeker1");
     expect(profile).toBeNull();
   });
+
+  it("delivers user status notification upon admin approval and rejection", async () => {
+    // 1. Submit
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan.pdf",
+      documentFileSize: 50000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan.pdf",
+      biodata: validBiodata,
+    });
+
+    // 2. Admin approves
+    await submissionService.reviewSubmission(sub.submissionId, admin, {
+      action: "APPROVE",
+      remarks: "All credentials verified.",
+    });
+
+    // Submitter receives approval notification
+    const userNotifs = await notificationService.listUserNotifications(seeker1);
+    expect(userNotifs).toHaveLength(1);
+    expect(userNotifs[0].status).toBe("APPROVED");
+    expect(userNotifs[0].title).toBe("Biodata Submission Approved");
+    expect(userNotifs[0].message).toContain("Karan Patel");
+    expect(userNotifs[0].remarks).toBe("All credentials verified.");
+    expect(userNotifs[0].isRead).toBe(false);
+
+    // Other user cannot see seeker1's notification
+    const seeker2Notifs = await notificationService.listUserNotifications(seeker2);
+    expect(seeker2Notifs).toHaveLength(0);
+
+    // 3. Mark notification as read
+    await notificationService.markUserNotificationAsRead(seeker1, userNotifs[0].id);
+    const updatedNotifs = await notificationService.listUserNotifications(seeker1);
+    expect(updatedNotifs[0].isRead).toBe(true);
+
+    // 4. Test rejection notification
+    const sub2 = await submissionService.createSubmission(seeker2, {
+      documentFileName: "neha.pdf",
+      documentFileSize: 40000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/neha.pdf",
+      biodata: {
+        ...validBiodata,
+        fullName: "Neha Sharma",
+      },
+    });
+
+    await submissionService.reviewSubmission(sub2.submissionId, admin, {
+      action: "REJECT",
+      remarks: "Photo is blurry. Please re-upload.",
+    });
+
+    const seeker2Updated = await notificationService.listUserNotifications(seeker2);
+    expect(seeker2Updated).toHaveLength(1);
+    expect(seeker2Updated[0].status).toBe("REJECTED");
+    expect(seeker2Updated[0].remarks).toBe("Photo is blurry. Please re-upload.");
+    expect(seeker2Updated[0].isRead).toBe(false);
+  });
+
+  it("preserves phone, email and age in profile record while excluding them from public feed projection", async () => {
+    const biodataWithContacts: StructuredBiodata = {
+      ...validBiodata,
+      personalInfo: {
+        ...validBiodata.personalInfo,
+        age: "29",
+        phone: "+91 98765 43210",
+        email: "karan.private@vastalliance.org",
+      },
+    };
+
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "karan_full.pdf",
+      documentFileSize: 60000,
+      documentMimeType: "application/pdf",
+      documentStoragePath: "private/karan_full.pdf",
+      biodata: biodataWithContacts,
+    });
+
+    await submissionService.reviewSubmission(sub.submissionId, admin, {
+      action: "APPROVE",
+    });
+
+    // Stored profile in internal store preserves phone, email and age
+    const profile = await profileStore.getActiveProfileByUserId("seeker1");
+    expect(profile).not.toBeNull();
+    const detailMap = new Map((profile!.details || []).map((d) => [d.label, d.value]));
+    expect(detailMap.get("Phone")).toBe("+91 98765 43210");
+    expect(detailMap.get("Email")).toBe("karan.private@vastalliance.org");
+    expect(detailMap.get("Age")).toBe("29");
+
+    // Public feed strips Phone and Email
+    const feed = await profileStore.listPublicProfiles({});
+    expect(feed.profiles).toHaveLength(1);
+    const pubLabels = feed.profiles[0].details.map((d) => d.label.toLowerCase());
+    expect(pubLabels).not.toContain("phone");
+    expect(pubLabels).not.toContain("email");
+    expect(pubLabels).toContain("age");
+  });
+
+  it("verifies LocalPrivateDocumentStorage persistence, metadata, and traversal prevention", async () => {
+    const { LocalPrivateDocumentStorage } = await import("@/lib/storage");
+    const os = await import("os");
+    const path = await import("path");
+    const fs = await import("fs/promises");
+
+    const tmpDir = path.join(os.tmpdir(), `vastally_storage_test_${Date.now()}`);
+    const storage = new LocalPrivateDocumentStorage(tmpDir);
+
+    try {
+      const fileBuffer = Buffer.from("Secret confidential biodata document");
+      const storageKey = await storage.saveDocument(fileBuffer, "original_biodata.pdf", "application/pdf", "user_123");
+
+      expect(storageKey).toBeDefined();
+      expect(storageKey).toContain("user_123");
+      expect(storageKey).toContain(".pdf");
+
+      // Retrieve
+      const doc = await storage.getDocument(storageKey);
+      expect(doc).not.toBeNull();
+      expect(doc!.buffer.toString("utf-8")).toBe("Secret confidential biodata document");
+      expect(doc!.mimeType).toBe("application/pdf");
+      expect(doc!.fileName).toBe("original_biodata.pdf");
+
+      // Path traversal prevention: safe basename is used
+      const traversalDoc = await storage.getDocument(`../../${storageKey}`);
+      expect(traversalDoc).not.toBeNull();
+      expect(traversalDoc!.buffer.toString("utf-8")).toBe("Secret confidential biodata document");
+
+      // Non-existent document returns null
+      const notFound = await storage.getDocument("non_existent_key.bin");
+      expect(notFound).toBeNull();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
 });

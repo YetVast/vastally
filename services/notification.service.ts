@@ -1,6 +1,6 @@
 import { getNotificationStore } from "@/lib/db";
-import { assertAdmin } from "@/lib/auth/rbac";
-import { AdminNotification } from "@/types/notification";
+import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
+import { AdminNotification, UserNotification } from "@/types/notification";
 import { DocumentSubmissionRecord } from "@/types/submission";
 import { VastSessionUser } from "@/types/user";
 import crypto from "crypto";
@@ -45,11 +45,56 @@ export class NotificationService {
   }
 
   /**
-   * Marks a notification as read.
+   * Marks an admin notification as read.
    */
   async markNotificationAsRead(user: VastSessionUser, notificationId: string): Promise<void> {
     assertAdmin(user);
     await this.store.markAsRead(notificationId);
+  }
+
+  /**
+   * Creates a notification for a user when their submission status changes.
+   */
+  async createUserNotification(input: {
+    userId: string;
+    submissionId: string;
+    title: string;
+    message: string;
+    status: "APPROVED" | "REJECTED";
+    remarks?: string;
+    profileId?: string;
+  }): Promise<UserNotification> {
+    const notification: UserNotification = {
+      id: crypto.randomUUID(),
+      userId: input.userId,
+      submissionId: input.submissionId,
+      title: input.title,
+      message: input.message,
+      status: input.status,
+      remarks: input.remarks,
+      profileId: input.profileId,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    await this.store.saveUserNotification(notification);
+    return notification;
+  }
+
+  /**
+   * Lists notifications for the authenticated user.
+   */
+  async listUserNotifications(user: VastSessionUser): Promise<UserNotification[]> {
+    assertAuthenticated(user);
+    return this.store.listUserNotifications(user.yvUserId);
+  }
+
+  /**
+   * Marks a user notification as read.
+   */
+  async markUserNotificationAsRead(user: VastSessionUser, notificationId: string): Promise<void> {
+    assertAuthenticated(user);
+    await this.store.markUserNotificationAsRead(user.yvUserId, notificationId);
   }
 }
 

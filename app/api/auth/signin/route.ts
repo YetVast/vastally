@@ -1,14 +1,25 @@
+import { isAuthError } from "@yetvast/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { initiateYetVastGoogleLogin } from "@/lib/auth/oauth";
+import { getAuthServerOrigin, initiateYetVastGoogleLogin } from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME } from "@/lib/auth/session";
 
-export async function GET(request: NextRequest) {
-  try {
-    const origin = request.nextUrl.origin;
-    const { authorizeUrl, state, codeVerifier } = initiateYetVastGoogleLogin(origin);
+export const dynamic = "force-dynamic";
 
-    const flowData = JSON.stringify({ state, codeVerifier });
-    const response = NextResponse.redirect(authorizeUrl);
+export async function GET(request: NextRequest) {
+  const requestOrigin = request.nextUrl.origin;
+
+  try {
+    const redirectResult = await initiateYetVastGoogleLogin({ requestOrigin });
+
+    const flowData = JSON.stringify({
+      state: redirectResult.state,
+      codeVerifier: redirectResult.codeVerifier,
+      applicationId: redirectResult.applicationId,
+      redirectUri: redirectResult.redirectUri,
+      appOrigin: redirectResult.appOrigin,
+    });
+
+    const response = NextResponse.redirect(redirectResult.authorizeUrl, 302);
 
     response.cookies.set({
       name: OAUTH_COOKIE_NAME,
@@ -22,10 +33,36 @@ export async function GET(request: NextRequest) {
 
     return response;
   } catch (error) {
-    console.error("Sign-in initiation failed:", error);
+    const status =
+      isAuthError(error) && error.httpStatus >= 400 && error.httpStatus < 600
+        ? error.httpStatus
+        : 500;
+    const code = isAuthError(error) ? error.code : "SIGNIN_INITIATION_FAILED";
+    const safeMessage = isAuthError(error)
+      ? error.safeMessage
+      : "Failed to initiate authentication.";
+    const details = error instanceof Error ? error.message : String(error);
+
+    console.error("Sign-in initiation failed:", {
+      code,
+      status,
+      requestOrigin,
+      details,
+    });
+
     return NextResponse.json(
-      { error: "Failed to initiate sign-in", details: (error as Error).message },
-      { status: 500 }
+      {
+        error: "Failed to initiate sign-in",
+        code,
+        safeMessage,
+        details,
+        diagnostics: {
+          requestOrigin,
+          authServerOrigin: getAuthServerOrigin(),
+          callbackPath: "/api/auth/callback",
+        },
+      },
+      { status },
     );
   }
 }

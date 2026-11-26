@@ -9,7 +9,8 @@ import { extractScannedPdfPage } from "./scannedPdfExtractor";
 // Configure workerSrc for browser environment if running in browser
 if (typeof window !== "undefined" && pdfjs.GlobalWorkerOptions) {
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
+    const pdfVersion = pdfjs.version || "4.10.38";
+    pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfVersion}/pdf.worker.min.mjs`;
   }
 }
 

@@ -1,4 +1,4 @@
-import { AdminNotification } from "@/types/notification";
+import { AdminNotification, UserNotification } from "@/types/notification";
 import { INotificationStore } from "./notification-types";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
@@ -6,6 +6,7 @@ import { getFirestore } from "firebase-admin/firestore";
 export class FirestoreNotificationStore implements INotificationStore {
   private db: FirebaseFirestore.Firestore;
   private collectionName = "admin_notifications";
+  private userCollectionName = "user_notifications";
 
   constructor() {
     if (!getApps().length) {
@@ -57,4 +58,29 @@ export class FirestoreNotificationStore implements INotificationStore {
 
     return !snap.empty;
   }
+
+  async saveUserNotification(notification: UserNotification): Promise<void> {
+    const docRef = this.db.collection(this.userCollectionName).doc(notification.id);
+    await docRef.set(notification);
+  }
+
+  async listUserNotifications(userId: string, limit = 50): Promise<UserNotification[]> {
+    const snap = await this.db
+      .collection(this.userCollectionName)
+      .where("userId", "==", userId)
+      .orderBy("createdAt", "desc")
+      .limit(limit)
+      .get();
+
+    return snap.docs.map((d) => d.data() as UserNotification);
+  }
+
+  async markUserNotificationAsRead(userId: string, notificationId: string): Promise<void> {
+    const docRef = this.db.collection(this.userCollectionName).doc(notificationId);
+    const snap = await docRef.get();
+    if (snap.exists && snap.data()?.userId === userId) {
+      await docRef.update({ isRead: true });
+    }
+  }
 }
+

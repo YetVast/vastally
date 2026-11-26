@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ProfileRecord } from "@/types/profile";
 import { DocumentSubmissionRecord } from "@/types/submission";
 import { VastSessionUser } from "@/types/user";
 import { DocumentExtractionResult } from "@/types/document";
 import { StructuredBiodata } from "@/types/biodata";
+import { UserNotification } from "@/types/notification";
 import { parseBiodata } from "@/lib/document-processing/parsing/biodataParser";
 import { DocumentUploader } from "@/components/document/DocumentUploader";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import {
   AlertCircle,
+  Bell,
   CheckCircle2,
   Clock,
   Edit3,
@@ -37,7 +39,23 @@ export function ProfileWorkflowContainer({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState<string | null>(null);
   const [submissions, setSubmissions] = useState<DocumentSubmissionRecord[]>(initialSubmissions);
+  const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    async function loadNotifications() {
+      try {
+        const res = await fetch("/api/notifications");
+        if (res.ok) {
+          const data = await res.json();
+          setNotifications(data.notifications || []);
+        }
+      } catch (err) {
+        console.warn("Failed to load user notifications:", err);
+      }
+    }
+    loadNotifications();
+  }, []);
 
   const pendingSubmission = submissions.find((s) => s.status === "PENDING_REVIEW");
 
@@ -108,6 +126,76 @@ export function ProfileWorkflowContainer({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+      {/* User Status Notifications */}
+      {notifications
+        .filter((n) => !n.isRead)
+        .map((notif) => (
+          <div
+            key={notif.id}
+            style={{
+              backgroundColor:
+                notif.status === "APPROVED"
+                  ? "rgba(52, 168, 83, 0.12)"
+                  : "rgba(198, 40, 40, 0.1)",
+              border: `1px solid ${
+                notif.status === "APPROVED" ? "#1e8e3e" : "var(--destructive)"
+              }`,
+              borderRadius: "var(--radius-md)",
+              padding: "1rem 1.25rem",
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: "0.75rem",
+              color: notif.status === "APPROVED" ? "#1e8e3e" : "var(--destructive)",
+              fontSize: "0.9rem",
+            }}
+          >
+            <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
+              <Bell size={18} style={{ marginTop: "2px", flexShrink: 0 }} />
+              <div>
+                <strong>{notif.title}</strong>
+                <div>{notif.message}</div>
+                {notif.remarks && (
+                  <div style={{ marginTop: "0.25rem", fontSize: "0.85rem", fontStyle: "italic" }}>
+                    Review Remarks: {notif.remarks}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await fetch("/api/notifications", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ notificationId: notif.id }),
+                  });
+                  setNotifications((prev) =>
+                    prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
+                  );
+                } catch {
+                  // dismiss locally
+                  setNotifications((prev) =>
+                    prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
+                  );
+                }
+              }}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                color: "inherit",
+                fontSize: "0.8rem",
+                textDecoration: "underline",
+                flexShrink: 0,
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
+
       {/* Pending Submission Notice Banner */}
       {pendingSubmission && (
         <div

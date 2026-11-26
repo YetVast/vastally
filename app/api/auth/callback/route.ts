@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeYetVastCode } from "@/lib/auth/oauth";
+import { exchangeYetVastCode, resolveAppOrigin } from "@/lib/auth/oauth";
 import { resolveUserRole } from "@/lib/auth/rbac";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+
+export const dynamic = "force-dynamic";
+
+interface StoredOAuthFlowData {
+  state?: unknown;
+  codeVerifier?: unknown;
+  applicationId?: unknown;
+  appOrigin?: unknown;
+}
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -10,55 +19,79 @@ export async function GET(request: NextRequest) {
   const errorParam = searchParams.get("error");
   const errorDesc = searchParams.get("error_description");
 
-  const origin = request.nextUrl.origin;
-
-  if (errorParam) {
-    console.error("OAuth provider returned error:", errorParam, errorDesc);
-    return NextResponse.redirect(
-      new URL(`/?auth_error=${encodeURIComponent(errorDesc || errorParam)}`, origin)
+  let origin: string;
+  try {
+    origin = resolveAppOrigin(request.nextUrl.origin);
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: "Invalid application origin during OAuth callback",
+        details: error instanceof Error ? error.message : String(error),
+      },
+      { status: 400 },
     );
   }
 
-  if (!code || !state) {
-    return NextResponse.redirect(
-      new URL("/?auth_error=Missing+authorization+code+or+state", origin)
+  const redirectWithError = (message: string) => {
+    const response = NextResponse.redirect(
+      new URL(`/?auth_error=${encodeURIComponent(message)}`, origin),
     );
+    response.cookies.delete(OAUTH_COOKIE_NAME);
+    return response;
+  };
+
+  if (errorParam) {
+    console.error("OAuth provider returned error:", errorParam, errorDesc);
+    return redirectWithError(errorDesc || errorParam);
+  }
+
+  if (!code || !state) {
+    return redirectWithError("Missing authorization code or state");
   }
 
   // Verify OAuth state and codeVerifier from cookie
   const oauthCookie = request.cookies.get(OAUTH_COOKIE_NAME)?.value;
   if (!oauthCookie) {
-    return NextResponse.redirect(
-      new URL("/?auth_error=OAuth+session+expired.+Please+sign+in+again.", origin)
-    );
+    return redirectWithError("OAuth session expired. Please sign in again.");
   }
 
-  let codeVerifier: string;
+  let flowData: StoredOAuthFlowData;
   try {
-    const flowData = JSON.parse(oauthCookie);
-    if (flowData.state !== state) {
-      return NextResponse.redirect(
-        new URL("/?auth_error=Invalid+OAuth+state+parameter.", origin)
-      );
-    }
-    codeVerifier = flowData.codeVerifier;
+    flowData = JSON.parse(oauthCookie) as StoredOAuthFlowData;
   } catch {
-    return NextResponse.redirect(
-      new URL("/?auth_error=Corrupt+OAuth+state.", origin)
-    );
+    return redirectWithError("Corrupt OAuth state.");
+  }
+
+  if (typeof flowData.state !== "string" || flowData.state !== state) {
+    return redirectWithError("Invalid OAuth state parameter.");
+  }
+
+  if (typeof flowData.codeVerifier !== "string" || !flowData.codeVerifier) {
+    return redirectWithError("Missing PKCE verification state. Please sign in again.");
+  }
+
+  if (typeof flowData.appOrigin === "string" && flowData.appOrigin !== origin) {
+    return redirectWithError("Application origin changed during sign-in. Please try again.");
   }
 
   try {
-    const { assertion } = await exchangeYetVastCode({
+    const { assertion, applicationId } = await exchangeYetVastCode({
       code,
-      codeVerifier,
+      codeVerifier: flowData.codeVerifier,
       appOrigin: origin,
     });
 
-    if (!assertion.yvUserId) {
-      return NextResponse.redirect(
-        new URL("/?auth_error=Identity+assertion+missing+canonical+user+ID.", origin)
+    if (
+      typeof flowData.applicationId === "string" &&
+      flowData.applicationId !== applicationId
+    ) {
+      return redirectWithError(
+        "Discovered application identity mismatch during callback. Please sign in again.",
       );
+    }
+
+    if (!assertion.yvUserId) {
+      return redirectWithError("Identity assertion missing canonical user ID.");
     }
 
     const role = resolveUserRole(assertion.yvUserId);
@@ -67,14 +100,14 @@ export async function GET(request: NextRequest) {
       role,
       displayName: assertion.displayName,
       email: assertion.email,
-      provider: "google",
+      provider: assertion.provider || "google",
       authenticatedAt: assertion.authenticatedAt,
     });
 
     const targetUrl = role === "ADMIN" ? "/adminDahsboard" : "/";
     const response = NextResponse.redirect(new URL(targetUrl, origin));
 
-    // Set host-bound session cookie
+    // Set host-bound session cookie (never sets domain=.yetvast.com)
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: sessionToken,
@@ -91,8 +124,6 @@ export async function GET(request: NextRequest) {
     return response;
   } catch (error) {
     console.error("Token exchange failed:", error);
-    return NextResponse.redirect(
-      new URL(`/?auth_error=${encodeURIComponent((error as Error).message)}`, origin)
-    );
+    return redirectWithError(error instanceof Error ? error.message : "Authentication failed");
   }
 }

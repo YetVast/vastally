@@ -19,10 +19,31 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
     });
   }
 
+  if (personalInfo.age) {
+    details.push({
+      label: "Age",
+      value: String(personalInfo.age),
+    });
+  }
+
   if (personalInfo.gender) {
     details.push({
       label: "Gender",
       value: personalInfo.gender,
+    });
+  }
+
+  if (personalInfo.phone) {
+    details.push({
+      label: "Phone",
+      value: personalInfo.phone,
+    });
+  }
+
+  if (personalInfo.email) {
+    details.push({
+      label: "Email",
+      value: personalInfo.email,
     });
   }
 

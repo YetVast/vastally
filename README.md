@@ -11,8 +11,7 @@ VastAlliance is a personal bio-data profile management and administration platfo
 ## Shared Ecosystem Dependencies
 
 Consumes official Yet Vast Solutions shared packages via private GitHub Packages registry (`npm.pkg.github.com`):
-- `@yetvast/auth@0.2.0`: Central authentication contracts, OAuth PKCE client, and server JWKS verification.
-- `@yetvast/auth-ui@0.2.0`: Reusable authentication and account UI primitives.
+- `@yetvast/auth@^0.3.0`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, and server JWKS verification.
 
 Package downloads are authorized via `${NODE_AUTH_TOKEN}` specified in `.npmrc` according to `YVS-STD-2026-PKG-001`.
 

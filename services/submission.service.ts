@@ -217,6 +217,22 @@ export class SubmissionService {
       };
 
       await this.submissionStore.saveSubmission(updatedSub);
+
+      // Notify submitter of approval
+      try {
+        await notificationService.createUserNotification({
+          userId: submission.userId,
+          submissionId: submission.submissionId,
+          title: "Biodata Submission Approved",
+          message: `Your biodata submission for "${submission.biodata.fullName}" has been verified and published.`,
+          status: "APPROVED",
+          remarks: input.remarks?.trim(),
+          profileId,
+        });
+      } catch (userNotifErr) {
+        console.warn("Failed to generate user approval notification:", userNotifErr);
+      }
+
       return updatedSub;
     } else if (action === "REJECT") {
       const updatedSub: DocumentSubmissionRecord = {
@@ -229,6 +245,21 @@ export class SubmissionService {
       };
 
       await this.submissionStore.saveSubmission(updatedSub);
+
+      // Notify submitter of rejection
+      try {
+        await notificationService.createUserNotification({
+          userId: submission.userId,
+          submissionId: submission.submissionId,
+          title: "Biodata Submission Needs Attention",
+          message: `Your biodata submission for "${submission.biodata.fullName}" could not be approved.${input.remarks ? ` Reason: ${input.remarks}` : ""}`,
+          status: "REJECTED",
+          remarks: input.remarks?.trim(),
+        });
+      } catch (userNotifErr) {
+        console.warn("Failed to generate user rejection notification:", userNotifErr);
+      }
+
       return updatedSub;
     } else {
       const err = new Error(`Unsupported review action: ${action}`);
