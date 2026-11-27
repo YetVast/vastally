@@ -135,7 +135,8 @@ function extractSpecialization(targetText: string, qualification: string): strin
 
 function parseSingleEducationSegment(
   segmentText: string,
-  hasExplicitLabel: boolean
+  hasExplicitLabel: boolean,
+  sourceOrder?: number
 ): EducationEntry | null {
   const cleaned = segmentText.trim();
   if (!cleaned) return null;
@@ -177,12 +178,13 @@ function parseSingleEducationSegment(
     institution,
     graduationYear,
     specialization,
+    sourceOrder,
   };
 }
 
 /**
  * Extracts structured education history entries from document text using section awareness
- * and explicit label matching. Preserves partial entries even when institution or year is omitted.
+ * and explicit label matching. Preserves partial entries and original sourceOrder.
  */
 export function parseEducationFromStructure(
   text: string,
@@ -193,7 +195,6 @@ export function parseEducationFromStructure(
 
   for (const item of docStructure.items) {
     if (item.kind === "label_value") {
-      // Explicit Education / Qualification label anywhere
       if (EDUCATION_LABELS.has(item.normalizedLabel)) {
         const subSegments = item.value
           .split(/\s*[;|]\s*/)
@@ -202,7 +203,7 @@ export function parseEducationFromStructure(
 
         let parsedAny = false;
         for (const seg of subSegments) {
-          const entry = parseSingleEducationSegment(seg, true);
+          const entry = parseSingleEducationSegment(seg, true, item.sourceOrder);
           if (entry) {
             entries.push(entry);
             parsedAny = true;
@@ -214,7 +215,6 @@ export function parseEducationFromStructure(
         continue;
       }
 
-      // Grouped education subfields inside an Education section
       if (item.section === "education") {
         const last = entries[entries.length - 1];
         if (
@@ -249,7 +249,6 @@ export function parseEducationFromStructure(
       continue;
     }
 
-    // Unlabelled lines inside the Education section
     if (item.kind === "text_line" && item.section === "education") {
       const subSegments = item.text
         .split(/\s*[;|]\s*/)
@@ -257,7 +256,7 @@ export function parseEducationFromStructure(
         .filter(Boolean);
 
       for (const seg of subSegments) {
-        const entry = parseSingleEducationSegment(seg, false);
+        const entry = parseSingleEducationSegment(seg, false, item.sourceOrder);
         if (entry) {
           entries.push(entry);
           item.consumed = true;

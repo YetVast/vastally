@@ -1,10 +1,14 @@
 import { StructuredBiodata } from "@/types/biodata";
 import { CreateProfileInput } from "@/types/profile";
+import {
+  deriveAdditionalDetailsFromLegacyPersonalInfo,
+  sortBySourceOrder,
+} from "./biodataOrdering";
 
 /**
  * Maps structured biodata into the authoritative VastAlliance profile schema.
- * Reuses existing ProfileDetailItem labels without creating duplicate schemas
- * and ensures all extracted, family, custom, and unclassified fields survive submission.
+ * Preserves original source labels and document source ordering for newly extracted
+ * records while remaining 100% compatible with legacy `personalInfo` submissions.
  */
 export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProfileInput {
   const details: Array<{ label: string; value: string }> = [];
@@ -20,89 +24,123 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
     details.push({ label: cleanLabel, value: cleanValue });
   };
 
-  const { personalInfo, education, employment, familyDetails, unclassifiedFields } = biodata;
+  // Legacy path when additionalDetails is undefined (pre-existing persisted submissions)
+  if (biodata.additionalDetails === undefined) {
+    const legacyAdditional = deriveAdditionalDetailsFromLegacyPersonalInfo(biodata.personalInfo);
+    for (const item of legacyAdditional) {
+      pushDetail(item.label, item.value);
+    }
 
-  // Personal details
-  pushDetail("Date of Birth", personalInfo.dateOfBirth);
-  pushDetail("Birth Time", personalInfo.birthTime);
-  pushDetail("Birthplace", personalInfo.birthPlace);
-  if (personalInfo.age) {
-    pushDetail("Age", String(personalInfo.age));
-  }
-  pushDetail("Gender", personalInfo.gender);
-  pushDetail("Height", personalInfo.height);
-  pushDetail("Complexion", personalInfo.complexion);
-  pushDetail("Marital Status", personalInfo.maritalStatus);
-  pushDetail("Religion", personalInfo.religion);
-  pushDetail("Community", personalInfo.community);
-  pushDetail("Nationality", personalInfo.nationality);
-
-  const phoneList = (
-    personalInfo.phones && personalInfo.phones.length > 0
-      ? personalInfo.phones
-      : personalInfo.phone
-        ? [personalInfo.phone]
-        : []
-  )
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (phoneList.length > 0) {
-    pushDetail("Phone", phoneList.join(", "));
-  }
-
-  pushDetail("Email", personalInfo.email);
-  pushDetail("Address", personalInfo.address);
-  pushDetail("Location", personalInfo.location);
-  pushDetail("Native Place", personalInfo.nativePlace);
-
-  if (personalInfo.languages && personalInfo.languages.length > 0) {
-    pushDetail("Languages", personalInfo.languages.join(", "));
-  }
-
-  // Education details
-  if (education.length > 0) {
-    const primaryEdu = education[0];
-    const eduSummary = [
-      primaryEdu.qualification,
-      primaryEdu.specialization ? `in ${primaryEdu.specialization}` : "",
-      primaryEdu.institution ? `from ${primaryEdu.institution}` : "",
-      primaryEdu.graduationYear ? `(${primaryEdu.graduationYear})` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    pushDetail("Education", eduSummary);
-    pushDetail("Qualification", primaryEdu.qualification);
-    pushDetail("Specialization", primaryEdu.specialization);
-    pushDetail("College", primaryEdu.institution);
-    pushDetail("Graduation Year", primaryEdu.graduationYear);
-
-    for (let i = 1; i < education.length; i++) {
-      const edu = education[i];
-      const summary = [
-        edu.qualification,
-        edu.specialization ? `in ${edu.specialization}` : "",
-        edu.institution ? `from ${edu.institution}` : "",
-        edu.graduationYear ? `(${edu.graduationYear})` : "",
+    if (biodata.education.length > 0) {
+      const primaryEdu = biodata.education[0];
+      const eduSummary = [
+        primaryEdu.qualification,
+        primaryEdu.specialization ? `in ${primaryEdu.specialization}` : "",
+        primaryEdu.institution ? `from ${primaryEdu.institution}` : "",
+        primaryEdu.graduationYear ? `(${primaryEdu.graduationYear})` : "",
       ]
         .filter(Boolean)
         .join(" ");
 
-      pushDetail(`Education (${edu.qualification || i + 1})`, summary);
+      pushDetail("Education", eduSummary);
+      pushDetail("Qualification", primaryEdu.qualification);
+      pushDetail("Specialization", primaryEdu.specialization);
+      pushDetail("College", primaryEdu.institution);
+      pushDetail("Graduation Year", primaryEdu.graduationYear);
+
+      for (let i = 1; i < biodata.education.length; i++) {
+        const edu = biodata.education[i];
+        const summary = [
+          edu.qualification,
+          edu.specialization ? `in ${edu.specialization}` : "",
+          edu.institution ? `from ${edu.institution}` : "",
+          edu.graduationYear ? `(${edu.graduationYear})` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        pushDetail(`Education (${edu.qualification || i + 1})`, summary);
+      }
     }
+
+    if (biodata.employment.length > 0) {
+      const primaryEmp = biodata.employment[0];
+      pushDetail("Occupation", primaryEmp.designation);
+      pushDetail("Company", primaryEmp.employer);
+      pushDetail("Work Location", primaryEmp.location);
+      pushDetail("Experience", primaryEmp.duration || primaryEmp.experienceYears);
+
+      for (let i = 1; i < biodata.employment.length; i++) {
+        const emp = biodata.employment[i];
+        const summary = [
+          emp.designation,
+          emp.employer ? `at ${emp.employer}` : "",
+          emp.location ? `(${emp.location})` : "",
+          emp.duration ? `[${emp.duration}]` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        pushDetail(`Previous Role (${i})`, summary);
+      }
+    }
+
+    for (const fam of biodata.familyDetails || []) {
+      pushDetail(fam.label, fam.value);
+    }
+
+    return {
+      name: biodata.fullName,
+      details,
+    };
   }
 
-  // Employment details
-  if (employment.length > 0) {
-    const primaryEmp = employment[0];
-    pushDetail("Occupation", primaryEmp.designation);
-    pushDetail("Company", primaryEmp.employer);
-    pushDetail("Work Location", primaryEmp.location);
-    pushDetail("Experience", primaryEmp.duration || primaryEmp.experienceYears);
-    pushDetail("Salary", personalInfo.salary);
+  // New source-ordered path: collect Education, Employment, Family, Additional, Unclassified
+  interface OrderedBucket {
+    sourceOrder: number;
+    idx: number;
+    entries: Array<{ label: string; value: string }>;
+  }
+  const buckets: OrderedBucket[] = [];
+  let idx = 0;
 
-    for (let i = 1; i < employment.length; i++) {
-      const emp = employment[i];
+  biodata.education.forEach((edu, eduIdx) => {
+    const entries: Array<{ label: string; value: string }> = [];
+    const summary = [
+      edu.qualification,
+      edu.specialization ? `in ${edu.specialization}` : "",
+      edu.institution ? `from ${edu.institution}` : "",
+      edu.graduationYear ? `(${edu.graduationYear})` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    if (eduIdx === 0) {
+      if (summary) entries.push({ label: "Education", value: summary });
+      if (edu.qualification) entries.push({ label: "Qualification", value: edu.qualification });
+      if (edu.specialization) entries.push({ label: "Specialization", value: edu.specialization });
+      if (edu.institution) entries.push({ label: "College", value: edu.institution });
+      if (edu.graduationYear) entries.push({ label: "Graduation Year", value: edu.graduationYear });
+    } else if (summary) {
+      entries.push({ label: `Education (${edu.qualification || eduIdx + 1})`, value: summary });
+    }
+
+    if (entries.length > 0) {
+      buckets.push({
+        sourceOrder: edu.sourceOrder ?? Number.MAX_SAFE_INTEGER,
+        idx: idx++,
+        entries,
+      });
+    }
+  });
+
+  biodata.employment.forEach((emp, empIdx) => {
+    const entries: Array<{ label: string; value: string }> = [];
+    if (empIdx === 0) {
+      if (emp.designation) entries.push({ label: "Occupation", value: emp.designation });
+      if (emp.employer) entries.push({ label: "Company", value: emp.employer });
+      if (emp.location) entries.push({ label: "Work Location", value: emp.location });
+      const dur = emp.duration || emp.experienceYears;
+      if (dur) entries.push({ label: "Experience", value: dur });
+    } else {
       const summary = [
         emp.designation,
         emp.employer ? `at ${emp.employer}` : "",
@@ -111,36 +149,57 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
       ]
         .filter(Boolean)
         .join(" ");
-
-      pushDetail(`Previous Role (${i})`, summary);
+      if (summary) entries.push({ label: `Previous Role (${empIdx})`, value: summary });
     }
-  } else {
-    pushDetail("Salary", personalInfo.salary);
-  }
 
-  // Structured Family Details (preserved as separate fields, never combined)
-  if (familyDetails && familyDetails.length > 0) {
-    for (const fam of familyDetails) {
-      pushDetail(fam.label, fam.value);
+    if (entries.length > 0) {
+      buckets.push({
+        sourceOrder: emp.sourceOrder ?? Number.MAX_SAFE_INTEGER,
+        idx: idx++,
+        entries,
+      });
     }
-  }
+  });
 
-  // Narrative Family Background & Personal Description (only when genuine narrative exists)
-  pushDetail("Family Background", personalInfo.familyBackground);
-  pushDetail("Personal Description", personalInfo.personalDescription);
-
-  // Custom & Horoscope fields from document
-  if (personalInfo.customFields) {
-    for (const cf of personalInfo.customFields) {
-      pushDetail(cf.label, cf.value);
+  for (const fam of sortBySourceOrder(biodata.familyDetails || [])) {
+    if (fam.label.trim() && fam.value.trim()) {
+      buckets.push({
+        sourceOrder: fam.sourceOrder ?? Number.MAX_SAFE_INTEGER,
+        idx: idx++,
+        entries: [{ label: fam.label.trim(), value: fam.value.trim() }],
+      });
     }
   }
 
-  // Preserve any unclassified items that were kept by the user
-  if (unclassifiedFields && unclassifiedFields.length > 0) {
-    for (const item of unclassifiedFields) {
-      const label = item.section ? `Note (${item.section})` : "Additional Note";
-      pushDetail(label, item.text);
+  for (const add of sortBySourceOrder(biodata.additionalDetails || [])) {
+    if (add.label.trim() && add.value.trim()) {
+      buckets.push({
+        sourceOrder: add.sourceOrder ?? Number.MAX_SAFE_INTEGER,
+        idx: idx++,
+        entries: [{ label: add.label.trim(), value: add.value.trim() }],
+      });
+    }
+  }
+
+  for (const unc of sortBySourceOrder(biodata.unclassifiedFields || [])) {
+    if (unc.text.trim()) {
+      const label = unc.section ? `Note (${unc.section})` : "Additional Note";
+      buckets.push({
+        sourceOrder: unc.sourceOrder ?? Number.MAX_SAFE_INTEGER,
+        idx: idx++,
+        entries: [{ label, value: unc.text.trim() }],
+      });
+    }
+  }
+
+  buckets.sort((a, b) => {
+    if (a.sourceOrder !== b.sourceOrder) return a.sourceOrder - b.sourceOrder;
+    return a.idx - b.idx;
+  });
+
+  for (const bucket of buckets) {
+    for (const entry of bucket.entries) {
+      pushDetail(entry.label, entry.value);
     }
   }
 

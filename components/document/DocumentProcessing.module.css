@@ -476,3 +476,128 @@
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
+
+/* Dynamic Label-Value Rows & Date/Time Pickers */
+.dynamicRowList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.dynamicRow {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(220px, 2fr) auto;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.dateTimeGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.dateTimeControl {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1 1 140px;
+  min-width: 140px;
+}
+
+.dateTimeSubLabel {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.dateTimeDisplay {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+  width: 100%;
+}
+
+/* Clean Matrimonial Biodata Document Preview */
+.previewDocument {
+  background-color: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.previewBanner {
+  border-bottom: 2px solid var(--primary);
+  padding-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.previewKicker {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+
+.previewCandidateName {
+  font-size: 1.75rem;
+  font-weight: 800;
+  margin: 0;
+  color: var(--foreground);
+}
+
+.previewRows {
+  display: flex;
+  flex-direction: column;
+}
+
+.previewRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) 1fr;
+  gap: 1rem;
+  padding: 0.7rem 0.25rem;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+
+.previewRow:last-child {
+  border-bottom: none;
+}
+
+.previewLabel {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.previewValue {
+  font-size: 0.925rem;
+  color: var(--foreground);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .editorCard {
+    padding: 1.25rem;
+  }
+
+  .dynamicRow {
+    grid-template-columns: 1fr;
+  }
+
+  .previewDocument {
+    padding: 1.25rem;
+  }
+
+  .previewRow {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+}

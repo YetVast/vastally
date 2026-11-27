@@ -924,73 +924,60 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
               }}
             >
               <div>
-                <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Personal Information</h4>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: "0.5rem",
-                    fontSize: "0.85rem",
-                  }}
-                >
-                  <div>
-                    <strong>DOB:</strong> {reviewingSubmission.biodata.personalInfo.dateOfBirth || "N/A"}
+                <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Extracted Details</h4>
+                {reviewingSubmission.biodata.additionalDetails !== undefined ? (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: "0.5rem",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    {reviewingSubmission.biodata.additionalDetails.map((item) => (
+                      <div key={item.id}>
+                        <strong>{item.label}:</strong> {item.value}
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <strong>Birth Time:</strong> {reviewingSubmission.biodata.personalInfo.birthTime || "N/A"}
+                ) : (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: "0.5rem",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <div>
+                      <strong>DOB:</strong> {reviewingSubmission.biodata.personalInfo.dateOfBirth || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Birth Time:</strong> {reviewingSubmission.biodata.personalInfo.birthTime || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Birthplace:</strong> {reviewingSubmission.biodata.personalInfo.birthPlace || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Gender:</strong> {reviewingSubmission.biodata.personalInfo.gender || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Phone:</strong>{" "}
+                      {reviewingSubmission.biodata.personalInfo.phones?.length
+                        ? reviewingSubmission.biodata.personalInfo.phones.join(", ")
+                        : reviewingSubmission.biodata.personalInfo.phone || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Email:</strong> {reviewingSubmission.biodata.personalInfo.email || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Location:</strong> {reviewingSubmission.biodata.personalInfo.location || "N/A"}
+                    </div>
+                    <div>
+                      <strong>Address:</strong> {reviewingSubmission.biodata.personalInfo.address || "N/A"}
+                    </div>
                   </div>
-                  <div>
-                    <strong>Birthplace:</strong> {reviewingSubmission.biodata.personalInfo.birthPlace || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Age:</strong> {reviewingSubmission.biodata.personalInfo.age || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Gender:</strong> {reviewingSubmission.biodata.personalInfo.gender || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Height:</strong> {reviewingSubmission.biodata.personalInfo.height || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Complexion:</strong> {reviewingSubmission.biodata.personalInfo.complexion || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Marital Status:</strong>{" "}
-                    {reviewingSubmission.biodata.personalInfo.maritalStatus || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Religion/Community:</strong>{" "}
-                    {reviewingSubmission.biodata.personalInfo.religion || "N/A"}{" "}
-                    {reviewingSubmission.biodata.personalInfo.community
-                      ? `(${reviewingSubmission.biodata.personalInfo.community})`
-                      : ""}
-                  </div>
-                  <div>
-                    <strong>Nationality:</strong> {reviewingSubmission.biodata.personalInfo.nationality || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Salary:</strong> {reviewingSubmission.biodata.personalInfo.salary || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Phone:</strong>{" "}
-                    {reviewingSubmission.biodata.personalInfo.phones?.length
-                      ? reviewingSubmission.biodata.personalInfo.phones.join(", ")
-                      : reviewingSubmission.biodata.personalInfo.phone || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Email:</strong> {reviewingSubmission.biodata.personalInfo.email || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Location:</strong> {reviewingSubmission.biodata.personalInfo.location || "N/A"}
-                  </div>
-                  <div>
-                    <strong>Native Place:</strong>{" "}
-                    {reviewingSubmission.biodata.personalInfo.nativePlace || "N/A"}
-                  </div>
-                  <div style={{ gridColumn: "1 / -1" }}>
-                    <strong>Address:</strong> {reviewingSubmission.biodata.personalInfo.address || "N/A"}
-                  </div>
-                </div>
+                )}
 
                 {reviewingSubmission.documentStoragePath && (
                   <div style={{ marginTop: "0.75rem", paddingTop: "0.5rem", borderTop: "1px dashed var(--border)" }}>

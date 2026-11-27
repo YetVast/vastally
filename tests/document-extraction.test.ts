@@ -236,17 +236,6 @@ describe("Document Extraction Engine", () => {
       const parsed = parseBiodata(extraction.extractedText);
       expect(parsed.fullName).toBe("John Smith");
       expect(parsed.candidateNames).toEqual(["John Smith"]);
-      expect(parsed.personalInfo.dateOfBirth).toBe("1997-07-27");
-      expect(parsed.personalInfo.birthTime).toBe("10:43 PM");
-      expect(parsed.personalInfo.birthPlace).toBe("Kuala Lumpur, Malaysia");
-      expect(parsed.personalInfo.height).toBe("5ft 7inch");
-      expect(parsed.personalInfo.complexion).toBe("Fair");
-      expect(parsed.personalInfo.salary).toBe("27 Lakh/Annum");
-      expect(parsed.personalInfo.religion).toBe("Hindu");
-      expect(parsed.personalInfo.community).toBe("Kapu");
-      expect(parsed.personalInfo.phones).toEqual(["+10911922933", "+17611711811"]);
-      expect(parsed.personalInfo.address).toBe("Pentagon, Washington DC, USA");
-      expect(parsed.personalInfo.personalDescription).toBeUndefined();
       expect(parsed.education[0]).toMatchObject({
         qualification: "BTech",
         specialization: "Computer Science",
@@ -257,6 +246,15 @@ describe("Document Extraction Engine", () => {
         location: "Hyderabad",
       });
       expect(parsed.familyDetails).toHaveLength(6);
+      expect(parsed.additionalDetails?.find((d) => d.label === "Birth Date and Time")?.value).toBe(
+        "27 July 1997, 10:43 PM"
+      );
+      expect(parsed.additionalDetails?.find((d) => d.label === "Contact No")?.value).toBe(
+        "+10911922933, +17611711811"
+      );
+      expect(parsed.additionalDetails?.find((d) => d.label === "Address")?.value).toBe(
+        "Pentagon, Washington DC, USA"
+      );
 
       const mapped = mapBiodataToProfileInput(parsed);
       expect(mapped.name).toBe("John Smith");

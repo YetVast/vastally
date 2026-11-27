@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  AdditionalDetailEntry,
   EducationEntry,
   EmploymentEntry,
   FamilyDetailEntry,
@@ -10,7 +11,18 @@ import {
 } from "@/types/biodata";
 import { validateName } from "@/lib/document-processing/validation/nameValidator";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
+import {
+  confirmAmbiguousDateEntry,
+  prepareBiodataSubmissionPayload,
+  updateAdditionalDateEntry,
+  updateAdditionalTimeEntry,
+} from "@/lib/document-processing/mapping/biodataEditorState";
+import {
+  deriveAdditionalDetailsFromLegacyPersonalInfo,
+  sortBySourceOrder,
+} from "@/lib/document-processing/mapping/biodataOrdering";
 import { generatePrefixedId } from "@/lib/utils/uuid";
+import { BiodataPreview } from "./BiodataPreview";
 import styles from "./DocumentProcessing.module.css";
 import {
   AlertCircle,
@@ -18,6 +30,7 @@ import {
   ArrowRightCircle,
   Code,
   Copy,
+  Eye,
   Plus,
   Send,
   Trash2,
@@ -32,15 +45,20 @@ interface BiodataReviewEditorProps {
   onCancel?: () => void;
 }
 
-const PRESET_GENDERS = ["Male", "Female", "Non-Binary", "Other"];
-const PRESET_MARITAL_STATUSES = [
-  "Never Married",
-  "Unmarried",
-  "Single",
-  "Divorced",
-  "Widowed",
-  "Awaiting Divorce",
-];
+function initializeEditorState(initial: StructuredBiodata): StructuredBiodata {
+  const additional =
+    initial.additionalDetails !== undefined
+      ? sortBySourceOrder(initial.additionalDetails)
+      : deriveAdditionalDetailsFromLegacyPersonalInfo(initial.personalInfo);
+
+  const family = sortBySourceOrder(initial.familyDetails || []);
+
+  return {
+    ...initial,
+    familyDetails: family,
+    additionalDetails: additional,
+  };
+}
 
 export function BiodataReviewEditor({
   initialBiodata,
@@ -49,14 +67,19 @@ export function BiodataReviewEditor({
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
-  // Single authoritative JSON state
-  const [biodata, setBiodata] = useState<StructuredBiodata>(initialBiodata);
+  // Single authoritative JSON state shared by Edit mode, JSON Inspector, Preview, and Submission
+  const [biodata, setBiodata] = useState<StructuredBiodata>(() =>
+    initializeEditorState(initialBiodata)
+  );
+  const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [showJsonInspector, setShowJsonInspector] = useState(false);
   const [nameError, setNameError] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
 
-  // Update field provenance to user_modified
-  const markProvenanceModified = (field: string, status: "user_modified" | "user_entered" = "user_modified") => {
+  const markProvenanceModified = (
+    field: string,
+    status: "user_modified" | "user_entered" = "user_modified"
+  ) => {
     setBiodata((prev) => ({
       ...prev,
       provenance: {
@@ -68,13 +91,15 @@ export function BiodataReviewEditor({
           isAmbiguous: false,
           confidence: "high",
           confidenceBasis:
-            status === "user_entered" ? "User entered during review" : "User modified during review",
+            status === "user_entered"
+              ? "User entered during review"
+              : "User modified during review",
         },
       },
     }));
   };
 
-  // Name updates
+  // 1. Candidate Details updates
   const handleNameChange = (newName: string) => {
     const val = validateName(newName);
     if (val.isValid) {
@@ -92,7 +117,11 @@ export function BiodataReviewEditor({
         fullName: {
           field: "fullName",
           sourceText: newName,
-          status: prev.provenance["fullName"]?.status === "missing" ? "user_entered" : "user_modified",
+          sourceLabel: prev.candidateNameLabel,
+          status:
+            prev.provenance["fullName"]?.status === "missing"
+              ? "user_entered"
+              : "user_modified",
           isAmbiguous: false,
           confidence: "high",
           confidenceBasis: "User confirmed or modified candidate name",
@@ -101,59 +130,7 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Personal Info Field updates
-  const handlePersonalInfoChange = <K extends keyof StructuredBiodata["personalInfo"]>(
-    field: K,
-    value: StructuredBiodata["personalInfo"][K]
-  ) => {
-    setBiodata((prev) => ({
-      ...prev,
-      personalInfo: {
-        ...prev.personalInfo,
-        [field]: value,
-        ...(field === "dateOfBirth" ? { dobIsAmbiguous: false } : {}),
-      },
-    }));
-    markProvenanceModified(field as string);
-  };
-
-  // Multi-phone management synchronized with both personalInfo.phones and personalInfo.phone
-  const phoneEntries: string[] =
-    biodata.personalInfo.phones && biodata.personalInfo.phones.length > 0
-      ? biodata.personalInfo.phones
-      : biodata.personalInfo.phone
-        ? [biodata.personalInfo.phone]
-        : [""];
-
-  const updatePhonesState = (nextPhones: string[]) => {
-    const cleaned = nextPhones.map((p) => p.trim()).filter(Boolean);
-    setBiodata((prev) => ({
-      ...prev,
-      personalInfo: {
-        ...prev.personalInfo,
-        phones: nextPhones,
-        phone: cleaned.length > 0 ? cleaned.join(", ") : undefined,
-      },
-    }));
-    markProvenanceModified("phone");
-  };
-
-  const handlePhoneChange = (index: number, value: string) => {
-    const next = [...phoneEntries];
-    next[index] = value;
-    updatePhonesState(next);
-  };
-
-  const handleAddPhone = () => {
-    updatePhonesState([...phoneEntries, ""]);
-  };
-
-  const handleRemovePhone = (index: number) => {
-    const next = phoneEntries.filter((_, idx) => idx !== index);
-    updatePhonesState(next);
-  };
-
-  // Education list management
+  // 2. Education management
   const handleAddEducation = () => {
     const newEntry: EducationEntry = {
       id: generatePrefixedId("edu"),
@@ -183,7 +160,7 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Employment list management
+  // 3. Employment management
   const handleAddEmployment = () => {
     const newEntry: EmploymentEntry = {
       id: generatePrefixedId("emp"),
@@ -213,7 +190,7 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Structured Family Details management
+  // 4. Family Details (dynamic label-value rows in source order)
   const familyDetails = biodata.familyDetails || [];
 
   const handleAddFamilyDetail = () => {
@@ -231,7 +208,9 @@ export function BiodataReviewEditor({
   const handleUpdateFamilyDetail = (id: string, updates: Partial<FamilyDetailEntry>) => {
     setBiodata((prev) => ({
       ...prev,
-      familyDetails: (prev.familyDetails || []).map((f) => (f.id === id ? { ...f, ...updates } : f)),
+      familyDetails: (prev.familyDetails || []).map((f) =>
+        f.id === id ? { ...f, ...updates } : f
+      ),
     }));
     markProvenanceModified(`family.${id}`);
   };
@@ -243,54 +222,69 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Custom Fields management
-  const handleAddCustomField = () => {
+  // 5. Additional Details (dynamic label-value rows in source order, with date/time synchronization)
+  const additionalDetails = biodata.additionalDetails || [];
+
+  const handleAddAdditionalDetail = () => {
+    const newEntry: AdditionalDetailEntry = {
+      id: generatePrefixedId("add"),
+      label: "",
+      value: "",
+      fieldKind: "text",
+    };
     setBiodata((prev) => ({
       ...prev,
-      personalInfo: {
-        ...prev.personalInfo,
-        customFields: [...(prev.personalInfo.customFields || []), { label: "", value: "" }],
-      },
+      additionalDetails: [...(prev.additionalDetails || []), newEntry],
     }));
   };
 
-  const handleUpdateCustomField = (index: number, label: string, value: string) => {
-    setBiodata((prev) => {
-      const updated = [...(prev.personalInfo.customFields || [])];
-      updated[index] = { label, value };
-      return {
-        ...prev,
-        personalInfo: {
-          ...prev.personalInfo,
-          customFields: updated,
-        },
-      };
-    });
-  };
-
-  const handleRemoveCustomField = (index: number) => {
+  const handleUpdateAdditionalDetail = (
+    id: string,
+    updater: (current: AdditionalDetailEntry) => AdditionalDetailEntry
+  ) => {
     setBiodata((prev) => ({
       ...prev,
-      personalInfo: {
-        ...prev.personalInfo,
-        customFields: (prev.personalInfo.customFields || []).filter((_, idx) => idx !== index),
-      },
+      additionalDetails: (prev.additionalDetails || []).map((item) =>
+        item.id === id ? updater(item) : item
+      ),
+    }));
+    markProvenanceModified(`additional.${id}`);
+  };
+
+  const handleDateChangeForEntry = (entry: AdditionalDetailEntry, newIsoDate: string) => {
+    handleUpdateAdditionalDetail(entry.id, (cur) => updateAdditionalDateEntry(cur, newIsoDate));
+  };
+
+  const handleTimeChangeForEntry = (entry: AdditionalDetailEntry, newTime24: string) => {
+    handleUpdateAdditionalDetail(entry.id, (cur) => updateAdditionalTimeEntry(cur, newTime24));
+  };
+
+  const handleAmbiguousDateConfirmInput = (entry: AdditionalDetailEntry, rawText: string) => {
+    handleUpdateAdditionalDetail(entry.id, (cur) => confirmAmbiguousDateEntry(cur, rawText));
+  };
+
+  const handleRemoveAdditionalDetail = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      additionalDetails: (prev.additionalDetails || []).filter((a) => a.id !== id),
     }));
   };
 
-  // Unclassified items resolution
+  // Unclassified items resolution into Additional Details
   const unclassifiedFields = biodata.unclassifiedFields || [];
 
-  const handlePromoteUnclassifiedToCustom = (item: UnclassifiedBiodataItem) => {
+  const handlePromoteUnclassified = (item: UnclassifiedBiodataItem) => {
+    const promoted: AdditionalDetailEntry = {
+      id: generatePrefixedId("add"),
+      label: item.section ? `${item.section} Note` : "Additional Detail",
+      value: item.text,
+      sourceOrder: item.sourceOrder,
+      fieldKind: "text",
+      originalValue: item.text,
+    };
     setBiodata((prev) => ({
       ...prev,
-      personalInfo: {
-        ...prev.personalInfo,
-        customFields: [
-          ...(prev.personalInfo.customFields || []),
-          { label: item.section ? `${item.section} Note` : "Additional Detail", value: item.text },
-        ],
-      },
+      additionalDetails: sortBySourceOrder([...(prev.additionalDetails || []), promoted]),
       unclassifiedFields: (prev.unclassifiedFields || []).filter((u) => u.id !== item.id),
     }));
   };
@@ -302,34 +296,10 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Clean empty transient array slots before submission while keeping authoritative JSON synced
-  const buildSubmissionPayload = (current: StructuredBiodata): StructuredBiodata => {
-    const cleanedPhones = (current.personalInfo.phones || [])
-      .map((p) => p.trim())
-      .filter(Boolean);
-
-    return {
-      ...current,
-      personalInfo: {
-        ...current.personalInfo,
-        phones: cleanedPhones.length > 0 ? cleanedPhones : undefined,
-        phone: cleanedPhones.length > 0 ? cleanedPhones.join(", ") : current.personalInfo.phone?.trim() || undefined,
-        customFields: (current.personalInfo.customFields || []).filter(
-          (cf) => cf.label.trim() || cf.value.trim()
-        ),
-      },
-      familyDetails: (current.familyDetails || []).filter(
-        (f) => f.label.trim() || f.value.trim()
-      ),
-    };
-  };
-
-  // Submit Handler
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
+  const submitCurrentBiodata = () => {
     const nameVal = validateName(biodata.fullName);
     if (!nameVal.isValid) {
+      setIsPreviewMode(false);
       setNameError(nameVal.error || "Please enter a valid full name to continue.");
       return;
     }
@@ -338,20 +308,29 @@ export function BiodataReviewEditor({
       (biodata.candidateNames || []).length > 1 &&
       biodata.provenance["fullName"]?.status === "uncertain"
     ) {
+      setIsPreviewMode(false);
       setNameError(
         "Multiple candidate names were detected. Please click or confirm the correct candidate name above before submitting."
       );
       return;
     }
 
-    const payload = buildSubmissionPayload(biodata);
+    const payload = prepareBiodataSubmissionPayload(biodata);
     const validation = validateBiodata(payload);
     if (!validation.isValid) {
-      setNameError(validation.errors[0]?.message || "Please resolve validation errors before submitting.");
+      setIsPreviewMode(false);
+      setNameError(
+        validation.errors[0]?.message || "Please resolve validation errors before submitting."
+      );
       return;
     }
 
     onSubmit(payload);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitCurrentBiodata();
   };
 
   const copyJson = () => {
@@ -364,9 +343,6 @@ export function BiodataReviewEditor({
   const hasMultipleCandidates = (biodata.candidateNames || []).length > 1;
   const needsNameConfirmation =
     hasMultipleCandidates && biodata.provenance["fullName"]?.status === "uncertain";
-
-  const genderValue = biodata.personalInfo.gender || "";
-  const maritalValue = biodata.personalInfo.maritalStatus || "";
 
   const renderProvenanceBadge = (fieldKey: string) => {
     const prov = biodata.provenance[fieldKey];
@@ -387,6 +363,17 @@ export function BiodataReviewEditor({
     return null;
   };
 
+  if (isPreviewMode) {
+    return (
+      <BiodataPreview
+        biodata={biodata}
+        isSubmitting={isSubmitting}
+        onBackToEdit={() => setIsPreviewMode(false)}
+        onSubmit={submitCurrentBiodata}
+      />
+    );
+  }
+
   return (
     <div className={styles.editorCard}>
       {/* Editor Header */}
@@ -394,11 +381,19 @@ export function BiodataReviewEditor({
         <div>
           <h2 className={styles.editorTitle}>Review & Edit Extracted Biodata</h2>
           <p className={styles.editorSubtitle}>
-            Source: <strong>{documentFileName}</strong> • Review and correct fields before saving.
+            Source: <strong>{documentFileName}</strong> • Review and edit fields before previewing or submitting.
           </p>
         </div>
 
         <div className={styles.toolbarActions}>
+          <button
+            type="button"
+            className={styles.secondaryButton}
+            onClick={() => setIsPreviewMode(true)}
+          >
+            <Eye size={16} /> Preview
+          </button>
+
           <button
             type="button"
             className={styles.secondaryButton}
@@ -413,7 +408,9 @@ export function BiodataReviewEditor({
       {showJsonInspector && (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Authoritative Biodata JSON State</span>
+            <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>
+              Authoritative Biodata JSON State
+            </span>
             <button
               type="button"
               className={styles.secondaryButton}
@@ -431,7 +428,9 @@ export function BiodataReviewEditor({
       {isNameMissing && (
         <div className={styles.missingNameAlert}>
           <AlertCircle size={20} />
-          <span>We couldn&apos;t identify your name from the uploaded document. Please enter your full name to continue.</span>
+          <span>
+            We couldn&apos;t identify your name from the uploaded document. Please enter your full name to continue.
+          </span>
         </div>
       )}
 
@@ -452,7 +451,9 @@ export function BiodataReviewEditor({
                 key={cand}
                 type="button"
                 className={`${styles.candidatePill} ${
-                  biodata.fullName.toLowerCase() === cand.toLowerCase() ? styles.candidatePillActive : ""
+                  biodata.fullName.toLowerCase() === cand.toLowerCase()
+                    ? styles.candidatePillActive
+                    : ""
                 }`}
                 onClick={() => handleNameChange(cand)}
               >
@@ -467,364 +468,40 @@ export function BiodataReviewEditor({
       )}
 
       <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
-        {/* Section 1: Personal Information */}
+        {/* Section 1: Candidate Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>1. Personal Information</span>
+            <span>1. Candidate Details</span>
           </div>
 
-          <div className={styles.formGrid}>
-            {/* Candidate Full Name (Mandatory) */}
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.fieldLabel}>
-                <span>
-                  Candidate Full Name <span style={{ color: "var(--destructive)" }}>*</span>
-                </span>
-                {renderProvenanceBadge("fullName")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="Enter candidate's full legal name"
-                value={biodata.fullName}
-                onChange={(e) => handleNameChange(e.target.value)}
-              />
-              {nameError && (
-                <div style={{ color: "var(--destructive)", fontSize: "0.8rem", marginTop: "0.2rem" }}>
-                  {nameError}
-                </div>
-              )}
-            </div>
-
-            {/* Date of Birth */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Date of Birth</span>
-                {renderProvenanceBadge("dateOfBirth")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="YYYY-MM-DD or DD-MM-YYYY"
-                value={biodata.personalInfo.dateOfBirth || ""}
-                onChange={(e) => handlePersonalInfoChange("dateOfBirth", e.target.value)}
-              />
-              {biodata.personalInfo.dobIsAmbiguous && (
-                <div className={styles.ambiguousDateWarning}>
-                  <AlertTriangle size={15} />
-                  <span>Format ambiguous. Please confirm your exact Date of Birth (YYYY-MM-DD).</span>
-                </div>
-              )}
-            </div>
-
-            {/* Birth Time */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Birth Time</span>
-                {renderProvenanceBadge("birthTime")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. 10:43 PM"
-                value={biodata.personalInfo.birthTime || ""}
-                onChange={(e) => handlePersonalInfoChange("birthTime", e.target.value)}
-              />
-            </div>
-
-            {/* Birthplace */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Birthplace</span>
-                {renderProvenanceBadge("birthPlace")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Kuala Lumpur, Malaysia"
-                value={biodata.personalInfo.birthPlace || ""}
-                onChange={(e) => handlePersonalInfoChange("birthPlace", e.target.value)}
-              />
-            </div>
-
-            {/* Age */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Age</span>
-                {renderProvenanceBadge("age")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. 28"
-                value={biodata.personalInfo.age || ""}
-                onChange={(e) => handlePersonalInfoChange("age", e.target.value)}
-              />
-            </div>
-
-            {/* Gender */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Gender</span>
-                {renderProvenanceBadge("gender")}
-              </label>
-              <select
-                className={styles.input}
-                value={genderValue}
-                onChange={(e) => handlePersonalInfoChange("gender", e.target.value)}
-              >
-                <option value="">Select Gender...</option>
-                {PRESET_GENDERS.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-                {genderValue && !PRESET_GENDERS.includes(genderValue) && (
-                  <option value={genderValue}>{genderValue}</option>
-                )}
-              </select>
-            </div>
-
-            {/* Height */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Height</span>
-                {renderProvenanceBadge("height")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. 5ft 7inch"
-                value={biodata.personalInfo.height || ""}
-                onChange={(e) => handlePersonalInfoChange("height", e.target.value)}
-              />
-            </div>
-
-            {/* Complexion */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Complexion</span>
-                {renderProvenanceBadge("complexion")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Fair, Wheatish"
-                value={biodata.personalInfo.complexion || ""}
-                onChange={(e) => handlePersonalInfoChange("complexion", e.target.value)}
-              />
-            </div>
-
-            {/* Marital Status */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Marital Status</span>
-                {renderProvenanceBadge("maritalStatus")}
-              </label>
-              <select
-                className={styles.input}
-                value={maritalValue}
-                onChange={(e) => handlePersonalInfoChange("maritalStatus", e.target.value)}
-              >
-                <option value="">Select Marital Status...</option>
-                {PRESET_MARITAL_STATUSES.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-                {maritalValue && !PRESET_MARITAL_STATUSES.includes(maritalValue) && (
-                  <option value={maritalValue}>{maritalValue}</option>
-                )}
-              </select>
-            </div>
-
-            {/* Nationality */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Nationality</span>
-                {renderProvenanceBadge("nationality")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Indian"
-                value={biodata.personalInfo.nationality || ""}
-                onChange={(e) => handlePersonalInfoChange("nationality", e.target.value)}
-              />
-            </div>
-
-            {/* Religion */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Religion</span>
-                {renderProvenanceBadge("religion")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Hindu, Muslim, Christian"
-                value={biodata.personalInfo.religion || ""}
-                onChange={(e) => handlePersonalInfoChange("religion", e.target.value)}
-              />
-            </div>
-
-            {/* Community / Caste */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Community / Caste</span>
-                {renderProvenanceBadge("community")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Kapu, Brahmin, Patel"
-                value={biodata.personalInfo.community || ""}
-                onChange={(e) => handlePersonalInfoChange("community", e.target.value)}
-              />
-            </div>
-
-            {/* Salary / Annual Income */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Salary / Annual Income</span>
-                {renderProvenanceBadge("salary")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. 27 Lakh/Annum"
-                value={biodata.personalInfo.salary || ""}
-                onChange={(e) => handlePersonalInfoChange("salary", e.target.value)}
-              />
-            </div>
-
-            {/* Phone / Contact Numbers */}
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.fieldLabel}>
-                <span>Phone / Contact Numbers</span>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  {renderProvenanceBadge("phone")}
-                  <button
-                    type="button"
-                    className={styles.addItemButton}
-                    style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}
-                    onClick={handleAddPhone}
-                  >
-                    <Plus size={12} /> Add Phone
-                  </button>
-                </div>
-              </label>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {phoneEntries.map((phoneVal, idx) => (
-                  <div key={idx} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                    <input
-                      type="text"
-                      className={styles.input}
-                      placeholder="e.g. +10911922933"
-                      value={phoneVal}
-                      onChange={(e) => handlePhoneChange(idx, e.target.value)}
-                    />
-                    {phoneEntries.length > 1 && (
-                      <button
-                        type="button"
-                        className={styles.removeButton}
-                        title="Remove phone number"
-                        onClick={() => handleRemovePhone(idx)}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
-                  </div>
-                ))}
+          <div className={styles.formGroup}>
+            <label className={styles.fieldLabel} htmlFor="candidate-name-input">
+              <span>
+                {biodata.candidateNameLabel || "Candidate Name"}{" "}
+                <span style={{ color: "var(--destructive)" }}>*</span>
+              </span>
+              {renderProvenanceBadge("fullName")}
+            </label>
+            <input
+              id="candidate-name-input"
+              type="text"
+              className={styles.input}
+              placeholder="Enter candidate name"
+              value={biodata.fullName}
+              onChange={(e) => handleNameChange(e.target.value)}
+            />
+            {nameError && (
+              <div style={{ color: "var(--destructive)", fontSize: "0.8rem", marginTop: "0.2rem" }}>
+                {nameError}
               </div>
-            </div>
-
-            {/* Email */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Email Address</span>
-                {renderProvenanceBadge("email")}
-              </label>
-              <input
-                type="email"
-                className={styles.input}
-                placeholder="candidate@example.com"
-                value={biodata.personalInfo.email || ""}
-                onChange={(e) => handlePersonalInfoChange("email", e.target.value)}
-              />
-            </div>
-
-            {/* Current Location */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Current Location</span>
-                {renderProvenanceBadge("location")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="City, State, Country"
-                value={biodata.personalInfo.location || ""}
-                onChange={(e) => handlePersonalInfoChange("location", e.target.value)}
-              />
-            </div>
-
-            {/* Native Place */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Native Place / Hometown</span>
-                {renderProvenanceBadge("nativePlace")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Surat, Gujarat"
-                value={biodata.personalInfo.nativePlace || ""}
-                onChange={(e) => handlePersonalInfoChange("nativePlace", e.target.value)}
-              />
-            </div>
-
-            {/* Languages */}
-            <div className={styles.formGroup}>
-              <label className={styles.fieldLabel}>
-                <span>Languages Known</span>
-                {renderProvenanceBadge("languages")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. English, Hindi, Gujarati"
-                value={(biodata.personalInfo.languages || []).join(", ")}
-                onChange={(e) =>
-                  handlePersonalInfoChange(
-                    "languages",
-                    e.target.value.split(",").map((s) => s.trim()).filter(Boolean)
-                  )
-                }
-              />
-            </div>
-
-            {/* Address */}
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.fieldLabel}>
-                <span>Address</span>
-                {renderProvenanceBadge("address")}
-              </label>
-              <input
-                type="text"
-                className={styles.input}
-                placeholder="e.g. Pentagon, Washington DC, USA"
-                value={biodata.personalInfo.address || ""}
-                onChange={(e) => handlePersonalInfoChange("address", e.target.value)}
-              />
-            </div>
+            )}
           </div>
         </div>
 
-        {/* Section 2: Education History */}
+        {/* Section 2: Education */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>2. Education Qualifications</span>
+            <span>2. Education</span>
             <button
               type="button"
               className={styles.addItemButton}
@@ -865,7 +542,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. BTech, MBA, MCA"
                         value={edu.qualification}
-                        onChange={(e) => handleUpdateEducation(edu.id, { qualification: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEducation(edu.id, { qualification: e.target.value })
+                        }
                       />
                     </div>
 
@@ -876,7 +555,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. Computer Science"
                         value={edu.specialization || ""}
-                        onChange={(e) => handleUpdateEducation(edu.id, { specialization: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEducation(edu.id, { specialization: e.target.value })
+                        }
                       />
                     </div>
 
@@ -887,7 +568,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. Delhi University"
                         value={edu.institution || ""}
-                        onChange={(e) => handleUpdateEducation(edu.id, { institution: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEducation(edu.id, { institution: e.target.value })
+                        }
                       />
                     </div>
 
@@ -898,7 +581,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. 2020"
                         value={edu.graduationYear || ""}
-                        onChange={(e) => handleUpdateEducation(edu.id, { graduationYear: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEducation(edu.id, { graduationYear: e.target.value })
+                        }
                       />
                     </div>
                   </div>
@@ -908,10 +593,10 @@ export function BiodataReviewEditor({
           )}
         </div>
 
-        {/* Section 3: Employment History */}
+        {/* Section 3: Employment */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>3. Employment & Work Experience</span>
+            <span>3. Employment</span>
             <button
               type="button"
               className={styles.addItemButton}
@@ -931,7 +616,7 @@ export function BiodataReviewEditor({
                 <div key={emp.id} className={styles.repeatableCard}>
                   <div className={styles.repeatableCardHeader}>
                     <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                      <span className={styles.repeatableIndex}>Employment Role #{idx + 1}</span>
+                      <span className={styles.repeatableIndex}>Employment #{idx + 1}</span>
                       {renderProvenanceBadge(`employment.${emp.id}`)}
                     </div>
                     <button
@@ -952,7 +637,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. Software Engineer - Team Lead"
                         value={emp.designation}
-                        onChange={(e) => handleUpdateEmployment(emp.id, { designation: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEmployment(emp.id, { designation: e.target.value })
+                        }
                       />
                     </div>
 
@@ -963,7 +650,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. MayTech India Private Limited"
                         value={emp.employer || ""}
-                        onChange={(e) => handleUpdateEmployment(emp.id, { employer: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEmployment(emp.id, { employer: e.target.value })
+                        }
                       />
                     </div>
 
@@ -974,7 +663,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. Hyderabad"
                         value={emp.location || ""}
-                        onChange={(e) => handleUpdateEmployment(emp.id, { location: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEmployment(emp.id, { location: e.target.value })
+                        }
                       />
                     </div>
 
@@ -985,7 +676,9 @@ export function BiodataReviewEditor({
                         className={styles.input}
                         placeholder="e.g. 3 years, 2021 - Present"
                         value={emp.duration || ""}
-                        onChange={(e) => handleUpdateEmployment(emp.id, { duration: e.target.value })}
+                        onChange={(e) =>
+                          handleUpdateEmployment(emp.id, { duration: e.target.value })
+                        }
                       />
                     </div>
                   </div>
@@ -995,51 +688,43 @@ export function BiodataReviewEditor({
           )}
         </div>
 
-        {/* Section 4: Family, Horoscope & Additional Details */}
+        {/* Section 4: Family Details (Dynamic Label-Value Rows in Source Order) */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>4. Family, Horoscope & Additional Details</span>
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <button
-                type="button"
-                className={styles.addItemButton}
-                onClick={handleAddFamilyDetail}
-              >
-                <Plus size={14} /> Add Family Detail
-              </button>
-              <button
-                type="button"
-                className={styles.addItemButton}
-                onClick={handleAddCustomField}
-              >
-                <Plus size={14} /> Add Custom Field
-              </button>
-            </div>
+            <span>4. Family Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddFamilyDetail}
+            >
+              <Plus size={14} /> Add Family Detail
+            </button>
           </div>
 
-          {/* Structured Family Details */}
-          {familyDetails.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-              <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Family Details</span>
+          {familyDetails.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No family details identified. Click &ldquo;Add Family Detail&rdquo; to add rows.
+            </p>
+          ) : (
+            <div className={styles.dynamicRowList}>
               {familyDetails.map((fam) => (
-                <div key={fam.id} style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+                <div key={fam.id} className={styles.dynamicRow}>
                   <input
                     type="text"
                     className={styles.input}
-                    style={{ flex: "1 1 32%" }}
-                    placeholder="Relation / Label (e.g. Father's Name)"
+                    aria-label="Family field label"
+                    placeholder="Label (e.g. Father's Name)"
                     value={fam.label}
                     onChange={(e) => handleUpdateFamilyDetail(fam.id, { label: e.target.value })}
                   />
                   <input
                     type="text"
                     className={styles.input}
-                    style={{ flex: "2 1 56%" }}
+                    aria-label={fam.label || "Family field value"}
                     placeholder="Value"
                     value={fam.value}
                     onChange={(e) => handleUpdateFamilyDetail(fam.id, { value: e.target.value })}
                   />
-                  {renderProvenanceBadge(`family.${fam.id}`)}
                   <button
                     type="button"
                     className={styles.removeButton}
@@ -1052,79 +737,178 @@ export function BiodataReviewEditor({
               ))}
             </div>
           )}
-
-          <div className={styles.formGrid}>
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.fieldLabel}>
-                <span>Family Background (Summary)</span>
-                {renderProvenanceBadge("familyBackground")}
-              </label>
-              <textarea
-                className={styles.textarea}
-                placeholder="Optional narrative summary of family background..."
-                value={biodata.personalInfo.familyBackground || ""}
-                onChange={(e) => handlePersonalInfoChange("familyBackground", e.target.value)}
-              />
-            </div>
-
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.fieldLabel}>
-                <span>Personal Description / About Candidate</span>
-                {renderProvenanceBadge("personalDescription")}
-              </label>
-              <textarea
-                className={styles.textarea}
-                placeholder="Personal summary, bio, lifestyle..."
-                value={biodata.personalInfo.personalDescription || ""}
-                onChange={(e) => handlePersonalInfoChange("personalDescription", e.target.value)}
-              />
-            </div>
-          </div>
-
-          {/* Custom & Horoscope Fields */}
-          {(biodata.personalInfo.customFields || []).length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.5rem" }}>
-              <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Horoscope & Custom Details</span>
-              {biodata.personalInfo.customFields?.map((cf, idx) => (
-                <div key={idx} style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    style={{ flex: "1 1 32%" }}
-                    placeholder="Field Label (e.g. Rashi, Star, Gothram)"
-                    value={cf.label}
-                    onChange={(e) => handleUpdateCustomField(idx, e.target.value, cf.value)}
-                  />
-                  <input
-                    type="text"
-                    className={styles.input}
-                    style={{ flex: "2 1 56%" }}
-                    placeholder="Value"
-                    value={cf.value}
-                    onChange={(e) => handleUpdateCustomField(idx, cf.label, e.target.value)}
-                  />
-                  {renderProvenanceBadge(cf.label)}
-                  <button
-                    type="button"
-                    className={styles.removeButton}
-                    title="Remove custom field"
-                    onClick={() => handleRemoveCustomField(idx)}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
-        {/* Section 5: Unclassified Information (shown only if any unrecognized lines remain) */}
-        {unclassifiedFields.length > 0 && (
-          <div className={styles.section}>
-            <div className={styles.sectionTitle}>
-              <span>5. Unclassified Information (Review Required)</span>
+        {/* Section 5: Additional Details (All Other Extracted Fields in Original Source Order) */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>5. Additional Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddAdditionalDetail}
+            >
+              <Plus size={14} /> Add Detail
+            </button>
+          </div>
+
+          {additionalDetails.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No additional details identified. Click &ldquo;Add Detail&rdquo; to add custom rows.
+            </p>
+          ) : (
+            <div className={styles.dynamicRowList}>
+              {additionalDetails.map((entry) => {
+                const isDateTime = entry.fieldKind === "date_time";
+                const isDateOnly = entry.fieldKind === "date";
+                const isTimeOnly = entry.fieldKind === "time";
+
+                return (
+                  <div key={entry.id} className={styles.dynamicRow}>
+                    <input
+                      type="text"
+                      className={styles.input}
+                      aria-label={`Label for ${entry.label || "additional detail"}`}
+                      placeholder="Label (e.g. Height, Rashi, Contact No)"
+                      value={entry.label}
+                      onChange={(e) =>
+                        handleUpdateAdditionalDetail(entry.id, (cur) => ({
+                          ...cur,
+                          label: e.target.value,
+                        }))
+                      }
+                    />
+
+                    <div>
+                      {isDateTime ? (
+                        <div className={styles.dateTimeGroup}>
+                          {entry.isAmbiguous ? (
+                            <div className={styles.dateTimeControl}>
+                              <span className={styles.dateTimeSubLabel}>Date (Confirm YYYY-MM-DD)</span>
+                              <input
+                                type="text"
+                                className={styles.input}
+                                aria-label={`${entry.label} Date`}
+                                placeholder="YYYY-MM-DD"
+                                value={entry.value.split(",")[0]?.trim() || ""}
+                                onChange={(e) =>
+                                  handleAmbiguousDateConfirmInput(entry, e.target.value)
+                                }
+                              />
+                            </div>
+                          ) : (
+                            <div className={styles.dateTimeControl}>
+                              <span className={styles.dateTimeSubLabel}>Date</span>
+                              <input
+                                type="date"
+                                className={styles.input}
+                                aria-label={`${entry.label} Date`}
+                                value={entry.dateValue || ""}
+                                onChange={(e) => handleDateChangeForEntry(entry, e.target.value)}
+                              />
+                            </div>
+                          )}
+
+                          <div className={styles.dateTimeControl}>
+                            <span className={styles.dateTimeSubLabel}>Time</span>
+                            <input
+                              type="time"
+                              className={styles.input}
+                              aria-label={`${entry.label} Time`}
+                              value={entry.timeValue || ""}
+                              onChange={(e) => handleTimeChangeForEntry(entry, e.target.value)}
+                            />
+                          </div>
+
+                          {entry.value && (
+                            <div className={styles.dateTimeDisplay}>{entry.value}</div>
+                          )}
+
+                          {entry.isAmbiguous && (
+                            <div className={styles.ambiguousDateWarning} style={{ width: "100%" }}>
+                              <AlertTriangle size={15} />
+                              <span>
+                                Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : isDateOnly ? (
+                        <div className={styles.dateTimeGroup}>
+                          {entry.isAmbiguous ? (
+                            <>
+                              <input
+                                type="text"
+                                className={styles.input}
+                                aria-label={entry.label || "Date value"}
+                                placeholder="YYYY-MM-DD"
+                                value={entry.value}
+                                onChange={(e) =>
+                                  handleAmbiguousDateConfirmInput(entry, e.target.value)
+                                }
+                              />
+                              <div className={styles.ambiguousDateWarning} style={{ width: "100%" }}>
+                                <AlertTriangle size={15} />
+                                <span>
+                                  Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <input
+                              type="date"
+                              className={styles.input}
+                              aria-label={entry.label || "Date value"}
+                              value={entry.dateValue || ""}
+                              onChange={(e) => handleDateChangeForEntry(entry, e.target.value)}
+                            />
+                          )}
+                        </div>
+                      ) : isTimeOnly ? (
+                        <input
+                          type="time"
+                          className={styles.input}
+                          aria-label={entry.label || "Time value"}
+                          value={entry.timeValue || ""}
+                          onChange={(e) => handleTimeChangeForEntry(entry, e.target.value)}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={entry.label || "Additional detail value"}
+                          placeholder="Value"
+                          value={entry.value}
+                          onChange={(e) =>
+                            handleUpdateAdditionalDetail(entry.id, (cur) => ({
+                              ...cur,
+                              value: e.target.value,
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className={styles.removeButton}
+                      title="Remove detail"
+                      onClick={() => handleRemoveAdditionalDetail(entry.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-            <div className={styles.repeatableList}>
+          )}
+
+          {/* Unclassified lines review inline inside Additional Details (when any remain) */}
+          {unclassifiedFields.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.75rem" }}>
+              <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "#7b4300" }}>
+                Unrecognized Lines (Review or Add to Additional Details)
+              </span>
               {unclassifiedFields.map((item) => (
                 <div key={item.id} className={styles.repeatableCard}>
                   <div className={styles.repeatableCardHeader}>
@@ -1136,14 +920,14 @@ export function BiodataReviewEditor({
                         type="button"
                         className={styles.addItemButton}
                         style={{ padding: "0.25rem 0.6rem" }}
-                        onClick={() => handlePromoteUnclassifiedToCustom(item)}
+                        onClick={() => handlePromoteUnclassified(item)}
                       >
-                        <ArrowRightCircle size={14} /> Move to Custom Details
+                        <ArrowRightCircle size={14} /> Add to Additional Details
                       </button>
                       <button
                         type="button"
                         className={styles.removeButton}
-                        title="Dismiss unclassified item"
+                        title="Dismiss unclassified line"
                         onClick={() => handleDismissUnclassified(item.id)}
                       >
                         <Trash2 size={16} />
@@ -1151,12 +935,11 @@ export function BiodataReviewEditor({
                     </div>
                   </div>
                   <div style={{ fontSize: "0.9rem" }}>{item.text}</div>
-                  <div style={{ fontSize: "0.78rem", color: "var(--muted-foreground)" }}>{item.reason}</div>
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Footer Actions */}
         <div className={styles.footerActions}>
@@ -1172,12 +955,21 @@ export function BiodataReviewEditor({
           )}
 
           <button
+            type="button"
+            className={styles.secondaryButton}
+            disabled={isSubmitting}
+            onClick={() => setIsPreviewMode(true)}
+          >
+            <Eye size={16} /> Preview
+          </button>
+
+          <button
             type="submit"
             className={styles.primaryButton}
             disabled={isSubmitting || isNameMissing || needsNameConfirmation}
           >
             <Send size={16} />
-            {isSubmitting ? "Submitting..." : "Submit Completed Biodata"}
+            {isSubmitting ? "Submitting..." : "Submit Biodata"}
           </button>
         </div>
       </form>

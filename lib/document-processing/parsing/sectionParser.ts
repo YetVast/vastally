@@ -24,6 +24,7 @@ export interface ParsedLabelValueItem {
   section: BiodataSectionType;
   sectionTitle: string;
   pageNumber: number;
+  sourceOrder: number;
   consumed: boolean;
 }
 
@@ -34,6 +35,7 @@ export interface ParsedTextLineItem {
   section: BiodataSectionType;
   sectionTitle: string;
   pageNumber: number;
+  sourceOrder: number;
   consumed: boolean;
 }
 
@@ -270,6 +272,16 @@ export function tryParseLabelValue(
     }
   }
 
+  // 4. Known OCR separator corruption around "Address" (e.g. "Address H Pentagon, Washington DC, USA")
+  const ocrAddressMatch = cleaned.match(/^(Address)\s+[H|!]\s+([A-Z0-9].+)$/i);
+  if (ocrAddressMatch) {
+    return {
+      label: ocrAddressMatch[1].trim(),
+      normalizedLabel: "address",
+      value: ocrAddressMatch[2].trim(),
+    };
+  }
+
   return null;
 }
 
@@ -393,6 +405,7 @@ export function parseSectionBlocks(text: string): ParsedDocumentStructure {
   let currentSectionTitle = "Header";
   let currentPageNumber = 1;
   let hadBlankLine = false;
+  let nextSourceOrder = 1;
 
   const ensureSectionEntry = (type: BiodataSectionType, title: string, pageNumber: number) => {
     const last = sections[sections.length - 1];
@@ -457,6 +470,7 @@ export function parseSectionBlocks(text: string): ParsedDocumentStructure {
           section: currentSection,
           sectionTitle: currentSectionTitle,
           pageNumber: currentPageNumber,
+          sourceOrder: nextSourceOrder++,
           consumed: false,
         };
         items.push(item);
@@ -490,6 +504,7 @@ export function parseSectionBlocks(text: string): ParsedDocumentStructure {
         section: currentSection,
         sectionTitle: currentSectionTitle,
         pageNumber: currentPageNumber,
+        sourceOrder: nextSourceOrder++,
         consumed: false,
       };
       items.push(textItem);

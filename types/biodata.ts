@@ -25,6 +25,7 @@ export interface EducationEntry {
   institution?: string;
   graduationYear?: string;
   specialization?: string;
+  sourceOrder?: number;
 }
 
 export interface EmploymentEntry {
@@ -34,6 +35,7 @@ export interface EmploymentEntry {
   location?: string;
   duration?: string;
   experienceYears?: string;
+  sourceOrder?: number;
 }
 
 export interface FamilyDetailEntry {
@@ -41,6 +43,21 @@ export interface FamilyDetailEntry {
   label: string;
   value: string;
   relation?: string;
+  sourceOrder?: number;
+}
+
+export type AdditionalFieldKind = "text" | "date" | "time" | "date_time";
+
+export interface AdditionalDetailEntry {
+  id: string;
+  label: string;
+  value: string;
+  sourceOrder?: number;
+  fieldKind?: AdditionalFieldKind;
+  dateValue?: string; // ISO YYYY-MM-DD for native <input type="date">
+  timeValue?: string; // 24-hour HH:MM for native <input type="time">
+  isAmbiguous?: boolean;
+  originalValue?: string;
 }
 
 export interface UnclassifiedBiodataItem {
@@ -48,9 +65,15 @@ export interface UnclassifiedBiodataItem {
   text: string;
   section?: string;
   pageNumber?: number;
+  sourceOrder?: number;
   reason: string;
 }
 
+/**
+ * Legacy personalInfo container retained for backward compatibility with
+ * previously persisted Firestore submissions. New parser outputs store dynamic
+ * label-value attributes in `additionalDetails` without duplicating data here.
+ */
 export interface PersonalInfo {
   fullName: string;
   dateOfBirth?: string;
@@ -80,11 +103,13 @@ export interface PersonalInfo {
 
 export interface StructuredBiodata {
   fullName: string;
+  candidateNameLabel?: string;
   candidateNames: string[];
   personalInfo: PersonalInfo;
   education: EducationEntry[];
   employment: EmploymentEntry[];
   familyDetails?: FamilyDetailEntry[];
+  additionalDetails?: AdditionalDetailEntry[];
   unclassifiedFields?: UnclassifiedBiodataItem[];
   provenance: Record<string, BiodataFieldProvenance>;
   rawExtractedText: string;

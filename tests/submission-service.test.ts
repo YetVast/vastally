@@ -353,7 +353,7 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
       const notFound = await storage.getDocument("non_existent_key.bin");
       expect(notFound).toBeNull();
     } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => { });
     }
   });
 
@@ -384,8 +384,11 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     const storedMap = new Map((storedProfile!.details || []).map((d) => [d.label, d.value]));
 
     expect(storedProfile!.name).toBe("John Smith");
-    expect(storedMap.get("Phone")).toBe("+10911922933, +17611711811");
+    expect(storedMap.get("Contact No")).toBe("+10911922933, +17611711811");
     expect(storedMap.get("Address")).toBe("Pentagon, Washington DC, USA");
+    expect(storedMap.get("Birth Date and Time")).toBe("27 July 1997, 10:43 PM");
+    expect(storedMap.get("Birthplace")).toBe("Kuala Lumpur, Malaysia");
+    expect(storedMap.get("Religion/Caste")).toBe("Hindu/Kapu");
     expect(storedMap.get("Occupation")).toBe("Software Engineer - Team Lead");
     expect(storedMap.get("Company")).toBe("MayTech India Private Limited");
     expect(storedMap.get("Work Location")).toBe("Hyderabad");
@@ -402,7 +405,8 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     const pub = publicFeed.profiles[0];
     const pubMap = new Map(pub.details.map((d) => [d.label, d.value]));
 
-    // Sensitive contact info stripped from public feed
+    // Sensitive contact info stripped from public feed (including preserved "Contact No" & "Address")
+    expect(pubMap.has("Contact No")).toBe(false);
     expect(pubMap.has("Phone")).toBe(false);
     expect(pubMap.has("Address")).toBe(false);
     expect(pubMap.has("Email")).toBe(false);
@@ -413,5 +417,6 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     expect(pubMap.get("Work Location")).toBe("Hyderabad");
     expect(pubMap.get("Father's Name")).toBe("Jack Daniels");
     expect(pubMap.get("Rashi")).toBe("Midhuna/Gemini");
+    expect(pubMap.get("Religion/Caste")).toBe("Hindu/Kapu");
   });
 });

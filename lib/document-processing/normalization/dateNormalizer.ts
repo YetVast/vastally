@@ -13,6 +13,21 @@ const MONTH_MAP: Record<string, number> = {
   dec: 12, december: 12,
 };
 
+const FULL_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
 export interface NormalizedDateResult {
   raw: string;
   normalized?: string; // YYYY-MM-DD
@@ -22,7 +37,8 @@ export interface NormalizedDateResult {
 
 export interface ExtractedDateAndTimeResult {
   date: NormalizedDateResult;
-  birthTime?: string;
+  birthTime?: string; // Formatted 12h or unambiguous HH:MM e.g. "10:43 PM"
+  time24?: string;    // Native HTML <input type="time"> value e.g. "22:43"
   rawTime?: string;
 }
 
@@ -39,7 +55,85 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
 }
 
 /**
- * Normalizes a time expression (e.g. "10:43pm", "10.43 p.m.", "22:43") into "HH:MM AM/PM"
+ * Converts a time expression (e.g. "10:43pm", "10:43 PM", "22:43") into 24-hour "HH:MM"
+ * suitable for <input type="time">. Returns undefined when meridiem is missing on 1..12 hours.
+ */
+export function to24HourTime(timeStr: string): string | undefined {
+  const trimmed = timeStr.trim();
+  if (!trimmed) return undefined;
+
+  const match = trimmed.match(
+    /\b(\d{1,2})(?:[:.](\d{2}))?(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\b/i
+  );
+  if (!match) return undefined;
+
+  const hasMeridiem = Boolean(match[4]);
+  const hasColon = trimmed.includes(":");
+  if (!hasMeridiem && !hasColon) return undefined;
+
+  let hour = parseInt(match[1], 10);
+  const minute = match[2] !== undefined ? parseInt(match[2], 10) : 0;
+  if (minute < 0 || minute > 59) return undefined;
+
+  if (hasMeridiem) {
+    if (hour < 1 || hour > 12) return undefined;
+    const isPm = match[4].toLowerCase().startsWith("p");
+    if (isPm && hour < 12) hour += 12;
+    if (!isPm && hour === 12) hour = 0;
+    return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  }
+
+  if (hour < 0 || hour > 23) return undefined;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+/**
+ * Formats 24-hour "HH:MM" into readable 12-hour "H:MM AM/PM".
+ */
+export function format24HourTo12Hour(time24: string): string {
+  const match = time24.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return time24;
+  const hour24 = parseInt(match[1], 10);
+  const minute = match[2];
+  const meridiem = hour24 >= 12 ? "PM" : "AM";
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour12}:${minute} ${meridiem}`;
+}
+
+/**
+ * Formats an ISO date "YYYY-MM-DD" into readable "D Month YYYY" (e.g. "27 July 1997").
+ */
+export function formatIsoDateToReadable(isoDate: string): string {
+  const match = isoDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  const monthName = FULL_MONTH_NAMES[month - 1];
+  if (!monthName || !isValidCalendarDate(year, month, day)) return isoDate;
+  return `${day} ${monthName} ${year}`;
+}
+
+/**
+ * Consistently serializes date and/or time values into a human-readable string
+ * while preserving ambiguous raw dates unchanged.
+ */
+export function formatDateAndTimeDisplay(
+  dateIso?: string,
+  time24?: string,
+  fallbackRawDate?: string
+): string {
+  const datePart = dateIso
+    ? formatIsoDateToReadable(dateIso)
+    : fallbackRawDate?.trim() || "";
+  const timePart = time24 ? format24HourTo12Hour(time24) : "";
+
+  if (datePart && timePart) return `${datePart}, ${timePart}`;
+  return datePart || timePart || "";
+}
+
+/**
+ * Normalizes a time expression (e.g. "10:43pm", "10.43 p.m.", "22:43") into "H:MM AM/PM"
  * when meridiem or 24-hour unambiguous range is present, or preserves unambiguous "HH:MM".
  */
 export function normalizeTime(timeStr: string): string | undefined {
@@ -53,12 +147,10 @@ export function normalizeTime(timeStr: string): string | undefined {
 
   const hasMeridiem = Boolean(match[4]);
   const hasColon = trimmed.includes(":");
-  // Require either AM/PM or a colon to avoid treating bare numbers/dates as times
   if (!hasMeridiem && !hasColon) return undefined;
 
-  let hour = parseInt(match[1], 10);
+  const hour = parseInt(match[1], 10);
   const minute = match[2] !== undefined ? parseInt(match[2], 10) : 0;
-
   if (minute < 0 || minute > 59) return undefined;
 
   if (hasMeridiem) {
@@ -67,21 +159,15 @@ export function normalizeTime(timeStr: string): string | undefined {
     return `${hour}:${String(minute).padStart(2, "0")} ${meridiem}`;
   }
 
-  // 24-hour clock without AM/PM
   if (hour < 0 || hour > 23) return undefined;
-  if (hour === 0) {
-    return `12:${String(minute).padStart(2, "0")} AM`;
-  }
-  if (hour > 12) {
-    return `${hour - 12}:${String(minute).padStart(2, "0")} PM`;
-  }
-  // Hour 1..12 without AM/PM: preserve verbatim HH:MM rather than guessing AM vs PM
+  if (hour === 0) return `12:${String(minute).padStart(2, "0")} AM`;
+  if (hour > 12) return `${hour - 12}:${String(minute).padStart(2, "0")} PM`;
   return `${hour}:${String(minute).padStart(2, "0")}`;
 }
 
 /**
  * Separates combined "Birth Date and Time" values (e.g. "27th July 1997, 10:43pm")
- * into normalized date and normalized time while preserving source text.
+ * into normalized date and normalized time (plus 24h HH:MM for native pickers).
  */
 export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult {
   const trimmed = rawInput.trim();
@@ -94,6 +180,7 @@ export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult
   let workingDatePart = trimmed;
   let extractedRawTime: string | undefined;
   let normalizedTime: string | undefined;
+  let time24: string | undefined;
 
   // 1. Time with explicit AM/PM (supports ":" or ".")
   const meridiemTimeRegex =
@@ -105,6 +192,7 @@ export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult
     const normT = normalizeTime(candidateTime);
     if (normT) {
       normalizedTime = normT;
+      time24 = to24HourTime(candidateTime);
       extractedRawTime = candidateTime.trim();
       workingDatePart = workingDatePart
         .replace(meridiemTimeRegex, " ")
@@ -121,6 +209,7 @@ export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult
       const normT = normalizeTime(candidateTime);
       if (normT) {
         normalizedTime = normT;
+        time24 = `${String(parseInt(colonMatch[1], 10)).padStart(2, "0")}:${colonMatch[2]}`;
         extractedRawTime = candidateTime.trim();
         workingDatePart = workingDatePart
           .replace(colonTimeRegex, " ")
@@ -131,7 +220,6 @@ export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult
     }
   }
 
-  // Strip trailing weekday names or parenthetical age annotations, e.g. "(Age 29)" or ", Sunday"
   const cleanedDatePart = workingDatePart
     .replace(/\((?:age|yrs?|years?)[^)]*\)/gi, "")
     .replace(/[,\s]+(?:sun|mon|tue|tues|wed|thu|thurs|fri|sat)(?:day)?\.?$/i, "")
@@ -143,6 +231,7 @@ export function extractDateAndTime(rawInput: string): ExtractedDateAndTimeResult
   return {
     date: dateResult,
     birthTime: normalizedTime,
+    time24,
     rawTime: extractedRawTime,
   };
 }
@@ -176,7 +265,7 @@ export function normalizeDate(dateStr: string): NormalizedDateResult {
     }
   }
 
-  // 2. Format: DD(st|nd|rd|th) [of] Month YYYY (e.g. "27th July 1997", "15 August 1995", "15-Aug-1995") - Unambiguous
+  // 2. Format: DD(st|nd|rd|th) [of] Month YYYY (e.g. "27th July 1997")
   const textMonthMatch = trimmed.match(
     /^(\d{1,2})(?:st|nd|rd|th)?(?:\s+of\b)?[\s\-/.]+([a-zA-Z]+)[\s\-/,.]+(\d{4})$/i
   );
@@ -197,7 +286,7 @@ export function normalizeDate(dateStr: string): NormalizedDateResult {
     }
   }
 
-  // 3. Format: Month DD(st|nd|rd|th), YYYY (e.g. "July 27th, 1997", "August 15, 1995") - Unambiguous
+  // 3. Format: Month DD(st|nd|rd|th), YYYY (e.g. "July 27th, 1997")
   const monthFirstMatch = trimmed.match(
     /^([a-zA-Z]+)[\s\-/.]+(\d{1,2})(?:st|nd|rd|th)?[,\s\-/.]+(\d{4})$/i
   );
@@ -225,7 +314,6 @@ export function normalizeDate(dateStr: string): NormalizedDateResult {
     const part2 = parseInt(numericMatch[2], 10);
     const year = parseInt(numericMatch[3], 10);
 
-    // If part1 > 12, part1 MUST be day, part2 MUST be month (DD/MM/YYYY)
     if (part1 > 12 && isValidCalendarDate(year, part2, part1)) {
       const normalized = `${year}-${String(part2).padStart(2, "0")}-${String(part1).padStart(2, "0")}`;
       return {
@@ -236,7 +324,6 @@ export function normalizeDate(dateStr: string): NormalizedDateResult {
       };
     }
 
-    // If part2 > 12, part2 MUST be day, part1 MUST be month (MM/DD/YYYY)
     if (part2 > 12 && isValidCalendarDate(year, part1, part2)) {
       const normalized = `${year}-${String(part1).padStart(2, "0")}-${String(part2).padStart(2, "0")}`;
       return {
@@ -247,7 +334,6 @@ export function normalizeDate(dateStr: string): NormalizedDateResult {
       };
     }
 
-    // Both part1 and part2 are <= 12 (e.g. 03/04/1995) -> AMBIGUOUS unless part1 === part2
     if (part1 >= 1 && part1 <= 12 && part2 >= 1 && part2 <= 12) {
       if (part1 === part2 && isValidCalendarDate(year, part1, part2)) {
         const normalized = `${year}-${String(part1).padStart(2, "0")}-${String(part2).padStart(2, "0")}`;

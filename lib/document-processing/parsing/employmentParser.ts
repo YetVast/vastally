@@ -131,7 +131,10 @@ function splitCompanyAndLocation(companyAndRest: string): { employer?: string; l
  * Parses a single employment string (which may contain designation, employer, location, duration)
  * without truncating job titles or misinterpreting commas.
  */
-export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntry | null {
+export function parseSingleEmploymentSegment(
+  rawSegment: string,
+  sourceOrder?: number
+): EmploymentEntry | null {
   const trimmed = rawSegment.trim();
   if (!trimmed) return null;
 
@@ -149,6 +152,7 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
       employer: inlineComp ? normalizeCompanyCasing(inlineComp[1].trim()) : undefined,
       location: inlineLoc ? inlineLoc[1].trim() : undefined,
       duration,
+      sourceOrder,
     };
   }
 
@@ -163,13 +167,11 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
       employer,
       location,
       duration,
+      sourceOrder,
     };
   }
 
-  // 3. Comma-separated structure, e.g.
-  //    "Software Engineer - Team Lead, MayTech India Private limited, Hyderabad"
-  //    or "Vice President, Engineering, Acme Technologies, Bengaluru"
-  //    or "Senior Consultant, Deloitte Consulting, Inc., Mumbai"
+  // 3. Comma-separated structure
   const parts = text
     .split(/\s*,\s*/)
     .map((p) => p.trim())
@@ -180,11 +182,11 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
       id: generateUUID(),
       designation: parts[0],
       duration,
+      sourceOrder,
     };
   }
 
   if (parts.length === 2) {
-    // Two parts: "<Designation>, <Company>" (or "<Designation>, in <Location>")
     const second = parts[1];
     const inLocationMatch = second.match(/^in\s+(.+)$/i);
     if (inLocationMatch) {
@@ -193,6 +195,7 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
         designation: parts[0],
         location: inLocationMatch[1].trim(),
         duration,
+        sourceOrder,
       };
     }
     return {
@@ -200,14 +203,11 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
       designation: parts[0],
       employer: normalizeCompanyCasing(second),
       duration,
+      sourceOrder,
     };
   }
 
-  // 3+ parts: locate where company begins
   let companyIndex = 1;
-
-  // If parts[1] is a department/function (e.g. "Vice President, Engineering, Acme Technologies"),
-  // merge it into designation so the comma doesn't prematurely start an employer.
   if (
     parts.length >= 3 &&
     DEPARTMENT_OR_FUNCTION_REGEX.test(parts[1]) &&
@@ -215,12 +215,10 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
   ) {
     companyIndex = 2;
   } else {
-    // Check if a later segment explicitly carries a company suffix while parts[1] does not
     const explicitCompanyIdx = parts.findIndex(
       (p, idx) => idx >= 1 && COMPANY_INDICATOR_REGEX.test(p)
     );
     if (explicitCompanyIdx > 1 && !COMPANY_INDICATOR_REGEX.test(parts[1])) {
-      // Only absorb parts[1..explicitCompanyIdx-1] into designation if they don't look like a company
       if (parts[1].split(/\s+/).length <= 3) {
         companyIndex = explicitCompanyIdx;
       }
@@ -236,6 +234,7 @@ export function parseSingleEmploymentSegment(rawSegment: string): EmploymentEntr
     employer,
     location,
     duration,
+    sourceOrder,
   };
 }
 
@@ -259,7 +258,7 @@ export function parseEmploymentFromStructure(
 
         let parsedAny = false;
         for (const seg of segments) {
-          const entry = parseSingleEmploymentSegment(seg);
+          const entry = parseSingleEmploymentSegment(seg, item.sourceOrder);
           if (entry) {
             entries.push(entry);
             parsedAny = true;
@@ -285,6 +284,7 @@ export function parseEmploymentFromStructure(
             designation: "Professional",
             employer,
             location,
+            sourceOrder: item.sourceOrder,
           });
         }
         item.consumed = true;
@@ -311,9 +311,8 @@ export function parseEmploymentFromStructure(
           item.consumed = true;
           continue;
         }
-        // Standalone "Experience: 4 years" with no prior entry -> preserve if in employment section
         if (item.section === "employment" && val) {
-          const parsed = parseSingleEmploymentSegment(val);
+          const parsed = parseSingleEmploymentSegment(val, item.sourceOrder);
           if (parsed && parsed.designation !== val) {
             entries.push(parsed);
             item.consumed = true;
@@ -325,7 +324,6 @@ export function parseEmploymentFromStructure(
       continue;
     }
 
-    // Unlabelled lines inside Employment / Work Experience section
     if (item.kind === "text_line" && item.section === "employment") {
       const segments = item.text
         .split(/\s*[;|]\s*/)
@@ -333,7 +331,7 @@ export function parseEmploymentFromStructure(
         .filter(Boolean);
 
       for (const seg of segments) {
-        const entry = parseSingleEmploymentSegment(seg);
+        const entry = parseSingleEmploymentSegment(seg, item.sourceOrder);
         if (entry) {
           entries.push(entry);
           item.consumed = true;

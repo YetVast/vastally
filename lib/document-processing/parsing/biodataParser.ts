@@ -1,4 +1,5 @@
 import {
+  AdditionalDetailEntry,
   BiodataFieldProvenance,
   FamilyDetailEntry,
   HeuristicConfidenceLevel,
@@ -11,11 +12,15 @@ import { parseCandidateNamesFromStructure } from "./nameParser";
 import { parseEducationFromStructure } from "./educationParser";
 import { parseEmploymentFromStructure } from "./employmentParser";
 import {
-  ParsedLabelValueItem,
   isDocumentTitle,
   parseSectionBlocks,
 } from "./sectionParser";
-import { extractDateAndTime, normalizeTime } from "../normalization/dateNormalizer";
+import {
+  extractDateAndTime,
+  formatDateAndTimeDisplay,
+  normalizeTime,
+  to24HourTime,
+} from "../normalization/dateNormalizer";
 import {
   extractAndNormalizePhones,
   normalizeEmail,
@@ -23,10 +28,6 @@ import {
 } from "../normalization/phoneNormalizer";
 import { normalizeText } from "../normalization/textNormalizer";
 import { isDisallowedDocumentTitleOrHeading } from "../validation/nameValidator";
-
-function titleCasePreserve(val: string): string {
-  return val.replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 function makeProvenance(
   field: string,
@@ -54,123 +55,33 @@ function makeProvenance(
   };
 }
 
-type ScalarPersonalField =
-  | "birthTime"
-  | "birthPlace"
-  | "age"
-  | "gender"
-  | "maritalStatus"
-  | "height"
-  | "complexion"
-  | "salary"
-  | "nationality"
-  | "community"
-  | "email"
-  | "address"
-  | "location"
-  | "nativePlace"
-  | "familyBackground";
+function isCombinedDateTimeLabel(normLabel: string): boolean {
+  return /^(?:(?:birth\s*date|date\s*of\s*birth|dob)\s*(?:&|and|,|\/)\s*(?:birth\s*time|time(?:\s*of\s*birth)?|tob)|(?:birth\s*time|time(?:\s*of\s*birth)?|tob)\s*(?:&|and|,|\/)\s*(?:birth\s*date|date\s*of\s*birth|dob)|date\s*(?:&|and|,|\/)\s*time\s*of\s*birth|time\s*(?:&|and|,|\/)\s*date\s*of\s*birth)$/.test(
+    normLabel
+  );
+}
 
-const SCALAR_PERSONAL_ROUTES: Array<{
-  field: ScalarPersonalField;
-  regex: RegExp;
-  basis: string;
-  transform?: (val: string) => string;
-}> = [
-  {
-    field: "birthTime",
-    regex: /^(?:birth\s*time|time\s*of\s*birth|tob)$/,
-    basis: "Explicit birth time label match",
-    transform: (val) => normalizeTime(val) || val,
-  },
-  {
-    field: "birthPlace",
-    regex: /^(?:birth\s*place|birthplace|place\s*of\s*birth|pob|born\s*(?:at|in))$/,
-    basis: "Explicit birthplace label match",
-  },
-  {
-    field: "age",
-    regex: /^(?:age|years\s*old)$/,
-    basis: "Explicit age label match",
-    transform: (val) => {
-      const m = val.match(/\b(\d{1,3})\b/);
-      return m ? m[1] : val;
-    },
-  },
-  {
-    field: "gender",
-    regex: /^(?:gender|sex)$/,
-    basis: "Explicit gender label match",
-    transform: titleCasePreserve,
-  },
-  {
-    field: "maritalStatus",
-    regex: /^(?:marital\s*status)$/,
-    basis: "Explicit marital status label match",
-    transform: titleCasePreserve,
-  },
-  {
-    field: "height",
-    regex: /^(?:height|ht)$/,
-    basis: "Explicit height label match",
-  },
-  {
-    field: "complexion",
-    regex: /^(?:complexion|skin\s*(?:tone|color|colour))$/,
-    basis: "Explicit complexion label match",
-  },
-  {
-    field: "salary",
-    regex: /^(?:salary|annual\s*(?:salary|income)|income|package|ctc|remuneration|earnings|pay)$/,
-    basis: "Explicit salary/income label match",
-  },
-  {
-    field: "nationality",
-    regex: /^(?:nationality|citizenship)$/,
-    basis: "Explicit nationality label match",
-  },
-  {
-    field: "community",
-    regex: /^(?:caste|community|sub-?caste|sub\s*caste|sect)$/,
-    basis: "Explicit caste/community label match",
-  },
-  {
-    field: "email",
-    regex: /^(?:e-?mail(?:\s*(?:id|address))?)$/,
-    basis: "Explicit email label match",
-    transform: (val) => {
-      const emailMatch = val.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-      return emailMatch ? normalizeEmail(emailMatch[0]) || emailMatch[0] : val;
-    },
-  },
-  {
-    field: "address",
-    regex: /^(?:address|residential\s*address|permanent\s*address|present\s*address|current\s*address|home\s*address|full\s*address|communication\s*address|correspondence\s*address)$/,
-    basis: "Explicit address label match",
-  },
-  {
-    field: "location",
-    regex: /^(?:current\s*location|location|residence|current\s*city|city|residing\s*(?:at|in)|living\s*in)$/,
-    basis: "Explicit location label match",
-  },
-  {
-    field: "nativePlace",
-    regex: /^(?:native\s*place|native|hometown|origin|ancestral\s*place)$/,
-    basis: "Explicit native place label match",
-  },
-  {
-    field: "familyBackground",
-    regex: /^(?:family\s*background|family\s*details|about\s*family|family)$/,
-    basis: "Explicit narrative family background label match",
-  },
-];
+function isDateOnlyLabel(normLabel: string): boolean {
+  return /^(?:date\s*of\s*birth|dob|birth\s*date|born\s*on)$/.test(normLabel);
+}
 
-function isBirthDateOrCombinedLabel(normLabel: string): boolean {
-  return (
-    /^(?:date\s*of\s*birth|dob|birth\s*date|born\s*on)$/.test(normLabel) ||
-    /^(?:(?:birth\s*date|date\s*of\s*birth|dob)\s*(?:&|and|,|\/)?\s*(?:birth\s*time|time(?:\s*of\s*birth)?|tob)|(?:birth\s*time|time\s*of\s*birth|tob)\s*(?:&|and|,|\/)?\s*(?:birth\s*date|date\s*of\s*birth|dob)|date\s*(?:&|and|,|\/)\s*time\s*of\s*birth|time\s*(?:&|and|,|\/)\s*date\s*of\s*birth)$/.test(
-      normLabel
-    )
+function isTimeOnlyLabel(normLabel: string): boolean {
+  return /^(?:birth\s*time|time\s*of\s*birth|tob)$/.test(normLabel);
+}
+
+function isPhoneLabel(normLabel: string): boolean {
+  return /^(?:phone(?:\s*(?:no|number))?|mobile(?:\s*(?:no|number))?|contact(?:\s*(?:no|numbers?))?|alt(?:ernate)?\s*(?:phone|mobile|contact(?:\s*no)?)|secondary\s*(?:phone|mobile)|whatsapp(?:\s*(?:no|number))?|tel(?:ephone)?)$/.test(
+    normLabel
+  );
+}
+
+function isEmailLabel(normLabel: string): boolean {
+  return /^(?:e-?mail(?:\s*(?:id|address))?)$/.test(normLabel);
+}
+
+function isAboutLabel(normLabel: string): boolean {
+  return /^(?:about\s*(?:me|myself|candidate)|personal\s*description|profile\s*summary|candidate\s*summary|summary|bio)$/.test(
+    normLabel
   );
 }
 
@@ -185,7 +96,7 @@ function isFamilyMemberOrAttributeLabel(normLabel: string): { isFamily: boolean;
     { relation: "Grandmother", regex: /^(?:paternal|maternal)?\s*grandmother(?:'s)?(?:\s+(?:name|occupation))?$/ },
     { relation: "Uncle", regex: /^(?:paternal|maternal)?\s*uncle(?:'s)?(?:\s+(?:name|occupation))?$/ },
     { relation: "Aunt", regex: /^(?:paternal|maternal)?\s*aunt(?:'s)?(?:\s+(?:name|occupation))?$/ },
-    { relation: "Family", regex: /^family\s+(?:type|values|status|income|origin|location|native)$/ },
+    { relation: "Family", regex: /^family\s+(?:background|details|type|values|status|income|origin|location|native)$/ },
     { relation: "Parents", regex: /^parents(?:'s)?(?:\s+(?:occupation|location|contact))?$/ },
   ];
 
@@ -197,34 +108,20 @@ function isFamilyMemberOrAttributeLabel(normLabel: string): { isFamily: boolean;
   return { isFamily: false };
 }
 
-function formatCustomLabel(item: ParsedLabelValueItem): string {
-  const norm = item.normalizedLabel;
-  if (norm === "rashi" || norm === "rasi") return "Rashi";
-  if (norm === "zodiac" || norm === "zodiac sign") return "Zodiac";
-  if (norm === "star") return "Star";
-  if (norm === "nakshatra") return "Nakshatra";
-  if (norm === "gothram") return "Gothram";
-  if (norm === "gotra") return "Gotra";
-  if (norm === "diet") return "Diet";
-  if (norm === "blood group") return "Blood Group";
-  if (norm === "hobbies") return "Hobbies";
-  if (norm === "interests" || norm === "interest") return "Interests";
-  return item.label.trim();
-}
-
 /**
  * Deterministic section-aware biodata parser translating extracted document text
- * into VastAlly's StructuredBiodata schema while preserving all recognizable information
- * and full source provenance.
+ * into VastAlly's StructuredBiodata schema while preserving original source labels,
+ * relative source ordering, and full extraction provenance without duplicating data.
  */
 export function parseBiodata(rawText: string): StructuredBiodata {
   const text = normalizeText(rawText);
   const structure = parseSectionBlocks(text);
   const provenance: Record<string, BiodataFieldProvenance> = {};
 
-  // 1. Candidate Name Detection (with document-title exclusion & section awareness)
+  // 1. Candidate Name Detection (preserving source label if explicitly labeled)
   const nameResult = parseCandidateNamesFromStructure(text, structure);
   const fullName = nameResult.primaryName || "";
+  const candidateNameLabel = nameResult.primaryLabel;
   const hasMultipleCandidates = nameResult.candidateNames.length > 1;
 
   if (fullName) {
@@ -236,6 +133,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
           "Multiple plausible candidate names detected; user confirmation required",
           {
             sourceText: nameResult.candidateNames.join(" | "),
+            sourceLabel: candidateNameLabel,
             section: "Header",
             pageNumber: 1,
             isAmbiguous: true,
@@ -250,6 +148,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
             : "Header line before first section heading (document titles excluded)",
           {
             sourceText: fullName,
+            sourceLabel: candidateNameLabel,
             section: "Header",
             pageNumber: 1,
           }
@@ -263,14 +162,15 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     );
   }
 
+  // Keep personalInfo minimal without duplicating fields stored in additionalDetails
   const personalInfo: PersonalInfo = {
     fullName,
-    customFields: [],
   };
   const familyDetails: FamilyDetailEntry[] = [];
+  const additionalDetails: AdditionalDetailEntry[] = [];
   const unclassifiedFields: UnclassifiedBiodataItem[] = [];
 
-  // 2. Education & Employment Extraction (marks consumed items on structure)
+  // 2. Education & Employment Extraction (preserving sourceOrder)
   const education = parseEducationFromStructure(text, structure);
   for (const edu of education) {
     provenance[`education.${edu.id}`] = makeProvenance(
@@ -301,40 +201,12 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     );
   }
 
-  const addPhoneValues = (rawPhoneValue: string, item: ParsedLabelValueItem) => {
-    const extracted = extractAndNormalizePhones(rawPhoneValue);
-    if (extracted.length === 0) return false;
-
-    const existing = new Set(personalInfo.phones || []);
-    const combined = [...(personalInfo.phones || [])];
-    for (const p of extracted) {
-      if (!existing.has(p)) {
-        existing.add(p);
-        combined.push(p);
-      }
-    }
-    personalInfo.phones = combined;
-    personalInfo.phone = combined.join(", ");
-    provenance["phone"] = makeProvenance(
-      "phone",
-      "extracted",
-      "high",
-      "Explicit contact label match with multi-number normalization",
-      {
-        sourceText: rawPhoneValue,
-        sourceLabel: item.label,
-        section: item.sectionTitle,
-        pageNumber: item.pageNumber,
-      }
-    );
-    return true;
-  };
-
-  // 3. Process all remaining Label-Value pairs across every section
+  // 3. Process all remaining Label-Value pairs in original source order
   for (const item of structure.items) {
     if (item.kind !== "label_value" || item.consumed) continue;
 
     const norm = item.normalizedLabel;
+    const rawLabel = item.label.trim();
     const val = item.value.trim();
 
     if (!val) {
@@ -342,208 +214,15 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // Birth Date & Time (combined) or Date of Birth
-    if (isBirthDateOrCombinedLabel(norm)) {
-      const { date, birthTime } = extractDateAndTime(val);
-      personalInfo.dateOfBirth = date.normalized || date.raw;
-      personalInfo.dobIsAmbiguous = date.isAmbiguous;
-      if (date.computedAge !== undefined && !personalInfo.age) {
-        personalInfo.age = String(date.computedAge);
-      }
-
-      provenance["dateOfBirth"] = makeProvenance(
-        "dateOfBirth",
-        date.isAmbiguous ? "uncertain" : "extracted",
-        date.isAmbiguous ? "low" : date.normalized ? "high" : "medium",
-        date.isAmbiguous
-          ? "Numeric date format DD/MM vs MM/DD is ambiguous; preserved original text for user confirmation"
-          : date.normalized
-            ? "Explicit birth date label with unambiguous ISO-8601 normalization"
-            : "Explicit birth date label; preserved original non-standard date format",
-        {
-          sourceText: val,
-          sourceLabel: item.label,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-          isAmbiguous: date.isAmbiguous,
-        }
-      );
-
-      if (birthTime && !personalInfo.birthTime) {
-        personalInfo.birthTime = birthTime;
-        provenance["birthTime"] = makeProvenance(
-          "birthTime",
-          "extracted",
-          "high",
-          "Extracted and normalized birth time from combined Birth Date and Time field",
-          {
-            sourceText: val,
-            sourceLabel: item.label,
-            section: item.sectionTitle,
-            pageNumber: item.pageNumber,
-          }
-        );
-      }
-
-      item.consumed = true;
-      continue;
-    }
-
-    // Combined Religion/Caste or Religion/Community
-    if (
-      /^(?:religion\s*[\/&]\s*(?:caste|community|sub-?caste)|religion\s+and\s+(?:caste|community)|(?:caste|community)\s*[\/&]\s*religion)$/.test(
-        norm
-      )
-    ) {
-      const parts = val
-        .split(/\s*[\/,\-|]\s*/)
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const casteFirst = /^(?:caste|community)/.test(norm);
-
-      if (parts.length >= 2) {
-        personalInfo.religion = casteFirst ? parts[parts.length - 1] : parts[0];
-        personalInfo.community = casteFirst ? parts.slice(0, -1).join(" / ") : parts.slice(1).join(" / ");
-        provenance["community"] = makeProvenance(
-          "community",
-          "extracted",
-          "high",
-          "Extracted from combined religion/community label",
-          {
-            sourceText: val,
-            sourceLabel: item.label,
-            section: item.sectionTitle,
-            pageNumber: item.pageNumber,
-          }
-        );
-      } else {
-        personalInfo.religion = val;
-      }
-      provenance["religion"] = makeProvenance(
-        "religion",
-        "extracted",
-        "high",
-        "Extracted from combined religion/community label",
-        {
-          sourceText: val,
-          sourceLabel: item.label,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // Religion (supports "Religion: Hindu/Kapu")
-    if (norm === "religion") {
-      if (val.includes("/") && !personalInfo.community) {
-        const parts = val.split(/\s*\/\s*/).map((p) => p.trim()).filter(Boolean);
-        if (parts.length >= 2) {
-          personalInfo.religion = parts[0];
-          personalInfo.community = parts.slice(1).join(" / ");
-          provenance["community"] = makeProvenance(
-            "community",
-            "extracted",
-            "medium",
-            "Split slash-delimited caste/community from Religion field",
-            {
-              sourceText: val,
-              sourceLabel: item.label,
-              section: item.sectionTitle,
-              pageNumber: item.pageNumber,
-            }
-          );
-        } else {
-          personalInfo.religion = val;
-        }
-      } else {
-        personalInfo.religion = val;
-      }
-      provenance["religion"] = makeProvenance(
-        "religion",
-        "extracted",
-        "high",
-        "Explicit religion label match",
-        {
-          sourceText: val,
-          sourceLabel: item.label,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // Contact / Phone numbers
-    if (
-      /^(?:phone(?:\s*(?:no|number))?|mobile(?:\s*(?:no|number))?|contact(?:\s*(?:no|numbers?))?|alt(?:ernate)?\s*(?:phone|mobile|contact(?:\s*no)?)|secondary\s*(?:phone|mobile)|whatsapp(?:\s*(?:no|number))?|tel(?:ephone)?)$/.test(
-        norm
-      )
-    ) {
-      if (addPhoneValues(val, item)) {
-        item.consumed = true;
-        continue;
-      }
-    }
-
-    // Languages
-    if (/^(?:languages?(?:\s*known)?|mother\s*tongue)$/.test(norm)) {
-      const langs = val.split(/[,/&]+/).map((l) => l.trim()).filter(Boolean);
-      const existingLangs = new Set(personalInfo.languages || []);
-      const combined = [...(personalInfo.languages || [])];
-      for (const l of langs) {
-        if (!existingLangs.has(l)) {
-          existingLangs.add(l);
-          combined.push(l);
-        }
-      }
-      personalInfo.languages = combined;
-      provenance["languages"] = makeProvenance(
-        "languages",
-        "extracted",
-        "high",
-        "Explicit languages label match",
-        {
-          sourceText: val,
-          sourceLabel: item.label,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // Table-driven scalar PersonalInfo fields
-    const scalarRoute = SCALAR_PERSONAL_ROUTES.find((r) => r.regex.test(norm));
-    if (scalarRoute) {
-      personalInfo[scalarRoute.field] = scalarRoute.transform ? scalarRoute.transform(val) : val;
-      provenance[scalarRoute.field] = makeProvenance(
-        scalarRoute.field,
-        "extracted",
-        "high",
-        scalarRoute.basis,
-        {
-          sourceText: val,
-          sourceLabel: item.label,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // Structured Family Details (any field inside Family section OR explicit family relation label)
+    // 3a. Family Details (any field inside Family section or matching family relation label)
     const familyCheck = isFamilyMemberOrAttributeLabel(norm);
     if (familyCheck.isFamily || item.section === "family") {
       const entry: FamilyDetailEntry = {
         id: generateUUID(),
-        label: item.label.trim(),
+        label: rawLabel,
         value: val,
         relation: familyCheck.relation,
+        sourceOrder: item.sourceOrder,
       };
       familyDetails.push(entry);
       provenance[`family.${entry.id}`] = makeProvenance(
@@ -551,11 +230,11 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         "extracted",
         "high",
         item.section === "family"
-          ? "Extracted from Family section label-value pair"
+          ? "Extracted from Family section preserving original label and order"
           : "Explicit family relation label match",
         {
           sourceText: val,
-          sourceLabel: item.label,
+          sourceLabel: rawLabel,
           section: item.sectionTitle,
           pageNumber: item.pageNumber,
         }
@@ -564,24 +243,111 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // Personal Description / About Me (never match document titles or headings)
-    if (
-      /^(?:about\s*(?:me|myself|candidate)|personal\s*description|profile\s*summary|candidate\s*summary|summary|bio)$/.test(
-        norm
-      )
-    ) {
+    // 3b. Combined Date and Time / Date-only fields (preserving exact original label)
+    if (isCombinedDateTimeLabel(norm) || isDateOnlyLabel(norm)) {
+      const { date, time24 } = extractDateAndTime(val);
+      const isDateTime = isCombinedDateTimeLabel(norm) || Boolean(time24);
+      const fieldKind =
+        date.normalized || date.isAmbiguous || time24
+          ? isDateTime
+            ? "date_time"
+            : "date"
+          : "text";
+
+      let serializedValue = val;
+      if (fieldKind === "date_time") {
+        serializedValue = formatDateAndTimeDisplay(
+          date.isAmbiguous ? undefined : date.normalized,
+          time24,
+          date.isAmbiguous ? date.raw : date.normalized ? undefined : date.raw
+        );
+      } else if (fieldKind === "date") {
+        serializedValue = date.isAmbiguous ? date.raw : date.normalized || date.raw;
+      }
+
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: serializedValue,
+        sourceOrder: item.sourceOrder,
+        fieldKind,
+        dateValue: date.isAmbiguous ? undefined : date.normalized,
+        timeValue: time24,
+        isAmbiguous: date.isAmbiguous,
+        originalValue: val,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        date.isAmbiguous ? "uncertain" : "extracted",
+        date.isAmbiguous ? "low" : date.normalized ? "high" : "medium",
+        date.isAmbiguous
+          ? "Numeric date format DD/MM vs MM/DD is ambiguous; preserved original text for user confirmation"
+          : date.normalized
+            ? "Explicit date label normalized unambiguously while preserving original source label"
+            : "Explicit date label; preserved original non-standard date text",
+        {
+          sourceText: val,
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+          isAmbiguous: date.isAmbiguous,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3c. Time-only fields (e.g. Birth Time / Time of Birth)
+    if (isTimeOnlyLabel(norm)) {
+      const time24 = to24HourTime(val);
+      const serialized = normalizeTime(val) || val;
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: serialized,
+        sourceOrder: item.sourceOrder,
+        fieldKind: time24 ? "time" : "text",
+        timeValue: time24,
+        originalValue: val,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        "extracted",
+        "high",
+        "Explicit time label match",
+        {
+          sourceText: val,
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3d. About / Personal Description label (never populate from document titles/headings)
+    if (isAboutLabel(norm)) {
       if (!isDocumentTitle(val) && !isDisallowedDocumentTitleOrHeading(val)) {
-        personalInfo.personalDescription = personalInfo.personalDescription
-          ? `${personalInfo.personalDescription}\n${val}`
-          : val;
-        provenance["personalDescription"] = makeProvenance(
-          "personalDescription",
+        const entry: AdditionalDetailEntry = {
+          id: generateUUID(),
+          label: rawLabel,
+          value: val,
+          sourceOrder: item.sourceOrder,
+          fieldKind: "text",
+          originalValue: val,
+        };
+        additionalDetails.push(entry);
+        provenance[`additional.${entry.id}`] = makeProvenance(
+          `additional.${entry.id}`,
           "extracted",
           "high",
-          "Explicit personal description / about candidate label match",
+          "Explicit descriptive label preserved in additionalDetails",
           {
             sourceText: val,
-            sourceLabel: item.label,
+            sourceLabel: rawLabel,
             section: item.sectionTitle,
             pageNumber: item.pageNumber,
           }
@@ -591,25 +357,83 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // Fallback: Preserve EVERY recognizable label-value pair (horoscope, diet, blood group, hobbies, unknown custom attributes)
-    const customLabel = formatCustomLabel(item);
-    personalInfo.customFields?.push({
-      label: customLabel,
+    // 3e. Phone / Contact labels (preserve all numbers and original label)
+    if (isPhoneLabel(norm)) {
+      const extracted = extractAndNormalizePhones(val);
+      const serialized = extracted.length > 0 ? extracted.join(", ") : val;
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: serialized,
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: val,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        "extracted",
+        "high",
+        "Explicit contact label match preserving original label and all phone numbers",
+        {
+          sourceText: val,
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3f. Email labels (preserve original label)
+    if (isEmailLabel(norm)) {
+      const emailMatch = val.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+      const serialized = emailMatch ? normalizeEmail(emailMatch[0]) || emailMatch[0] : val;
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: serialized,
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: val,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        "extracted",
+        "high",
+        "Explicit email label match preserving original label",
+        {
+          sourceText: val,
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3g. All other label-value pairs (Birthplace, Height, Complexion, Salary, Rashi, Star,
+    //     Gothram, Religion/Caste, Address, Gender, Marital Status, Languages, unknown custom labels)
+    const entry: AdditionalDetailEntry = {
+      id: generateUUID(),
+      label: rawLabel,
       value: val,
-    });
-    const isKnownCustom = /^(?:rashi|rasi|zodiac|star|nakshatra|gothram|gotra|diet|blood\s*group|hobbies|interests?)$/i.test(
-      norm
-    );
-    provenance[customLabel] = makeProvenance(
-      customLabel,
+      sourceOrder: item.sourceOrder,
+      fieldKind: "text",
+      originalValue: val,
+    };
+    additionalDetails.push(entry);
+    provenance[`additional.${entry.id}`] = makeProvenance(
+      `additional.${entry.id}`,
       "extracted",
-      isKnownCustom ? "high" : "medium",
-      isKnownCustom
-        ? "Explicit horoscope/biodata custom attribute label match"
-        : "Generic recognizable label-value pair preserved in customFields",
+      "high",
+      "Preserved original label-value pair in source order",
       {
-        sourceText: val,
-        sourceLabel: item.label,
+        sourceText: item.rawLines.join(" "),
+        sourceLabel: rawLabel,
         section: item.sectionTitle,
         pageNumber: item.pageNumber,
       }
@@ -627,11 +451,17 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     }
 
     if (item.section === "about") {
-      personalInfo.personalDescription = personalInfo.personalDescription
-        ? `${personalInfo.personalDescription}\n${line}`
-        : line;
-      provenance["personalDescription"] = makeProvenance(
-        "personalDescription",
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: item.sectionTitle || "About Candidate",
+        value: line,
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: line,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
         "extracted",
         "medium",
         "Narrative text extracted from About section",
@@ -646,14 +476,19 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     }
 
     if (item.section === "family") {
-      personalInfo.familyBackground = personalInfo.familyBackground
-        ? `${personalInfo.familyBackground}\n${line}`
-        : line;
-      provenance["familyBackground"] = makeProvenance(
-        "familyBackground",
+      const entry: FamilyDetailEntry = {
+        id: generateUUID(),
+        label: "Family Note",
+        value: line,
+        relation: "Family",
+        sourceOrder: item.sourceOrder,
+      };
+      familyDetails.push(entry);
+      provenance[`family.${entry.id}`] = makeProvenance(
+        `family.${entry.id}`,
         "extracted",
         "medium",
-        "Narrative text extracted from Family section",
+        "Unlabelled narrative line inside Family section",
         {
           sourceText: line,
           section: item.sectionTitle,
@@ -664,14 +499,18 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    if (
-      (item.section === "header" || item.section === "personal") &&
-      !personalInfo.gender &&
-      /^(?:male|female)$/i.test(line)
-    ) {
-      personalInfo.gender = titleCasePreserve(line);
-      provenance["gender"] = makeProvenance(
-        "gender",
+    if ((item.section === "header" || item.section === "personal") && /^(?:male|female)$/i.test(line)) {
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: "Gender",
+        value: line.replace(/\b\w/g, (c) => c.toUpperCase()),
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: line,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
         "extracted",
         "medium",
         "Standalone gender keyword inside header/personal section",
@@ -685,52 +524,60 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    if (!personalInfo.email) {
-      const standaloneEmail = line.match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
-      if (standaloneEmail) {
-        personalInfo.email = normalizeEmail(standaloneEmail[1]) || standaloneEmail[1];
-        provenance["email"] = makeProvenance(
-          "email",
-          "extracted",
-          "medium",
-          "Standalone email pattern match",
-          {
-            sourceText: line,
-            section: item.sectionTitle,
-            pageNumber: item.pageNumber,
-          }
-        );
-        if (line.trim() === standaloneEmail[1]) {
-          item.consumed = true;
-          continue;
+    // Standalone email fallback
+    const standaloneEmail = line.match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
+    if (standaloneEmail && line.trim() === standaloneEmail[1]) {
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: "Email",
+        value: normalizeEmail(standaloneEmail[1]) || standaloneEmail[1],
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: line,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        "extracted",
+        "medium",
+        "Standalone email pattern match",
+        {
+          sourceText: line,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
         }
-      }
+      );
+      item.consumed = true;
+      continue;
     }
 
-    if (!personalInfo.phones?.length) {
-      const standalonePhone = line.match(
-        /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3}[-.\s]?\d{3,4}/
-      );
-      if (standalonePhone && standalonePhone[0].replace(/\D/g, "").length >= 10) {
-        const normalized = normalizePhone(standalonePhone[0]);
-        personalInfo.phones = [normalized];
-        personalInfo.phone = normalized;
-        provenance["phone"] = makeProvenance(
-          "phone",
-          "extracted",
-          "medium",
-          "Standalone phone number pattern match",
-          {
-            sourceText: line,
-            section: item.sectionTitle,
-            pageNumber: item.pageNumber,
-          }
-        );
-        if (line.trim() === standalonePhone[0].trim()) {
-          item.consumed = true;
-          continue;
+    // Standalone phone fallback
+    const standalonePhone = line.match(
+      /^(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3}[-.\s]?\d{3,4}$/
+    );
+    if (standalonePhone && standalonePhone[0].replace(/\D/g, "").length >= 10) {
+      const entry: AdditionalDetailEntry = {
+        id: generateUUID(),
+        label: "Contact No",
+        value: normalizePhone(standalonePhone[0]),
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: line,
+      };
+      additionalDetails.push(entry);
+      provenance[`additional.${entry.id}`] = makeProvenance(
+        `additional.${entry.id}`,
+        "extracted",
+        "medium",
+        "Standalone phone number pattern match",
+        {
+          sourceText: line,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
         }
-      }
+      );
+      item.consumed = true;
+      continue;
     }
 
     unclassifiedFields.push({
@@ -738,18 +585,36 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       text: line,
       section: item.sectionTitle,
       pageNumber: item.pageNumber,
-      reason: "Unlabelled text line could not be unambiguously mapped to a standard biodata field",
+      sourceOrder: item.sourceOrder,
+      reason: "Unlabelled text line could not be unambiguously mapped to a biodata field",
     });
     item.consumed = true;
   }
 
+  // Normalize sourceOrder to contiguous 1..N across extracted body items (preserving relative order)
+  const orderedRefs: Array<{ sourceOrder?: number }> = [
+    ...education,
+    ...employment,
+    ...familyDetails,
+    ...additionalDetails,
+    ...unclassifiedFields,
+  ];
+  orderedRefs
+    .map((ref, idx) => ({ ref, idx, order: ref.sourceOrder ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
+    .forEach((entry, seqIdx) => {
+      entry.ref.sourceOrder = seqIdx + 1;
+    });
+
   return {
     fullName,
+    candidateNameLabel,
     candidateNames: nameResult.candidateNames,
     personalInfo,
     education,
     employment,
     familyDetails,
+    additionalDetails,
     unclassifiedFields,
     provenance,
     rawExtractedText: rawText,

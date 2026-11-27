@@ -8,6 +8,7 @@ import {
 
 export interface ParsedNameResult {
   primaryName: string | null;
+  primaryLabel?: string;
   candidateNames: string[];
   sourceMethod?: "explicit_label" | "header_line";
   requiresConfirmation?: boolean;
@@ -38,7 +39,6 @@ function isCandidateNameLabel(item: ParsedLabelValueItem): boolean {
   if (EXPLICIT_CANDIDATE_NAME_LABELS.has(item.normalizedLabel)) {
     return true;
   }
-  // Allow generic "Name:" in header, personal, or about sections (never in family/contact/education/employment)
   if (
     item.normalizedLabel === GENERIC_NAME_LABEL &&
     (item.section === "header" || item.section === "personal" || item.section === "about")
@@ -50,7 +50,8 @@ function isCandidateNameLabel(item: ParsedLabelValueItem): boolean {
 
 /**
  * Parses candidate names using explicit candidate labels and structural header analysis.
- * Excludes document titles (e.g. "Bio-Data", "Resume") and section headings.
+ * Preserves the original source label when explicitly provided, and excludes document titles
+ * (e.g. "Bio-Data", "Resume") and section headings.
  */
 export function parseCandidateNamesFromStructure(
   text: string,
@@ -59,8 +60,9 @@ export function parseCandidateNamesFromStructure(
   const docStructure = structure || parseSectionBlocks(text);
   const explicitCandidates: string[] = [];
   const sourceItemIds: string[] = [];
+  let primaryLabel: string | undefined;
 
-  // 1. Check inline "Bio-Data of <Name>" / "Profile of <Name>" in raw lines
+  // 1. Check inline "Bio-Data of <Name>" / "Profile of <Name>"
   const bioOfMatch = text.match(
     /(?:^|\n)\s*(?:bio[\s\-]*data|profile|curriculum\s+vitae|resume)\s+of(?:\s*[:\-=]\s*|\s+)([^\n\r]+)/i
   );
@@ -82,6 +84,9 @@ export function parseCandidateNamesFromStructure(
     if (validated.isValid) {
       item.consumed = true;
       sourceItemIds.push(item.id);
+      if (!primaryLabel) {
+        primaryLabel = item.label.trim();
+      }
       if (!explicitCandidates.includes(validated.sanitizedName)) {
         explicitCandidates.push(validated.sanitizedName);
       }
@@ -91,6 +96,7 @@ export function parseCandidateNamesFromStructure(
   if (explicitCandidates.length > 0) {
     return {
       primaryName: explicitCandidates[0],
+      primaryLabel,
       candidateNames: explicitCandidates,
       sourceMethod: "explicit_label",
       requiresConfirmation: explicitCandidates.length > 1,
@@ -98,7 +104,7 @@ export function parseCandidateNamesFromStructure(
     };
   }
 
-  // 3. Structural header-line analysis (only lines in "header" section before first section heading / labeled pair)
+  // 3. Structural header-line analysis (only unlabelled lines in "header" section before first heading/field)
   const headerCandidates: string[] = [];
   const headerIds: string[] = [];
 
@@ -107,7 +113,6 @@ export function parseCandidateNamesFromStructure(
       break;
     }
     if (item.kind === "label_value") {
-      // Stop header line scanning once labeled fields start
       break;
     }
 
@@ -116,7 +121,6 @@ export function parseCandidateNamesFromStructure(
       continue;
     }
 
-    // Skip lines with digits, colons, emails, urls, or non-name metadata hints
     if (/\d/.test(line) || /[:@/]/.test(line) || /https?:\/\//i.test(line)) {
       continue;
     }
@@ -137,6 +141,7 @@ export function parseCandidateNamesFromStructure(
   const primaryName = headerCandidates.length > 0 ? headerCandidates[0] : null;
   return {
     primaryName,
+    primaryLabel: undefined,
     candidateNames: headerCandidates,
     sourceMethod: headerCandidates.length > 0 ? "header_line" : undefined,
     requiresConfirmation: headerCandidates.length > 1,
