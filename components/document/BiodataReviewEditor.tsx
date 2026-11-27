@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { EducationEntry, EmploymentEntry, StructuredBiodata } from "@/types/biodata";
+import {
+  EducationEntry,
+  EmploymentEntry,
+  FamilyDetailEntry,
+  StructuredBiodata,
+  UnclassifiedBiodataItem,
+} from "@/types/biodata";
 import { validateName } from "@/lib/document-processing/validation/nameValidator";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { generatePrefixedId } from "@/lib/utils/uuid";
@@ -9,7 +15,7 @@ import styles from "./DocumentProcessing.module.css";
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
+  ArrowRightCircle,
   Code,
   Copy,
   Plus,
@@ -26,6 +32,16 @@ interface BiodataReviewEditorProps {
   onCancel?: () => void;
 }
 
+const PRESET_GENDERS = ["Male", "Female", "Non-Binary", "Other"];
+const PRESET_MARITAL_STATUSES = [
+  "Never Married",
+  "Unmarried",
+  "Single",
+  "Divorced",
+  "Widowed",
+  "Awaiting Divorce",
+];
+
 export function BiodataReviewEditor({
   initialBiodata,
   documentFileName,
@@ -40,15 +56,19 @@ export function BiodataReviewEditor({
   const [copiedJson, setCopiedJson] = useState(false);
 
   // Update field provenance to user_modified
-  const markProvenanceModified = (field: string) => {
+  const markProvenanceModified = (field: string, status: "user_modified" | "user_entered" = "user_modified") => {
     setBiodata((prev) => ({
       ...prev,
       provenance: {
         ...prev.provenance,
         [field]: {
+          ...prev.provenance[field],
           field,
-          status: "user_modified",
-          confidence: 100,
+          status,
+          isAmbiguous: false,
+          confidence: "high",
+          confidenceBasis:
+            status === "user_entered" ? "User entered during review" : "User modified during review",
         },
       },
     }));
@@ -73,22 +93,64 @@ export function BiodataReviewEditor({
           field: "fullName",
           sourceText: newName,
           status: prev.provenance["fullName"]?.status === "missing" ? "user_entered" : "user_modified",
-          confidence: 100,
+          isAmbiguous: false,
+          confidence: "high",
+          confidenceBasis: "User confirmed or modified candidate name",
         },
       },
     }));
   };
 
   // Personal Info Field updates
-  const handlePersonalInfoChange = (field: keyof typeof biodata.personalInfo, value: any) => {
+  const handlePersonalInfoChange = <K extends keyof StructuredBiodata["personalInfo"]>(
+    field: K,
+    value: StructuredBiodata["personalInfo"][K]
+  ) => {
     setBiodata((prev) => ({
       ...prev,
       personalInfo: {
         ...prev.personalInfo,
         [field]: value,
+        ...(field === "dateOfBirth" ? { dobIsAmbiguous: false } : {}),
       },
     }));
     markProvenanceModified(field as string);
+  };
+
+  // Multi-phone management synchronized with both personalInfo.phones and personalInfo.phone
+  const phoneEntries: string[] =
+    biodata.personalInfo.phones && biodata.personalInfo.phones.length > 0
+      ? biodata.personalInfo.phones
+      : biodata.personalInfo.phone
+        ? [biodata.personalInfo.phone]
+        : [""];
+
+  const updatePhonesState = (nextPhones: string[]) => {
+    const cleaned = nextPhones.map((p) => p.trim()).filter(Boolean);
+    setBiodata((prev) => ({
+      ...prev,
+      personalInfo: {
+        ...prev.personalInfo,
+        phones: nextPhones,
+        phone: cleaned.length > 0 ? cleaned.join(", ") : undefined,
+      },
+    }));
+    markProvenanceModified("phone");
+  };
+
+  const handlePhoneChange = (index: number, value: string) => {
+    const next = [...phoneEntries];
+    next[index] = value;
+    updatePhonesState(next);
+  };
+
+  const handleAddPhone = () => {
+    updatePhonesState([...phoneEntries, ""]);
+  };
+
+  const handleRemovePhone = (index: number) => {
+    const next = phoneEntries.filter((_, idx) => idx !== index);
+    updatePhonesState(next);
   };
 
   // Education list management
@@ -111,6 +173,7 @@ export function BiodataReviewEditor({
       ...prev,
       education: prev.education.map((e) => (e.id === id ? { ...e, ...updates } : e)),
     }));
+    markProvenanceModified(`education.${id}`);
   };
 
   const handleRemoveEducation = (id: string) => {
@@ -126,6 +189,7 @@ export function BiodataReviewEditor({
       id: generatePrefixedId("emp"),
       designation: "",
       employer: "",
+      location: "",
       duration: "",
     };
     setBiodata((prev) => ({
@@ -139,12 +203,43 @@ export function BiodataReviewEditor({
       ...prev,
       employment: prev.employment.map((e) => (e.id === id ? { ...e, ...updates } : e)),
     }));
+    markProvenanceModified(`employment.${id}`);
   };
 
   const handleRemoveEmployment = (id: string) => {
     setBiodata((prev) => ({
       ...prev,
       employment: prev.employment.filter((e) => e.id !== id),
+    }));
+  };
+
+  // Structured Family Details management
+  const familyDetails = biodata.familyDetails || [];
+
+  const handleAddFamilyDetail = () => {
+    const newEntry: FamilyDetailEntry = {
+      id: generatePrefixedId("fam"),
+      label: "",
+      value: "",
+    };
+    setBiodata((prev) => ({
+      ...prev,
+      familyDetails: [...(prev.familyDetails || []), newEntry],
+    }));
+  };
+
+  const handleUpdateFamilyDetail = (id: string, updates: Partial<FamilyDetailEntry>) => {
+    setBiodata((prev) => ({
+      ...prev,
+      familyDetails: (prev.familyDetails || []).map((f) => (f.id === id ? { ...f, ...updates } : f)),
+    }));
+    markProvenanceModified(`family.${id}`);
+  };
+
+  const handleRemoveFamilyDetail = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      familyDetails: (prev.familyDetails || []).filter((f) => f.id !== id),
     }));
   };
 
@@ -183,6 +278,52 @@ export function BiodataReviewEditor({
     }));
   };
 
+  // Unclassified items resolution
+  const unclassifiedFields = biodata.unclassifiedFields || [];
+
+  const handlePromoteUnclassifiedToCustom = (item: UnclassifiedBiodataItem) => {
+    setBiodata((prev) => ({
+      ...prev,
+      personalInfo: {
+        ...prev.personalInfo,
+        customFields: [
+          ...(prev.personalInfo.customFields || []),
+          { label: item.section ? `${item.section} Note` : "Additional Detail", value: item.text },
+        ],
+      },
+      unclassifiedFields: (prev.unclassifiedFields || []).filter((u) => u.id !== item.id),
+    }));
+  };
+
+  const handleDismissUnclassified = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      unclassifiedFields: (prev.unclassifiedFields || []).filter((u) => u.id !== id),
+    }));
+  };
+
+  // Clean empty transient array slots before submission while keeping authoritative JSON synced
+  const buildSubmissionPayload = (current: StructuredBiodata): StructuredBiodata => {
+    const cleanedPhones = (current.personalInfo.phones || [])
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    return {
+      ...current,
+      personalInfo: {
+        ...current.personalInfo,
+        phones: cleanedPhones.length > 0 ? cleanedPhones : undefined,
+        phone: cleanedPhones.length > 0 ? cleanedPhones.join(", ") : current.personalInfo.phone?.trim() || undefined,
+        customFields: (current.personalInfo.customFields || []).filter(
+          (cf) => cf.label.trim() || cf.value.trim()
+        ),
+      },
+      familyDetails: (current.familyDetails || []).filter(
+        (f) => f.label.trim() || f.value.trim()
+      ),
+    };
+  };
+
   // Submit Handler
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,14 +334,24 @@ export function BiodataReviewEditor({
       return;
     }
 
-    const validation = validateBiodata(biodata);
+    if (
+      (biodata.candidateNames || []).length > 1 &&
+      biodata.provenance["fullName"]?.status === "uncertain"
+    ) {
+      setNameError(
+        "Multiple candidate names were detected. Please click or confirm the correct candidate name above before submitting."
+      );
+      return;
+    }
+
+    const payload = buildSubmissionPayload(biodata);
+    const validation = validateBiodata(payload);
     if (!validation.isValid) {
       setNameError(validation.errors[0]?.message || "Please resolve validation errors before submitting.");
       return;
     }
 
-    // Submit authoritative JSON
-    onSubmit(biodata);
+    onSubmit(payload);
   };
 
   const copyJson = () => {
@@ -211,6 +362,11 @@ export function BiodataReviewEditor({
 
   const isNameMissing = !biodata.fullName.trim();
   const hasMultipleCandidates = (biodata.candidateNames || []).length > 1;
+  const needsNameConfirmation =
+    hasMultipleCandidates && biodata.provenance["fullName"]?.status === "uncertain";
+
+  const genderValue = biodata.personalInfo.gender || "";
+  const maritalValue = biodata.personalInfo.maritalStatus || "";
 
   const renderProvenanceBadge = (fieldKey: string) => {
     const prov = biodata.provenance[fieldKey];
@@ -221,6 +377,9 @@ export function BiodataReviewEditor({
     }
     if (prov.status === "user_entered") {
       return <span className={`${styles.provenanceBadge} ${styles.provenanceEntered}`}>Entered</span>;
+    }
+    if (prov.status === "uncertain") {
+      return <span className={`${styles.provenanceBadge} ${styles.provenanceUncertain}`}>Needs Review</span>;
     }
     if (prov.status === "extracted") {
       return <span className={`${styles.provenanceBadge} ${styles.provenanceExtracted}`}>Extracted</span>;
@@ -279,9 +438,13 @@ export function BiodataReviewEditor({
       {/* Multiple Candidate Names Selection Banner */}
       {hasMultipleCandidates && (
         <div className={styles.candidateNamesBanner}>
-          <div className={styles.candidateNamesTitle}>Multiple Possible Names Detected</div>
+          <div className={styles.candidateNamesTitle}>
+            {needsNameConfirmation
+              ? "Confirmation Required: Multiple Possible Names Detected"
+              : "Candidate Name Confirmed"}
+          </div>
           <p style={{ margin: "0 0 0.5rem 0", fontSize: "0.825rem", color: "var(--foreground)" }}>
-            We identified multiple candidate names in your document. Click the correct candidate name below:
+            We identified multiple plausible candidate names in your document. Click the correct candidate name below to confirm:
           </p>
           <div className={styles.candidatePills}>
             {biodata.candidateNames.map((cand) => (
@@ -354,6 +517,36 @@ export function BiodataReviewEditor({
               )}
             </div>
 
+            {/* Birth Time */}
+            <div className={styles.formGroup}>
+              <label className={styles.fieldLabel}>
+                <span>Birth Time</span>
+                {renderProvenanceBadge("birthTime")}
+              </label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="e.g. 10:43 PM"
+                value={biodata.personalInfo.birthTime || ""}
+                onChange={(e) => handlePersonalInfoChange("birthTime", e.target.value)}
+              />
+            </div>
+
+            {/* Birthplace */}
+            <div className={styles.formGroup}>
+              <label className={styles.fieldLabel}>
+                <span>Birthplace</span>
+                {renderProvenanceBadge("birthPlace")}
+              </label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="e.g. Kuala Lumpur, Malaysia"
+                value={biodata.personalInfo.birthPlace || ""}
+                onChange={(e) => handlePersonalInfoChange("birthPlace", e.target.value)}
+              />
+            </div>
+
             {/* Age */}
             <div className={styles.formGroup}>
               <label className={styles.fieldLabel}>
@@ -377,15 +570,49 @@ export function BiodataReviewEditor({
               </label>
               <select
                 className={styles.input}
-                value={biodata.personalInfo.gender || ""}
+                value={genderValue}
                 onChange={(e) => handlePersonalInfoChange("gender", e.target.value)}
               >
                 <option value="">Select Gender...</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Non-Binary">Non-Binary</option>
-                <option value="Other">Other</option>
+                {PRESET_GENDERS.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+                {genderValue && !PRESET_GENDERS.includes(genderValue) && (
+                  <option value={genderValue}>{genderValue}</option>
+                )}
               </select>
+            </div>
+
+            {/* Height */}
+            <div className={styles.formGroup}>
+              <label className={styles.fieldLabel}>
+                <span>Height</span>
+                {renderProvenanceBadge("height")}
+              </label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="e.g. 5ft 7inch"
+                value={biodata.personalInfo.height || ""}
+                onChange={(e) => handlePersonalInfoChange("height", e.target.value)}
+              />
+            </div>
+
+            {/* Complexion */}
+            <div className={styles.formGroup}>
+              <label className={styles.fieldLabel}>
+                <span>Complexion</span>
+                {renderProvenanceBadge("complexion")}
+              </label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="e.g. Fair, Wheatish"
+                value={biodata.personalInfo.complexion || ""}
+                onChange={(e) => handlePersonalInfoChange("complexion", e.target.value)}
+              />
             </div>
 
             {/* Marital Status */}
@@ -396,15 +623,18 @@ export function BiodataReviewEditor({
               </label>
               <select
                 className={styles.input}
-                value={biodata.personalInfo.maritalStatus || ""}
+                value={maritalValue}
                 onChange={(e) => handlePersonalInfoChange("maritalStatus", e.target.value)}
               >
                 <option value="">Select Marital Status...</option>
-                <option value="Never Married">Never Married</option>
-                <option value="Single">Single</option>
-                <option value="Divorced">Divorced</option>
-                <option value="Widowed">Widowed</option>
-                <option value="Awaiting Divorce">Awaiting Divorce</option>
+                {PRESET_MARITAL_STATUSES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+                {maritalValue && !PRESET_MARITAL_STATUSES.includes(maritalValue) && (
+                  <option value={maritalValue}>{maritalValue}</option>
+                )}
               </select>
             </div>
 
@@ -447,25 +677,66 @@ export function BiodataReviewEditor({
               <input
                 type="text"
                 className={styles.input}
-                placeholder="e.g. Brahmin, Patel, Vaishnav"
+                placeholder="e.g. Kapu, Brahmin, Patel"
                 value={biodata.personalInfo.community || ""}
                 onChange={(e) => handlePersonalInfoChange("community", e.target.value)}
               />
             </div>
 
-            {/* Phone */}
+            {/* Salary / Annual Income */}
             <div className={styles.formGroup}>
               <label className={styles.fieldLabel}>
-                <span>Phone / Contact Number</span>
-                {renderProvenanceBadge("phone")}
+                <span>Salary / Annual Income</span>
+                {renderProvenanceBadge("salary")}
               </label>
               <input
                 type="text"
                 className={styles.input}
-                placeholder="e.g. +91 9876543210"
-                value={biodata.personalInfo.phone || ""}
-                onChange={(e) => handlePersonalInfoChange("phone", e.target.value)}
+                placeholder="e.g. 27 Lakh/Annum"
+                value={biodata.personalInfo.salary || ""}
+                onChange={(e) => handlePersonalInfoChange("salary", e.target.value)}
               />
+            </div>
+
+            {/* Phone / Contact Numbers */}
+            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
+              <label className={styles.fieldLabel}>
+                <span>Phone / Contact Numbers</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  {renderProvenanceBadge("phone")}
+                  <button
+                    type="button"
+                    className={styles.addItemButton}
+                    style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}
+                    onClick={handleAddPhone}
+                  >
+                    <Plus size={12} /> Add Phone
+                  </button>
+                </div>
+              </label>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                {phoneEntries.map((phoneVal, idx) => (
+                  <div key={idx} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                    <input
+                      type="text"
+                      className={styles.input}
+                      placeholder="e.g. +10911922933"
+                      value={phoneVal}
+                      onChange={(e) => handlePhoneChange(idx, e.target.value)}
+                    />
+                    {phoneEntries.length > 1 && (
+                      <button
+                        type="button"
+                        className={styles.removeButton}
+                        title="Remove phone number"
+                        onClick={() => handleRemovePhone(idx)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
             {/* Email */}
@@ -532,6 +803,21 @@ export function BiodataReviewEditor({
                 }
               />
             </div>
+
+            {/* Address */}
+            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
+              <label className={styles.fieldLabel}>
+                <span>Address</span>
+                {renderProvenanceBadge("address")}
+              </label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="e.g. Pentagon, Washington DC, USA"
+                value={biodata.personalInfo.address || ""}
+                onChange={(e) => handlePersonalInfoChange("address", e.target.value)}
+              />
+            </div>
           </div>
         </div>
 
@@ -557,7 +843,10 @@ export function BiodataReviewEditor({
               {biodata.education.map((edu, idx) => (
                 <div key={edu.id} className={styles.repeatableCard}>
                   <div className={styles.repeatableCardHeader}>
-                    <span className={styles.repeatableIndex}>Education #{idx + 1}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      <span className={styles.repeatableIndex}>Education #{idx + 1}</span>
+                      {renderProvenanceBadge(`education.${edu.id}`)}
+                    </div>
                     <button
                       type="button"
                       className={styles.removeButton}
@@ -574,7 +863,7 @@ export function BiodataReviewEditor({
                       <input
                         type="text"
                         className={styles.input}
-                        placeholder="e.g. B.Tech, MBA, MCA"
+                        placeholder="e.g. BTech, MBA, MCA"
                         value={edu.qualification}
                         onChange={(e) => handleUpdateEducation(edu.id, { qualification: e.target.value })}
                       />
@@ -641,7 +930,10 @@ export function BiodataReviewEditor({
               {biodata.employment.map((emp, idx) => (
                 <div key={emp.id} className={styles.repeatableCard}>
                   <div className={styles.repeatableCardHeader}>
-                    <span className={styles.repeatableIndex}>Employment Role #{idx + 1}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      <span className={styles.repeatableIndex}>Employment Role #{idx + 1}</span>
+                      {renderProvenanceBadge(`employment.${emp.id}`)}
+                    </div>
                     <button
                       type="button"
                       className={styles.removeButton}
@@ -658,7 +950,7 @@ export function BiodataReviewEditor({
                       <input
                         type="text"
                         className={styles.input}
-                        placeholder="e.g. Senior Software Engineer"
+                        placeholder="e.g. Software Engineer - Team Lead"
                         value={emp.designation}
                         onChange={(e) => handleUpdateEmployment(emp.id, { designation: e.target.value })}
                       />
@@ -669,9 +961,20 @@ export function BiodataReviewEditor({
                       <input
                         type="text"
                         className={styles.input}
-                        placeholder="e.g. Acme Technologies"
+                        placeholder="e.g. MayTech India Private Limited"
                         value={emp.employer || ""}
                         onChange={(e) => handleUpdateEmployment(emp.id, { employer: e.target.value })}
+                      />
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel}>Work Location</label>
+                      <input
+                        type="text"
+                        className={styles.input}
+                        placeholder="e.g. Hyderabad"
+                        value={emp.location || ""}
+                        onChange={(e) => handleUpdateEmployment(emp.id, { location: e.target.value })}
                       />
                     </div>
 
@@ -692,28 +995,73 @@ export function BiodataReviewEditor({
           )}
         </div>
 
-        {/* Section 4: Family & Additional Details */}
+        {/* Section 4: Family, Horoscope & Additional Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>4. Family & Additional Details</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddCustomField}
-            >
-              <Plus size={14} /> Add Custom Field
-            </button>
+            <span>4. Family, Horoscope & Additional Details</span>
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              <button
+                type="button"
+                className={styles.addItemButton}
+                onClick={handleAddFamilyDetail}
+              >
+                <Plus size={14} /> Add Family Detail
+              </button>
+              <button
+                type="button"
+                className={styles.addItemButton}
+                onClick={handleAddCustomField}
+              >
+                <Plus size={14} /> Add Custom Field
+              </button>
+            </div>
           </div>
+
+          {/* Structured Family Details */}
+          {familyDetails.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Family Details</span>
+              {familyDetails.map((fam) => (
+                <div key={fam.id} style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    style={{ flex: "1 1 32%" }}
+                    placeholder="Relation / Label (e.g. Father's Name)"
+                    value={fam.label}
+                    onChange={(e) => handleUpdateFamilyDetail(fam.id, { label: e.target.value })}
+                  />
+                  <input
+                    type="text"
+                    className={styles.input}
+                    style={{ flex: "2 1 56%" }}
+                    placeholder="Value"
+                    value={fam.value}
+                    onChange={(e) => handleUpdateFamilyDetail(fam.id, { value: e.target.value })}
+                  />
+                  {renderProvenanceBadge(`family.${fam.id}`)}
+                  <button
+                    type="button"
+                    className={styles.removeButton}
+                    title="Remove family detail"
+                    onClick={() => handleRemoveFamilyDetail(fam.id)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className={styles.formGrid}>
             <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
               <label className={styles.fieldLabel}>
-                <span>Family Background</span>
+                <span>Family Background (Summary)</span>
                 {renderProvenanceBadge("familyBackground")}
               </label>
               <textarea
                 className={styles.textarea}
-                placeholder="Father's occupation, mother, siblings, etc."
+                placeholder="Optional narrative summary of family background..."
                 value={biodata.personalInfo.familyBackground || ""}
                 onChange={(e) => handlePersonalInfoChange("familyBackground", e.target.value)}
               />
@@ -733,31 +1081,33 @@ export function BiodataReviewEditor({
             </div>
           </div>
 
-          {/* Custom Fields */}
+          {/* Custom & Horoscope Fields */}
           {(biodata.personalInfo.customFields || []).length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "1rem" }}>
-              <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Custom Details</span>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.5rem" }}>
+              <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>Horoscope & Custom Details</span>
               {biodata.personalInfo.customFields?.map((cf, idx) => (
                 <div key={idx} style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
                   <input
                     type="text"
                     className={styles.input}
-                    style={{ flex: "1 1 30%" }}
-                    placeholder="Field Label (e.g. Height, Diet)"
+                    style={{ flex: "1 1 32%" }}
+                    placeholder="Field Label (e.g. Rashi, Star, Gothram)"
                     value={cf.label}
                     onChange={(e) => handleUpdateCustomField(idx, e.target.value, cf.value)}
                   />
                   <input
                     type="text"
                     className={styles.input}
-                    style={{ flex: "2 1 60%" }}
+                    style={{ flex: "2 1 56%" }}
                     placeholder="Value"
                     value={cf.value}
                     onChange={(e) => handleUpdateCustomField(idx, cf.label, e.target.value)}
                   />
+                  {renderProvenanceBadge(cf.label)}
                   <button
                     type="button"
                     className={styles.removeButton}
+                    title="Remove custom field"
                     onClick={() => handleRemoveCustomField(idx)}
                   >
                     <Trash2 size={16} />
@@ -767,6 +1117,46 @@ export function BiodataReviewEditor({
             </div>
           )}
         </div>
+
+        {/* Section 5: Unclassified Information (shown only if any unrecognized lines remain) */}
+        {unclassifiedFields.length > 0 && (
+          <div className={styles.section}>
+            <div className={styles.sectionTitle}>
+              <span>5. Unclassified Information (Review Required)</span>
+            </div>
+            <div className={styles.repeatableList}>
+              {unclassifiedFields.map((item) => (
+                <div key={item.id} className={styles.repeatableCard}>
+                  <div className={styles.repeatableCardHeader}>
+                    <span className={styles.repeatableIndex}>
+                      {item.section ? `Section: ${item.section}` : "Unclassified Line"}
+                    </span>
+                    <div style={{ display: "flex", gap: "0.5rem" }}>
+                      <button
+                        type="button"
+                        className={styles.addItemButton}
+                        style={{ padding: "0.25rem 0.6rem" }}
+                        onClick={() => handlePromoteUnclassifiedToCustom(item)}
+                      >
+                        <ArrowRightCircle size={14} /> Move to Custom Details
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.removeButton}
+                        title="Dismiss unclassified item"
+                        onClick={() => handleDismissUnclassified(item.id)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: "0.9rem" }}>{item.text}</div>
+                  <div style={{ fontSize: "0.78rem", color: "var(--muted-foreground)" }}>{item.reason}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Footer Actions */}
         <div className={styles.footerActions}>
@@ -784,7 +1174,7 @@ export function BiodataReviewEditor({
           <button
             type="submit"
             className={styles.primaryButton}
-            disabled={isSubmitting || isNameMissing}
+            disabled={isSubmitting || isNameMissing || needsNameConfirmation}
           >
             <Send size={16} />
             {isSubmitting ? "Submitting..." : "Submit Completed Biodata"}

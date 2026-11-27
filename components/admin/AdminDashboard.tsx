@@ -937,10 +937,22 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                     <strong>DOB:</strong> {reviewingSubmission.biodata.personalInfo.dateOfBirth || "N/A"}
                   </div>
                   <div>
+                    <strong>Birth Time:</strong> {reviewingSubmission.biodata.personalInfo.birthTime || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Birthplace:</strong> {reviewingSubmission.biodata.personalInfo.birthPlace || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Age:</strong> {reviewingSubmission.biodata.personalInfo.age || "N/A"}
+                  </div>
+                  <div>
                     <strong>Gender:</strong> {reviewingSubmission.biodata.personalInfo.gender || "N/A"}
                   </div>
                   <div>
-                    <strong>Location:</strong> {reviewingSubmission.biodata.personalInfo.location || "N/A"}
+                    <strong>Height:</strong> {reviewingSubmission.biodata.personalInfo.height || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Complexion:</strong> {reviewingSubmission.biodata.personalInfo.complexion || "N/A"}
                   </div>
                   <div>
                     <strong>Marital Status:</strong>{" "}
@@ -954,14 +966,29 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                       : ""}
                   </div>
                   <div>
-                    <strong>Phone:</strong> {reviewingSubmission.biodata.personalInfo.phone || "N/A"}
+                    <strong>Nationality:</strong> {reviewingSubmission.biodata.personalInfo.nationality || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Salary:</strong> {reviewingSubmission.biodata.personalInfo.salary || "N/A"}
+                  </div>
+                  <div>
+                    <strong>Phone:</strong>{" "}
+                    {reviewingSubmission.biodata.personalInfo.phones?.length
+                      ? reviewingSubmission.biodata.personalInfo.phones.join(", ")
+                      : reviewingSubmission.biodata.personalInfo.phone || "N/A"}
                   </div>
                   <div>
                     <strong>Email:</strong> {reviewingSubmission.biodata.personalInfo.email || "N/A"}
                   </div>
                   <div>
+                    <strong>Location:</strong> {reviewingSubmission.biodata.personalInfo.location || "N/A"}
+                  </div>
+                  <div>
                     <strong>Native Place:</strong>{" "}
                     {reviewingSubmission.biodata.personalInfo.nativePlace || "N/A"}
+                  </div>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <strong>Address:</strong> {reviewingSubmission.biodata.personalInfo.address || "N/A"}
                   </div>
                 </div>
 
@@ -1009,7 +1036,45 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                     <div key={idx} style={{ fontSize: "0.85rem", padding: "0.25rem 0" }}>
                       • <strong>{emp.designation}</strong>{" "}
                       {emp.employer ? `at ${emp.employer}` : ""}{" "}
+                      {emp.location ? `— ${emp.location}` : ""}{" "}
                       {emp.duration ? `(${emp.duration})` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(reviewingSubmission.biodata.familyDetails?.length ||
+                reviewingSubmission.biodata.personalInfo.familyBackground) && (
+                <div>
+                  <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Family Background</h4>
+                  {reviewingSubmission.biodata.familyDetails?.map((fam, idx) => (
+                    <div key={idx} style={{ fontSize: "0.85rem", padding: "0.2rem 0" }}>
+                      • <strong>{fam.label}:</strong> {fam.value}
+                    </div>
+                  ))}
+                  {reviewingSubmission.biodata.personalInfo.familyBackground && (
+                    <div style={{ fontSize: "0.85rem", padding: "0.25rem 0" }}>
+                      {reviewingSubmission.biodata.personalInfo.familyBackground}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {reviewingSubmission.biodata.personalInfo.personalDescription && (
+                <div>
+                  <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Personal Description</h4>
+                  <div style={{ fontSize: "0.85rem" }}>
+                    {reviewingSubmission.biodata.personalInfo.personalDescription}
+                  </div>
+                </div>
+              )}
+
+              {(reviewingSubmission.biodata.personalInfo.customFields || []).length > 0 && (
+                <div>
+                  <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Horoscope & Custom Details</h4>
+                  {reviewingSubmission.biodata.personalInfo.customFields?.map((cf, idx) => (
+                    <div key={idx} style={{ fontSize: "0.85rem", padding: "0.2rem 0" }}>
+                      • <strong>{cf.label}:</strong> {cf.value}
                     </div>
                   ))}
                 </div>

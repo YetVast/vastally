@@ -356,4 +356,62 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
   });
+
+  it("preserves all parsed John Smith biodata fields through submission and approval while protecting private contact fields on public feed", async () => {
+    const { parseBiodata } = await import("@/lib/document-processing/parsing/biodataParser");
+    const { SAMPLE_JOHN_SMITH_BIODATA } = await import("./fixtures/sampleBiodata");
+
+    const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
+    expect(parsed.fullName).toBe("John Smith");
+
+    const sub = await submissionService.createSubmission(seeker1, {
+      documentFileName: "john_smith_biodata.png",
+      documentFileSize: 185000,
+      documentMimeType: "image/png",
+      documentStoragePath: "private/john_smith_biodata.png",
+      biodata: parsed,
+    });
+
+    const approved = await submissionService.reviewSubmission(sub.submissionId, admin, {
+      action: "APPROVE",
+      remarks: "All fields verified",
+    });
+
+    expect(approved.status).toBe("APPROVED");
+
+    const storedProfile = await profileStore.getActiveProfileByUserId("seeker1");
+    expect(storedProfile).not.toBeNull();
+    const storedMap = new Map((storedProfile!.details || []).map((d) => [d.label, d.value]));
+
+    expect(storedProfile!.name).toBe("John Smith");
+    expect(storedMap.get("Phone")).toBe("+10911922933, +17611711811");
+    expect(storedMap.get("Address")).toBe("Pentagon, Washington DC, USA");
+    expect(storedMap.get("Occupation")).toBe("Software Engineer - Team Lead");
+    expect(storedMap.get("Company")).toBe("MayTech India Private Limited");
+    expect(storedMap.get("Work Location")).toBe("Hyderabad");
+    expect(storedMap.get("Salary")).toBe("27 Lakh/Annum");
+    expect(storedMap.get("Father's Name")).toBe("Jack Daniels");
+    expect(storedMap.get("Mother's Occupation")).toBe("Hollywood Actress");
+    expect(storedMap.get("Brother's Occupation")).toBe("FDI");
+    expect(storedMap.get("Rashi")).toBe("Midhuna/Gemini");
+    expect(storedMap.get("Star")).toBe("Jaista");
+    expect(storedMap.get("Gothram")).toBe("Paidipalla");
+
+    const publicFeed = await profileStore.listPublicProfiles({});
+    expect(publicFeed.profiles).toHaveLength(1);
+    const pub = publicFeed.profiles[0];
+    const pubMap = new Map(pub.details.map((d) => [d.label, d.value]));
+
+    // Sensitive contact info stripped from public feed
+    expect(pubMap.has("Phone")).toBe(false);
+    expect(pubMap.has("Address")).toBe(false);
+    expect(pubMap.has("Email")).toBe(false);
+
+    // Non-sensitive extracted info published cleanly
+    expect(pubMap.get("Occupation")).toBe("Software Engineer - Team Lead");
+    expect(pubMap.get("Company")).toBe("MayTech India Private Limited");
+    expect(pubMap.get("Work Location")).toBe("Hyderabad");
+    expect(pubMap.get("Father's Name")).toBe("Jack Daniels");
+    expect(pubMap.get("Rashi")).toBe("Midhuna/Gemini");
+  });
 });

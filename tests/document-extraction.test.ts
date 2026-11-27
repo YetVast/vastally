@@ -6,7 +6,12 @@ import {
 import { extractPdf } from "@/lib/document-processing/extraction/pdfExtractor";
 
 function createMinimalPdf(text = "Name: Rajesh Kumar Sharma\nOccupation: Software Engineer"): Uint8Array {
-  const content = `BT /F1 12 Tf 16 TL 50 700 Td (${text.replace(/[\r\n]+/g, ") Tj T* (")}) Tj ET`;
+  const escaped = text
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)")
+    .replace(/[\r\n]+/g, ") Tj T* (");
+  const content = `BT /F1 12 Tf 16 TL 50 700 Td (${escaped}) Tj ET`;
   const streamLength = content.length;
 
   const pdf = `%PDF-1.4
@@ -217,6 +222,45 @@ describe("Document Extraction Engine", () => {
       const profileInput = mapBiodataToProfileInput(parsed);
       expect(profileInput.name).toBe("Priya Patel");
       expect(profileInput.details?.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("extracts and parses the complete John Smith sample biodata through PDF extraction and schema mapping", async () => {
+      const { parseBiodata } = await import("@/lib/document-processing/parsing/biodataParser");
+      const { mapBiodataToProfileInput } = await import("@/lib/document-processing/mapping/schemaMapper");
+      const { SAMPLE_JOHN_SMITH_BIODATA } = await import("./fixtures/sampleBiodata");
+
+      const pdfBytes = createMinimalPdf(SAMPLE_JOHN_SMITH_BIODATA);
+      const extraction = await extractDocument(pdfBytes, "john-smith-biodata.pdf", "application/pdf");
+      expect(extraction.success).toBe(true);
+
+      const parsed = parseBiodata(extraction.extractedText);
+      expect(parsed.fullName).toBe("John Smith");
+      expect(parsed.candidateNames).toEqual(["John Smith"]);
+      expect(parsed.personalInfo.dateOfBirth).toBe("1997-07-27");
+      expect(parsed.personalInfo.birthTime).toBe("10:43 PM");
+      expect(parsed.personalInfo.birthPlace).toBe("Kuala Lumpur, Malaysia");
+      expect(parsed.personalInfo.height).toBe("5ft 7inch");
+      expect(parsed.personalInfo.complexion).toBe("Fair");
+      expect(parsed.personalInfo.salary).toBe("27 Lakh/Annum");
+      expect(parsed.personalInfo.religion).toBe("Hindu");
+      expect(parsed.personalInfo.community).toBe("Kapu");
+      expect(parsed.personalInfo.phones).toEqual(["+10911922933", "+17611711811"]);
+      expect(parsed.personalInfo.address).toBe("Pentagon, Washington DC, USA");
+      expect(parsed.personalInfo.personalDescription).toBeUndefined();
+      expect(parsed.education[0]).toMatchObject({
+        qualification: "BTech",
+        specialization: "Computer Science",
+      });
+      expect(parsed.employment[0]).toMatchObject({
+        designation: "Software Engineer - Team Lead",
+        employer: "MayTech India Private Limited",
+        location: "Hyderabad",
+      });
+      expect(parsed.familyDetails).toHaveLength(6);
+
+      const mapped = mapBiodataToProfileInput(parsed);
+      expect(mapped.name).toBe("John Smith");
+      expect(mapped.details?.length).toBeGreaterThanOrEqual(20);
     });
   });
 });

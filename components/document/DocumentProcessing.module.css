@@ -264,6 +264,11 @@
   color: #1e8e3e;
 }
 
+.provenanceUncertain {
+  background-color: rgba(249, 171, 0, 0.16);
+  color: #7b4300;
+}
+
 .input {
   width: 100%;
   padding: 0.65rem 0.85rem;
