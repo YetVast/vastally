@@ -894,8 +894,10 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                   <th>Submission ID</th>
                   <th>Submitted</th>
                   <th>Candidate Name</th>
-                  <th>Seeker Info</th>
-                  <th>Preference / Gender</th>
+                  <th>Seeker Account</th>
+                  <th>Preference</th>
+                  <th>Candidate Gender</th>
+                  <th>Seeker Gender</th>
                   <th>Documents</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -904,13 +906,13 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               <tbody>
                 {loadingSeeker ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: "center", padding: "2rem" }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "2rem" }}>
                       Loading seeker submissions...
                     </td>
                   </tr>
                 ) : seekerSubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: "center", padding: "2.5rem" }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "2.5rem" }}>
                       No seeker biodata submissions found.
                     </td>
                   </tr>
@@ -940,13 +942,14 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                           {sub.userEmail || sub.uid}
                         </div>
                       </td>
-                      <td>
-                        <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                          {sub.selection === "LOOKING_FOR_BRIDE" ? "Looking for Bride" : "Looking for Groom"}
-                        </div>
-                        <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
-                          Seeker: {sub.seekerGender === "MALE" ? "Male / Groom" : "Female / Bride"}
-                        </div>
+                      <td style={{ fontSize: "0.82rem", fontWeight: 600 }}>
+                        {sub.selection === "LOOKING_FOR_BRIDE" ? "Looking for Bride" : "Looking for Groom"}
+                      </td>
+                      <td style={{ fontSize: "0.82rem" }}>
+                        {(sub.candidateGender || sub.lookingFor) === "FEMALE" ? "Female" : "Male"}
+                      </td>
+                      <td style={{ fontSize: "0.82rem" }}>
+                        {sub.seekerGender === "MALE" ? "Male" : "Female"}
                       </td>
                       <td>
                         <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
@@ -1460,11 +1463,11 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                 </div>
               )}
 
-              {/* Inline Authenticated Document Preview */}
+              {/* Inline Authenticated Document Preview with Document Navigation */}
               {previewDocPath && (() => {
-                const activeDoc = reviewingSeekerSub.documentPaths.find(
-                  (d) => d.githubPath === previewDocPath
-                );
+                const docs = reviewingSeekerSub.documentPaths;
+                const activeIndex = docs.findIndex((d) => d.githubPath === previewDocPath);
+                const activeDoc = activeIndex >= 0 ? docs[activeIndex] : undefined;
                 const proxyUrl = `/api/github-content?path=${encodeURIComponent(previewDocPath)}`;
                 const isPdf =
                   activeDoc?.mimeType === "application/pdf" ||
@@ -1479,6 +1482,42 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                       background: "var(--muted)",
                     }}
                   >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        padding: "0.5rem 0.75rem",
+                        background: "var(--secondary)",
+                        borderBottom: "1px solid var(--border)",
+                        fontSize: "0.8rem",
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span>
+                        Document {activeIndex + 1} of {docs.length}: {activeDoc?.originalFileName || previewDocPath}
+                      </span>
+                      <div style={{ display: "flex", gap: "0.4rem" }}>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+                          disabled={activeIndex <= 0}
+                          onClick={() => setPreviewDocPath(docs[activeIndex - 1].githubPath)}
+                        >
+                          ← Previous
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+                          disabled={activeIndex < 0 || activeIndex >= docs.length - 1}
+                          onClick={() => setPreviewDocPath(docs[activeIndex + 1].githubPath)}
+                        >
+                          Next →
+                        </button>
+                      </div>
+                    </div>
                     {isPdf ? (
                       <iframe
                         src={proxyUrl}

@@ -25,6 +25,10 @@ export class FirestoreSeekerSubmissionStore implements ISeekerSubmissionStore {
     this.db = getFirestore();
   }
 
+  generateSubmissionId(): string {
+    return this.db.collection(this.collectionName).doc().id;
+  }
+
   async saveSubmission(submission: SeekerSubmissionRecord): Promise<void> {
     await this.db.collection(this.collectionName).doc(submission.submissionId).set(submission);
   }

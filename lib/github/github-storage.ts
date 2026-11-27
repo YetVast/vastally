@@ -1,8 +1,18 @@
 /**
  * Server-side GitHub API integration for VastAlliance document storage.
- * Credentials are read exclusively from environment variables.
- * Never expose tokens in client code.
+ * Targets strictly the dedicated private `YVSApps_Data_VastAlliance` repository
+ * using the administrator's connected GitHub account (via encrypted OAuth connection
+ * or optional server-side GITHUB_PAT fallback).
+ * Never exposes tokens in client code.
  */
+import {
+  DATA_REPO_NAME,
+  getVastAllianceRepository,
+  resolveActiveGitHubContext,
+} from "./github-storage-auth";
+import { getGitHubConnectionStore } from "@/lib/db";
+
+export { DATA_REPO_NAME };
 
 export interface GitHubUploadResult {
   path: string;
@@ -13,6 +23,7 @@ export interface GitHubUploadResult {
 export interface GitHubConfig {
   owner: string;
   repo: string;
+  repoId?: number;
   branch: string;
   token: string;
 }
@@ -36,17 +47,47 @@ export class GitHubPartialUploadError extends Error {
   }
 }
 
-function getGitHubConfig(): GitHubConfig {
-  const token = process.env.GITHUB_PAT;
-  const owner = process.env.GITHUB_REPO_OWNER;
-  const repo = process.env.GITHUB_REPO_NAME;
-  const branch = process.env.GITHUB_REPO_BRANCH || "main";
+/**
+ * Resolve verified active GitHub config for `YVSApps_Data_VastAlliance`.
+ * Verifies repository existence and privacy before returning when `verifyPrivate` is true.
+ */
+export async function getGitHubConfig(options?: {
+  verifyPrivate?: boolean;
+}): Promise<GitHubConfig> {
+  const ctx = await resolveActiveGitHubContext();
 
-  if (!token) throw new Error("GITHUB_PAT environment variable is not configured.");
-  if (!owner) throw new Error("GITHUB_REPO_OWNER environment variable is not configured.");
-  if (!repo) throw new Error("GITHUB_REPO_NAME environment variable is not configured.");
+  if (options?.verifyPrivate) {
+    const repoInfo = await getVastAllianceRepository(ctx.owner, ctx.token);
+    if (!repoInfo) {
+      const err = new Error(
+        `Private repository "${DATA_REPO_NAME}" does not exist under @${ctx.owner}. Please provision it in Admin Settings.`
+      );
+      (err as unknown as { status: number }).status = 503;
+      throw err;
+    }
+    if (!repoInfo.private) {
+      const err = new Error(
+        `Repository "${DATA_REPO_NAME}" is not private. Biodata storage is blocked until the repository is private.`
+      );
+      (err as unknown as { status: number }).status = 403;
+      throw err;
+    }
+    return {
+      token: ctx.token,
+      owner: repoInfo.owner.login,
+      repo: DATA_REPO_NAME,
+      repoId: repoInfo.id,
+      branch: repoInfo.default_branch || ctx.branch,
+    };
+  }
 
-  return { token, owner, repo, branch };
+  return {
+    token: ctx.token,
+    owner: ctx.owner,
+    repo: DATA_REPO_NAME,
+    repoId: ctx.repoId,
+    branch: ctx.branch,
+  };
 }
 
 /**
@@ -60,7 +101,7 @@ export async function uploadFileToGitHub(
   commitMessage: string,
   existingSha?: string
 ): Promise<GitHubUploadResult> {
-  const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${filePath}`;
 
   const body: Record<string, unknown> = {
     message: commitMessage,
@@ -86,6 +127,20 @@ export async function uploadFileToGitHub(
   if (!response.ok) {
     const errorBody = await response.text();
     const rateRemaining = response.headers.get("x-ratelimit-remaining");
+    if (response.status === 401) {
+      const store = getGitHubConnectionStore();
+      const conn = await store.getConnection();
+      if (conn) {
+        await store.saveConnection({
+          ...conn,
+          status: "REVOKED",
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      const err = new Error("GitHub authorization expired or revoked. Please reconnect GitHub in Admin Settings.");
+      (err as unknown as { status: number }).status = 401;
+      throw err;
+    }
     if (response.status === 429 || (response.status === 403 && rateRemaining === "0")) {
       const err = new Error("GitHub API rate limit exceeded. Please retry later.");
       (err as unknown as { status: number }).status = 429;
@@ -121,7 +176,7 @@ export async function getGitHubFileSha(
   config: GitHubConfig,
   filePath: string
 ): Promise<string | null> {
-  const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}?ref=${config.branch}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${filePath}?ref=${encodeURIComponent(config.branch)}`;
 
   const response = await fetch(url, {
     headers: {
@@ -129,6 +184,7 @@ export async function getGitHubFileSha(
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
+    cache: "no-store",
   });
 
   if (response.status === 404) return null;
@@ -139,7 +195,7 @@ export async function getGitHubFileSha(
 }
 
 /**
- * Delete a file from GitHub via the Contents API (used for partial upload rollback or test cleanup).
+ * Delete a file from GitHub via the Contents API (used for partial upload rollback).
  */
 export async function deleteFileFromGitHub(
   config: GitHubConfig,
@@ -147,7 +203,7 @@ export async function deleteFileFromGitHub(
   sha: string,
   commitMessage: string
 ): Promise<boolean> {
-  const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${filePath}`;
 
   const response = await fetch(url, {
     method: "DELETE",
@@ -168,13 +224,12 @@ export async function deleteFileFromGitHub(
 }
 
 /**
- * Upload multiple seeker biodata files into a GitHub folder.
- * Files are named: {submissionId}-{n}.ext
- * Real submissions go under appData/{submissionId}/.
- * Test submissions go under appData/test/{submissionId}/ to stay isolated from production data.
+ * Upload multiple seeker biodata files into `YVSApps_Data_VastAlliance/appData/{submissionId}/`.
+ * Files are named: `{submissionId}-{n}.{ext}`.
+ * Test submissions go under `appData/test/{submissionId}/`.
  *
  * On partial upload failure, rolls back previously uploaded files in this batch
- * and throws GitHubPartialUploadError so the submission stays in DRAFT for safe retry.
+ * and throws GitHubPartialUploadError so the submission stays recoverable.
  */
 export async function uploadSeekerDocumentsToGitHub(
   submissionId: string,
@@ -184,18 +239,28 @@ export async function uploadSeekerDocumentsToGitHub(
     size: number;
     base64Content: string;
   }>,
-  options?: { isTest?: boolean }
-): Promise<
-  Array<{
+  options?: { isTest?: boolean; verifyPrivateRepo?: boolean }
+): Promise<{
+  files: Array<{
     originalFileName: string;
     storedFileName: string;
     githubPath: string;
     mimeType: string;
     fileSize: number;
     fileIndex: number;
-  }>
-> {
-  const config = getGitHubConfig();
+    uploadedAt: string;
+  }>;
+  repository: {
+    owner: string;
+    repo: string;
+    repoId?: number;
+    branch: string;
+    folderPath: string;
+  };
+}> {
+  const config = await getGitHubConfig({
+    verifyPrivate: options?.verifyPrivateRepo ?? true,
+  });
   const folderPath = options?.isTest
     ? `appData/test/${submissionId}`
     : `appData/${submissionId}`;
@@ -207,6 +272,7 @@ export async function uploadSeekerDocumentsToGitHub(
     mimeType: string;
     fileSize: number;
     fileIndex: number;
+    uploadedAt: string;
   }> = [];
 
   const uploadedRecords: Array<{ path: string; sha: string }> = [];
@@ -218,7 +284,6 @@ export async function uploadSeekerDocumentsToGitHub(
     const githubPath = `${folderPath}/${storedFileName}`;
 
     try {
-      // Check for existing SHA (idempotent retry support)
       const existingSha = await getGitHubFileSha(config, githubPath);
 
       const uploaded = await uploadFileToGitHub(
@@ -238,9 +303,9 @@ export async function uploadSeekerDocumentsToGitHub(
         mimeType: file.mimeType,
         fileSize: file.size,
         fileIndex: i + 1,
+        uploadedAt: new Date().toISOString(),
       });
     } catch (err) {
-      // Roll back already uploaded files from this failed batch
       const cleanedUpPaths: string[] = [];
       for (const prev of uploadedRecords) {
         try {
@@ -268,18 +333,26 @@ export async function uploadSeekerDocumentsToGitHub(
     }
   }
 
-  return results;
+  return {
+    files: results,
+    repository: {
+      owner: config.owner,
+      repo: config.repo,
+      repoId: config.repoId,
+      branch: config.branch,
+      folderPath,
+    },
+  };
 }
 
 /**
- * Upload an admin configuration image (bride/groom selection image) to GitHub under /appData/config/.
+ * Upload an admin configuration image (bride/groom selection image) to GitHub under `/appData/config/`.
  */
 export async function uploadConfigImageToGitHub(
   fileName: string,
-  base64Content: string,
-  mimeType: string
+  base64Content: string
 ): Promise<string> {
-  const config = getGitHubConfig();
+  const config = await getGitHubConfig({ verifyPrivate: true });
   const filePath = `appData/config/${fileName}`;
 
   const existingSha = await getGitHubFileSha(config, filePath);
@@ -301,8 +374,8 @@ export async function uploadConfigImageToGitHub(
 export async function fetchGitHubFileContent(
   filePath: string
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
-  const config = getGitHubConfig();
-  const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}?ref=${config.branch}`;
+  const config = await getGitHubConfig();
+  const url = `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${filePath}?ref=${encodeURIComponent(config.branch)}`;
 
   const response = await fetch(url, {
     headers: {
@@ -310,6 +383,7 @@ export async function fetchGitHubFileContent(
       Accept: "application/vnd.github.raw+json",
       "X-GitHub-Api-Version": "2022-11-28",
     },
+    cache: "no-store",
   });
 
   if (response.status === 404) {
@@ -317,6 +391,11 @@ export async function fetchGitHubFileContent(
   }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      const err = new Error("GitHub authorization expired or revoked.");
+      (err as unknown as { status: number }).status = 401;
+      throw err;
+    }
     const rateRemaining = response.headers.get("x-ratelimit-remaining");
     if (response.status === 429 || (response.status === 403 && rateRemaining === "0")) {
       const err = new Error("GitHub API rate limit exceeded.");
@@ -348,7 +427,6 @@ function getFileExtension(fileName: string, mimeType: string): string {
     return `.${nameParts[nameParts.length - 1].toLowerCase()}`;
   }
 
-  // Fallback from MIME type
   const mimeMap: Record<string, string> = {
     "application/pdf": ".pdf",
     "image/jpeg": ".jpg",
@@ -373,5 +451,3 @@ function detectContentTypeFromPath(filePath: string): string {
   };
   return map[ext || ""] || "application/octet-stream";
 }
-
-export { getGitHubConfig };

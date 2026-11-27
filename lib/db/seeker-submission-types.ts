@@ -4,6 +4,7 @@ import {
 } from "@/types/seeker";
 
 export interface ISeekerSubmissionStore {
+  generateSubmissionId?(): string;
   saveSubmission(submission: SeekerSubmissionRecord): Promise<void>;
   getSubmissionById(submissionId: string): Promise<SeekerSubmissionRecord | null>;
   getActiveSubmissionByUserId(userId: string): Promise<SeekerSubmissionRecord | null>;

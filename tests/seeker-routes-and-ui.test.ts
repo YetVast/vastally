@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   setConfigStoreForTesting,
+  setGitHubConnectionStoreForTesting,
   setNotificationStoreForTesting,
   setProfileStoreForTesting,
   setSeekerSubmissionStoreForTesting,
@@ -12,6 +13,8 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
+import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
+import { DATA_REPO_NAME, storeAdminGitHubConnection } from "@/lib/github/github-storage-auth";
 import { VastSessionUser } from "@/types/user";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
@@ -55,16 +58,33 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
 
   const originalFetch = globalThis.fetch;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
+    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
 
-    process.env.GITHUB_PAT = "test-pat";
-    process.env.GITHUB_REPO_OWNER = "yetvast-org";
-    process.env.GITHUB_REPO_NAME = "vastalliance-docs";
+    delete process.env.GITHUB_PAT;
+    delete process.env.GITHUB_REPO_OWNER;
     process.env.GITHUB_REPO_BRANCH = "main";
+    process.env.CREDENTIAL_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+
+    await storeAdminGitHubConnection({
+      yvUserId: "admin_yv",
+      token: "gho_test_admin_oauth_token",
+      githubUser: { login: "yetvast-admin", id: 999, name: "YetVast Admin" },
+      repo: {
+        id: 777001,
+        name: DATA_REPO_NAME,
+        full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+        private: true,
+        default_branch: "main",
+        html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+        owner: { login: "yetvast-admin" },
+      },
+    });
+
     mockSessionHolder.user = null;
   });
 
@@ -162,9 +182,23 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(bigRes.status).toBe(400);
     expect((await bigRes.json()).error).toMatch(/15MB/);
 
-    // 6. Successful valid upload (mocked GitHub API)
+    // 6. Successful valid upload (mocked GitHub API targeting YVSApps_Data_VastAlliance)
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
+      if ((!init?.method || init.method === "GET") && url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`)) {
+        return new Response(
+          JSON.stringify({
+            id: 777001,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 200 }
+        );
+      }
       if (!init?.method || init.method === "GET") return new Response("Not Found", { status: 404 });
       const pathPart = url.split("/contents/")[1];
       return new Response(
@@ -301,7 +335,53 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(adminSeekerTestHtml).toContain("Looking for Groom");
   });
 
-  it("renders SeekerOnboarding, AdminSettingsForm (disabled display name), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
+  it("enforces admin authorization on GitHub connection & repository provisioning endpoints", async () => {
+    const { GET: ghConnGet, DELETE: ghConnDelete } = await import("@/app/api/github/connection/route");
+    const { POST: ghRepoCreatePost } = await import("@/app/api/github/repository/create/route");
+    const { GET: ghConnectGet } = await import("@/app/api/auth/github/connect/route");
+
+    // Unauthenticated -> 401
+    mockSessionHolder.user = null;
+    expect((await ghConnGet()).status).toBe(401);
+    expect((await ghRepoCreatePost()).status).toBe(401);
+    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/auth/github/connect"))).status).toBe(401);
+
+    // Match Seeker -> 403
+    mockSessionHolder.user = seekerUser;
+    expect((await ghConnGet()).status).toBe(403);
+    expect((await ghConnDelete()).status).toBe(403);
+    expect((await ghRepoCreatePost()).status).toBe(403);
+    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/auth/github/connect"))).status).toBe(403);
+
+    // Admin -> allowed and never leaks token
+    mockSessionHolder.user = adminUser;
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url === "https://api.github.com/user") {
+        return new Response(JSON.stringify({ login: "yetvast-admin", id: 999 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 777001,
+          name: DATA_REPO_NAME,
+          full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+          private: true,
+          default_branch: "main",
+          html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+          owner: { login: "yetvast-admin" },
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    const adminConnRes = await ghConnGet();
+    expect(adminConnRes.status).toBe(200);
+    const bodyText = await adminConnRes.text();
+    expect(bodyText).toContain(DATA_REPO_NAME);
+    expect(bodyText).not.toContain("gho_test_admin_oauth_token");
+  });
+
+  it("renders SeekerOnboarding, AdminSettingsForm (disabled display name + repo connection), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
     const seekerHtml = renderToStaticMarkup(
       React.createElement(SeekerOnboarding, {
         currentUser: seekerUser,
@@ -327,6 +407,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(settingsHtml).toContain('value="VastAlliance"');
     expect(settingsHtml).toContain("disabled");
     expect(settingsHtml).toContain("Editing coming later");
+    expect(settingsHtml).toContain("YVSApps_Data_VastAlliance");
 
     const dashboardHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {

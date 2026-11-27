@@ -4,6 +4,7 @@ import { adminConfigService } from "@/services/admin-config.service";
 import { notificationService } from "@/services/notification.service";
 import {
   setConfigStoreForTesting,
+  setGitHubConnectionStoreForTesting,
   setNotificationStoreForTesting,
   setProfileStoreForTesting,
   setSeekerSubmissionStoreForTesting,
@@ -12,6 +13,14 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
+import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
+import {
+  DATA_REPO_NAME,
+  checkGitHubConnectionStatus,
+  provisionVastAllianceRepository,
+  storeAdminGitHubConnection,
+} from "@/lib/github/github-storage-auth";
+import { decryptGitHubToken, encryptGitHubToken } from "@/lib/github/credential-vault";
 import {
   GitHubPartialUploadError,
   uploadSeekerDocumentsToGitHub,
@@ -23,6 +32,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
   let seekerStore: InMemorySeekerSubmissionStore;
   let notificationStore: InMemoryNotificationStore;
   let configStore: InMemoryConfigStore;
+  let ghConnectionStore: InMemoryGitHubConnectionStore;
   const originalFetch = globalThis.fetch;
 
   const seeker1: VastSessionUser = {
@@ -52,21 +62,38 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     authenticatedAt: "2026-11-27T08:00:00Z",
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     profileStore = new InMemoryProfileStore();
     seekerStore = new InMemorySeekerSubmissionStore();
     notificationStore = new InMemoryNotificationStore();
     configStore = new InMemoryConfigStore();
+    ghConnectionStore = new InMemoryGitHubConnectionStore();
 
     setProfileStoreForTesting(profileStore);
     setSeekerSubmissionStoreForTesting(seekerStore);
     setNotificationStoreForTesting(notificationStore);
     setConfigStoreForTesting(configStore);
+    setGitHubConnectionStoreForTesting(ghConnectionStore);
 
-    process.env.GITHUB_PAT = "test-pat-token";
-    process.env.GITHUB_REPO_OWNER = "yetvast-org";
-    process.env.GITHUB_REPO_NAME = "vastalliance-private-docs";
+    delete process.env.GITHUB_PAT;
+    delete process.env.GITHUB_REPO_OWNER;
     process.env.GITHUB_REPO_BRANCH = "main";
+    process.env.CREDENTIAL_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+
+    await storeAdminGitHubConnection({
+      yvUserId: "admin_yv",
+      token: "gho_test_admin_oauth_token",
+      githubUser: { login: "yetvast-admin", id: 999, name: "YetVast Admin" },
+      repo: {
+        id: 777001,
+        name: DATA_REPO_NAME,
+        full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+        private: true,
+        default_branch: "main",
+        html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+        owner: { login: "yetvast-admin" },
+      },
+    });
   });
 
   afterEach(() => {
@@ -138,7 +165,29 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       })
     ).rejects.toThrow(/already have an active biodata submission/);
 
-    // Once rejected, seeker can create a new submission
+    // Finalize to PENDING_REVIEW, then reject; once rejected, seeker can create a new submission
+    await seekerSubmissionService.finalizeSubmission(
+      first.submissionId,
+      seeker1,
+      [
+        {
+          originalFileName: "ananya.pdf",
+          storedFileName: `${first.submissionId}-1.pdf`,
+          githubPath: `appData/${first.submissionId}/${first.submissionId}-1.pdf`,
+          mimeType: "application/pdf",
+          fileSize: 512,
+          fileIndex: 1,
+        },
+      ],
+      {
+        owner: "yetvast-admin",
+        repo: DATA_REPO_NAME,
+        repoId: 777001,
+        branch: "main",
+        folderPath: `appData/${first.submissionId}`,
+      }
+    );
+
     await seekerSubmissionService.reviewSubmission(first.submissionId, adminUser, {
       action: "REJECT",
       remarks: "Incomplete pages",
@@ -151,10 +200,24 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     expect(retry.submissionId).not.toBe(first.submissionId);
   });
 
-  it("uploads files to GitHub under /appData/{docId}/ with sequential naming {docId}-1.ext..{docId}-n.ext", async () => {
+  it("uploads files to YVSApps_Data_VastAlliance under /appData/{docId}/ with sequential naming {docId}-1.ext..{docId}-n.ext", async () => {
     const putCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
+      if ((!init?.method || init.method === "GET") && url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`)) {
+        return new Response(
+          JSON.stringify({
+            id: 777001,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 200 }
+        );
+      }
       if (!init?.method || init.method === "GET") {
         return new Response("Not Found", { status: 404 });
       }
@@ -167,7 +230,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
             content: {
               path: pathPart,
               sha: `sha_${putCalls.length}`,
-              html_url: `https://github.com/yetvast-org/vastalliance-private-docs/blob/main/${pathPart}`,
+              html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}/blob/main/${pathPart}`,
             },
           }),
           { status: 201 }
@@ -176,19 +239,23 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       return new Response("Unexpected", { status: 500 });
     }) as typeof fetch;
 
-    const uploaded = await uploadSeekerDocumentsToGitHub("SKR_12345", [
+    const uploadResult = await uploadSeekerDocumentsToGitHub("abc123", [
       { name: "biodata.PDF", mimeType: "application/pdf", size: 1200, base64Content: "JVBERi0=" },
       { name: "photo_front.jpeg", mimeType: "image/jpeg", size: 800, base64Content: "/9j/4AA=" },
       { name: "family.png", mimeType: "image/png", size: 900, base64Content: "iVBORw0=" },
     ]);
 
-    expect(uploaded).toHaveLength(3);
-    expect(uploaded[0].storedFileName).toBe("SKR_12345-1.pdf");
-    expect(uploaded[0].githubPath).toBe("appData/SKR_12345/SKR_12345-1.pdf");
-    expect(uploaded[1].storedFileName).toBe("SKR_12345-2.jpeg");
-    expect(uploaded[1].githubPath).toBe("appData/SKR_12345/SKR_12345-2.jpeg");
-    expect(uploaded[2].storedFileName).toBe("SKR_12345-3.png");
-    expect(uploaded[2].githubPath).toBe("appData/SKR_12345/SKR_12345-3.png");
+    expect(uploadResult.repository.repo).toBe(DATA_REPO_NAME);
+    expect(uploadResult.repository.repoId).toBe(777001);
+    expect(uploadResult.repository.owner).toBe("yetvast-admin");
+    expect(uploadResult.files).toHaveLength(3);
+    expect(uploadResult.files[0].storedFileName).toBe("abc123-1.pdf");
+    expect(uploadResult.files[0].githubPath).toBe("appData/abc123/abc123-1.pdf");
+    expect(uploadResult.files[0].uploadedAt).toBeDefined();
+    expect(uploadResult.files[1].storedFileName).toBe("abc123-2.jpeg");
+    expect(uploadResult.files[1].githubPath).toBe("appData/abc123/abc123-2.jpeg");
+    expect(uploadResult.files[2].storedFileName).toBe("abc123-3.png");
+    expect(uploadResult.files[2].githubPath).toBe("appData/abc123/abc123-3.png");
     expect(putCalls).toHaveLength(3);
   });
 
@@ -198,6 +265,20 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
 
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
+      if ((!init?.method || init.method === "GET") && url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`)) {
+        return new Response(
+          JSON.stringify({
+            id: 777001,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 200 }
+        );
+      }
       if (!init?.method || init.method === "GET") {
         return new Response("Not Found", { status: 404 });
       }
@@ -429,6 +510,20 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     const uploadedPaths: string[] = [];
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
+      if ((!init?.method || init.method === "GET") && url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`)) {
+        return new Response(
+          JSON.stringify({
+            id: 777001,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 200 }
+        );
+      }
       if (!init?.method || init.method === "GET") {
         return new Response("Not Found", { status: 404 });
       }
@@ -468,19 +563,162 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     });
 
     expect(uploadedPaths).toEqual([
-      "appData/config/bride-selection.png",
-      "appData/config/groom-selection.jpg",
+      "appData/config/bride-selection-image.png",
+      "appData/config/groom-selection-image.jpg",
     ]);
     expect(updated.displayName).toBe("VastAlliance");
-    expect(updated.brideSelectionImagePath).toBe("appData/config/bride-selection.png");
-    expect(updated.groomSelectionImagePath).toBe("appData/config/groom-selection.jpg");
+    expect(updated.brideSelectionImagePath).toBe("appData/config/bride-selection-image.png");
+    expect(updated.groomSelectionImagePath).toBe("appData/config/groom-selection-image.jpg");
     expect(updated.brideSelectionImageUrl).toBe(
-      "/api/github-content?path=appData%2Fconfig%2Fbride-selection.png"
+      "/api/github-content?path=appData%2Fconfig%2Fbride-selection-image.png"
     );
 
     const publicCfg = await adminConfigService.getPublicConfig();
     expect(publicCfg.displayName).toBe("VastAlliance");
     expect(publicCfg.brideSelectionImageUrl).toBe(updated.brideSelectionImageUrl);
     expect(publicCfg.groomSelectionImageUrl).toBe(updated.groomSelectionImageUrl);
+  });
+
+  it("prevents duplicate moderation calls on already approved or rejected submissions", async () => {
+    const sub = await seekerSubmissionService.createSubmission(seeker1, {
+      selection: "LOOKING_FOR_BRIDE",
+      candidateName: "Nandini Patel",
+    });
+
+    await seekerSubmissionService.finalizeSubmission(
+      sub.submissionId,
+      seeker1,
+      [
+        {
+          originalFileName: "nandini.pdf",
+          storedFileName: `${sub.submissionId}-1.pdf`,
+          githubPath: `appData/${sub.submissionId}/${sub.submissionId}-1.pdf`,
+          mimeType: "application/pdf",
+          fileSize: 1024,
+          fileIndex: 1,
+        },
+      ],
+      {
+        owner: "yetvast-admin",
+        repo: DATA_REPO_NAME,
+        repoId: 777001,
+        branch: "main",
+        folderPath: `appData/${sub.submissionId}`,
+      }
+    );
+
+    await seekerSubmissionService.reviewSubmission(sub.submissionId, adminUser, {
+      action: "APPROVE",
+      remarks: "First approval",
+    });
+
+    // Repeated approval or rejection must be blocked with 409
+    await expect(
+      seekerSubmissionService.reviewSubmission(sub.submissionId, adminUser, {
+        action: "APPROVE",
+      })
+    ).rejects.toThrow(/already APPROVED/);
+
+    await expect(
+      seekerSubmissionService.reviewSubmission(sub.submissionId, adminUser, {
+        action: "REJECT",
+      })
+    ).rejects.toThrow(/already APPROVED/);
+  });
+
+  it("handles YVSApps_Data_VastAlliance detection, creation, private verification, and revoked token errors", async () => {
+    // 1. Token encryption round-trip
+    const encrypted = encryptGitHubToken("gho_secret_token_123");
+    expect(encrypted).not.toContain("gho_secret_token_123");
+    expect(decryptGitHubToken(encrypted)).toBe("gho_secret_token_123");
+
+    // 2. Repository missing -> creates private YVSApps_Data_VastAlliance
+    let repoCreated = false;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url === "https://api.github.com/user") {
+        return new Response(
+          JSON.stringify({ login: "yetvast-admin", id: 999, name: "YetVast Admin" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`) && (!init?.method || init.method === "GET")) {
+        if (!repoCreated) return new Response("Not Found", { status: 404 });
+        return new Response(
+          JSON.stringify({
+            id: 888002,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "https://api.github.com/user/repos" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body.name).toBe(DATA_REPO_NAME);
+        expect(body.private).toBe(true);
+        repoCreated = true;
+        return new Response(
+          JSON.stringify({
+            id: 888002,
+            name: DATA_REPO_NAME,
+            full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+            private: true,
+            default_branch: "main",
+            html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+            owner: { login: "yetvast-admin" },
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as typeof fetch;
+
+    const statusMissing = await checkGitHubConnectionStatus();
+    expect(statusMissing.connected).toBe(true);
+    expect(statusMissing.repoExists).toBe(false);
+    expect(statusMissing.connectionStatus).toBe("REPO_MISSING");
+
+    const provisioned = await provisionVastAllianceRepository();
+    expect(provisioned.alreadyExists).toBe(false);
+    expect(provisioned.repository.id).toBe(888002);
+    expect(provisioned.repository.private).toBe(true);
+
+    const statusReady = await checkGitHubConnectionStatus();
+    expect(statusReady.connectionStatus).toBe("READY");
+    expect(statusReady.repoPrivate).toBe(true);
+    expect(statusReady.repoId).toBe(888002);
+
+    // 3. Rejects if existing YVSApps_Data_VastAlliance is public
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url === "https://api.github.com/user") {
+        return new Response(JSON.stringify({ login: "yetvast-admin", id: 999 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 888002,
+          name: DATA_REPO_NAME,
+          full_name: `yetvast-admin/${DATA_REPO_NAME}`,
+          private: false,
+          default_branch: "main",
+          html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
+          owner: { login: "yetvast-admin" },
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    await expect(provisionVastAllianceRepository()).rejects.toThrow(/NOT private/i);
+
+    // 4. Detects expired/revoked token (401) and updates status to REVOKED
+    globalThis.fetch = vi.fn(async () => new Response("Bad credentials", { status: 401 })) as typeof fetch;
+    const revokedStatus = await checkGitHubConnectionStatus();
+    expect(revokedStatus.connected).toBe(false);
+    expect(revokedStatus.connectionStatus).toBe("REVOKED");
   });
 });

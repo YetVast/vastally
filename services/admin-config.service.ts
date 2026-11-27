@@ -75,11 +75,10 @@ export class AdminConfigService {
     if (input.brideSelectionImageBase64 && input.brideSelectionImageMimeType) {
       validateConfigImage(input.brideSelectionImageBase64, input.brideSelectionImageMimeType, "Bride selection image");
       const ext = getExtFromMime(input.brideSelectionImageMimeType);
-      const fileName = `bride-selection${ext}`;
+      const fileName = `bride-selection-image${ext}`;
       const githubPath = await uploadConfigImageToGitHub(
         fileName,
-        input.brideSelectionImageBase64,
-        input.brideSelectionImageMimeType
+        input.brideSelectionImageBase64
       );
       updated = {
         ...updated,
@@ -92,11 +91,10 @@ export class AdminConfigService {
     if (input.groomSelectionImageBase64 && input.groomSelectionImageMimeType) {
       validateConfigImage(input.groomSelectionImageBase64, input.groomSelectionImageMimeType, "Groom selection image");
       const ext = getExtFromMime(input.groomSelectionImageMimeType);
-      const fileName = `groom-selection${ext}`;
+      const fileName = `groom-selection-image${ext}`;
       const githubPath = await uploadConfigImageToGitHub(
         fileName,
-        input.groomSelectionImageBase64,
-        input.groomSelectionImageMimeType
+        input.groomSelectionImageBase64
       );
       updated = {
         ...updated,

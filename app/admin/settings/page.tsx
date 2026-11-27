@@ -1,11 +1,16 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { adminConfigService } from "@/services/admin-config.service";
+import { checkGitHubConnectionStatus } from "@/lib/github/github-storage-auth";
 import { AdminSettingsForm } from "./AdminSettingsForm";
 import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
-export default async function AdminSettingsPage() {
+export default async function AdminSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string; github_error?: string }>;
+}) {
   const user = await getSessionUser();
 
   if (!user) {
@@ -49,7 +54,18 @@ export default async function AdminSettingsPage() {
     );
   }
 
-  const config = await adminConfigService.getConfig(user);
+  const [{ github, github_error }, config, githubStatus] = await Promise.all([
+    searchParams,
+    adminConfigService.getConfig(user),
+    checkGitHubConnectionStatus(),
+  ]);
 
-  return <AdminSettingsForm initialConfig={config} />;
+  return (
+    <AdminSettingsForm
+      initialConfig={config}
+      initialGitHubStatus={githubStatus}
+      oauthSuccess={github === "connected"}
+      oauthError={github_error}
+    />
+  );
 }

@@ -34,12 +34,15 @@ export interface SeekerDocumentFile {
   fileSize: number;
   /** Sequential index (1-based) */
   fileIndex: number;
+  /** ISO 8601 UTC timestamp of upload */
+  uploadedAt?: string;
 }
 
 /** GitHub repository information for the submission */
 export interface GitHubRepositoryInfo {
   owner: string;
   repo: string;
+  repoId?: number;
   branch: string;
   folderPath: string; // appData/{docId}
 }
@@ -63,6 +66,9 @@ export interface SeekerSubmissionRecord {
 
   /** Seeker's gender (derived from selection) */
   seekerGender: SeekerGender;
+
+  /** Candidate gender they are looking for (alias for lookingFor) */
+  candidateGender?: CandidateGender;
 
   /** Candidate gender they are looking for */
   lookingFor: CandidateGender;
@@ -160,4 +166,40 @@ export interface PublicVastAllianceConfig {
   brideSelectionImageUrl: string | null;
   groomSelectionImageUrl: string | null;
   displayName: string;
+}
+
+/** Server-persisted GitHub storage connection record (token encrypted at rest) */
+export interface GitHubConnectionRecord {
+  id: "github_storage";
+  githubLogin: string;
+  githubUserId: number;
+  githubName?: string;
+  repoName: string; // Always "YVSApps_Data_VastAlliance"
+  repoId?: number;
+  repoFullName?: string;
+  isPrivate?: boolean;
+  defaultBranch?: string;
+  encryptedToken: string;
+  connectedByYvUserId: string;
+  connectedAt: string;
+  updatedAt: string;
+  status: "CONNECTED" | "EXPIRED" | "REVOKED" | "DISCONNECTED";
+}
+
+/** Safe client-facing GitHub repository connection status (never exposes token) */
+export interface GitHubConnectionStatusDto {
+  connected: boolean;
+  authSource?: "oauth" | "env_pat";
+  githubLogin?: string;
+  githubUserId?: number;
+  repoName: string;
+  repoId?: number;
+  repoFullName?: string;
+  repoExists: boolean;
+  repoPrivate: boolean;
+  repoOwnerMatch: boolean;
+  defaultBranch?: string;
+  connectionStatus: "READY" | "NOT_CONNECTED" | "REPO_MISSING" | "REPO_PUBLIC" | "EXPIRED" | "REVOKED" | "ERROR";
+  connectedAt?: string;
+  error?: string;
 }

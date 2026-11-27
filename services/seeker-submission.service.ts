@@ -73,7 +73,9 @@ export class SeekerSubmissionService {
 
     const { seekerGender, lookingFor } = deriveGenders(input.selection);
     const now = new Date().toISOString();
-    const submissionId = `SKR_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const submissionId = this.store.generateSubmissionId
+      ? this.store.generateSubmissionId()
+      : crypto.randomBytes(10).toString("hex");
 
     const submission: SeekerSubmissionRecord = {
       submissionId,
@@ -82,6 +84,7 @@ export class SeekerSubmissionService {
       userEmail: user.email || "",
       selection: input.selection,
       seekerGender,
+      candidateGender: lookingFor,
       lookingFor,
       candidateName,
       isTestSubmission: isTest,
@@ -94,6 +97,41 @@ export class SeekerSubmissionService {
 
     await this.store.saveSubmission(submission);
     return submission;
+  }
+
+  /**
+   * Transitions a DRAFT submission to UPLOADING to prevent duplicate concurrent uploads.
+   */
+  async markUploading(submissionId: string, user: VastSessionUser): Promise<SeekerSubmissionRecord> {
+    assertAuthenticated(user);
+    const existing = await this.getSubmissionById(submissionId, user);
+    if (existing.profileStatus !== "DRAFT") {
+      const err = new Error(`Submission is not in DRAFT state (current: ${existing.profileStatus}).`);
+      (err as unknown as { status: number }).status = 409;
+      throw err;
+    }
+    const updated: SeekerSubmissionRecord = {
+      ...existing,
+      profileStatus: "UPLOADING",
+      updatedAt: new Date().toISOString(),
+    };
+    await this.store.saveSubmission(updated);
+    return updated;
+  }
+
+  /**
+   * Reverts an UPLOADING submission back to DRAFT if GitHub upload fails, keeping it recoverable.
+   */
+  async revertToDraft(submissionId: string, user: VastSessionUser): Promise<void> {
+    assertAuthenticated(user);
+    const existing = await this.getSubmissionById(submissionId, user);
+    if (existing.profileStatus === "UPLOADING") {
+      await this.store.saveSubmission({
+        ...existing,
+        profileStatus: "DRAFT",
+        updatedAt: new Date().toISOString(),
+      });
+    }
   }
 
   /**
@@ -220,6 +258,15 @@ export class SeekerSubmissionService {
       throw err;
     }
 
+    // Prevent repeated approval/rejection calls from creating duplicate profiles or inconsistent state
+    if (submission.profileStatus !== "PENDING_REVIEW") {
+      const err = new Error(
+        `Submission cannot be moderated because its status is already ${submission.profileStatus}.`
+      );
+      (err as unknown as { status: number }).status = 409;
+      throw err;
+    }
+
     const now = new Date().toISOString();
 
     if (input.action === "APPROVE") {
@@ -232,6 +279,7 @@ export class SeekerSubmissionService {
         );
       }
 
+      const candidateGender = submission.candidateGender || submission.lookingFor;
       const profileRecord: ProfileRecord = {
         profileId,
         name: submission.candidateName,
@@ -245,10 +293,17 @@ export class SeekerSubmissionService {
           },
           {
             id: generateUUID(),
+            label: "Candidate Gender",
+            value: candidateGender === "FEMALE" ? "Female (Bride)" : "Male (Groom)",
+            section: "candidate",
+            sortOrder: 2,
+          },
+          {
+            id: generateUUID(),
             label: "Seeker Gender",
             value: submission.seekerGender === "MALE" ? "Male (Groom)" : "Female (Bride)",
             section: "candidate",
-            sortOrder: 2,
+            sortOrder: 3,
           },
         ],
         createdBy: submission.userDisplayName,

@@ -1,7 +1,7 @@
 # VastAlliance – Seeker Onboarding & Biodata Submission Implementation
 
 **Date:** 2026-11-27  
-**Task:** Seeker Onboarding, Multi-File Biodata Submission to Private GitHub Storage, Admin Moderation Integration, Admin Settings, and Admin-Only Testing Routes
+**Task:** Seeker Onboarding, Private `YVSApps_Data_VastAlliance` GitHub Storage & OAuth Provisioning, Admin Moderation Integration, Admin Settings, and Admin-Only Testing Routes
 
 ---
 
@@ -348,30 +348,20 @@ If an existing architectural limitation prevents a requirement from being implem
 The implementation is complete only when the complete seeker-to-admin-approval workflow is functional, all tests pass, and the production build succeeds.
 ```
 
-### Continuation Prompt Clarifications
-
-- Interrupted session already created `types/seeker.ts`, `lib/db/*seeker-submission*`, `lib/db/*config*`, `lib/github/github-storage.ts`, `services/seeker-submission.service.ts`, `services/admin-config.service.ts`, `components/seeker/SeekerOnboarding.tsx`, `app/admin/settings/*`, `app/vastalliance/page.tsx`, and seeker/admin API routes, and started modifying `components/admin/AdminDashboard.tsx`.
-- Continuation directed completing the `Seeker Biodata` tab in `AdminDashboard.tsx` (rather than adding a second dashboard), storing config images under `/appData/config/`, rejecting backend modifications to `displayName`, completing `/testasadmin` and `/testasseeker`, auditing and fixing bugs, adding tests, and creating `VASTALLY_SEEKER_IMPLEMENTATION_AUDIT.md`.
+### Supplementary Specifications Supplied During Execution
+- Follow the established YVS GitHub repository provisioning convention (`YaiStudio` and `Cogmit`) with exact repository name `YVSApps_Data_VastAlliance`, GitHub OAuth `repo` scope connection, repository existence/privacy/ownership verification, private repo creation, AES-256-GCM server-side token storage, `appData/config/bride-selection-image.*` & `groom-selection-image.*`, and `appData/{firebase_unique_id}/` layout.
+- Pause automated PDF/image extraction (`ProfileWorkflowContainer.tsx` and `/`).
+- Add `Seeker Biodata` tab with Candidate Gender, Preference, Seeker Gender, document navigation, and duplicate moderation prevention.
 
 ---
 
 ## Part B — Initial Repository Findings
 
-1. **Authentication & RBAC:**
-   - VastAlliance uses custom server-signed HMAC-SHA256 JWT cookies (`yv_alliance_session` in `lib/auth/session.ts`) backed by `@yetvast/auth` OAuth discovery (`lib/auth/oauth.ts`), not Firebase client-side auth.
-   - Roles `ADMIN` and `MATCH_SEEKER` are resolved server-side from `YETVAST_APP_ADMIN_USER_IDS` in `lib/auth/rbac.ts` (`assertAuthenticated`, `assertAdmin`).
-2. **Persistence Architecture:**
-   - `lib/db/index.ts` switches between `Firestore*Store` (when `FIREBASE_PROJECT_ID` is set in production) and `InMemory*Store` (local dev / Vitest).
-   - Existing collections: `profiles`, `document_submissions`, `admin_notifications`, `user_notifications`. Client-side Firestore access is completely denied in `firestore.rules`.
-3. **Existing Gaps Identified During Continuation Audit:**
-   - `services/admin-config.service.ts` returned `null` for `string | undefined` fields (`tsc --noEmit` failed).
-   - `GET /api/github-content` blocked non-admin users from `appData/config/*` selection images and used `response.json()` with `Accept: application/vnd.github.raw+json`.
-   - `AdminDashboard.tsx` had the `Seeker Biodata` tab button wired, but lacked the tab table JSX, review modal, authenticated document previewer, and `isTestMode` cleanup controls.
-   - `SeekerOnboarding.tsx` revoked object URLs prematurely on `[localFiles]` state updates and lacked an interactive local PDF/image preview inspector.
-   - `AdminSettingsForm.tsx` referenced Node `Buffer` in a client component.
-   - `POST /api/seeker/submissions` trusted client-supplied `isTestSubmission`, and approved test submissions did not exclude resulting `ProfileRecord` entries from `listPublicProfiles`.
-   - `POST /api/admin/settings` did not explicitly reject attempts to mutate `displayName`.
-   - `/testasadmin` and `/testasseeker` did not exist yet.
+1. **Identity & RBAC:** Custom HMAC-SHA256 JWT cookie (`yv_alliance_session`) via `@yetvast/auth`, resolving `ADMIN` vs `MATCH_SEEKER` from `YETVAST_APP_ADMIN_USER_IDS`.
+2. **Database Stores:** `lib/db/index.ts` provides DI accessors for `Firestore*Store` (production) and `InMemory*Store` (local dev / Vitest). `firestore.rules` denies all client-side Firestore reads/writes.
+3. **YVS GitHub Convention Discovery (`YaiStudio` & `Cogmit`):**
+   - `YaiStudio` uses a separate GitHub OAuth flow (`/api/auth/github/connect`, `/api/auth/github/callback`) with `scope=repo`, AES-256-GCM credential vaulting, and dedicated private repo `YVSApps_Data_YaiStudio` verified/provisioned via `/api/github/connection` and `/api/github/repository/create`.
+   - Adapted this convention to VastAlliance with `YVSApps_Data_VastAlliance` and server-wide encrypted persistence in Firestore (`app_integrations/github_storage`) so seekers can upload to the administrator's connected repository without holding GitHub credentials in their own session.
 
 ---
 
@@ -379,13 +369,15 @@ The implementation is complete only when the complete seeker-to-admin-approval w
 
 ### Files Created
 - `types/seeker.ts`
-- `lib/db/seeker-submission-types.ts`, `lib/db/config-types.ts`
-- `lib/db/in-memory-seeker-submission-store.ts`, `lib/db/in-memory-config-store.ts`
-- `lib/db/firestore-seeker-submission-store.ts`, `lib/db/firestore-config-store.ts`
-- `lib/github/github-storage.ts`
+- `lib/db/seeker-submission-types.ts`, `lib/db/config-types.ts`, `lib/db/github-connection-types.ts`
+- `lib/db/in-memory-seeker-submission-store.ts`, `lib/db/in-memory-config-store.ts`, `lib/db/in-memory-github-connection-store.ts`
+- `lib/db/firestore-seeker-submission-store.ts`, `lib/db/firestore-config-store.ts`, `lib/db/firestore-github-connection-store.ts`
+- `lib/github/credential-vault.ts`, `lib/github/github-storage-auth.ts`, `lib/github/github-storage.ts`
 - `services/seeker-submission.service.ts`, `services/admin-config.service.ts`
+- `app/api/auth/github/connect/route.ts`, `app/api/auth/github/callback/route.ts`
+- `app/api/github/connection/route.ts`, `app/api/github/repository/create/route.ts`, `app/api/github-content/route.ts`
 - `app/api/seeker/submissions/route.ts`, `app/api/seeker/submissions/[submissionId]/route.ts`, `app/api/seeker/upload/route.ts`
-- `app/api/admin/seeker-submissions/route.ts`, `app/api/admin/settings/route.ts`, `app/api/config/route.ts`, `app/api/github-content/route.ts`
+- `app/api/admin/seeker-submissions/route.ts`, `app/api/admin/settings/route.ts`, `app/api/config/route.ts`
 - `components/seeker/SeekerOnboarding.tsx`, `components/seeker/SeekerOnboarding.module.css`
 - `app/vastalliance/page.tsx`
 - `app/admin/settings/page.tsx`, `app/admin/settings/AdminSettingsForm.tsx`, `app/admin/settings/AdminSettings.module.css`
@@ -395,40 +387,44 @@ The implementation is complete only when the complete seeker-to-admin-approval w
 - `VASTALLY_SEEKER_IMPLEMENTATION_AUDIT.md`
 
 ### Files Modified
-- `.env.example` (added `GITHUB_PAT`, `GITHUB_REPO_OWNER`, `GITHUB_REPO_NAME`, `GITHUB_REPO_BRANCH`)
-- `types/profile.ts`, `lib/db/types.ts`, `lib/db/in-memory-store.ts`, `lib/db/firestore-store.ts`, `services/profile.service.ts` (added `isTestProfile` isolation + `includeTest` admin filtering + `deleteTestProfiles`)
-- `lib/db/index.ts` (registered seeker submission and config stores)
-- `services/notification.service.ts` (added `createSeekerAdminNotification`)
-- `app/api/admin/profiles/route.ts`, `app/api/admin/stats/route.ts` (added `includeTest` support)
-- `app/page.tsx` (routes authenticated `MATCH_SEEKER` users without an existing profile directly to `SeekerOnboarding`)
-- `components/admin/AdminDashboard.tsx` (completed `Seeker Biodata` tab, review modal with authenticated preview, `Edit VastAlliance` link, `?tab`/`?review` deep-linking, and `isTestMode`)
+- `.env.example` (documented `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CREDENTIAL_ENCRYPTION_KEY`, optional `GITHUB_PAT`, `GITHUB_REPO_BRANCH`)
+- `types/profile.ts`, `types/notification.ts`
+- `lib/db/types.ts`, `lib/db/in-memory-store.ts`, `lib/db/firestore-store.ts`, `lib/db/index.ts`
+- `services/profile.service.ts`, `services/notification.service.ts`
+- `app/api/admin/profiles/route.ts`, `app/api/admin/stats/route.ts`
+- `app/page.tsx`, `components/profile/ProfileWorkflowContainer.tsx` (paused automated extraction UI)
+- `components/admin/AdminDashboard.tsx` (completed `Seeker Biodata` tab, document navigation preview, `Edit VastAlliance`, test mode)
 
-### Architecture, Data Model & Security Decisions
-- **Seeker Onboarding Flow:** Enforces `LOOKING_FOR_BRIDE -> MALE/FEMALE` and `LOOKING_FOR_GROOM -> FEMALE/MALE` server-side in `SeekerSubmissionService`, validates `candidateName` (2–120 chars), prevents duplicate active real submissions, keeps files local until submission, validates up to 7 files (PDF/JPG/JPEG/PNG/WebP, max 15 MB, magic byte verification).
-- **Private GitHub Storage:** Uploads sequential files (`{submissionId}-1.ext` .. `{submissionId}-7.ext`) under `appData/{submissionId}/` (or `appData/test/{submissionId}/` for test mode) and configuration images under `appData/config/`. Partial upload failures trigger `DELETE` rollback of already-uploaded files in the batch and leave the Firestore submission in `DRAFT` for safe retry.
-- **Authorization & Isolation:** All credentials (`GITHUB_PAT`) remain server-side. `GET /api/github-content` rejects traversal, restricts `appData/config/*` to authenticated sessions, and restricts all biodata documents strictly to `ADMIN`. `isTestSubmission` is accepted only from `ADMIN` users, test submissions never emit real notifications, and approved test profiles carry `isTestProfile: true` so they never appear in `/api/feed`.
+### Firestore Collections & Data Model
+- `seeker_submissions/{submissionId}`: `submissionId` (Firebase doc ID), `uid`, `userDisplayName`, `userEmail`, `selection`, `seekerGender`, `candidateGender`, `lookingFor`, `candidateName`, `isTestSubmission`, `profileStatus` (`DRAFT` | `UPLOADING` | `PENDING_REVIEW` | `APPROVED` | `REJECTED`), `documentPaths` (with `uploadedAt`), `documentCount`, `githubRepository` (with `repoId`), `createdAt`, `updatedAt`, `reviewedAt`, `reviewedBy`, `reviewRemarks`, `profileId`.
+- `app_config/vastalliance_config`: `brideSelectionImagePath`, `groomSelectionImagePath`, `brideSelectionImageUrl`, `groomSelectionImageUrl`, `displayName` (`"VastAlliance"`), `updatedAt`, `updatedBy`.
+- `app_integrations/github_storage`: `githubLogin`, `githubUserId`, `repoName: "YVSApps_Data_VastAlliance"`, `repoId`, `isPrivate`, `defaultBranch`, `encryptedToken` (AES-256-GCM), `connectedByYvUserId`, `status`.
+- `profiles/{profileId}`: Extended with `isTestProfile?: boolean` to enforce test-data isolation from `/api/feed` and real stats.
+
+### Security & Authorization Decisions
+- All GitHub tokens are encrypted with AES-256-GCM server-side and never returned in API responses or client code.
+- `YVSApps_Data_VastAlliance` is verified as private and owned by the connected GitHub account prior to uploads.
+- `GET /api/github-content` restricts `appData/config/*` to authenticated users and restricts all biodata documents strictly to `ADMIN`, rejecting path traversal.
+- `POST /api/seeker/upload` enforces file count (1–7), 15 MB per-file, 50 MB total, MIME allowlist, magic bytes, and concurrent `UPLOADING` lock with `DELETE` rollback on partial failure.
+- `reviewSubmission` enforces `profileStatus === "PENDING_REVIEW"` to prevent duplicate approvals/rejections.
+- `isTestSubmission` is accepted solely from `ADMIN` users; test submissions suppress real notifications and test profiles are excluded from `/api/feed`.
 
 ---
 
 ## Part D — Verification
 
-All checks were run after the final code edit:
-
-1. **`npm test` (`vitest run`)**:
-   - **Result:** Passed — `Test Files  12 passed (12)`, `Tests  98 passed (98)`, Duration `3.02s`.
-   - New test suites: `tests/seeker-onboarding.test.ts` (9 tests) and `tests/seeker-routes-and-ui.test.ts` (5 tests).
-   - Note: Automated tests run against `InMemory*Store` adapters and mocked `fetch` for GitHub APIs; live Firestore and live GitHub repository calls were not invoked in automated CI.
-2. **`npm run typecheck` (`tsc --noEmit`)**:
-   - **Result:** Passed (exit code 0, 0 TypeScript errors).
-3. **`npm run lint` (`next lint`)**:
-   - **Result:** Passed (exit code 0, 0 errors; `@next/next/no-img-element` warnings on dynamic `<img>` previews only).
-4. **`npm run build` (`next build`)**:
-   - **Result:** Passed (exit code 0, compiled and generated all 29 routes cleanly).
+Executed after the final code edit:
+- `npm test` (`vitest run`): **12 test files passed, 101 tests passed** (`5.60s`), using `InMemory*Store` adapters and mocked GitHub `fetch`.
+- `npm run typecheck` (`tsc --noEmit`): **Passed** (`0` errors).
+- `npm run lint` (`next lint`): **Passed** (`0` errors; dynamic `<img>` preview warnings only).
+- `npm run build` (`next build`): **Passed** (`33` routes compiled cleanly).
 
 ---
 
 ## Part E — Remaining Work
 
-- Configure production environment variables (`GITHUB_PAT`, `GITHUB_REPO_OWNER`, `GITHUB_REPO_NAME`, `GITHUB_REPO_BRANCH`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `SESSION_SECRET`, `YETVAST_APP_ADMIN_USER_IDS`) in deployment settings before end-to-end live verification against a private GitHub repository and Cloud Firestore.
-- `DELETE /api/admin/seeker-submissions` deletes isolated test documents in Firestore (`seeker_submissions` and `profiles`); automated deletion of uploaded blobs under `appData/test/` in the private GitHub repository is deferred.
-- Unlocking `VastAlliance Display Name` editing in `/admin/settings` and resuming structured biodata extraction remain intentionally deferred to a future phase.
+- **Environment & Deployment Configuration:** Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CREDENTIAL_ENCRYPTION_KEY`, `SESSION_SECRET`, `YETVAST_APP_ADMIN_USER_IDS`, and `FIREBASE_*` in Vercel/deployment environment variables, then connect the admin GitHub account and provision `YVSApps_Data_VastAlliance` from `/admin/settings`.
+- **Deferred Features:**
+  - Automated deletion of `appData/test/` files inside GitHub during test cleanup (`DELETE /api/admin/seeker-submissions` currently cleans Firestore test records).
+  - Re-enabling automated PDF/OCR extraction (`DOCUMENT_EXTRACTION_PAUSED = true` in `ProfileWorkflowContainer.tsx`).
+  - Unlocking `VastAlliance Display Name` editing in `/admin/settings`.

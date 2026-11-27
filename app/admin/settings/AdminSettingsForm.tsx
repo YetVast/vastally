@@ -1,13 +1,27 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { VastAllianceConfig } from "@/types/seeker";
+import { GitHubConnectionStatusDto, VastAllianceConfig } from "@/types/seeker";
 import styles from "./AdminSettings.module.css";
-import { AlertCircle, CheckCircle2, ImageIcon, Loader2, Save, Settings } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  GitBranch,
+  ImageIcon,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Save,
+  Settings,
+  Unlink,
+} from "lucide-react";
 import Link from "next/link";
 
 interface AdminSettingsFormProps {
   initialConfig: VastAllianceConfig;
+  initialGitHubStatus?: GitHubConnectionStatusDto | null;
+  oauthSuccess?: boolean;
+  oauthError?: string;
 }
 
 interface PendingImage {
@@ -27,8 +41,22 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function AdminSettingsForm({ initialConfig }: AdminSettingsFormProps) {
+export function AdminSettingsForm({
+  initialConfig,
+  initialGitHubStatus = null,
+  oauthSuccess = false,
+  oauthError,
+}: AdminSettingsFormProps) {
   const [config, setConfig] = useState<VastAllianceConfig>(initialConfig);
+  const [githubStatus, setGithubStatus] = useState<GitHubConnectionStatusDto | null>(
+    initialGitHubStatus
+  );
+  const [repoBusy, setRepoBusy] = useState(false);
+  const [repoMessage, setRepoMessage] = useState(
+    oauthSuccess ? "GitHub account connected. Verify or provision YVSApps_Data_VastAlliance below." : ""
+  );
+  const [repoError, setRepoError] = useState(oauthError || "");
+
   const [pendingBrideImage, setPendingBrideImage] = useState<PendingImage | null>(null);
   const [pendingGroomImage, setPendingGroomImage] = useState<PendingImage | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -46,6 +74,62 @@ export function AdminSettingsForm({ initialConfig }: AdminSettingsFormProps) {
       urls.clear();
     };
   }, []);
+
+  const refreshGitHubStatus = async () => {
+    setRepoBusy(true);
+    setRepoError("");
+    try {
+      const res = await fetch("/api/github/connection");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to verify GitHub connection.");
+      setGithubStatus(data);
+    } catch (err) {
+      setRepoError((err as Error).message);
+    } finally {
+      setRepoBusy(false);
+    }
+  };
+
+  const handleProvisionRepository = async () => {
+    setRepoBusy(true);
+    setRepoError("");
+    setRepoMessage("");
+    try {
+      const res = await fetch("/api/github/repository/create", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Repository provisioning failed.");
+      setRepoMessage(
+        data.alreadyExists
+          ? `Verified existing private repository ${data.repository.fullName}.`
+          : `Created and verified private repository ${data.repository.fullName}.`
+      );
+      await refreshGitHubStatus();
+    } catch (err) {
+      setRepoError((err as Error).message);
+    } finally {
+      setRepoBusy(false);
+    }
+  };
+
+  const handleDisconnectGitHub = async () => {
+    if (!confirm("Disconnect the administrator GitHub storage account?")) return;
+    setRepoBusy(true);
+    setRepoError("");
+    setRepoMessage("");
+    try {
+      const res = await fetch("/api/github/connection", { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to disconnect GitHub.");
+      }
+      setRepoMessage("GitHub storage disconnected.");
+      await refreshGitHubStatus();
+    } catch (err) {
+      setRepoError((err as Error).message);
+    } finally {
+      setRepoBusy(false);
+    }
+  };
 
   const handleImageSelect = useCallback(
     async (file: File, slot: "bride" | "groom") => {
@@ -154,11 +238,113 @@ export function AdminSettingsForm({ initialConfig }: AdminSettingsFormProps) {
             <Settings size={22} style={{ display: "inline", marginRight: "0.5rem" }} />
             Edit VastAlliance
           </h1>
-          <p className={styles.subtitle}>Configure the VastAlliance platform settings</p>
+          <p className={styles.subtitle}>
+            Configure VastAlliance selection assets and the dedicated GitHub storage repository
+          </p>
         </div>
         <Link href="/adminDahsboard" className={styles.secondaryBtn}>
           ← Back to Dashboard
         </Link>
+      </div>
+
+      {/* Repository Connection (YVSApps_Data_VastAlliance) */}
+      <div className={styles.card}>
+        <h2 className={styles.cardTitle}>
+          <GitBranch size={18} style={{ display: "inline", marginRight: "0.4rem" }} />
+          Repository Connection (YVSApps_Data_VastAlliance)
+        </h2>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: "0.75rem",
+            padding: "0.9rem",
+            background: "var(--muted)",
+            borderRadius: "var(--radius-md)",
+            fontSize: "0.85rem",
+          }}
+        >
+          <div>
+            <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Connected GitHub Account</div>
+            <strong>{githubStatus?.githubLogin ? `@${githubStatus.githubLogin}` : "Not connected"}</strong>
+          </div>
+          <div>
+            <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Repository Name</div>
+            <strong>{githubStatus?.repoName || "YVSApps_Data_VastAlliance"}</strong>
+          </div>
+          <div>
+            <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Repository Privacy</div>
+            <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+              <Lock size={13} />
+              {githubStatus?.repoExists
+                ? githubStatus.repoPrivate
+                  ? "Private"
+                  : "Public (Action Required)"
+                : "Not provisioned"}
+            </strong>
+          </div>
+          <div>
+            <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Connection Status</div>
+            <strong>{githubStatus?.connectionStatus || "NOT_CONNECTED"}</strong>
+          </div>
+        </div>
+
+        {repoMessage && (
+          <div className={styles.alertSuccess}>
+            <CheckCircle2 size={16} />
+            {repoMessage}
+          </div>
+        )}
+        {(repoError || githubStatus?.error) && (
+          <div className={styles.alertError}>
+            <AlertCircle size={16} />
+            {repoError || githubStatus?.error}
+          </div>
+        )}
+
+        <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap" }}>
+          <a href="/api/auth/github/connect" className={styles.primaryBtn} style={{ textDecoration: "none" }}>
+            {githubStatus?.connected ? "Reconnect GitHub Account" : "Connect GitHub Account"}
+          </a>
+
+          {githubStatus?.connected && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={handleProvisionRepository}
+              disabled={repoBusy}
+            >
+              <GitBranch size={15} />
+              {githubStatus.repoExists
+                ? "Verify YVSApps_Data_VastAlliance"
+                : "Provision Private YVSApps_Data_VastAlliance"}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={refreshGitHubStatus}
+            disabled={repoBusy}
+          >
+            <RefreshCw size={15} />
+            Refresh Status
+          </button>
+
+          {githubStatus?.connected && githubStatus.authSource === "oauth" && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={handleDisconnectGitHub}
+              disabled={repoBusy}
+              style={{ color: "var(--destructive)", borderColor: "var(--destructive)" }}
+            >
+              <Unlink size={15} />
+              Disconnect
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Selection Images */}
@@ -166,7 +352,8 @@ export function AdminSettingsForm({ initialConfig }: AdminSettingsFormProps) {
         <h2 className={styles.cardTitle}>A. VastAlliance Selection Images</h2>
 
         <p style={{ fontSize: "0.875rem", color: "var(--muted-foreground)", margin: 0 }}>
-          These images appear on the seeker onboarding screen. Replacement images are saved securely under <code>/appData/config/</code> in your configured private GitHub repository.
+          These images appear on the seeker onboarding screen. Replacement images are saved securely under{" "}
+          <code>appData/config/</code> inside <code>YVSApps_Data_VastAlliance</code>.
         </p>
 
         <div className={styles.imageRow}>

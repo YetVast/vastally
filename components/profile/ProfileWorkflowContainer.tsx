@@ -28,12 +28,18 @@ interface ProfileWorkflowContainerProps {
   initialSubmissions: DocumentSubmissionRecord[];
 }
 
+// Automated document extraction is paused for the current VastAlliance release.
+// Extraction code under lib/document-processing and DocumentUploader is preserved for future phases.
+const DOCUMENT_EXTRACTION_PAUSED = true;
+
 export function ProfileWorkflowContainer({
   currentUser,
   initialProfile,
   initialSubmissions,
 }: ProfileWorkflowContainerProps) {
-  const [mode, setMode] = useState<"upload" | "manual">(initialProfile ? "manual" : "upload");
+  const [mode, setMode] = useState<"upload" | "manual">(
+    DOCUMENT_EXTRACTION_PAUSED || initialProfile ? "manual" : "upload"
+  );
   const [extractedBiodata, setExtractedBiodata] = useState<StructuredBiodata | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -260,66 +266,68 @@ export function ProfileWorkflowContainer({
         </div>
       )}
 
-      {/* Mode Switcher Tabs */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.5rem",
-          borderBottom: "1px solid var(--border)",
-          paddingBottom: "0.5rem",
-        }}
-      >
-        <button
-          type="button"
+      {/* Mode Switcher Tabs (automated extraction is paused in this phase) */}
+      {!DOCUMENT_EXTRACTION_PAUSED && (
+        <div
           style={{
-            padding: "0.6rem 1.25rem",
-            background: "none",
-            border: "none",
-            borderBottom: mode === "upload" ? "2px solid var(--primary)" : "2px solid transparent",
-            color: mode === "upload" ? "var(--primary)" : "var(--muted-foreground)",
-            fontSize: "0.95rem",
-            fontWeight: 600,
-            cursor: "pointer",
             display: "flex",
-            alignItems: "center",
             gap: "0.5rem",
-          }}
-          onClick={() => {
-            setMode("upload");
-            setSubmissionSuccess(null);
+            borderBottom: "1px solid var(--border)",
+            paddingBottom: "0.5rem",
           }}
         >
-          <FileUp size={16} />
-          Upload Document (PDF / Image)
-        </button>
+          <button
+            type="button"
+            style={{
+              padding: "0.6rem 1.25rem",
+              background: "none",
+              border: "none",
+              borderBottom: mode === "upload" ? "2px solid var(--primary)" : "2px solid transparent",
+              color: mode === "upload" ? "var(--primary)" : "var(--muted-foreground)",
+              fontSize: "0.95rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+            }}
+            onClick={() => {
+              setMode("upload");
+              setSubmissionSuccess(null);
+            }}
+          >
+            <FileUp size={16} />
+            Upload Document (PDF / Image)
+          </button>
 
-        <button
-          type="button"
-          style={{
-            padding: "0.6rem 1.25rem",
-            background: "none",
-            border: "none",
-            borderBottom: mode === "manual" ? "2px solid var(--primary)" : "2px solid transparent",
-            color: mode === "manual" ? "var(--primary)" : "var(--muted-foreground)",
-            fontSize: "0.95rem",
-            fontWeight: 600,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
-          onClick={() => {
-            setMode("manual");
-            setSubmissionSuccess(null);
-          }}
-        >
-          <Edit3 size={16} />
-          Manual Form Entry
-        </button>
-      </div>
+          <button
+            type="button"
+            style={{
+              padding: "0.6rem 1.25rem",
+              background: "none",
+              border: "none",
+              borderBottom: mode === "manual" ? "2px solid var(--primary)" : "2px solid transparent",
+              color: mode === "manual" ? "var(--primary)" : "var(--muted-foreground)",
+              fontSize: "0.95rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+            }}
+            onClick={() => {
+              setMode("manual");
+              setSubmissionSuccess(null);
+            }}
+          >
+            <Edit3 size={16} />
+            Manual Form Entry
+          </button>
+        </div>
+      )}
 
       {/* Document Upload & Extraction Workflow */}
-      {mode === "upload" && (
+      {!DOCUMENT_EXTRACTION_PAUSED && mode === "upload" && (
         <div>
           {!extractedBiodata ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>

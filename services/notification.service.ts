@@ -112,6 +112,10 @@ export class NotificationService {
       submittingUserId: submission.uid,
       submittingUserDisplay: submission.userDisplayName || submission.uid,
       submissionDate: submission.updatedAt,
+      preference:
+        submission.selection === "LOOKING_FOR_BRIDE"
+          ? "Looking for Bride"
+          : "Looking for Groom",
       isRead: false,
       createdAt: new Date().toISOString(),
       navLink: `/adminDahsboard?tab=seeker-submissions&review=${submission.submissionId}`,

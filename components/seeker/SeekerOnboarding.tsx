@@ -43,6 +43,8 @@ interface LocalFile {
 const MAX_FILES = 7;
 const MAX_FILE_SIZE_MB = 15;
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_TOTAL_SIZE_MB = 50;
+const MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024;
 const ALLOWED_TYPES = [
   "application/pdf",
   "image/jpeg",
@@ -129,9 +131,9 @@ export function SeekerOnboarding({
 
   const candidateLabel =
     selection === "LOOKING_FOR_BRIDE"
-      ? "Bride's Name"
+      ? "Enter Bride Name"
       : selection === "LOOKING_FOR_GROOM"
-      ? "Groom's Name"
+      ? "Enter Groom Name"
       : "Candidate Name";
 
   /* ── Step 1: Selection ── */
@@ -223,18 +225,32 @@ export function SeekerOnboarding({
 
     setLocalFiles((prev) => {
       const remainingSlots = MAX_FILES - prev.length;
+      const kept = toAdd.slice(0, Math.max(0, remainingSlots));
       if (toAdd.length > remainingSlots) {
         errors.push(
           `Maximum ${MAX_FILES} files allowed. ${toAdd.length - remainingSlots} extra file(s) were not added.`
         );
-        const kept = toAdd.slice(0, Math.max(0, remainingSlots));
         toAdd.slice(Math.max(0, remainingSlots)).forEach((extra) => {
           URL.revokeObjectURL(extra.previewUrl);
           activeUrlsRef.current.delete(extra.previewUrl);
         });
-        return [...prev, ...kept];
       }
-      return [...prev, ...toAdd];
+
+      const existingTotalBytes = prev.reduce((acc, item) => acc + item.file.size, 0);
+      let runningTotal = existingTotalBytes;
+      const sizeAccepted: LocalFile[] = [];
+      for (const item of kept) {
+        if (runningTotal + item.file.size > MAX_TOTAL_SIZE_BYTES) {
+          errors.push(`Adding "${item.file.name}" exceeds the ${MAX_TOTAL_SIZE_MB}MB total upload limit.`);
+          URL.revokeObjectURL(item.previewUrl);
+          activeUrlsRef.current.delete(item.previewUrl);
+        } else {
+          runningTotal += item.file.size;
+          sizeAccepted.push(item);
+        }
+      }
+
+      return [...prev, ...sizeAccepted];
     });
 
     if (errors.length) setFileErrors(errors);
@@ -842,7 +858,7 @@ export function SeekerOnboarding({
                 ) : (
                   <>
                     <Upload size={16} />
-                    Submit Documents
+                    Submit Biodata
                   </>
                 )}
               </button>

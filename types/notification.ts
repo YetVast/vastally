@@ -5,6 +5,7 @@ export interface AdminNotification {
   submittingUserId: string;
   submittingUserDisplay: string;
   submissionDate: string;
+  preference?: string;
   isRead: boolean;
   createdAt: string;
   navLink: string;

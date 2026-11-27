@@ -1,8 +1,13 @@
 import { ISeekerSubmissionStore } from "./seeker-submission-types";
 import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
+import crypto from "crypto";
 
 export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
   private records = new Map<string, SeekerSubmissionRecord>();
+
+  generateSubmissionId(): string {
+    return crypto.randomBytes(10).toString("hex");
+  }
 
   async saveSubmission(submission: SeekerSubmissionRecord): Promise<void> {
     this.records.set(submission.submissionId, { ...submission });
