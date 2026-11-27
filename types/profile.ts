@@ -1,10 +1,13 @@
 export type ProfileStatus = "PENDING" | "VERIFIED" | "IGNORED";
 export type CreationSource = "MATCH_SEEKER" | "ADMIN";
+export type ProfileDetailSection = "candidate" | "employment" | "education" | "contact";
 
 export interface ProfileDetailItem {
   id: string;      // Unique row ID
   label: string;   // Bio-data label (e.g. "Occupation", "Date of Birth", custom label)
   value: string;   // Text-only property value
+  section?: ProfileDetailSection;
+  sortOrder?: number;
 }
 
 export interface ModerationAuditEntry {
@@ -36,12 +39,12 @@ export interface ProfileRecord {
 
 export interface CreateProfileInput {
   name: string;
-  details?: Array<{ label: string; value: string }>;
+  details?: Array<{ label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
 }
 
 export interface UpdateProfileInput {
   name: string;
-  details: Array<{ id?: string; label: string; value: string }>;
+  details: Array<{ id?: string; label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
 }
 
 export interface AdminStats {
@@ -72,7 +75,7 @@ export interface ProfileListResult {
 export interface PublicProfileItem {
   profileId: string;
   name: string;
-  details: Array<{ id: string; label: string; value: string }>;
+  details: Array<{ id: string; label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
   tags: string[];
   createdAt: string;
   updatedAt: string;

@@ -1,7 +1,8 @@
 "use client";
 
 import { StructuredBiodata } from "@/types/biodata";
-import { buildOrderedPreviewItems } from "@/lib/document-processing/mapping/biodataOrdering";
+import { buildBiodataPreviewViewModel } from "@/lib/document-processing/mapping/biodataOrdering";
+import { BiodataProfileView } from "./BiodataProfileView";
 import styles from "./DocumentProcessing.module.css";
 import { ArrowLeft, Send } from "lucide-react";
 
@@ -13,8 +14,8 @@ interface BiodataPreviewProps {
 }
 
 /**
- * Clean, document-style preview of the edited biodata in original source order.
- * Exposes only populated user-facing fields without internal IDs, provenance, or diagnostics.
+ * Formatted matrimonial biodata preview reading directly from the authoritative
+ * StructuredBiodata state, displaying all 4 sections in saved order with Phone/WhatsApp links.
  */
 export function BiodataPreview({
   biodata,
@@ -22,7 +23,7 @@ export function BiodataPreview({
   onBackToEdit,
   onSubmit,
 }: BiodataPreviewProps) {
-  const orderedItems = buildOrderedPreviewItems(biodata);
+  const viewModel = buildBiodataPreviewViewModel(biodata);
 
   return (
     <div className={styles.editorCard} data-testid="biodata-preview">
@@ -30,7 +31,7 @@ export function BiodataPreview({
         <div>
           <h2 className={styles.editorTitle}>Biodata Preview</h2>
           <p className={styles.editorSubtitle}>
-            Review your formatted biodata profile before submitting.
+            Review your formatted matrimonial biodata profile before submitting.
           </p>
         </div>
 
@@ -46,31 +47,14 @@ export function BiodataPreview({
         </div>
       </div>
 
-      <article className={styles.previewDocument} aria-label="Formatted Biodata Preview">
-        <header className={styles.previewBanner}>
-          <span className={styles.previewKicker}>Candidate Bio-Data</span>
-          <h3 className={styles.previewCandidateName}>
-            {biodata.fullName.trim() || "Unnamed Candidate"}
-          </h3>
-        </header>
-
-        {orderedItems.length === 0 ? (
-          <p style={{ color: "var(--muted-foreground)", fontSize: "0.9rem", margin: 0 }}>
-            No additional details entered yet.
-          </p>
-        ) : (
-          <dl className={styles.previewRows} style={{ margin: 0 }}>
-            {orderedItems.map((item) => (
-              <div key={item.key} className={styles.previewRow}>
-                <dt className={styles.previewLabel}>{item.label}</dt>
-                <dd className={styles.previewValue} style={{ margin: 0 }}>
-                  {item.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
-      </article>
+      <BiodataProfileView
+        name={viewModel.name}
+        candidateDetails={viewModel.candidateDetails}
+        employment={viewModel.employment}
+        education={viewModel.education}
+        contactDetails={viewModel.contactDetails}
+        showContactActions={true}
+      />
 
       <div className={styles.footerActions}>
         <button

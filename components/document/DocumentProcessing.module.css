@@ -601,3 +601,222 @@
     gap: 0.25rem;
   }
 }
+
+/* Drag-and-Drop Sortable Rows & Handle Context Menu */
+.sortableItemWrapper {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.sortableItemDragging {
+  opacity: 0.45;
+  border: 1px dashed var(--primary);
+  background-color: var(--secondary);
+}
+
+.sortableOverlay {
+  background-color: var(--card);
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: grabbing;
+}
+
+.sortableContent {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dragHandleAnchor {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.dragHandleButton {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--secondary);
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.dragHandleButton:hover,
+.dragHandleButton:focus-visible {
+  color: var(--primary);
+  border-color: var(--primary);
+  background-color: rgba(66, 133, 244, 0.08);
+  outline: none;
+}
+
+.dragHandleButton:active {
+  cursor: grabbing;
+}
+
+.handleContextMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 150px;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.handleMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.handleMenuItem:hover:not(:disabled) {
+  background-color: var(--secondary);
+}
+
+.handleMenuItem:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.handleMenuItemDanger {
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.handleMenuItemDanger:hover {
+  background-color: rgba(198, 40, 40, 0.1);
+}
+
+.fieldPairGrid {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(200px, 2fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+
+/* Contact Action Links (Phone & WhatsApp) */
+.contactValueWithActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.contactActionsGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.contactActionLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--primary);
+  text-decoration: none;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.contactActionLink:hover {
+  transform: translateY(-1px);
+  background-color: rgba(66, 133, 244, 0.12);
+  border-color: var(--primary);
+}
+
+.contactActionWhatsapp {
+  color: #128c7e;
+  border-color: rgba(18, 140, 126, 0.35);
+  background-color: rgba(37, 211, 102, 0.12);
+}
+
+.contactActionWhatsapp:hover {
+  background-color: rgba(37, 211, 102, 0.22);
+  border-color: #128c7e;
+}
+
+.previewSectionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.previewSectionHeading {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--brand-border);
+  padding-bottom: 0.35rem;
+  margin: 0;
+}
+
+.previewStructuredList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.previewStructuredCard {
+  padding: 0.65rem 0.85rem;
+  background-color: var(--secondary);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+@media (max-width: 640px) {
+  .fieldPairGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .sortableItemWrapper {
+    padding: 0.6rem;
+    gap: 0.5rem;
+  }
+}

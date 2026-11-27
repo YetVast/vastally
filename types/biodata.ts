@@ -26,6 +26,7 @@ export interface EducationEntry {
   graduationYear?: string;
   specialization?: string;
   sourceOrder?: number;
+  sortOrder?: number;
 }
 
 export interface EmploymentEntry {
@@ -36,6 +37,7 @@ export interface EmploymentEntry {
   duration?: string;
   experienceYears?: string;
   sourceOrder?: number;
+  sortOrder?: number;
 }
 
 export interface FamilyDetailEntry {
@@ -44,21 +46,25 @@ export interface FamilyDetailEntry {
   value: string;
   relation?: string;
   sourceOrder?: number;
+  sortOrder?: number;
 }
 
 export type AdditionalFieldKind = "text" | "date" | "time" | "date_time";
 
-export interface AdditionalDetailEntry {
+export interface BiodataDetailEntry {
   id: string;
   label: string;
   value: string;
-  sourceOrder?: number;
+  sourceOrder?: number; // Original extracted document order (extraction provenance)
+  sortOrder?: number;   // User-customized display order (persisted)
   fieldKind?: AdditionalFieldKind;
-  dateValue?: string; // ISO YYYY-MM-DD for native <input type="date">
-  timeValue?: string; // 24-hour HH:MM for native <input type="time">
+  dateValue?: string;   // ISO YYYY-MM-DD for native <input type="date">
+  timeValue?: string;   // 24-hour HH:MM for native <input type="time">
   isAmbiguous?: boolean;
   originalValue?: string;
 }
+
+export type AdditionalDetailEntry = BiodataDetailEntry;
 
 export interface UnclassifiedBiodataItem {
   id: string;
@@ -70,9 +76,9 @@ export interface UnclassifiedBiodataItem {
 }
 
 /**
- * Legacy personalInfo container retained for backward compatibility with
- * previously persisted Firestore submissions. New parser outputs store dynamic
- * label-value attributes in `additionalDetails` without duplicating data here.
+ * Legacy personalInfo container retained strictly for backward compatibility with
+ * pre-existing persisted Firestore submissions. Newly parsed outputs keep this minimal
+ * ({ fullName }) without duplicating fields stored in candidateDetails/contactDetails.
  */
 export interface PersonalInfo {
   fullName: string;
@@ -106,8 +112,11 @@ export interface StructuredBiodata {
   candidateNameLabel?: string;
   candidateNames: string[];
   personalInfo: PersonalInfo;
-  education: EducationEntry[];
+  candidateDetails?: BiodataDetailEntry[];
   employment: EmploymentEntry[];
+  education: EducationEntry[];
+  contactDetails?: BiodataDetailEntry[];
+  // Legacy v2 fields retained optionally for backward-compatible reading of persisted submissions
   familyDetails?: FamilyDetailEntry[];
   additionalDetails?: AdditionalDetailEntry[];
   unclassifiedFields?: UnclassifiedBiodataItem[];

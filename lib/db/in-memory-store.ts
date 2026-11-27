@@ -23,6 +23,17 @@ const SENSITIVE_LABELS = new Set([
   "contact no.",
   "contact number",
   "contact numbers",
+  "office contact",
+  "work contact",
+  "work phone",
+  "home phone",
+  "home contact",
+  "alternate phone",
+  "alternate contact",
+  "secondary phone",
+  "whatsapp",
+  "whatsapp no",
+  "whatsapp number",
   "email",
   "e-mail",
   "email address",
@@ -40,16 +51,23 @@ const SENSITIVE_LABELS = new Set([
   "storage path",
 ]);
 
+function isSensitiveDetail(d: { label: string; section?: string }): boolean {
+  return d.section === "contact" || SENSITIVE_LABELS.has(d.label.toLowerCase());
+}
+
 function projectPublicProfile(profile: ProfileRecord): PublicProfileItem {
   return {
     profileId: profile.profileId,
     name: profile.name,
     details: (profile.details || [])
-      .filter((d) => !SENSITIVE_LABELS.has(d.label.toLowerCase()))
+      .filter((d) => !isSensitiveDetail(d))
+      .sort((a, b) => (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER))
       .map((d) => ({
         id: d.id,
         label: d.label,
         value: d.value,
+        ...(d.section ? { section: d.section } : {}),
+        ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
       })),
     tags: [...profile.tags],
     createdAt: profile.createdAt,
@@ -144,7 +162,7 @@ export class InMemoryProfileStore implements IProfileStore {
           p.profileId.toLowerCase().includes(term) ||
           p.details.some(
             (d) =>
-              !SENSITIVE_LABELS.has(d.label.toLowerCase()) &&
+              !isSensitiveDetail(d) &&
               (d.value.toLowerCase().includes(term) || d.label.toLowerCase().includes(term))
           )
       );

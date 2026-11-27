@@ -52,10 +52,12 @@ export class ProfileService {
     // Filter and sanitize detail rows
     const details: ProfileDetailItem[] = (input.details || [])
       .filter((d) => d.label?.trim() && d.value?.trim())
-      .map((d) => ({
+      .map((d, idx) => ({
         id: generateUUID(),
         label: d.label.trim(),
         value: d.value.trim(),
+        ...(d.section ? { section: d.section } : {}),
+        sortOrder: d.sortOrder ?? idx + 1,
       }));
 
     const profile: ProfileRecord = {
@@ -137,10 +139,12 @@ export class ProfileService {
 
     const updatedDetails: ProfileDetailItem[] = (input.details || [])
       .filter((d) => d.label?.trim() && d.value?.trim())
-      .map((d) => ({
+      .map((d, idx) => ({
         id: d.id || generateUUID(),
         label: d.label.trim(),
         value: d.value.trim(),
+        ...(d.section ? { section: d.section } : {}),
+        sortOrder: d.sortOrder ?? idx + 1,
       }));
 
     const updated: ProfileRecord = {

@@ -1,7 +1,6 @@
 import {
-  AdditionalDetailEntry,
+  BiodataDetailEntry,
   BiodataFieldProvenance,
-  FamilyDetailEntry,
   HeuristicConfidenceLevel,
   PersonalInfo,
   StructuredBiodata,
@@ -11,10 +10,7 @@ import { generateUUID } from "@/lib/utils/uuid";
 import { parseCandidateNamesFromStructure } from "./nameParser";
 import { parseEducationFromStructure } from "./educationParser";
 import { parseEmploymentFromStructure } from "./employmentParser";
-import {
-  isDocumentTitle,
-  parseSectionBlocks,
-} from "./sectionParser";
+import { isDocumentTitle, parseSectionBlocks } from "./sectionParser";
 import {
   extractDateAndTime,
   formatDateAndTimeDisplay,
@@ -69,8 +65,8 @@ function isTimeOnlyLabel(normLabel: string): boolean {
   return /^(?:birth\s*time|time\s*of\s*birth|tob)$/.test(normLabel);
 }
 
-function isPhoneLabel(normLabel: string): boolean {
-  return /^(?:phone(?:\s*(?:no|number))?|mobile(?:\s*(?:no|number))?|contact(?:\s*(?:no|numbers?))?|alt(?:ernate)?\s*(?:phone|mobile|contact(?:\s*no)?)|secondary\s*(?:phone|mobile)|whatsapp(?:\s*(?:no|number))?|tel(?:ephone)?)$/.test(
+function isPhoneOrContactLabel(normLabel: string): boolean {
+  return /^(?:phone(?:\s*(?:no|number))?|mobile(?:\s*(?:no|number))?|contact(?:\s*(?:no|numbers?))?|office\s*contact|work\s*(?:phone|contact)|home\s*(?:phone|contact)|alt(?:ernate)?\s*(?:phone|mobile|contact(?:\s*no)?)|secondary\s*(?:phone|mobile|contact)|whatsapp(?:\s*(?:no|number))?|tel(?:ephone)?)$/.test(
     normLabel
   );
 }
@@ -79,39 +75,26 @@ function isEmailLabel(normLabel: string): boolean {
   return /^(?:e-?mail(?:\s*(?:id|address))?)$/.test(normLabel);
 }
 
+function isAddressLabel(normLabel: string): boolean {
+  return /^(?:address|residential\s*address|permanent\s*address|present\s*address|current\s*address|home\s*address|full\s*address|communication\s*address|correspondence\s*address)$/.test(
+    normLabel
+  );
+}
+
 function isAboutLabel(normLabel: string): boolean {
   return /^(?:about\s*(?:me|myself|candidate)|personal\s*description|profile\s*summary|candidate\s*summary|summary|bio)$/.test(
     normLabel
   );
 }
 
-function isFamilyMemberOrAttributeLabel(normLabel: string): { isFamily: boolean; relation?: string } {
-  const relationPatterns: Array<{ relation: string; regex: RegExp }> = [
-    { relation: "Father", regex: /^father(?:'s)?(?:\s+(?:name|occupation|profession|job|details|status))?$/ },
-    { relation: "Mother", regex: /^mother(?:'s)?(?:\s+(?:name|occupation|profession|job|details|status))?$/ },
-    { relation: "Brother", regex: /^brothers?(?:'s)?(?:\s+(?:name|occupation|profession|job|details|count|married))?$/ },
-    { relation: "Sister", regex: /^sisters?(?:'s)?(?:\s+(?:name|occupation|profession|job|details|count|married))?$/ },
-    { relation: "Siblings", regex: /^siblings?(?:\s+(?:details|names?|occupation))?$/ },
-    { relation: "Grandfather", regex: /^(?:paternal|maternal)?\s*grandfather(?:'s)?(?:\s+(?:name|occupation))?$/ },
-    { relation: "Grandmother", regex: /^(?:paternal|maternal)?\s*grandmother(?:'s)?(?:\s+(?:name|occupation))?$/ },
-    { relation: "Uncle", regex: /^(?:paternal|maternal)?\s*uncle(?:'s)?(?:\s+(?:name|occupation))?$/ },
-    { relation: "Aunt", regex: /^(?:paternal|maternal)?\s*aunt(?:'s)?(?:\s+(?:name|occupation))?$/ },
-    { relation: "Family", regex: /^family\s+(?:background|details|type|values|status|income|origin|location|native)$/ },
-    { relation: "Parents", regex: /^parents(?:'s)?(?:\s+(?:occupation|location|contact))?$/ },
-  ];
-
-  for (const spec of relationPatterns) {
-    if (spec.regex.test(normLabel)) {
-      return { isFamily: true, relation: spec.relation };
-    }
-  }
-  return { isFamily: false };
-}
-
 /**
  * Deterministic section-aware biodata parser translating extracted document text
- * into VastAlly's StructuredBiodata schema while preserving original source labels,
- * relative source ordering, and full extraction provenance without duplicating data.
+ * into VastAlly's 4-section StructuredBiodata model:
+ * 1. Candidate Details (candidateName + dynamic candidateDetails)
+ * 2. Employment Details (repeatable structured records)
+ * 3. Education Details (repeatable structured records)
+ * 4. Contact Details (flexible label-value entries)
+ * Preserves original source labels, original sourceOrder, and initial sortOrder without duplication.
  */
 export function parseBiodata(rawText: string): StructuredBiodata {
   const text = normalizeText(rawText);
@@ -162,12 +145,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     );
   }
 
-  // Keep personalInfo minimal without duplicating fields stored in additionalDetails
-  const personalInfo: PersonalInfo = {
-    fullName,
-  };
-  const familyDetails: FamilyDetailEntry[] = [];
-  const additionalDetails: AdditionalDetailEntry[] = [];
+  const personalInfo: PersonalInfo = { fullName };
+  const candidateDetails: BiodataDetailEntry[] = [];
+  const contactDetails: BiodataDetailEntry[] = [];
   const unclassifiedFields: UnclassifiedBiodataItem[] = [];
 
   // 2. Education & Employment Extraction (preserving sourceOrder)
@@ -201,7 +181,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     );
   }
 
-  // 3. Process all remaining Label-Value pairs in original source order
+  // 3. Route all remaining Label-Value pairs into Candidate Details or Contact Details
   for (const item of structure.items) {
     if (item.kind !== "label_value" || item.consumed) continue;
 
@@ -214,24 +194,56 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3a. Family Details (any field inside Family section or matching family relation label)
-    const familyCheck = isFamilyMemberOrAttributeLabel(norm);
-    if (familyCheck.isFamily || item.section === "family") {
-      const entry: FamilyDetailEntry = {
+    // 3a. Contact Details: Phone / WhatsApp / Office Contact
+    if (isPhoneOrContactLabel(norm)) {
+      const extracted = extractAndNormalizePhones(val);
+      const valuesToEmit = extracted.length > 1 ? extracted : [val];
+
+      for (const phoneVal of valuesToEmit) {
+        const entry: BiodataDetailEntry = {
+          id: generateUUID(),
+          label: rawLabel,
+          value: phoneVal,
+          sourceOrder: item.sourceOrder,
+          fieldKind: "text",
+          originalValue: val,
+        };
+        contactDetails.push(entry);
+        provenance[`contact.${entry.id}`] = makeProvenance(
+          `contact.${entry.id}`,
+          "extracted",
+          "high",
+          "Explicit contact label match preserving original label and phone numbers",
+          {
+            sourceText: val,
+            sourceLabel: rawLabel,
+            section: item.sectionTitle,
+            pageNumber: item.pageNumber,
+          }
+        );
+      }
+      item.consumed = true;
+      continue;
+    }
+
+    // 3b. Contact Details: Email
+    if (isEmailLabel(norm)) {
+      const emailMatch = val.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+      const serialized = emailMatch ? normalizeEmail(emailMatch[0]) || emailMatch[0] : val;
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: rawLabel,
-        value: val,
-        relation: familyCheck.relation,
+        value: serialized,
         sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: val,
       };
-      familyDetails.push(entry);
-      provenance[`family.${entry.id}`] = makeProvenance(
-        `family.${entry.id}`,
+      contactDetails.push(entry);
+      provenance[`contact.${entry.id}`] = makeProvenance(
+        `contact.${entry.id}`,
         "extracted",
         "high",
-        item.section === "family"
-          ? "Extracted from Family section preserving original label and order"
-          : "Explicit family relation label match",
+        "Explicit email label match preserving original label",
         {
           sourceText: val,
           sourceLabel: rawLabel,
@@ -243,7 +255,34 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3b. Combined Date and Time / Date-only fields (preserving exact original label)
+    // 3c. Contact Details: Address or any label inside Contact section
+    if (isAddressLabel(norm) || item.section === "contact") {
+      const entry: BiodataDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: val,
+        sourceOrder: item.sourceOrder,
+        fieldKind: "text",
+        originalValue: val,
+      };
+      contactDetails.push(entry);
+      provenance[`contact.${entry.id}`] = makeProvenance(
+        `contact.${entry.id}`,
+        "extracted",
+        "high",
+        "Extracted from Contact section or address label preserving original label",
+        {
+          sourceText: item.rawLines.join(" "),
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3d. Candidate Details: Combined Date and Time / Date-only fields
     if (isCombinedDateTimeLabel(norm) || isDateOnlyLabel(norm)) {
       const { date, time24 } = extractDateAndTime(val);
       const isDateTime = isCombinedDateTimeLabel(norm) || Boolean(time24);
@@ -265,7 +304,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         serializedValue = date.isAmbiguous ? date.raw : date.normalized || date.raw;
       }
 
-      const entry: AdditionalDetailEntry = {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: rawLabel,
         value: serializedValue,
@@ -276,9 +315,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         isAmbiguous: date.isAmbiguous,
         originalValue: val,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      candidateDetails.push(entry);
+      provenance[`candidate.${entry.id}`] = makeProvenance(
+        `candidate.${entry.id}`,
         date.isAmbiguous ? "uncertain" : "extracted",
         date.isAmbiguous ? "low" : date.normalized ? "high" : "medium",
         date.isAmbiguous
@@ -298,11 +337,11 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3c. Time-only fields (e.g. Birth Time / Time of Birth)
+    // 3e. Candidate Details: Time-only fields
     if (isTimeOnlyLabel(norm)) {
       const time24 = to24HourTime(val);
       const serialized = normalizeTime(val) || val;
-      const entry: AdditionalDetailEntry = {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: rawLabel,
         value: serialized,
@@ -311,9 +350,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         timeValue: time24,
         originalValue: val,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      candidateDetails.push(entry);
+      provenance[`candidate.${entry.id}`] = makeProvenance(
+        `candidate.${entry.id}`,
         "extracted",
         "high",
         "Explicit time label match",
@@ -328,10 +367,10 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3d. About / Personal Description label (never populate from document titles/headings)
+    // 3f. Candidate Details: About / Personal Description (never document titles/headings)
     if (isAboutLabel(norm)) {
       if (!isDocumentTitle(val) && !isDisallowedDocumentTitleOrHeading(val)) {
-        const entry: AdditionalDetailEntry = {
+        const entry: BiodataDetailEntry = {
           id: generateUUID(),
           label: rawLabel,
           value: val,
@@ -339,12 +378,12 @@ export function parseBiodata(rawText: string): StructuredBiodata {
           fieldKind: "text",
           originalValue: val,
         };
-        additionalDetails.push(entry);
-        provenance[`additional.${entry.id}`] = makeProvenance(
-          `additional.${entry.id}`,
+        candidateDetails.push(entry);
+        provenance[`candidate.${entry.id}`] = makeProvenance(
+          `candidate.${entry.id}`,
           "extracted",
           "high",
-          "Explicit descriptive label preserved in additionalDetails",
+          "Explicit descriptive label preserved in Candidate Details",
           {
             sourceText: val,
             sourceLabel: rawLabel,
@@ -357,67 +396,8 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3e. Phone / Contact labels (preserve all numbers and original label)
-    if (isPhoneLabel(norm)) {
-      const extracted = extractAndNormalizePhones(val);
-      const serialized = extracted.length > 0 ? extracted.join(", ") : val;
-      const entry: AdditionalDetailEntry = {
-        id: generateUUID(),
-        label: rawLabel,
-        value: serialized,
-        sourceOrder: item.sourceOrder,
-        fieldKind: "text",
-        originalValue: val,
-      };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
-        "extracted",
-        "high",
-        "Explicit contact label match preserving original label and all phone numbers",
-        {
-          sourceText: val,
-          sourceLabel: rawLabel,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // 3f. Email labels (preserve original label)
-    if (isEmailLabel(norm)) {
-      const emailMatch = val.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-      const serialized = emailMatch ? normalizeEmail(emailMatch[0]) || emailMatch[0] : val;
-      const entry: AdditionalDetailEntry = {
-        id: generateUUID(),
-        label: rawLabel,
-        value: serialized,
-        sourceOrder: item.sourceOrder,
-        fieldKind: "text",
-        originalValue: val,
-      };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
-        "extracted",
-        "high",
-        "Explicit email label match preserving original label",
-        {
-          sourceText: val,
-          sourceLabel: rawLabel,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    // 3g. All other label-value pairs (Birthplace, Height, Complexion, Salary, Rashi, Star,
-    //     Gothram, Religion/Caste, Address, Gender, Marital Status, Languages, unknown custom labels)
-    const entry: AdditionalDetailEntry = {
+    // 3g. All other personal, family, physical, salary, horoscope, religion/caste, or custom pairs
+    const entry: BiodataDetailEntry = {
       id: generateUUID(),
       label: rawLabel,
       value: val,
@@ -425,12 +405,12 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       fieldKind: "text",
       originalValue: val,
     };
-    additionalDetails.push(entry);
-    provenance[`additional.${entry.id}`] = makeProvenance(
-      `additional.${entry.id}`,
+    candidateDetails.push(entry);
+    provenance[`candidate.${entry.id}`] = makeProvenance(
+      `candidate.${entry.id}`,
       "extracted",
       "high",
-      "Preserved original label-value pair in source order",
+      "Preserved original label-value pair in Candidate Details",
       {
         sourceText: item.rawLines.join(" "),
         sourceLabel: rawLabel,
@@ -450,45 +430,21 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    if (item.section === "about") {
-      const entry: AdditionalDetailEntry = {
+    if (item.section === "about" || item.section === "family") {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
-        label: item.sectionTitle || "About Candidate",
+        label: item.section === "family" ? "Family Note" : item.sectionTitle || "About Candidate",
         value: line,
         sourceOrder: item.sourceOrder,
         fieldKind: "text",
         originalValue: line,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      candidateDetails.push(entry);
+      provenance[`candidate.${entry.id}`] = makeProvenance(
+        `candidate.${entry.id}`,
         "extracted",
         "medium",
-        "Narrative text extracted from About section",
-        {
-          sourceText: line,
-          section: item.sectionTitle,
-          pageNumber: item.pageNumber,
-        }
-      );
-      item.consumed = true;
-      continue;
-    }
-
-    if (item.section === "family") {
-      const entry: FamilyDetailEntry = {
-        id: generateUUID(),
-        label: "Family Note",
-        value: line,
-        relation: "Family",
-        sourceOrder: item.sourceOrder,
-      };
-      familyDetails.push(entry);
-      provenance[`family.${entry.id}`] = makeProvenance(
-        `family.${entry.id}`,
-        "extracted",
-        "medium",
-        "Unlabelled narrative line inside Family section",
+        `Narrative text extracted from ${item.section} section`,
         {
           sourceText: line,
           section: item.sectionTitle,
@@ -500,7 +456,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     }
 
     if ((item.section === "header" || item.section === "personal") && /^(?:male|female)$/i.test(line)) {
-      const entry: AdditionalDetailEntry = {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: "Gender",
         value: line.replace(/\b\w/g, (c) => c.toUpperCase()),
@@ -508,9 +464,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         fieldKind: "text",
         originalValue: line,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      candidateDetails.push(entry);
+      provenance[`candidate.${entry.id}`] = makeProvenance(
+        `candidate.${entry.id}`,
         "extracted",
         "medium",
         "Standalone gender keyword inside header/personal section",
@@ -524,10 +480,10 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // Standalone email fallback
+    // Standalone email fallback -> Contact Details
     const standaloneEmail = line.match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
     if (standaloneEmail && line.trim() === standaloneEmail[1]) {
-      const entry: AdditionalDetailEntry = {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: "Email",
         value: normalizeEmail(standaloneEmail[1]) || standaloneEmail[1],
@@ -535,9 +491,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         fieldKind: "text",
         originalValue: line,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      contactDetails.push(entry);
+      provenance[`contact.${entry.id}`] = makeProvenance(
+        `contact.${entry.id}`,
         "extracted",
         "medium",
         "Standalone email pattern match",
@@ -551,12 +507,12 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // Standalone phone fallback
+    // Standalone phone fallback -> Contact Details
     const standalonePhone = line.match(
       /^(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3}[-.\s]?\d{3,4}$/
     );
     if (standalonePhone && standalonePhone[0].replace(/\D/g, "").length >= 10) {
-      const entry: AdditionalDetailEntry = {
+      const entry: BiodataDetailEntry = {
         id: generateUUID(),
         label: "Contact No",
         value: normalizePhone(standalonePhone[0]),
@@ -564,9 +520,9 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         fieldKind: "text",
         originalValue: line,
       };
-      additionalDetails.push(entry);
-      provenance[`additional.${entry.id}`] = makeProvenance(
-        `additional.${entry.id}`,
+      contactDetails.push(entry);
+      provenance[`contact.${entry.id}`] = makeProvenance(
+        `contact.${entry.id}`,
         "extracted",
         "medium",
         "Standalone phone number pattern match",
@@ -591,30 +547,41 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     item.consumed = true;
   }
 
-  // Normalize sourceOrder to contiguous 1..N across extracted body items (preserving relative order)
-  const orderedRefs: Array<{ sourceOrder?: number }> = [
-    ...education,
+  // Normalize global sourceOrder (1..N provenance) while assigning initial per-section sortOrder (1..K)
+  const allBodyRefs: Array<{ sourceOrder?: number }> = [
+    ...candidateDetails,
     ...employment,
-    ...familyDetails,
-    ...additionalDetails,
+    ...education,
+    ...contactDetails,
     ...unclassifiedFields,
   ];
-  orderedRefs
+  allBodyRefs
     .map((ref, idx) => ({ ref, idx, order: ref.sourceOrder ?? Number.MAX_SAFE_INTEGER }))
     .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
     .forEach((entry, seqIdx) => {
       entry.ref.sourceOrder = seqIdx + 1;
     });
 
+  const assignInitialSortOrder = <T extends { sortOrder?: number }>(list: T[]) => {
+    list.forEach((entry, idx) => {
+      entry.sortOrder = idx + 1;
+    });
+  };
+
+  assignInitialSortOrder(candidateDetails);
+  assignInitialSortOrder(employment);
+  assignInitialSortOrder(education);
+  assignInitialSortOrder(contactDetails);
+
   return {
     fullName,
     candidateNameLabel,
     candidateNames: nameResult.candidateNames,
     personalInfo,
-    education,
+    candidateDetails,
     employment,
-    familyDetails,
-    additionalDetails,
+    education,
+    contactDetails,
     unclassifiedFields,
     provenance,
     rawExtractedText: rawText,

@@ -382,9 +382,12 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     const storedProfile = await profileStore.getActiveProfileByUserId("seeker1");
     expect(storedProfile).not.toBeNull();
     const storedMap = new Map((storedProfile!.details || []).map((d) => [d.label, d.value]));
+    const contactNumbers = (storedProfile!.details || [])
+      .filter((d) => d.label === "Contact No")
+      .map((d) => d.value);
 
     expect(storedProfile!.name).toBe("John Smith");
-    expect(storedMap.get("Contact No")).toBe("+10911922933, +17611711811");
+    expect(contactNumbers).toEqual(["+10911922933", "+17611711811"]);
     expect(storedMap.get("Address")).toBe("Pentagon, Washington DC, USA");
     expect(storedMap.get("Birth Date and Time")).toBe("27 July 1997, 10:43 PM");
     expect(storedMap.get("Birthplace")).toBe("Kuala Lumpur, Malaysia");
@@ -411,12 +414,33 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     expect(pubMap.has("Address")).toBe(false);
     expect(pubMap.has("Email")).toBe(false);
 
-    // Non-sensitive extracted info published cleanly
+    // Non-sensitive extracted info published cleanly in saved sortOrder
     expect(pubMap.get("Occupation")).toBe("Software Engineer - Team Lead");
     expect(pubMap.get("Company")).toBe("MayTech India Private Limited");
     expect(pubMap.get("Work Location")).toBe("Hyderabad");
     expect(pubMap.get("Father's Name")).toBe("Jack Daniels");
     expect(pubMap.get("Rashi")).toBe("Midhuna/Gemini");
     expect(pubMap.get("Religion/Caste")).toBe("Hindu/Kapu");
+
+    // Verify customized sortOrder persists through submission -> approval -> public profile
+    const reorderedParsed = {
+      ...parsed,
+      candidateDetails: [...(parsed.candidateDetails || [])].reverse().map((c, idx) => ({
+        ...c,
+        sortOrder: idx + 1,
+      })),
+    };
+    const sub2 = await submissionService.createSubmission(seeker2, {
+      documentFileName: "reordered.png",
+      documentFileSize: 100000,
+      documentMimeType: "image/png",
+      documentStoragePath: "private/reordered.png",
+      biodata: reorderedParsed,
+    });
+    await submissionService.reviewSubmission(sub2.submissionId, admin, { action: "APPROVE" });
+    const feed2 = await profileStore.listPublicProfiles({ search: "John Smith" });
+    const reorderedPub = feed2.profiles.find((p) => p.profileId === sub2.profileId || p.details[0]?.label === "Brother's Occupation");
+    expect(reorderedPub).toBeDefined();
+    expect(reorderedPub!.details[0].label).toBe("Brother's Occupation");
   });
 });

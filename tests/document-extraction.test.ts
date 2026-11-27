@@ -245,14 +245,15 @@ describe("Document Extraction Engine", () => {
         employer: "MayTech India Private Limited",
         location: "Hyderabad",
       });
-      expect(parsed.familyDetails).toHaveLength(6);
-      expect(parsed.additionalDetails?.find((d) => d.label === "Birth Date and Time")?.value).toBe(
+      expect(parsed.candidateDetails).toHaveLength(15);
+      expect(parsed.candidateDetails?.find((d) => d.label === "Birth Date and Time")?.value).toBe(
         "27 July 1997, 10:43 PM"
       );
-      expect(parsed.additionalDetails?.find((d) => d.label === "Contact No")?.value).toBe(
-        "+10911922933, +17611711811"
-      );
-      expect(parsed.additionalDetails?.find((d) => d.label === "Address")?.value).toBe(
+      expect(parsed.contactDetails?.filter((d) => d.label === "Contact No").map((d) => d.value)).toEqual([
+        "+10911922933",
+        "+17611711811",
+      ]);
+      expect(parsed.contactDetails?.find((d) => d.label === "Address")?.value).toBe(
         "Pentagon, Washington DC, USA"
       );
 

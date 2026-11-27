@@ -2,8 +2,10 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
+import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import { BiodataProfileView } from "@/components/document/BiodataProfileView";
 import styles from "./feed.module.css";
-import { CheckCircle2, Search, Sparkles, UserCheck } from "lucide-react";
+import { CheckCircle2, Eye, Search, Sparkles, X } from "lucide-react";
 
 export default function PublicFeedPage() {
   const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);
@@ -12,6 +14,7 @@ export default function PublicFeedPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [selectedProfile, setSelectedProfile] = useState<PublicProfileItem | null>(null);
 
   const fetchFeed = useCallback(async () => {
     setLoading(true);
@@ -38,6 +41,10 @@ export default function PublicFeedPage() {
   useEffect(() => {
     fetchFeed();
   }, [fetchFeed]);
+
+  const selectedGrouped = selectedProfile
+    ? groupProfileDetailsIntoFourSections(selectedProfile.name, selectedProfile.details || [])
+    : null;
 
   return (
     <div className={styles.feedContainer}>
@@ -98,7 +105,13 @@ export default function PublicFeedPage() {
 
               <div className={styles.cardFooter}>
                 <span>Verified by Admin</span>
-                <span>{new Date(p.createdAt).toLocaleDateString()}</span>
+                <button
+                  type="button"
+                  className={styles.viewProfileButton}
+                  onClick={() => setSelectedProfile(p)}
+                >
+                  <Eye size={14} /> View Profile
+                </button>
               </div>
             </div>
           ))}
@@ -125,6 +138,41 @@ export default function PublicFeedPage() {
             >
               Next
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Approved Public Profile Detail Modal (uses same 4-group layout & contact action logic) */}
+      {selectedProfile && selectedGrouped && (
+        <div className={styles.modalOverlay} onClick={() => setSelectedProfile(null)}>
+          <div
+            className={styles.modalContent}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Profile for ${selectedProfile.name}`}
+          >
+            <div className={styles.modalHeader}>
+              <span className={styles.profileIdText}>{selectedProfile.profileId}</span>
+              <button
+                type="button"
+                className={styles.modalCloseButton}
+                aria-label="Close profile"
+                onClick={() => setSelectedProfile(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <BiodataProfileView
+              name={selectedGrouped.name}
+              subtitle="Verified Candidate Profile"
+              candidateDetails={selectedGrouped.candidateDetails}
+              employmentRows={selectedGrouped.employmentDetails}
+              educationRows={selectedGrouped.educationDetails}
+              contactDetails={selectedGrouped.contactDetails}
+              showContactActions={true}
+            />
           </div>
         </div>
       )}

@@ -1,11 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
-  AdditionalDetailEntry,
+  DndContext,
+  DragEndEvent,
+  DragOverlay,
+  DragStartEvent,
+  MouseSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  BiodataDetailEntry,
   EducationEntry,
   EmploymentEntry,
-  FamilyDetailEntry,
   StructuredBiodata,
   UnclassifiedBiodataItem,
 } from "@/types/biodata";
@@ -14,15 +25,19 @@ import { validateBiodata } from "@/lib/document-processing/validation/biodataVal
 import {
   confirmAmbiguousDateEntry,
   prepareBiodataSubmissionPayload,
+  removeEntryAndReindex,
+  reorderEntries,
   updateAdditionalDateEntry,
   updateAdditionalTimeEntry,
 } from "@/lib/document-processing/mapping/biodataEditorState";
 import {
-  deriveAdditionalDetailsFromLegacyPersonalInfo,
-  sortBySourceOrder,
+  normalizeBiodataSections,
+  reindexSortOrder,
 } from "@/lib/document-processing/mapping/biodataOrdering";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { BiodataPreview } from "./BiodataPreview";
+import { SortableRowWithMenu } from "./SortableRowWithMenu";
+import { ContactActionLinks } from "./ContactActionLinks";
 import styles from "./DocumentProcessing.module.css";
 import {
   AlertCircle,
@@ -31,6 +46,7 @@ import {
   Code,
   Copy,
   Eye,
+  GripVertical,
   Plus,
   Send,
   Trash2,
@@ -46,17 +62,13 @@ interface BiodataReviewEditorProps {
 }
 
 function initializeEditorState(initial: StructuredBiodata): StructuredBiodata {
-  const additional =
-    initial.additionalDetails !== undefined
-      ? sortBySourceOrder(initial.additionalDetails)
-      : deriveAdditionalDetailsFromLegacyPersonalInfo(initial.personalInfo);
-
-  const family = sortBySourceOrder(initial.familyDetails || []);
-
+  const sections = normalizeBiodataSections(initial);
   return {
     ...initial,
-    familyDetails: family,
-    additionalDetails: additional,
+    candidateDetails: sections.candidateDetails,
+    employment: sections.employment,
+    education: sections.education,
+    contactDetails: sections.contactDetails,
   };
 }
 
@@ -67,7 +79,7 @@ export function BiodataReviewEditor({
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
-  // Single authoritative JSON state shared by Edit mode, JSON Inspector, Preview, and Submission
+  // Single authoritative JSON state shared across Edit mode, Drag-and-Drop, Preview, JSON Inspector, and Submission
   const [biodata, setBiodata] = useState<StructuredBiodata>(() =>
     initializeEditorState(initialBiodata)
   );
@@ -75,6 +87,28 @@ export function BiodataReviewEditor({
   const [showJsonInspector, setShowJsonInspector] = useState(false);
   const [nameError, setNameError] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
+  const wasDraggingRef = useRef(false);
+
+  // Separate MouseSensor (distance: 6px) and TouchSensor (long-press delay: 250ms)
+  // so clicking the handle reliably opens the context menu while long-press/drag reorders.
+  const sensors = useSensors(
+    useSensor(MouseSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 6 },
+    })
+  );
+
+  const handleToggleMenu = useCallback((id: string) => {
+    setOpenMenuId((prev) => (prev === id ? null : id));
+  }, []);
+
+  const handleCloseMenu = useCallback(() => {
+    setOpenMenuId(null);
+  }, []);
 
   const markProvenanceModified = (
     field: string,
@@ -99,7 +133,7 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // 1. Candidate Details updates
+  // Candidate Name updates
   const handleNameChange = (newName: string) => {
     const val = validateName(newName);
     if (val.isValid) {
@@ -130,49 +164,62 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // 2. Education management
-  const handleAddEducation = () => {
-    const newEntry: EducationEntry = {
-      id: generatePrefixedId("edu"),
-      qualification: "",
-      institution: "",
-      graduationYear: "",
-      specialization: "",
-    };
+  const candidateDetails = biodata.candidateDetails || [];
+  const employment = biodata.employment || [];
+  const education = biodata.education || [];
+  const contactDetails = biodata.contactDetails || [];
+
+  // Section 1: Candidate Details dynamic rows
+  const handleAddCandidateDetail = () => {
+    setBiodata((prev) => {
+      const next = [
+        ...(prev.candidateDetails || []),
+        {
+          id: generatePrefixedId("cand"),
+          label: "",
+          value: "",
+          fieldKind: "text" as const,
+        },
+      ];
+      return { ...prev, candidateDetails: reindexSortOrder(next) };
+    });
+  };
+
+  const handleUpdateCandidateDetail = (
+    id: string,
+    updater: (cur: BiodataDetailEntry) => BiodataDetailEntry
+  ) => {
     setBiodata((prev) => ({
       ...prev,
-      education: [...prev.education, newEntry],
+      candidateDetails: (prev.candidateDetails || []).map((item) =>
+        item.id === id ? updater(item) : item
+      ),
+    }));
+    markProvenanceModified(`candidate.${id}`);
+  };
+
+  const handleDeleteCandidateDetail = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      candidateDetails: removeEntryAndReindex(prev.candidateDetails || [], id),
     }));
   };
 
-  const handleUpdateEducation = (id: string, updates: Partial<EducationEntry>) => {
-    setBiodata((prev) => ({
-      ...prev,
-      education: prev.education.map((e) => (e.id === id ? { ...e, ...updates } : e)),
-    }));
-    markProvenanceModified(`education.${id}`);
-  };
-
-  const handleRemoveEducation = (id: string) => {
-    setBiodata((prev) => ({
-      ...prev,
-      education: prev.education.filter((e) => e.id !== id),
-    }));
-  };
-
-  // 3. Employment management
+  // Section 2: Employment Details
   const handleAddEmployment = () => {
-    const newEntry: EmploymentEntry = {
-      id: generatePrefixedId("emp"),
-      designation: "",
-      employer: "",
-      location: "",
-      duration: "",
-    };
-    setBiodata((prev) => ({
-      ...prev,
-      employment: [...prev.employment, newEntry],
-    }));
+    setBiodata((prev) => {
+      const next: EmploymentEntry[] = [
+        ...(prev.employment || []),
+        {
+          id: generatePrefixedId("emp"),
+          designation: "",
+          employer: "",
+          location: "",
+          duration: "",
+        },
+      ];
+      return { ...prev, employment: reindexSortOrder(next) };
+    });
   };
 
   const handleUpdateEmployment = (id: string, updates: Partial<EmploymentEntry>) => {
@@ -183,100 +230,88 @@ export function BiodataReviewEditor({
     markProvenanceModified(`employment.${id}`);
   };
 
-  const handleRemoveEmployment = (id: string) => {
+  const handleDeleteEmployment = (id: string) => {
     setBiodata((prev) => ({
       ...prev,
-      employment: prev.employment.filter((e) => e.id !== id),
+      employment: removeEntryAndReindex(prev.employment, id),
     }));
   };
 
-  // 4. Family Details (dynamic label-value rows in source order)
-  const familyDetails = biodata.familyDetails || [];
+  // Section 3: Education Details
+  const handleAddEducation = () => {
+    setBiodata((prev) => {
+      const next: EducationEntry[] = [
+        ...(prev.education || []),
+        {
+          id: generatePrefixedId("edu"),
+          qualification: "",
+          specialization: "",
+          institution: "",
+          graduationYear: "",
+        },
+      ];
+      return { ...prev, education: reindexSortOrder(next) };
+    });
+  };
 
-  const handleAddFamilyDetail = () => {
-    const newEntry: FamilyDetailEntry = {
-      id: generatePrefixedId("fam"),
-      label: "",
-      value: "",
-    };
+  const handleUpdateEducation = (id: string, updates: Partial<EducationEntry>) => {
     setBiodata((prev) => ({
       ...prev,
-      familyDetails: [...(prev.familyDetails || []), newEntry],
+      education: prev.education.map((e) => (e.id === id ? { ...e, ...updates } : e)),
+    }));
+    markProvenanceModified(`education.${id}`);
+  };
+
+  const handleDeleteEducation = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      education: removeEntryAndReindex(prev.education, id),
     }));
   };
 
-  const handleUpdateFamilyDetail = (id: string, updates: Partial<FamilyDetailEntry>) => {
-    setBiodata((prev) => ({
-      ...prev,
-      familyDetails: (prev.familyDetails || []).map((f) =>
-        f.id === id ? { ...f, ...updates } : f
-      ),
-    }));
-    markProvenanceModified(`family.${id}`);
+  // Section 4: Contact Details
+  const handleAddContactDetail = () => {
+    setBiodata((prev) => {
+      const next: BiodataDetailEntry[] = [
+        ...(prev.contactDetails || []),
+        {
+          id: generatePrefixedId("contact"),
+          label: "",
+          value: "",
+          fieldKind: "text",
+        },
+      ];
+      return { ...prev, contactDetails: reindexSortOrder(next) };
+    });
   };
 
-  const handleRemoveFamilyDetail = (id: string) => {
-    setBiodata((prev) => ({
-      ...prev,
-      familyDetails: (prev.familyDetails || []).filter((f) => f.id !== id),
-    }));
-  };
-
-  // 5. Additional Details (dynamic label-value rows in source order, with date/time synchronization)
-  const additionalDetails = biodata.additionalDetails || [];
-
-  const handleAddAdditionalDetail = () => {
-    const newEntry: AdditionalDetailEntry = {
-      id: generatePrefixedId("add"),
-      label: "",
-      value: "",
-      fieldKind: "text",
-    };
-    setBiodata((prev) => ({
-      ...prev,
-      additionalDetails: [...(prev.additionalDetails || []), newEntry],
-    }));
-  };
-
-  const handleUpdateAdditionalDetail = (
+  const handleUpdateContactDetail = (
     id: string,
-    updater: (current: AdditionalDetailEntry) => AdditionalDetailEntry
+    updater: (cur: BiodataDetailEntry) => BiodataDetailEntry
   ) => {
     setBiodata((prev) => ({
       ...prev,
-      additionalDetails: (prev.additionalDetails || []).map((item) =>
+      contactDetails: (prev.contactDetails || []).map((item) =>
         item.id === id ? updater(item) : item
       ),
     }));
-    markProvenanceModified(`additional.${id}`);
+    markProvenanceModified(`contact.${id}`);
   };
 
-  const handleDateChangeForEntry = (entry: AdditionalDetailEntry, newIsoDate: string) => {
-    handleUpdateAdditionalDetail(entry.id, (cur) => updateAdditionalDateEntry(cur, newIsoDate));
-  };
-
-  const handleTimeChangeForEntry = (entry: AdditionalDetailEntry, newTime24: string) => {
-    handleUpdateAdditionalDetail(entry.id, (cur) => updateAdditionalTimeEntry(cur, newTime24));
-  };
-
-  const handleAmbiguousDateConfirmInput = (entry: AdditionalDetailEntry, rawText: string) => {
-    handleUpdateAdditionalDetail(entry.id, (cur) => confirmAmbiguousDateEntry(cur, rawText));
-  };
-
-  const handleRemoveAdditionalDetail = (id: string) => {
+  const handleDeleteContactDetail = (id: string) => {
     setBiodata((prev) => ({
       ...prev,
-      additionalDetails: (prev.additionalDetails || []).filter((a) => a.id !== id),
+      contactDetails: removeEntryAndReindex(prev.contactDetails || [], id),
     }));
   };
 
-  // Unclassified items resolution into Additional Details
+  // Unclassified resolution -> Candidate Details
   const unclassifiedFields = biodata.unclassifiedFields || [];
 
   const handlePromoteUnclassified = (item: UnclassifiedBiodataItem) => {
-    const promoted: AdditionalDetailEntry = {
-      id: generatePrefixedId("add"),
-      label: item.section ? `${item.section} Note` : "Additional Detail",
+    const promoted: BiodataDetailEntry = {
+      id: generatePrefixedId("cand"),
+      label: item.section ? `${item.section} Note` : "Candidate Note",
       value: item.text,
       sourceOrder: item.sourceOrder,
       fieldKind: "text",
@@ -284,7 +319,7 @@ export function BiodataReviewEditor({
     };
     setBiodata((prev) => ({
       ...prev,
-      additionalDetails: sortBySourceOrder([...(prev.additionalDetails || []), promoted]),
+      candidateDetails: reindexSortOrder([...(prev.candidateDetails || []), promoted]),
       unclassifiedFields: (prev.unclassifiedFields || []).filter((u) => u.id !== item.id),
     }));
   };
@@ -294,6 +329,71 @@ export function BiodataReviewEditor({
       ...prev,
       unclassifiedFields: (prev.unclassifiedFields || []).filter((u) => u.id !== id),
     }));
+  };
+
+  // Generic section drag handlers
+  const handleDragStartForList = (
+    event: DragStartEvent,
+    resolveLabel: (id: string) => string
+  ) => {
+    wasDraggingRef.current = true;
+    setOpenMenuId(null);
+    setActiveDragLabel(resolveLabel(String(event.active.id)));
+  };
+
+  const resetDraggingFlagSoon = () => {
+    setActiveDragLabel(null);
+    setTimeout(() => {
+      wasDraggingRef.current = false;
+    }, 0);
+  };
+
+  const handleDragEndCandidate = (event: DragEndEvent) => {
+    resetDraggingFlagSoon();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setBiodata((prev) => {
+      const list = prev.candidateDetails || [];
+      const oldIdx = list.findIndex((x) => x.id === active.id);
+      const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, candidateDetails: reorderEntries(list, oldIdx, newIdx) };
+    });
+  };
+
+  const handleDragEndEmployment = (event: DragEndEvent) => {
+    resetDraggingFlagSoon();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setBiodata((prev) => {
+      const list = prev.employment || [];
+      const oldIdx = list.findIndex((x) => x.id === active.id);
+      const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, employment: reorderEntries(list, oldIdx, newIdx) };
+    });
+  };
+
+  const handleDragEndEducation = (event: DragEndEvent) => {
+    resetDraggingFlagSoon();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setBiodata((prev) => {
+      const list = prev.education || [];
+      const oldIdx = list.findIndex((x) => x.id === active.id);
+      const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, education: reorderEntries(list, oldIdx, newIdx) };
+    });
+  };
+
+  const handleDragEndContact = (event: DragEndEvent) => {
+    resetDraggingFlagSoon();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setBiodata((prev) => {
+      const list = prev.contactDetails || [];
+      const oldIdx = list.findIndex((x) => x.id === active.id);
+      const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, contactDetails: reorderEntries(list, oldIdx, newIdx) };
+    });
   };
 
   const submitCurrentBiodata = () => {
@@ -381,7 +481,7 @@ export function BiodataReviewEditor({
         <div>
           <h2 className={styles.editorTitle}>Review & Edit Extracted Biodata</h2>
           <p className={styles.editorSubtitle}>
-            Source: <strong>{documentFileName}</strong> • Review and edit fields before previewing or submitting.
+            Source: <strong>{documentFileName}</strong> • Long-press drag handles to reorder, or click a handle to delete.
           </p>
         </div>
 
@@ -472,8 +572,16 @@ export function BiodataReviewEditor({
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
             <span>1. Candidate Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddCandidateDetail}
+            >
+              <Plus size={14} /> Add Field
+            </button>
           </div>
 
+          {/* Mandatory Candidate Name */}
           <div className={styles.formGroup}>
             <label className={styles.fieldLabel} htmlFor="candidate-name-input">
               <span>
@@ -496,418 +604,234 @@ export function BiodataReviewEditor({
               </div>
             )}
           </div>
-        </div>
 
-        {/* Section 2: Education */}
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span>2. Education</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddEducation}
-            >
-              <Plus size={14} /> Add Education
-            </button>
-          </div>
-
-          {biodata.education.length === 0 ? (
+          {/* Dynamic Candidate Details (sortable label-value rows) */}
+          {candidateDetails.length === 0 ? (
             <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No education entries identified. Click &ldquo;Add Education&rdquo; to add qualifications.
+              No candidate detail rows yet. Click &ldquo;Add Field&rdquo; to add personal, family, or horoscope attributes.
             </p>
           ) : (
-            <div className={styles.repeatableList}>
-              {biodata.education.map((edu, idx) => (
-                <div key={edu.id} className={styles.repeatableCard}>
-                  <div className={styles.repeatableCardHeader}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                      <span className={styles.repeatableIndex}>Education #{idx + 1}</span>
-                      {renderProvenanceBadge(`education.${edu.id}`)}
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.removeButton}
-                      title="Remove entry"
-                      onClick={() => handleRemoveEducation(edu.id)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-
-                  <div className={styles.formGrid}>
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Qualification / Degree *</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. BTech, MBA, MCA"
-                        value={edu.qualification}
-                        onChange={(e) =>
-                          handleUpdateEducation(edu.id, { qualification: e.target.value })
-                        }
-                      />
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Specialization / Major</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. Computer Science"
-                        value={edu.specialization || ""}
-                        onChange={(e) =>
-                          handleUpdateEducation(edu.id, { specialization: e.target.value })
-                        }
-                      />
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>University / Institution</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. Delhi University"
-                        value={edu.institution || ""}
-                        onChange={(e) =>
-                          handleUpdateEducation(edu.id, { institution: e.target.value })
-                        }
-                      />
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Graduation Year</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. 2020"
-                        value={edu.graduationYear || ""}
-                        onChange={(e) =>
-                          handleUpdateEducation(edu.id, { graduationYear: e.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Section 3: Employment */}
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span>3. Employment</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddEmployment}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = candidateDetails.find((c) => c.id === id);
+                  return found ? `${found.label || "Field"}: ${found.value}` : "Candidate Field";
+                })
+              }
+              onDragEnd={handleDragEndCandidate}
+              onDragCancel={resetDraggingFlagSoon}
             >
-              <Plus size={14} /> Add Role
-            </button>
-          </div>
+              <SortableContext
+                items={candidateDetails.map((c) => c.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.dynamicRowList}>
+                  {candidateDetails.map((entry, idx) => {
+                    const isDateTime = entry.fieldKind === "date_time";
+                    const isDateOnly = entry.fieldKind === "date";
+                    const isTimeOnly = entry.fieldKind === "time";
 
-          {biodata.employment.length === 0 ? (
-            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No employment entries identified. Click &ldquo;Add Role&rdquo; to add employment details.
-            </p>
-          ) : (
-            <div className={styles.repeatableList}>
-              {biodata.employment.map((emp, idx) => (
-                <div key={emp.id} className={styles.repeatableCard}>
-                  <div className={styles.repeatableCardHeader}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                      <span className={styles.repeatableIndex}>Employment #{idx + 1}</span>
-                      {renderProvenanceBadge(`employment.${emp.id}`)}
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.removeButton}
-                      title="Remove entry"
-                      onClick={() => handleRemoveEmployment(emp.id)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-
-                  <div className={styles.formGrid}>
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Designation / Job Title *</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. Software Engineer - Team Lead"
-                        value={emp.designation}
-                        onChange={(e) =>
-                          handleUpdateEmployment(emp.id, { designation: e.target.value })
+                    return (
+                      <SortableRowWithMenu
+                        key={entry.id}
+                        id={entry.id}
+                        index={idx}
+                        total={candidateDetails.length}
+                        isMenuOpen={openMenuId === entry.id}
+                        onToggleMenu={handleToggleMenu}
+                        onCloseMenu={handleCloseMenu}
+                        onDelete={handleDeleteCandidateDetail}
+                        onMoveUp={(i) =>
+                          setBiodata((prev) => ({
+                            ...prev,
+                            candidateDetails: reorderEntries(prev.candidateDetails || [], i, i - 1),
+                          }))
                         }
-                      />
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Company / Employer</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. MayTech India Private Limited"
-                        value={emp.employer || ""}
-                        onChange={(e) =>
-                          handleUpdateEmployment(emp.id, { employer: e.target.value })
+                        onMoveDown={(i) =>
+                          setBiodata((prev) => ({
+                            ...prev,
+                            candidateDetails: reorderEntries(prev.candidateDetails || [], i, i + 1),
+                          }))
                         }
-                      />
-                    </div>
+                        wasDraggingRef={wasDraggingRef}
+                      >
+                        <div className={styles.fieldPairGrid}>
+                          <input
+                            type="text"
+                            className={styles.input}
+                            aria-label={`Label for ${entry.label || "candidate detail"}`}
+                            placeholder="Label (e.g. Height, Father's Name, Rashi)"
+                            value={entry.label}
+                            onChange={(e) =>
+                              handleUpdateCandidateDetail(entry.id, (cur) => ({
+                                ...cur,
+                                label: e.target.value,
+                              }))
+                            }
+                          />
 
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Work Location</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. Hyderabad"
-                        value={emp.location || ""}
-                        onChange={(e) =>
-                          handleUpdateEmployment(emp.id, { location: e.target.value })
-                        }
-                      />
-                    </div>
+                          <div>
+                            {isDateTime ? (
+                              <div className={styles.dateTimeGroup}>
+                                {entry.isAmbiguous ? (
+                                  <div className={styles.dateTimeControl}>
+                                    <span className={styles.dateTimeSubLabel}>
+                                      Date (Confirm YYYY-MM-DD)
+                                    </span>
+                                    <input
+                                      type="text"
+                                      className={styles.input}
+                                      aria-label={`${entry.label} Date`}
+                                      placeholder="YYYY-MM-DD"
+                                      value={entry.value.split(",")[0]?.trim() || ""}
+                                      onChange={(e) =>
+                                        handleUpdateCandidateDetail(entry.id, (cur) =>
+                                          confirmAmbiguousDateEntry(cur, e.target.value)
+                                        )
+                                      }
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className={styles.dateTimeControl}>
+                                    <span className={styles.dateTimeSubLabel}>Date</span>
+                                    <input
+                                      type="date"
+                                      className={styles.input}
+                                      aria-label={`${entry.label} Date`}
+                                      value={entry.dateValue || ""}
+                                      onChange={(e) =>
+                                        handleUpdateCandidateDetail(entry.id, (cur) =>
+                                          updateAdditionalDateEntry(cur, e.target.value)
+                                        )
+                                      }
+                                    />
+                                  </div>
+                                )}
 
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel}>Experience Duration</label>
-                      <input
-                        type="text"
-                        className={styles.input}
-                        placeholder="e.g. 3 years, 2021 - Present"
-                        value={emp.duration || ""}
-                        onChange={(e) =>
-                          handleUpdateEmployment(emp.id, { duration: e.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                                <div className={styles.dateTimeControl}>
+                                  <span className={styles.dateTimeSubLabel}>Time</span>
+                                  <input
+                                    type="time"
+                                    className={styles.input}
+                                    aria-label={`${entry.label} Time`}
+                                    value={entry.timeValue || ""}
+                                    onChange={(e) =>
+                                      handleUpdateCandidateDetail(entry.id, (cur) =>
+                                        updateAdditionalTimeEntry(cur, e.target.value)
+                                      )
+                                    }
+                                  />
+                                </div>
 
-        {/* Section 4: Family Details (Dynamic Label-Value Rows in Source Order) */}
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span>4. Family Details</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddFamilyDetail}
-            >
-              <Plus size={14} /> Add Family Detail
-            </button>
-          </div>
+                                {entry.value && (
+                                  <div className={styles.dateTimeDisplay}>{entry.value}</div>
+                                )}
 
-          {familyDetails.length === 0 ? (
-            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No family details identified. Click &ldquo;Add Family Detail&rdquo; to add rows.
-            </p>
-          ) : (
-            <div className={styles.dynamicRowList}>
-              {familyDetails.map((fam) => (
-                <div key={fam.id} className={styles.dynamicRow}>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    aria-label="Family field label"
-                    placeholder="Label (e.g. Father's Name)"
-                    value={fam.label}
-                    onChange={(e) => handleUpdateFamilyDetail(fam.id, { label: e.target.value })}
-                  />
-                  <input
-                    type="text"
-                    className={styles.input}
-                    aria-label={fam.label || "Family field value"}
-                    placeholder="Value"
-                    value={fam.value}
-                    onChange={(e) => handleUpdateFamilyDetail(fam.id, { value: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    className={styles.removeButton}
-                    title="Remove family detail"
-                    onClick={() => handleRemoveFamilyDetail(fam.id)}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Section 5: Additional Details (All Other Extracted Fields in Original Source Order) */}
-        <div className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span>5. Additional Details</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddAdditionalDetail}
-            >
-              <Plus size={14} /> Add Detail
-            </button>
-          </div>
-
-          {additionalDetails.length === 0 ? (
-            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No additional details identified. Click &ldquo;Add Detail&rdquo; to add custom rows.
-            </p>
-          ) : (
-            <div className={styles.dynamicRowList}>
-              {additionalDetails.map((entry) => {
-                const isDateTime = entry.fieldKind === "date_time";
-                const isDateOnly = entry.fieldKind === "date";
-                const isTimeOnly = entry.fieldKind === "time";
-
-                return (
-                  <div key={entry.id} className={styles.dynamicRow}>
-                    <input
-                      type="text"
-                      className={styles.input}
-                      aria-label={`Label for ${entry.label || "additional detail"}`}
-                      placeholder="Label (e.g. Height, Rashi, Contact No)"
-                      value={entry.label}
-                      onChange={(e) =>
-                        handleUpdateAdditionalDetail(entry.id, (cur) => ({
-                          ...cur,
-                          label: e.target.value,
-                        }))
-                      }
-                    />
-
-                    <div>
-                      {isDateTime ? (
-                        <div className={styles.dateTimeGroup}>
-                          {entry.isAmbiguous ? (
-                            <div className={styles.dateTimeControl}>
-                              <span className={styles.dateTimeSubLabel}>Date (Confirm YYYY-MM-DD)</span>
+                                {entry.isAmbiguous && (
+                                  <div
+                                    className={styles.ambiguousDateWarning}
+                                    style={{ width: "100%" }}
+                                  >
+                                    <AlertTriangle size={15} />
+                                    <span>
+                                      Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ) : isDateOnly ? (
+                              <div className={styles.dateTimeGroup}>
+                                {entry.isAmbiguous ? (
+                                  <>
+                                    <input
+                                      type="text"
+                                      className={styles.input}
+                                      aria-label={entry.label || "Date value"}
+                                      placeholder="YYYY-MM-DD"
+                                      value={entry.value}
+                                      onChange={(e) =>
+                                        handleUpdateCandidateDetail(entry.id, (cur) =>
+                                          confirmAmbiguousDateEntry(cur, e.target.value)
+                                        )
+                                      }
+                                    />
+                                    <div
+                                      className={styles.ambiguousDateWarning}
+                                      style={{ width: "100%" }}
+                                    >
+                                      <AlertTriangle size={15} />
+                                      <span>
+                                        Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
+                                      </span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <input
+                                    type="date"
+                                    className={styles.input}
+                                    aria-label={entry.label || "Date value"}
+                                    value={entry.dateValue || ""}
+                                    onChange={(e) =>
+                                      handleUpdateCandidateDetail(entry.id, (cur) =>
+                                        updateAdditionalDateEntry(cur, e.target.value)
+                                      )
+                                    }
+                                  />
+                                )}
+                              </div>
+                            ) : isTimeOnly ? (
                               <input
-                                type="text"
+                                type="time"
                                 className={styles.input}
-                                aria-label={`${entry.label} Date`}
-                                placeholder="YYYY-MM-DD"
-                                value={entry.value.split(",")[0]?.trim() || ""}
+                                aria-label={entry.label || "Time value"}
+                                value={entry.timeValue || ""}
                                 onChange={(e) =>
-                                  handleAmbiguousDateConfirmInput(entry, e.target.value)
+                                  handleUpdateCandidateDetail(entry.id, (cur) =>
+                                    updateAdditionalTimeEntry(cur, e.target.value)
+                                  )
                                 }
                               />
-                            </div>
-                          ) : (
-                            <div className={styles.dateTimeControl}>
-                              <span className={styles.dateTimeSubLabel}>Date</span>
-                              <input
-                                type="date"
-                                className={styles.input}
-                                aria-label={`${entry.label} Date`}
-                                value={entry.dateValue || ""}
-                                onChange={(e) => handleDateChangeForEntry(entry, e.target.value)}
-                              />
-                            </div>
-                          )}
-
-                          <div className={styles.dateTimeControl}>
-                            <span className={styles.dateTimeSubLabel}>Time</span>
-                            <input
-                              type="time"
-                              className={styles.input}
-                              aria-label={`${entry.label} Time`}
-                              value={entry.timeValue || ""}
-                              onChange={(e) => handleTimeChangeForEntry(entry, e.target.value)}
-                            />
-                          </div>
-
-                          {entry.value && (
-                            <div className={styles.dateTimeDisplay}>{entry.value}</div>
-                          )}
-
-                          {entry.isAmbiguous && (
-                            <div className={styles.ambiguousDateWarning} style={{ width: "100%" }}>
-                              <AlertTriangle size={15} />
-                              <span>
-                                Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ) : isDateOnly ? (
-                        <div className={styles.dateTimeGroup}>
-                          {entry.isAmbiguous ? (
-                            <>
+                            ) : (
                               <input
                                 type="text"
                                 className={styles.input}
-                                aria-label={entry.label || "Date value"}
-                                placeholder="YYYY-MM-DD"
+                                aria-label={entry.label || "Candidate detail value"}
+                                placeholder="Value"
                                 value={entry.value}
                                 onChange={(e) =>
-                                  handleAmbiguousDateConfirmInput(entry, e.target.value)
+                                  handleUpdateCandidateDetail(entry.id, (cur) => ({
+                                    ...cur,
+                                    value: e.target.value,
+                                  }))
                                 }
                               />
-                              <div className={styles.ambiguousDateWarning} style={{ width: "100%" }}>
-                                <AlertTriangle size={15} />
-                                <span>
-                                  Ambiguous date format ({entry.originalValue || entry.value}). Please confirm exact date (YYYY-MM-DD).
-                                </span>
-                              </div>
-                            </>
-                          ) : (
-                            <input
-                              type="date"
-                              className={styles.input}
-                              aria-label={entry.label || "Date value"}
-                              value={entry.dateValue || ""}
-                              onChange={(e) => handleDateChangeForEntry(entry, e.target.value)}
-                            />
-                          )}
+                            )}
+                          </div>
                         </div>
-                      ) : isTimeOnly ? (
-                        <input
-                          type="time"
-                          className={styles.input}
-                          aria-label={entry.label || "Time value"}
-                          value={entry.timeValue || ""}
-                          onChange={(e) => handleTimeChangeForEntry(entry, e.target.value)}
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          className={styles.input}
-                          aria-label={entry.label || "Additional detail value"}
-                          placeholder="Value"
-                          value={entry.value}
-                          onChange={(e) =>
-                            handleUpdateAdditionalDetail(entry.id, (cur) => ({
-                              ...cur,
-                              value: e.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                    </div>
+                      </SortableRowWithMenu>
+                    );
+                  })}
+                </div>
+              </SortableContext>
 
-                    <button
-                      type="button"
-                      className={styles.removeButton}
-                      title="Remove detail"
-                      onClick={() => handleRemoveAdditionalDetail(entry.id)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
+              <DragOverlay>
+                {activeDragLabel ? (
+                  <div className={styles.sortableOverlay}>
+                    <GripVertical size={18} />
+                    <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>{activeDragLabel}</span>
                   </div>
-                );
-              })}
-            </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
           )}
 
-          {/* Unclassified lines review inline inside Additional Details (when any remain) */}
+          {/* Unclassified lines (if any remain) inline inside Candidate Details */}
           {unclassifiedFields.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.75rem" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.5rem" }}>
               <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "#7b4300" }}>
-                Unrecognized Lines (Review or Add to Additional Details)
+                Unrecognized Lines (Review or Add to Candidate Details)
               </span>
               {unclassifiedFields.map((item) => (
                 <div key={item.id} className={styles.repeatableCard}>
@@ -922,7 +846,7 @@ export function BiodataReviewEditor({
                         style={{ padding: "0.25rem 0.6rem" }}
                         onClick={() => handlePromoteUnclassified(item)}
                       >
-                        <ArrowRightCircle size={14} /> Add to Additional Details
+                        <ArrowRightCircle size={14} /> Add to Candidate Details
                       </button>
                       <button
                         type="button"
@@ -938,6 +862,363 @@ export function BiodataReviewEditor({
                 </div>
               ))}
             </div>
+          )}
+        </div>
+
+        {/* Section 2: Employment Details */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>2. Employment Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddEmployment}
+            >
+              <Plus size={14} /> Add Role
+            </button>
+          </div>
+
+          {employment.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No employment records identified. Click &ldquo;Add Role&rdquo; to add employment details.
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = employment.find((emp) => emp.id === id);
+                  return found ? found.designation || "Employment Role" : "Employment Role";
+                })
+              }
+              onDragEnd={handleDragEndEmployment}
+              onDragCancel={resetDraggingFlagSoon}
+            >
+              <SortableContext
+                items={employment.map((emp) => emp.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.repeatableList}>
+                  {employment.map((emp, idx) => (
+                    <SortableRowWithMenu
+                      key={emp.id}
+                      id={emp.id}
+                      index={idx}
+                      total={employment.length}
+                      isMenuOpen={openMenuId === emp.id}
+                      onToggleMenu={handleToggleMenu}
+                      onCloseMenu={handleCloseMenu}
+                      onDelete={handleDeleteEmployment}
+                      onMoveUp={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          employment: reorderEntries(prev.employment, i, i - 1),
+                        }))
+                      }
+                      onMoveDown={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          employment: reorderEntries(prev.employment, i, i + 1),
+                        }))
+                      }
+                      wasDraggingRef={wasDraggingRef}
+                    >
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                        <div className={styles.repeatableCardHeader}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                            <span className={styles.repeatableIndex}>Employment #{idx + 1}</span>
+                            {renderProvenanceBadge(`employment.${emp.id}`)}
+                          </div>
+                        </div>
+
+                        <div className={styles.formGrid}>
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Designation / Job Title</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. Software Engineer - Team Lead"
+                              value={emp.designation}
+                              onChange={(e) =>
+                                handleUpdateEmployment(emp.id, { designation: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Company / Employer</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. MayTech India Private Limited"
+                              value={emp.employer || ""}
+                              onChange={(e) =>
+                                handleUpdateEmployment(emp.id, { employer: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Work Location</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. Hyderabad"
+                              value={emp.location || ""}
+                              onChange={(e) =>
+                                handleUpdateEmployment(emp.id, { location: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Experience Duration</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. 3 years, 2021 - Present"
+                              value={emp.duration || ""}
+                              onChange={(e) =>
+                                handleUpdateEmployment(emp.id, { duration: e.target.value })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </SortableRowWithMenu>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
+        </div>
+
+        {/* Section 3: Education Details */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>3. Education Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddEducation}
+            >
+              <Plus size={14} /> Add Education
+            </button>
+          </div>
+
+          {education.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No education records identified. Click &ldquo;Add Education&rdquo; to add qualifications.
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = education.find((edu) => edu.id === id);
+                  return found ? found.qualification || "Education Entry" : "Education Entry";
+                })
+              }
+              onDragEnd={handleDragEndEducation}
+              onDragCancel={resetDraggingFlagSoon}
+            >
+              <SortableContext
+                items={education.map((edu) => edu.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.repeatableList}>
+                  {education.map((edu, idx) => (
+                    <SortableRowWithMenu
+                      key={edu.id}
+                      id={edu.id}
+                      index={idx}
+                      total={education.length}
+                      isMenuOpen={openMenuId === edu.id}
+                      onToggleMenu={handleToggleMenu}
+                      onCloseMenu={handleCloseMenu}
+                      onDelete={handleDeleteEducation}
+                      onMoveUp={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          education: reorderEntries(prev.education, i, i - 1),
+                        }))
+                      }
+                      onMoveDown={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          education: reorderEntries(prev.education, i, i + 1),
+                        }))
+                      }
+                      wasDraggingRef={wasDraggingRef}
+                    >
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                        <div className={styles.repeatableCardHeader}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                            <span className={styles.repeatableIndex}>Education #{idx + 1}</span>
+                            {renderProvenanceBadge(`education.${edu.id}`)}
+                          </div>
+                        </div>
+
+                        <div className={styles.formGrid}>
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Qualification / Degree</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. BTech, MBA, MCA"
+                              value={edu.qualification}
+                              onChange={(e) =>
+                                handleUpdateEducation(edu.id, { qualification: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Specialization / Major</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. Computer Science"
+                              value={edu.specialization || ""}
+                              onChange={(e) =>
+                                handleUpdateEducation(edu.id, { specialization: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>University / Institution</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. Delhi University"
+                              value={edu.institution || ""}
+                              onChange={(e) =>
+                                handleUpdateEducation(edu.id, { institution: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Graduation Year</label>
+                            <input
+                              type="text"
+                              className={styles.input}
+                              placeholder="e.g. 2020"
+                              value={edu.graduationYear || ""}
+                              onChange={(e) =>
+                                handleUpdateEducation(edu.id, { graduationYear: e.target.value })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </SortableRowWithMenu>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
+        </div>
+
+        {/* Section 4: Contact Details (Flexible label-value entries, empty permitted) */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>4. Contact Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddContactDetail}
+            >
+              <Plus size={14} /> Add Contact
+            </button>
+          </div>
+
+          {contactDetails.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No contact entries added. Click &ldquo;Add Contact&rdquo; to add phone, WhatsApp, email, or address entries.
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = contactDetails.find((c) => c.id === id);
+                  return found ? `${found.label || "Contact"}: ${found.value}` : "Contact Entry";
+                })
+              }
+              onDragEnd={handleDragEndContact}
+              onDragCancel={resetDraggingFlagSoon}
+            >
+              <SortableContext
+                items={contactDetails.map((c) => c.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.dynamicRowList}>
+                  {contactDetails.map((entry, idx) => (
+                    <SortableRowWithMenu
+                      key={entry.id}
+                      id={entry.id}
+                      index={idx}
+                      total={contactDetails.length}
+                      isMenuOpen={openMenuId === entry.id}
+                      onToggleMenu={handleToggleMenu}
+                      onCloseMenu={handleCloseMenu}
+                      onDelete={handleDeleteContactDetail}
+                      onMoveUp={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          contactDetails: reorderEntries(prev.contactDetails || [], i, i - 1),
+                        }))
+                      }
+                      onMoveDown={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          contactDetails: reorderEntries(prev.contactDetails || [], i, i + 1),
+                        }))
+                      }
+                      wasDraggingRef={wasDraggingRef}
+                    >
+                      <div className={styles.fieldPairGrid}>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={`Contact label for ${entry.label || "contact entry"}`}
+                          placeholder="Label (e.g. Contact No, WhatsApp, Email, Address)"
+                          value={entry.label}
+                          onChange={(e) =>
+                            handleUpdateContactDetail(entry.id, (cur) => ({
+                              ...cur,
+                              label: e.target.value,
+                            }))
+                          }
+                        />
+                        <div className={styles.contactValueWithActions}>
+                          <input
+                            type="text"
+                            className={styles.input}
+                            style={{ flex: "1 1 180px" }}
+                            aria-label={entry.label || "Contact value"}
+                            placeholder="Phone number, email, or address (optional)"
+                            value={entry.value}
+                            onChange={(e) =>
+                              handleUpdateContactDetail(entry.id, (cur) => ({
+                                ...cur,
+                                value: e.target.value,
+                              }))
+                            }
+                          />
+                          <ContactActionLinks value={entry.value} label={entry.label} />
+                        </div>
+                      </div>
+                    </SortableRowWithMenu>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
           )}
         </div>
 

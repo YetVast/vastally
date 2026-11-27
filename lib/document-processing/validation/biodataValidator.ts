@@ -5,8 +5,9 @@ import { validateName } from "./nameValidator";
  * Validates the structured biodata payload ensuring required invariants:
  * - Candidate name is valid and present.
  * - Flags multiple plausible candidate names awaiting confirmation.
- * - Warns on ambiguous dates (in additionalDetails or legacy personalInfo) needing confirmation.
+ * - Warns on ambiguous dates (in candidateDetails, legacy additionalDetails, or personalInfo).
  * - Flags unclassified lines requiring user review if any remain.
+ * Note: Empty contact entries are explicitly permitted; phone numbers are not required.
  */
 export function validateBiodata(biodata: StructuredBiodata): BiodataValidationResult {
   const errors: Array<{ field: string; message: string }> = [];
@@ -33,10 +34,14 @@ export function validateBiodata(biodata: StructuredBiodata): BiodataValidationRe
     });
   }
 
-  // 3. Ambiguous Date Check (both dynamic additionalDetails and legacy personalInfo)
-  const ambiguousDates = (biodata.additionalDetails || []).filter((d) => d.isAmbiguous);
-  if (ambiguousDates.length > 0) {
-    for (const item of ambiguousDates) {
+  // 3. Ambiguous Date Check across current and legacy shapes
+  const ambiguousEntries = [
+    ...(biodata.candidateDetails || []),
+    ...(biodata.additionalDetails || []),
+  ].filter((d) => d.isAmbiguous);
+
+  if (ambiguousEntries.length > 0) {
+    for (const item of ambiguousEntries) {
       warnings.push({
         field: item.label,
         message: `${item.label} "${item.value}" is ambiguous. Please confirm Day and Month.`,

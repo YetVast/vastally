@@ -1,26 +1,63 @@
 import {
-  AdditionalDetailEntry,
+  BiodataDetailEntry,
   EducationEntry,
   EmploymentEntry,
-  FamilyDetailEntry,
   PersonalInfo,
   StructuredBiodata,
 } from "@/types/biodata";
+import { ProfileDetailItem, ProfileDetailSection } from "@/types/profile";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 
-export interface OrderedBiodataDisplayItem {
-  key: string;
-  category: "education" | "employment" | "family" | "additional" | "unclassified";
-  label: string;
-  value: string;
-  sourceOrder: number;
-  education?: EducationEntry;
-  employment?: EmploymentEntry;
+export interface NormalizedBiodataSections {
+  candidateDetails: BiodataDetailEntry[];
+  employment: EmploymentEntry[];
+  education: EducationEntry[];
+  contactDetails: BiodataDetailEntry[];
+}
+
+export interface FourSectionProfileViewModel {
+  name: string;
+  candidateNameLabel?: string;
+  candidateDetails: Array<{ id: string; label: string; value: string }>;
+  employment: EmploymentEntry[];
+  education: EducationEntry[];
+  contactDetails: Array<{ id: string; label: string; value: string }>;
+}
+
+const CONTACT_LABEL_REGEX =
+  /^(?:phone(?:\s*(?:no\.?|number))?|mobile(?:\s*(?:no\.?|number))?|contact(?:\s*(?:no\.?|numbers?))?|office\s*contact|work\s*(?:phone|contact)|home\s*(?:phone|contact)|alt(?:ernate)?\s*(?:phone|mobile|contact(?:\s*no\.?)?)|secondary\s*(?:phone|mobile|contact)|whatsapp(?:\s*(?:no\.?|number))?|tel(?:ephone)?|e-?mail(?:\s*(?:id|address))?|address|residential\s*address|permanent\s*address|present\s*address|current\s*address|home\s*address|full\s*address|communication\s*address|correspondence\s*address)$/i;
+
+export function isContactDetailLabel(label: string): boolean {
+  return CONTACT_LABEL_REGEX.test(label.trim());
 }
 
 /**
- * Formats an EducationEntry concisely for display or document preview.
+ * Stably sorts entries by customized `sortOrder` first, falling back to `sourceOrder`.
  */
+export function sortByDisplayOrder<T extends { sortOrder?: number; sourceOrder?: number }>(
+  entries: T[]
+): T[] {
+  return [...entries]
+    .map((entry, idx) => ({ entry, idx }))
+    .sort((a, b) => {
+      const orderA = a.entry.sortOrder ?? a.entry.sourceOrder ?? Number.MAX_SAFE_INTEGER;
+      const orderB = b.entry.sortOrder ?? b.entry.sourceOrder ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.idx - b.idx;
+    })
+    .map((x) => x.entry);
+}
+
+/**
+ * Re-indexes `sortOrder` sequentially (`1..N`) to persist current display order.
+ */
+export function reindexSortOrder<T extends { sortOrder?: number }>(entries: T[]): T[] {
+  return entries.map((entry, idx) => ({
+    ...entry,
+    sortOrder: idx + 1,
+  }));
+}
+
 export function formatEducationSummary(edu: EducationEntry): string {
   return [
     edu.qualification?.trim(),
@@ -32,9 +69,6 @@ export function formatEducationSummary(edu: EducationEntry): string {
     .join(" ");
 }
 
-/**
- * Formats an EmploymentEntry concisely for display or document preview.
- */
 export function formatEmploymentSummary(emp: EmploymentEntry): string {
   return [
     emp.designation?.trim(),
@@ -47,154 +81,255 @@ export function formatEmploymentSummary(emp: EmploymentEntry): string {
     .replace(/, (\([^)]+\))$/, " $1");
 }
 
-/**
- * Converts legacy `PersonalInfo` fields (from pre-existing persisted submissions)
- * into `AdditionalDetailEntry[]` so the simplified review UI and preview handle
- * legacy records without data loss or schema migration.
- */
-export function deriveAdditionalDetailsFromLegacyPersonalInfo(
-  personalInfo: PersonalInfo
-): AdditionalDetailEntry[] {
-  const derived: AdditionalDetailEntry[] = [];
-  let order = 1000;
+function deriveFromLegacyPersonalInfo(personalInfo: PersonalInfo): {
+  candidateDetails: BiodataDetailEntry[];
+  contactDetails: BiodataDetailEntry[];
+} {
+  const candidateDetails: BiodataDetailEntry[] = [];
+  const contactDetails: BiodataDetailEntry[] = [];
+  let cOrder = 1;
+  let ctOrder = 1;
 
-  const pushIf = (label: string, val?: string, extra?: Partial<AdditionalDetailEntry>) => {
+  const pushCandidate = (label: string, val?: string, extra?: Partial<BiodataDetailEntry>) => {
     const trimmed = val?.trim();
     if (!trimmed) return;
-    derived.push({
-      id: generatePrefixedId("legacy"),
+    candidateDetails.push({
+      id: generatePrefixedId("legacy-cand"),
       label,
       value: trimmed,
-      sourceOrder: order++,
+      sortOrder: cOrder++,
       fieldKind: "text",
       ...extra,
     });
   };
 
-  pushIf("Date of Birth", personalInfo.dateOfBirth, {
+  const pushContact = (label: string, val?: string) => {
+    const trimmed = val?.trim();
+    if (!trimmed) return;
+    contactDetails.push({
+      id: generatePrefixedId("legacy-contact"),
+      label,
+      value: trimmed,
+      sortOrder: ctOrder++,
+      fieldKind: "text",
+    });
+  };
+
+  pushCandidate("Date of Birth", personalInfo.dateOfBirth, {
     fieldKind: personalInfo.dobIsAmbiguous ? "text" : "date",
     dateValue: personalInfo.dobIsAmbiguous ? undefined : personalInfo.dateOfBirth,
     isAmbiguous: personalInfo.dobIsAmbiguous,
   });
-  pushIf("Birth Time", personalInfo.birthTime);
-  pushIf("Birthplace", personalInfo.birthPlace);
-  pushIf("Age", personalInfo.age);
-  pushIf("Gender", personalInfo.gender);
-  pushIf("Height", personalInfo.height);
-  pushIf("Complexion", personalInfo.complexion);
-  pushIf("Marital Status", personalInfo.maritalStatus);
-  pushIf("Religion", personalInfo.religion);
-  pushIf("Community", personalInfo.community);
-  pushIf("Nationality", personalInfo.nationality);
-  pushIf("Salary", personalInfo.salary);
-  pushIf(
-    "Phone",
-    personalInfo.phones?.length ? personalInfo.phones.join(", ") : personalInfo.phone
-  );
-  pushIf("Email", personalInfo.email);
-  pushIf("Address", personalInfo.address);
-  pushIf("Location", personalInfo.location);
-  pushIf("Native Place", personalInfo.nativePlace);
+  pushCandidate("Birth Time", personalInfo.birthTime);
+  pushCandidate("Birthplace", personalInfo.birthPlace);
+  pushCandidate("Age", personalInfo.age);
+  pushCandidate("Gender", personalInfo.gender);
+  pushCandidate("Height", personalInfo.height);
+  pushCandidate("Complexion", personalInfo.complexion);
+  pushCandidate("Marital Status", personalInfo.maritalStatus);
+  pushCandidate("Religion", personalInfo.religion);
+  pushCandidate("Community", personalInfo.community);
+  pushCandidate("Nationality", personalInfo.nationality);
+  pushCandidate("Salary", personalInfo.salary);
+  pushCandidate("Location", personalInfo.location);
+  pushCandidate("Native Place", personalInfo.nativePlace);
   if (personalInfo.languages?.length) {
-    pushIf("Languages", personalInfo.languages.join(", "));
+    pushCandidate("Languages", personalInfo.languages.join(", "));
   }
-  pushIf("Family Background", personalInfo.familyBackground);
-  pushIf("Personal Description", personalInfo.personalDescription);
+  pushCandidate("Family Background", personalInfo.familyBackground);
+  pushCandidate("Personal Description", personalInfo.personalDescription);
 
   for (const cf of personalInfo.customFields || []) {
-    pushIf(cf.label, cf.value);
+    if (isContactDetailLabel(cf.label)) {
+      pushContact(cf.label, cf.value);
+    } else {
+      pushCandidate(cf.label, cf.value);
+    }
   }
 
-  return derived;
+  if (personalInfo.phones?.length) {
+    for (const ph of personalInfo.phones) {
+      pushContact("Phone", ph);
+    }
+  } else if (personalInfo.phone) {
+    pushContact("Phone", personalInfo.phone);
+  }
+  pushContact("Email", personalInfo.email);
+  pushContact("Address", personalInfo.address);
+
+  return { candidateDetails, contactDetails };
 }
 
 /**
- * Returns all populated biodata items (Education, Employment, Family, Additional)
- * merged and stably sorted in original document source order for Preview rendering.
+ * Normalizes any persisted or newly parsed StructuredBiodata (v0, v2, or current 4-section)
+ * into clean, display-ordered 4-section collections without data loss or duplication.
  */
-export function buildOrderedPreviewItems(biodata: StructuredBiodata): OrderedBiodataDisplayItem[] {
-  const items: Array<OrderedBiodataDisplayItem & { insertionIndex: number }> = [];
-  let idx = 0;
+export function normalizeBiodataSections(biodata: StructuredBiodata): NormalizedBiodataSections {
+  const employment = reindexSortOrder(sortByDisplayOrder(biodata.employment || []));
+  const education = reindexSortOrder(sortByDisplayOrder(biodata.education || []));
 
-  const additionalList: AdditionalDetailEntry[] =
-    biodata.additionalDetails !== undefined
-      ? biodata.additionalDetails
-      : deriveAdditionalDetailsFromLegacyPersonalInfo(biodata.personalInfo);
-
-  for (const edu of biodata.education || []) {
-    const summary = formatEducationSummary(edu);
-    if (!summary) continue;
-    items.push({
-      key: `edu-${edu.id}`,
-      category: "education",
-      label: "Education",
-      value: summary,
-      sourceOrder: edu.sourceOrder ?? Number.MAX_SAFE_INTEGER,
-      education: edu,
-      insertionIndex: idx++,
-    });
+  // Current 4-section model
+  if (biodata.candidateDetails !== undefined || biodata.contactDetails !== undefined) {
+    return {
+      candidateDetails: reindexSortOrder(sortByDisplayOrder(biodata.candidateDetails || [])),
+      employment,
+      education,
+      contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
+    };
   }
 
-  for (const emp of biodata.employment || []) {
-    const summary = formatEmploymentSummary(emp);
-    if (!summary) continue;
-    items.push({
-      key: `emp-${emp.id}`,
-      category: "employment",
-      label: "Occupation",
-      value: summary,
-      sourceOrder: emp.sourceOrder ?? Number.MAX_SAFE_INTEGER,
-      employment: emp,
-      insertionIndex: idx++,
-    });
-  }
+  // Previous v2 model (additionalDetails + familyDetails)
+  if (biodata.additionalDetails !== undefined || (biodata.familyDetails && biodata.familyDetails.length > 0)) {
+    const rawCandidate: BiodataDetailEntry[] = [];
+    const rawContact: BiodataDetailEntry[] = [];
 
-  for (const fam of biodata.familyDetails || []) {
-    const label = fam.label.trim();
-    const value = fam.value.trim();
-    if (!label || !value) continue;
-    items.push({
-      key: `fam-${fam.id}`,
-      category: "family",
-      label,
-      value,
-      sourceOrder: fam.sourceOrder ?? Number.MAX_SAFE_INTEGER,
-      insertionIndex: idx++,
-    });
-  }
-
-  for (const add of additionalList) {
-    const label = add.label.trim();
-    const value = add.value.trim();
-    if (!label || !value) continue;
-    items.push({
-      key: `add-${add.id}`,
-      category: "additional",
-      label,
-      value,
-      sourceOrder: add.sourceOrder ?? Number.MAX_SAFE_INTEGER,
-      insertionIndex: idx++,
-    });
-  }
-
-  items.sort((a, b) => {
-    if (a.sourceOrder !== b.sourceOrder) {
-      return a.sourceOrder - b.sourceOrder;
+    for (const fam of biodata.familyDetails || []) {
+      rawCandidate.push({
+        id: fam.id,
+        label: fam.label,
+        value: fam.value,
+        sourceOrder: fam.sourceOrder,
+        sortOrder: fam.sortOrder ?? fam.sourceOrder,
+        fieldKind: "text",
+      });
     }
-    return a.insertionIndex - b.insertionIndex;
-  });
 
-  return items;
+    for (const add of biodata.additionalDetails || []) {
+      if (isContactDetailLabel(add.label)) {
+        rawContact.push({ ...add, sortOrder: add.sortOrder ?? add.sourceOrder });
+      } else {
+        rawCandidate.push({ ...add, sortOrder: add.sortOrder ?? add.sourceOrder });
+      }
+    }
+
+    return {
+      candidateDetails: reindexSortOrder(sortByDisplayOrder(rawCandidate)),
+      employment,
+      education,
+      contactDetails: reindexSortOrder(sortByDisplayOrder(rawContact)),
+    };
+  }
+
+  // Legacy v0 personalInfo model
+  const legacy = deriveFromLegacyPersonalInfo(biodata.personalInfo);
+  return {
+    candidateDetails: legacy.candidateDetails,
+    employment,
+    education,
+    contactDetails: legacy.contactDetails,
+  };
 }
 
-export function sortBySourceOrder<T extends { sourceOrder?: number }>(entries: T[]): T[] {
-  return [...entries]
-    .map((entry, idx) => ({ entry, idx }))
+/**
+ * Builds the 4-group Preview model from authoritative StructuredBiodata JSON,
+ * excluding empty rows and keeping each section in its saved display order.
+ */
+export function buildBiodataPreviewViewModel(
+  biodata: StructuredBiodata
+): FourSectionProfileViewModel {
+  const normalized = normalizeBiodataSections(biodata);
+
+  return {
+    name: biodata.fullName.trim(),
+    candidateNameLabel: biodata.candidateNameLabel,
+    candidateDetails: normalized.candidateDetails
+      .filter((d) => d.label.trim() && d.value.trim())
+      .map((d) => ({ id: d.id, label: d.label.trim(), value: d.value.trim() })),
+    employment: normalized.employment.filter(
+      (e) => e.designation.trim() || e.employer?.trim() || e.location?.trim() || e.duration?.trim()
+    ),
+    education: normalized.education.filter(
+      (e) => e.qualification.trim() || e.specialization?.trim() || e.institution?.trim() || e.graduationYear?.trim()
+    ),
+    contactDetails: normalized.contactDetails
+      .filter((c) => c.label.trim() && c.value.trim())
+      .map((c) => ({ id: c.id, label: c.label.trim(), value: c.value.trim() })),
+  };
+}
+
+/**
+ * Groups persisted `ProfileDetailItem[]` (from ProfileRecord or PublicProfileItem)
+ * back into the exact 4 logical sections in saved `sortOrder`, ensuring Preview and
+ * Approved Public / Detail Profile views render identically.
+ */
+export function groupProfileDetailsIntoFourSections(
+  name: string,
+  details: Array<{
+    id: string;
+    label: string;
+    value: string;
+    section?: ProfileDetailSection;
+    sortOrder?: number;
+  }>
+): {
+  name: string;
+  candidateDetails: Array<{ id: string; label: string; value: string }>;
+  employmentDetails: Array<{ id: string; label: string; value: string }>;
+  educationDetails: Array<{ id: string; label: string; value: string }>;
+  contactDetails: Array<{ id: string; label: string; value: string }>;
+} {
+  const sorted = [...details]
+    .map((d, idx) => ({ d, idx }))
     .sort((a, b) => {
-      const orderA = a.entry.sourceOrder ?? Number.MAX_SAFE_INTEGER;
-      const orderB = b.entry.sourceOrder ?? Number.MAX_SAFE_INTEGER;
-      if (orderA !== orderB) return orderA - orderB;
+      const oA = a.d.sortOrder ?? Number.MAX_SAFE_INTEGER;
+      const oB = b.d.sortOrder ?? Number.MAX_SAFE_INTEGER;
+      if (oA !== oB) return oA - oB;
       return a.idx - b.idx;
     })
-    .map((x) => x.entry);
+    .map((x) => x.d);
+
+  const candidateDetails: Array<{ id: string; label: string; value: string }> = [];
+  const employmentDetails: Array<{ id: string; label: string; value: string }> = [];
+  const educationDetails: Array<{ id: string; label: string; value: string }> = [];
+  const contactDetails: Array<{ id: string; label: string; value: string }> = [];
+
+  for (const item of sorted) {
+    let section = item.section;
+    if (!section) {
+      const lower = item.label.trim().toLowerCase();
+      if (isContactDetailLabel(item.label)) {
+        section = "contact";
+      } else if (
+        lower === "occupation" ||
+        lower === "company" ||
+        lower === "work location" ||
+        lower === "experience" ||
+        lower.startsWith("previous role") ||
+        lower.startsWith("employment")
+      ) {
+        section = "employment";
+      } else if (
+        lower === "education" ||
+        lower === "qualification" ||
+        lower === "specialization" ||
+        lower === "college" ||
+        lower === "graduation year" ||
+        lower.startsWith("education (")
+      ) {
+        section = "education";
+      } else {
+        section = "candidate";
+      }
+    }
+
+    const row = { id: item.id, label: item.label, value: item.value };
+    if (section === "employment") employmentDetails.push(row);
+    else if (section === "education") educationDetails.push(row);
+    else if (section === "contact") contactDetails.push(row);
+    else candidateDetails.push(row);
+  }
+
+  return {
+    name,
+    candidateDetails,
+    employmentDetails,
+    educationDetails,
+    contactDetails,
+  };
 }
+
+/**
+ * Helper to preserve legacy alias for existing imports if needed.
+ */
+export const sortBySourceOrder = sortByDisplayOrder;
+export type ProfileDetailWithSection = ProfileDetailItem;

@@ -168,10 +168,12 @@ export class SubmissionService {
         );
       }
 
-      const details: ProfileDetailItem[] = (profileInput.details || []).map((d) => ({
+      const details: ProfileDetailItem[] = (profileInput.details || []).map((d, idx) => ({
         id: generateUUID(),
         label: d.label,
         value: d.value,
+        ...(d.section ? { section: d.section } : {}),
+        sortOrder: d.sortOrder ?? idx + 1,
       }));
 
       const tags = new Set(existingProfile?.tags || []);

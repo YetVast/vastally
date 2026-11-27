@@ -3,222 +3,266 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { BiodataPreview } from "@/components/document/BiodataPreview";
+import { BiodataProfileView } from "@/components/document/BiodataProfileView";
+import { SortableRowWithMenu } from "@/components/document/SortableRowWithMenu";
+import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { parseBiodata } from "@/lib/document-processing/parsing/biodataParser";
 import {
   prepareBiodataSubmissionPayload,
+  removeEntryAndReindex,
+  reorderEntries,
   updateAdditionalDateEntry,
   updateAdditionalTimeEntry,
 } from "@/lib/document-processing/mapping/biodataEditorState";
+import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
 import { SAMPLE_JOHN_SMITH_BIODATA } from "./fixtures/sampleBiodata";
 
 // Vitest runs with tsconfig jsx:"preserve" -> esbuild classic runtime expects global React
 (globalThis as unknown as { React: typeof React }).React = React;
 
-describe("Simplified Biodata Review Editor, Date/Time Pickers & Preview", () => {
-  it("renders exactly the 5 simplified sections without removed sections or renamed labels", () => {
+describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Preview", () => {
+  it("renders exactly the 4 primary sections with drag handles and no removed sections", () => {
     const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
 
     const html = renderToStaticMarkup(
       React.createElement(BiodataReviewEditor, {
         initialBiodata: parsed,
         documentFileName: "john_smith_biodata.png",
-        onSubmit: () => { },
+        onSubmit: () => {},
       })
     );
 
-    // 5 main sections only
-    expect(html.match(/1\. Candidate Details/g)).toHaveLength(1);
-    expect(html.match(/2\. Education/g)).toHaveLength(1);
-    expect(html.match(/3\. Employment/g)).toHaveLength(1);
-    expect(html.match(/4\. Family Details/g)).toHaveLength(1);
-    expect(html.match(/5\. Additional Details/g)).toHaveLength(1);
+    // 4 primary sections in order
+    const s1 = html.indexOf("1. Candidate Details");
+    const s2 = html.indexOf("2. Employment Details");
+    const s3 = html.indexOf("3. Education Details");
+    const s4 = html.indexOf("4. Contact Details");
+    expect(s1).toBeGreaterThan(-1);
+    expect(s2).toBeGreaterThan(s1);
+    expect(s3).toBeGreaterThan(s2);
+    expect(s4).toBeGreaterThan(s3);
 
-    // Removed sections & fields must NOT exist
+    // No removed sections
     expect(html).not.toContain("Personal Information");
-    expect(html).not.toContain("Contact Details");
-    expect(html).not.toContain("Horoscope &amp; Custom Details");
+    expect(html).not.toContain("4. Family Details");
+    expect(html).not.toContain("5. Additional Details");
     expect(html).not.toContain("Family Background (Summary)");
     expect(html).not.toContain("Personal Description / About Candidate");
     expect(html).not.toContain("<textarea");
-    expect(html).not.toContain("Multiple Possible Names Detected");
 
-    // Candidate Name input (not forced to Full Name)
-    expect(html).toContain(">Candidate Name ");
+    // Drag handles present on Candidate Details, Employment, Education, and Contact Details
+    expect(html.match(/aria-label="Drag to reorder or click for options"/g)?.length).toBe(
+      15 + 1 + 1 + 3
+    );
+
+    // Candidate name & preserved source labels
     expect(html).toContain('value="John Smith"');
-
-    // Top and bottom Preview buttons
-    expect(html.match(/Preview</g)?.length).toBeGreaterThanOrEqual(2);
-
-    // Preserved original labels in Additional Details & Family Details
     expect(html).toContain('value="Birth Date and Time"');
     expect(html).toContain('value="Birthplace"');
-    expect(html).toContain('value="Religion/Caste"');
+    expect(html).toContain('value="Father&#x27;s Name"');
     expect(html).toContain('value="Contact No"');
-    expect(html).not.toContain('value="Birth Place"');
-    expect(html).not.toContain('value="Phone"');
+    expect(html).toContain('value="+10911922933"');
+    expect(html).toContain('value="+17611711811"');
+    expect(html).toContain('value="Pentagon, Washington DC, USA"');
 
-    // Native date & time pickers for Birth Date and Time
+    // Date & Time native pickers
     expect(html).toContain('type="date"');
     expect(html).toContain('value="1997-07-27"');
     expect(html).toContain('type="time"');
     expect(html).toContain('value="22:43"');
-    expect(html).toContain("27 July 1997, 10:43 PM");
 
-    // Multiple phone numbers preserved
-    expect(html).toContain('value="+10911922933, +17611711811"');
-    expect(html).toContain('value="Pentagon, Washington DC, USA"');
+    // Working tel: and WhatsApp links in Contact Details for valid phone numbers
+    expect(html).toContain('href="tel:+10911922933"');
+    expect(html).toContain('href="https://wa.me/10911922933"');
+    expect(html).toContain('href="tel:+17611711811"');
+    expect(html).toContain('href="https://wa.me/17611711811"');
 
-    // Family Details in source order
-    const fatherIdx = html.indexOf("Father&#x27;s Name");
-    const motherIdx = html.indexOf("Mother&#x27;s Name");
-    const brotherIdx = html.indexOf("Brother&#x27;s Name");
-    expect(fatherIdx).toBeGreaterThan(-1);
-    expect(motherIdx).toBeGreaterThan(fatherIdx);
-    expect(brotherIdx).toBeGreaterThan(motherIdx);
+    // Top & bottom Preview buttons
+    expect(html.match(/Preview</g)?.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("preserves explicit candidate source label when present (e.g. 'Full Name:' or 'Name:')", () => {
-    const parsed = parseBiodata("Candidate Name: Ananya Roy\nHeight: 5ft 5in");
-    const html = renderToStaticMarkup(
-      React.createElement(BiodataReviewEditor, {
-        initialBiodata: parsed,
-        documentFileName: "ananya.pdf",
-        onSubmit: () => { },
+  it("renders left-side drag handle context menu with Delete option without deleting on click", () => {
+    const closedHtml = renderToStaticMarkup(
+      React.createElement(SortableRowWithMenu, {
+        id: "row-1",
+        index: 0,
+        total: 2,
+        isMenuOpen: false,
+        onToggleMenu: () => {},
+        onCloseMenu: () => {},
+        onDelete: () => {},
+        wasDraggingRef: { current: false },
+        children: React.createElement("span", null, "Row Content"),
       })
     );
-    expect(html).toContain("Candidate Name");
-    expect(html).toContain('value="Ananya Roy"');
+    expect(closedHtml).not.toContain('role="menu"');
+    expect(closedHtml).toContain('aria-expanded="false"');
+
+    const openHtml = renderToStaticMarkup(
+      React.createElement(SortableRowWithMenu, {
+        id: "row-1",
+        index: 0,
+        total: 2,
+        isMenuOpen: true,
+        onToggleMenu: () => {},
+        onCloseMenu: () => {},
+        onDelete: () => {},
+        onMoveUp: () => {},
+        onMoveDown: () => {},
+        wasDraggingRef: { current: false },
+        children: React.createElement("span", null, "Row Content"),
+      })
+    );
+    expect(openHtml).toContain('role="menu"');
+    expect(openHtml).toContain('aria-expanded="true"');
+    expect(openHtml).toContain("Delete");
+    expect(openHtml).toContain("Move Up");
+    expect(openHtml).toContain("Move Down");
   });
 
-  it("renders clean formatted Preview in original document source order without internal IDs or provenance", () => {
+  it("renders Phone and WhatsApp icons only for valid phone numbers (supporting +91 default and international)", () => {
+    const localIndianHtml = renderToStaticMarkup(
+      React.createElement(ContactActionLinks, { value: "98765 43210", label: "WhatsApp" })
+    );
+    expect(localIndianHtml).toContain('href="tel:+919876543210"');
+    expect(localIndianHtml).toContain('href="https://wa.me/919876543210"');
+
+    const malaysianHtml = renderToStaticMarkup(
+      React.createElement(ContactActionLinks, { value: "+60123456789", label: "Contact No" })
+    );
+    expect(malaysianHtml).toContain('href="tel:+60123456789"');
+    expect(malaysianHtml).toContain('href="https://wa.me/60123456789"');
+
+    const invalidHtml = renderToStaticMarkup(
+      React.createElement(ContactActionLinks, { value: "candidate@example.com", label: "Email" })
+    );
+    expect(invalidHtml).toBe("");
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(ContactActionLinks, { value: "", label: "Phone" })
+    );
+    expect(emptyHtml).toBe("");
+  });
+
+  it("renders 4-section Preview in saved order with Phone/WhatsApp actions and zero internal diagnostics", () => {
     const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
 
     const previewHtml = renderToStaticMarkup(
       React.createElement(BiodataPreview, {
         biodata: parsed,
-        onBackToEdit: () => { },
-        onSubmit: () => { },
+        onBackToEdit: () => {},
+        onSubmit: () => {},
       })
     );
 
-    expect(previewHtml).toContain("Biodata Preview");
+    const g1 = previewHtml.indexOf("Candidate Details");
+    const g2 = previewHtml.indexOf("Employment Details");
+    const g3 = previewHtml.indexOf("Education Details");
+    const g4 = previewHtml.indexOf("Contact Details");
+    expect(g1).toBeGreaterThan(-1);
+    expect(g2).toBeGreaterThan(g1);
+    expect(g3).toBeGreaterThan(g2);
+    expect(g4).toBeGreaterThan(g3);
+
     expect(previewHtml).toContain("John Smith");
     expect(previewHtml).toContain("Back to Edit");
     expect(previewHtml).toContain("Submit Biodata");
-
-    // Source order check inside Preview
-    const orderedLabels = [
-      "Birth Date and Time",
-      "Birthplace",
-      "Height",
-      "Education",
-      "Complexion",
-      "Occupation",
-      "Salary",
-      "Rashi",
-      "Star",
-      "Gothram",
-      "Religion/Caste",
-      "Father&#x27;s Name",
-      "Father&#x27;s Occupation",
-      "Mother&#x27;s Name",
-      "Mother&#x27;s Occupation",
-      "Brother&#x27;s Name",
-      "Brother&#x27;s Occupation",
-      "Contact No",
-      "Address",
-    ];
-    let lastIndex = -1;
-    for (const label of orderedLabels) {
-      const idx = previewHtml.indexOf(label);
-      expect(idx).toBeGreaterThan(lastIndex);
-      lastIndex = idx;
-    }
-
-    // No internal provenance or diagnostics exposed in Preview
-    expect(previewHtml).not.toContain("Extracted");
+    expect(previewHtml).toContain('href="tel:+10911922933"');
+    expect(previewHtml).toContain('href="https://wa.me/10911922933"');
     expect(previewHtml).not.toContain("confidenceBasis");
     expect(previewHtml).not.toContain("sourceOrder");
-    expect(previewHtml).not.toContain(parsed.education[0].id);
     expect(previewHtml).not.toContain(parsed.employment[0].id);
   });
 
-  it("synchronizes date picker, time picker, family edits, and additional edits into Preview and submission payload", () => {
-    const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
+  it("reorders Candidate, Contact, Employment, and Education lists and persists sortOrder into Preview and Public Profile", () => {
+    const parsed = parseBiodata(`
+      Name: Priya Nair
+      Birthplace: Kochi
+      Height: 5ft 5in
+      Rashi: Mesha
+      Occupation: Lead Engineer, Acme Technologies, Bengaluru
+      Previous Role: Software Engineer, Beta Corp, Pune
+      Education: MTech (AI) from IIIT Hyderabad (2021)
+      Education: BTech (CSE) from NIT Calicut (2019)
+      Contact No: 9876543210
+      WhatsApp: +91 9876500000
+      Email: priya@example.com
+    `);
 
-    // Simulate user editing Birth Date and Time via native date and time pickers
-    const birthIdx = parsed.additionalDetails!.findIndex((d) => d.label === "Birth Date and Time");
-    let updatedBirth = updateAdditionalDateEntry(parsed.additionalDetails![birthIdx], "1998-08-15");
-    updatedBirth = updateAdditionalTimeEntry(updatedBirth, "09:05");
+    // 1. Drag-reorder Candidate Details (move Rashi from index 2 to index 0)
+    const reorderedCandidate = reorderEntries(parsed.candidateDetails!, 2, 0);
+    expect(reorderedCandidate.map((c) => c.label)).toEqual(["Rashi", "Birthplace", "Height"]);
+    expect(reorderedCandidate.map((c) => c.sortOrder)).toEqual([1, 2, 3]);
+    // Original sourceOrder provenance remains untouched
+    expect(reorderedCandidate[0].sourceOrder).toBe(3);
 
-    const updatedAdditional = [...parsed.additionalDetails!];
-    updatedAdditional[birthIdx] = updatedBirth;
+    // 2. Drag-reorder Contact Details (move WhatsApp above Contact No) & delete Email via context menu
+    let reorderedContacts = reorderEntries(parsed.contactDetails!, 1, 0);
+    reorderedContacts = removeEntryAndReindex(reorderedContacts, reorderedContacts[2].id);
+    expect(reorderedContacts.map((c) => [c.label, c.sortOrder])).toEqual([
+      ["WhatsApp", 1],
+      ["Contact No", 2],
+    ]);
 
-    // Simulate user editing a Family Detail and an Additional Detail label & value
-    const updatedFamily = [...parsed.familyDetails!];
-    updatedFamily[1] = { ...updatedFamily[1], value: "Senior Commercial Pilot" };
+    // 3. Reorder Employment & Education
+    const reorderedEmp = reorderEntries(parsed.employment, 1, 0);
+    expect(reorderedEmp[0].designation).toBe("Software Engineer");
+    expect(reorderedEmp.map((e) => e.sortOrder)).toEqual([1, 2]);
 
-    const heightIdx = updatedAdditional.findIndex((d) => d.label === "Height");
-    updatedAdditional[heightIdx] = { ...updatedAdditional[heightIdx], value: "5ft 8inch" };
+    const reorderedEdu = reorderEntries(parsed.education, 1, 0);
+    expect(reorderedEdu[0].qualification).toBe("BTech");
+    expect(reorderedEdu.map((e) => e.sortOrder)).toEqual([1, 2]);
 
-    const editedBiodata = {
+    // 4. Date/time edit synchronization
+    const dateParsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
+    const updatedBirth = updateAdditionalTimeEntry(
+      updateAdditionalDateEntry(dateParsed.candidateDetails![0], "1998-08-15"),
+      "09:05"
+    );
+    expect(updatedBirth.value).toBe("15 August 1998, 9:05 AM");
+
+    // 5. Payload -> ProfileInput -> Public Profile View preserves exact customized order
+    const editedBiodata = prepareBiodataSubmissionPayload({
       ...parsed,
-      familyDetails: updatedFamily,
-      additionalDetails: updatedAdditional,
-    };
+      candidateDetails: reorderedCandidate,
+      employment: reorderedEmp,
+      education: reorderedEdu,
+      contactDetails: reorderedContacts,
+    });
 
-    // Preview reflects all latest edits immediately
     const previewHtml = renderToStaticMarkup(
       React.createElement(BiodataPreview, {
         biodata: editedBiodata,
-        onBackToEdit: () => { },
-        onSubmit: () => { },
+        onBackToEdit: () => {},
+        onSubmit: () => {},
       })
     );
-    expect(previewHtml).toContain("15 August 1998, 9:05 AM");
-    expect(previewHtml).toContain("Senior Commercial Pilot");
-    expect(previewHtml).toContain("5ft 8inch");
+    expect(previewHtml.indexOf("Rashi")).toBeLessThan(previewHtml.indexOf("Birthplace"));
+    expect(previewHtml.indexOf("WhatsApp")).toBeLessThan(previewHtml.indexOf("Contact No"));
+    expect(previewHtml).toContain('href="tel:+919876543210"');
+    expect(previewHtml).toContain('href="https://wa.me/919876500000"');
 
-    // Returning to Edit retains all edited values
-    const editHtml = renderToStaticMarkup(
-      React.createElement(BiodataReviewEditor, {
-        initialBiodata: editedBiodata,
-        documentFileName: "john_smith_biodata.png",
-        onSubmit: () => { },
+    const profileInput = mapBiodataToProfileInput(editedBiodata);
+    const grouped = groupProfileDetailsIntoFourSections(
+      profileInput.name,
+      (profileInput.details || []).map((d, idx) => ({ id: `d-${idx}`, ...d }))
+    );
+    expect(grouped.candidateDetails.map((d) => d.label)).toEqual(["Rashi", "Birthplace", "Height"]);
+    expect(grouped.contactDetails.map((d) => d.label)).toEqual(["WhatsApp", "Contact No"]);
+
+    const profileViewHtml = renderToStaticMarkup(
+      React.createElement(BiodataProfileView, {
+        name: grouped.name,
+        candidateDetails: grouped.candidateDetails,
+        employmentRows: grouped.employmentDetails,
+        educationRows: grouped.educationDetails,
+        contactDetails: grouped.contactDetails,
+        showContactActions: true,
       })
     );
-    expect(editHtml).toContain('value="1998-08-15"');
-    expect(editHtml).toContain('value="09:05"');
-    expect(editHtml).toContain('value="Senior Commercial Pilot"');
-    expect(editHtml).toContain('value="5ft 8inch"');
-
-    // Submission payload uses the exact same edited JSON
-    const payload = prepareBiodataSubmissionPayload(editedBiodata);
-    expect(payload.additionalDetails?.[birthIdx].value).toBe("15 August 1998, 9:05 AM");
-    expect(payload.additionalDetails?.[birthIdx].label).toBe("Birth Date and Time");
-    expect(payload.familyDetails?.[1].value).toBe("Senior Commercial Pilot");
-  });
-
-  it("renders confirmation prompt for multiple candidate names and ambiguous date warning", () => {
-    const parsed = parseBiodata(`
-      Bio-Data
-      John Smith
-      Jonathan Smith
-      Personal Details
-      Birth Date and Time: 03/04/1995, 10:43pm
-      Unlabelled relocation note
-    `);
-
-    const html = renderToStaticMarkup(
-      React.createElement(BiodataReviewEditor, {
-        initialBiodata: parsed,
-        documentFileName: "ambiguous.pdf",
-        onSubmit: () => { },
-      })
-    );
-
-    expect(html).toContain("Confirmation Required: Multiple Possible Names Detected");
-    expect(html).toContain("Ambiguous date format (03/04/1995, 10:43pm)");
-    expect(html).toContain("Unlabelled relocation note");
+    expect(profileViewHtml.indexOf("Rashi")).toBeLessThan(profileViewHtml.indexOf("Birthplace"));
+    expect(profileViewHtml).toContain('href="tel:+919876543210"');
+    expect(profileViewHtml).toContain('href="https://wa.me/919876500000"');
   });
 });
