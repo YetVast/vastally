@@ -121,11 +121,13 @@ export class FirestoreProfileStore implements IProfileStore {
       .collection(this.collectionName)
       .where("createdByUserId", "==", userId)
       .where("isDeleted", "==", false)
-      .limit(1)
       .get();
 
     if (snap.empty) return null;
-    return snap.docs[0].data() as ProfileRecord;
+    const realDoc = snap.docs
+      .map((d) => d.data() as ProfileRecord)
+      .find((p) => !p.isTestProfile);
+    return realDoc ?? null;
   }
 
   async checkProfileIdExists(profileId: string): Promise<boolean> {
@@ -148,7 +150,9 @@ export class FirestoreProfileStore implements IProfileStore {
     q = q.orderBy("createdAt", "desc");
 
     const snap = await q.get();
-    let all = snap.docs.map((d) => d.data() as ProfileRecord);
+    let all = snap.docs
+      .map((d) => d.data() as ProfileRecord)
+      .filter((p) => (query.includeTest ? true : !p.isTestProfile));
 
     if (query.search && query.search.trim()) {
       const term = query.search.trim().toLowerCase();
@@ -188,7 +192,9 @@ export class FirestoreProfileStore implements IProfileStore {
       .orderBy("createdAt", "desc")
       .get();
 
-    let all = snap.docs.map((d) => d.data() as ProfileRecord);
+    let all = snap.docs
+      .map((d) => d.data() as ProfileRecord)
+      .filter((p) => !p.isTestProfile);
 
     if (query.search && query.search.trim()) {
       const term = query.search.trim().toLowerCase();
@@ -220,9 +226,11 @@ export class FirestoreProfileStore implements IProfileStore {
     };
   }
 
-  async getStats(): Promise<AdminStats> {
+  async getStats(includeTest = false): Promise<AdminStats> {
     const snap = await this.db.collection(this.collectionName).where("isDeleted", "==", false).get();
-    const active = snap.docs.map((d) => d.data() as ProfileRecord);
+    const active = snap.docs
+      .map((d) => d.data() as ProfileRecord)
+      .filter((p) => (includeTest ? true : !p.isTestProfile));
 
     let pending = 0;
     let verified = 0;
@@ -247,5 +255,16 @@ export class FirestoreProfileStore implements IProfileStore {
       addedByAdmin,
       addedBySeeker,
     };
+  }
+
+  async deleteTestProfiles(): Promise<void> {
+    const snap = await this.db
+      .collection(this.collectionName)
+      .where("isTestProfile", "==", true)
+      .get();
+    if (snap.empty) return;
+    const batch = this.db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
   }
 }

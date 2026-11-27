@@ -13,6 +13,7 @@ export interface IProfileStore {
   checkProfileIdExists(profileId: string): Promise<boolean>;
   listProfiles(query: ProfileListQuery): Promise<ProfileListResult>;
   listPublicProfiles(query: { search?: string; page?: number; limit?: number }): Promise<PublicProfileListResult>;
-  getStats(): Promise<AdminStats>;
+  getStats(includeTest?: boolean): Promise<AdminStats>;
+  deleteTestProfiles?(): Promise<void>;
   clearAll?(): Promise<void>;
 }

@@ -7,10 +7,18 @@ import { FirestoreSubmissionStore } from "./firestore-submission-store";
 import { INotificationStore } from "./notification-types";
 import { InMemoryNotificationStore } from "./in-memory-notification-store";
 import { FirestoreNotificationStore } from "./firestore-notification-store";
+import { ISeekerSubmissionStore } from "./seeker-submission-types";
+import { InMemorySeekerSubmissionStore } from "./in-memory-seeker-submission-store";
+import { FirestoreSeekerSubmissionStore } from "./firestore-seeker-submission-store";
+import { IConfigStore } from "./config-types";
+import { InMemoryConfigStore } from "./in-memory-config-store";
+import { FirestoreConfigStore } from "./firestore-config-store";
 
 let currentStore: IProfileStore | null = null;
 let currentSubmissionStore: ISubmissionStore | null = null;
 let currentNotificationStore: INotificationStore | null = null;
+let currentSeekerSubmissionStore: ISeekerSubmissionStore | null = null;
+let currentConfigStore: IConfigStore | null = null;
 
 function hasFirebase(): boolean {
   return (
@@ -83,4 +91,48 @@ export function getNotificationStore(): INotificationStore {
 
 export function setNotificationStoreForTesting(store: INotificationStore | null) {
   currentNotificationStore = store;
+}
+
+export function getSeekerSubmissionStore(): ISeekerSubmissionStore {
+  if (currentSeekerSubmissionStore) {
+    return currentSeekerSubmissionStore;
+  }
+
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
+    try {
+      currentSeekerSubmissionStore = new FirestoreSeekerSubmissionStore();
+      return currentSeekerSubmissionStore;
+    } catch (err) {
+      console.warn("Failed to initialize FirestoreSeekerSubmissionStore, falling back to in-memory:", err);
+    }
+  }
+
+  currentSeekerSubmissionStore = new InMemorySeekerSubmissionStore();
+  return currentSeekerSubmissionStore;
+}
+
+export function setSeekerSubmissionStoreForTesting(store: ISeekerSubmissionStore | null) {
+  currentSeekerSubmissionStore = store;
+}
+
+export function getConfigStore(): IConfigStore {
+  if (currentConfigStore) {
+    return currentConfigStore;
+  }
+
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
+    try {
+      currentConfigStore = new FirestoreConfigStore();
+      return currentConfigStore;
+    } catch (err) {
+      console.warn("Failed to initialize FirestoreConfigStore, falling back to in-memory:", err);
+    }
+  }
+
+  currentConfigStore = new InMemoryConfigStore();
+  return currentConfigStore;
+}
+
+export function setConfigStoreForTesting(store: IConfigStore | null) {
+  currentConfigStore = store;
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { AdminStats, CreationSource, ProfileRecord, ProfileStatus } from "@/types/profile";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
+import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
@@ -21,17 +22,19 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   SlidersHorizontal,
   Trash2,
   XCircle,
 } from "lucide-react";
+import Link from "next/link";
 
 interface AdminDashboardProps {
   currentUser: VastSessionUser;
   initialStats?: AdminStats | null;
+  isTestMode?: boolean;
 }
-
-export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProps) {
+export function AdminDashboard({ currentUser, initialStats, isTestMode = false }: AdminDashboardProps) {
   const [stats, setStats] = useState<AdminStats | null>(initialStats || null);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +60,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
 
   // Active Tab: Profiles vs Submissions
-  const [activeTab, setActiveTab] = useState<"profiles" | "submissions">("profiles");
+  const [activeTab, setActiveTab] = useState<"profiles" | "submissions" | "seeker-submissions">("profiles");
 
   // Document Submissions State
   const [submissions, setSubmissions] = useState<DocumentSubmissionRecord[]>([]);
@@ -68,10 +71,21 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
   const [reviewRemarks, setReviewRemarks] = useState("");
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
+  // Seeker Submissions State
+  const [seekerSubmissions, setSeekerSubmissions] = useState<SeekerSubmissionRecord[]>([]);
+  const [loadingSeeker, setLoadingSeeker] = useState(false);
+  const [seekerStatusFilter, setSeekerStatusFilter] = useState<string>("");
+  const [reviewingSeekerSub, setReviewingSeekerSub] = useState<SeekerSubmissionRecord | null>(null);
+  const [previewDocPath, setPreviewDocPath] = useState<string | null>(null);
+  const [seekerReviewRemarks, setSeekerReviewRemarks] = useState("");
+  const [isSubmittingSeekerReview, setIsSubmittingSeekerReview] = useState(false);
+  const [isCleaningTest, setIsCleaningTest] = useState(false);
+
   // Fetch Dashboard Stats
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/stats");
+      const url = isTestMode ? "/api/admin/stats?includeTest=true" : "/api/admin/stats";
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         setStats(data);
@@ -79,7 +93,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
     } catch (err) {
       console.error("Failed to load admin stats:", err);
     }
-  }, []);
+  }, [isTestMode]);
 
   // Fetch Profiles with filters & pagination
   const fetchProfiles = useCallback(async () => {
@@ -90,6 +104,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
       if (statusFilter) params.set("status", statusFilter);
       if (sourceFilter) params.set("creationSource", sourceFilter);
       if (searchQuery.trim()) params.set("search", searchQuery.trim());
+      if (isTestMode) params.set("includeTest", "true");
       params.set("page", page.toString());
       params.set("limit", "10");
 
@@ -108,7 +123,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, sourceFilter, searchQuery, page]);
+  }, [statusFilter, sourceFilter, searchQuery, page, isTestMode]);
 
   // Fetch Document Submissions
   const fetchSubmissions = useCallback(async () => {
@@ -141,12 +156,111 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
     }
   }, []);
 
+  const fetchSeekerSubmissions = useCallback(async () => {
+    setLoadingSeeker(true);
+    try {
+      const params = new URLSearchParams();
+      if (seekerStatusFilter) params.set("status", seekerStatusFilter);
+      if (isTestMode) params.set("includeTest", "true");
+      const qs = params.toString();
+      const url = qs ? `/api/admin/seeker-submissions?${qs}` : "/api/admin/seeker-submissions";
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        setSeekerSubmissions(data.submissions || []);
+      }
+    } catch (err) {
+      console.error("Failed to load seeker submissions:", err);
+    } finally {
+      setLoadingSeeker(false);
+    }
+  }, [seekerStatusFilter, isTestMode]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const tabParam = sp.get("tab");
+      if (tabParam === "submissions" || tabParam === "seeker-submissions" || tabParam === "profiles") {
+        setActiveTab(tabParam);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && seekerSubmissions.length > 0 && !reviewingSeekerSub) {
+      const sp = new URLSearchParams(window.location.search);
+      const reviewId = sp.get("review");
+      if (reviewId) {
+        const match = seekerSubmissions.find((s) => s.submissionId === reviewId);
+        if (match) {
+          setReviewingSeekerSub(match);
+          setPreviewDocPath(match.documentPaths[0]?.githubPath || null);
+          setSeekerReviewRemarks(match.reviewRemarks || "");
+        }
+      }
+    }
+  }, [seekerSubmissions, reviewingSeekerSub]);
+
   useEffect(() => {
     fetchStats();
     fetchProfiles();
     fetchSubmissions();
     fetchAdminNotifications();
-  }, [fetchStats, fetchProfiles, fetchSubmissions, fetchAdminNotifications]);
+    fetchSeekerSubmissions();
+  }, [fetchStats, fetchProfiles, fetchSubmissions, fetchAdminNotifications, fetchSeekerSubmissions]);
+
+  // Handle Seeker Submission Review (Approve or Reject)
+  const handleSeekerReviewAction = async (action: "APPROVE" | "REJECT") => {
+    if (!reviewingSeekerSub) return;
+    setIsSubmittingSeekerReview(true);
+    try {
+      const res = await fetch("/api/admin/seeker-submissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          submissionId: reviewingSeekerSub.submissionId,
+          action,
+          remarks: seekerReviewRemarks.trim() || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Review action failed");
+      }
+
+      setReviewingSeekerSub(null);
+      setPreviewDocPath(null);
+      setSeekerReviewRemarks("");
+      fetchStats();
+      fetchProfiles();
+      fetchAdminNotifications();
+      fetchSeekerSubmissions();
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setIsSubmittingSeekerReview(false);
+    }
+  };
+
+  const handleCleanupTestData = async () => {
+    if (!confirm("Delete all isolated test submissions and test profiles?")) return;
+    setIsCleaningTest(true);
+    try {
+      const res = await fetch("/api/admin/seeker-submissions", { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Cleanup failed");
+      }
+      fetchStats();
+      fetchProfiles();
+      fetchSeekerSubmissions();
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      setIsCleaningTest(false);
+    }
+  };
 
   // Handle Review Action (Approve or Reject)
   const handleReviewAction = async (action: "APPROVE" | "REJECT") => {
@@ -256,6 +370,39 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
 
   return (
     <div className={styles.dashboardContainer}>
+      {isTestMode && (
+        <div
+          style={{
+            background: "rgba(255, 196, 0, 0.14)",
+            border: "2px solid #b06000",
+            borderRadius: "var(--radius-md)",
+            padding: "0.85rem 1.25rem",
+            marginBottom: "1.25rem",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            color: "#7b4300",
+            fontSize: "0.875rem",
+            fontWeight: 600,
+          }}
+        >
+          <span>
+            ADMIN TEST ROUTE (/testasadmin) — Isolated test data is visible here. Test profiles never appear in the real Public Feed.
+          </span>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={handleCleanupTestData}
+            disabled={isCleaningTest}
+            style={{ padding: "0.4rem 0.9rem", fontSize: "0.8rem" }}
+          >
+            {isCleaningTest ? "Cleaning..." : "Clean Up Test Data"}
+          </button>
+        </div>
+      )}
+
       {/* Header Area */}
       <div className={styles.headerArea}>
         <div className={styles.titleArea}>
@@ -263,12 +410,32 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
           <p>Review, verify, manage, and moderate all candidate bio-data profiles across VastAlliance.</p>
         </div>
 
-        <button
-          className={styles.addProfileButton}
-          onClick={() => setShowAddModal(true)}
-        >
-          <Plus size={18} /> Add Profile (Admin)
-        </button>
+        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+          <Link
+            href="/admin/settings"
+            style={{
+              padding: "0.6rem 1.1rem",
+              background: "var(--secondary)",
+              color: "var(--primary)",
+              border: "1px solid var(--brand-border)",
+              borderRadius: "var(--radius-md)",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              textDecoration: "none",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.4rem",
+            }}
+          >
+            <Settings size={15} /> Edit VastAlliance
+          </Link>
+          <button
+            className={styles.addProfileButton}
+            onClick={() => setShowAddModal(true)}
+          >
+            <Plus size={18} /> Add Profile (Admin)
+          </button>
+        </div>
       </div>
 
       {/* Overview Stats Cards */}
@@ -345,6 +512,15 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
               {adminNotifications.filter((n) => !n.isRead).length} new
             </span>
           )}
+        </button>
+        <button
+          className={`${styles.tabBtn} ${activeTab === "seeker-submissions" ? styles.activeTabBtn : ""}`}
+          onClick={() => setActiveTab("seeker-submissions")}
+        >
+          Seeker Biodata
+          <span className={`${styles.tabBadge} ${activeTab === "seeker-submissions" ? styles.activeTabBadge : ""}`}>
+            {seekerSubmissions.filter((s) => s.profileStatus === "PENDING_REVIEW").length} pending
+          </span>
         </button>
       </div>
 
@@ -684,6 +860,133 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
         </>
       )}
 
+      {/* Seeker Biodata Submissions View */}
+      {activeTab === "seeker-submissions" && (
+        <>
+          <div className={styles.toolbar}>
+            <div className={styles.filterGroup}>
+              <select
+                className={styles.filterSelect}
+                value={seekerStatusFilter}
+                onChange={(e) => setSeekerStatusFilter(e.target.value)}
+              >
+                <option value="">All Seeker Submission Statuses</option>
+                <option value="PENDING_REVIEW">Pending Review</option>
+                <option value="APPROVED">Approved</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="DRAFT">Draft (Unuploaded)</option>
+              </select>
+
+              <button
+                className={styles.iconBtn}
+                title="Refresh seeker submissions"
+                onClick={fetchSeekerSubmissions}
+              >
+                <RefreshCw size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.tableContainer}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Submission ID</th>
+                  <th>Submitted</th>
+                  <th>Candidate Name</th>
+                  <th>Seeker Info</th>
+                  <th>Preference / Gender</th>
+                  <th>Documents</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingSeeker ? (
+                  <tr>
+                    <td colSpan={8} style={{ textAlign: "center", padding: "2rem" }}>
+                      Loading seeker submissions...
+                    </td>
+                  </tr>
+                ) : seekerSubmissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} style={{ textAlign: "center", padding: "2.5rem" }}>
+                      No seeker biodata submissions found.
+                    </td>
+                  </tr>
+                ) : (
+                  seekerSubmissions.map((sub) => (
+                    <tr key={sub.submissionId}>
+                      <td>
+                        <span className={styles.profileIdText}>{sub.submissionId}</span>
+                        {sub.isTestSubmission && (
+                          <span
+                            className={styles.tagPill}
+                            style={{ marginLeft: "0.4rem", backgroundColor: "#fff3cd", color: "#7b4300" }}
+                          >
+                            TEST
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ fontSize: "0.8rem" }}>
+                        {new Date(sub.updatedAt || sub.createdAt).toLocaleDateString()}
+                      </td>
+                      <td style={{ fontWeight: 600 }}>{sub.candidateName}</td>
+                      <td>
+                        <div style={{ fontSize: "0.85rem", fontWeight: 500 }}>
+                          {sub.userDisplayName || sub.uid}
+                        </div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
+                          {sub.userEmail || sub.uid}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
+                          {sub.selection === "LOOKING_FOR_BRIDE" ? "Looking for Bride" : "Looking for Groom"}
+                        </div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
+                          Seeker: {sub.seekerGender === "MALE" ? "Male / Groom" : "Female / Bride"}
+                        </div>
+                      </td>
+                      <td>
+                        <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                          {sub.documentCount} {sub.documentCount === 1 ? "file" : "files"}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`${styles.badge} ${sub.profileStatus === "APPROVED"
+                              ? styles.badgeVerified
+                              : sub.profileStatus === "REJECTED"
+                                ? styles.badgeIgnored
+                                : styles.badgePending
+                            }`}
+                        >
+                          {sub.profileStatus === "PENDING_REVIEW" ? "Pending Review" : sub.profileStatus}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          className={styles.secondaryBtn}
+                          style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
+                          onClick={() => {
+                            setReviewingSeekerSub(sub);
+                            setPreviewDocPath(sub.documentPaths[0]?.githubPath || null);
+                            setSeekerReviewRemarks(sub.reviewRemarks || "");
+                          }}
+                        >
+                          <Eye size={14} style={{ marginRight: "4px" }} /> Review
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
       {/* Add Profile Modal */}
       {showAddModal && (
         <div className={styles.modalOverlay}>
@@ -1006,6 +1309,252 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
           </div>
         );
       })()}
+
+      {/* Review Seeker Biodata Submission Modal */}
+      {reviewingSeekerSub && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent} style={{ maxWidth: "860px" }}>
+            <h2 className={styles.modalTitle}>Review Seeker Biodata Submission</h2>
+            <p className={styles.modalSubtitle}>
+              Submission: <strong>{reviewingSeekerSub.submissionId}</strong> • Candidate:{" "}
+              <strong>{reviewingSeekerSub.candidateName}</strong>
+            </p>
+
+            <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", flexWrap: "wrap", alignItems: "center" }}>
+              <span
+                className={`${styles.badge} ${reviewingSeekerSub.profileStatus === "APPROVED"
+                    ? styles.badgeVerified
+                    : reviewingSeekerSub.profileStatus === "REJECTED"
+                      ? styles.badgeIgnored
+                      : styles.badgePending
+                  }`}
+              >
+                {reviewingSeekerSub.profileStatus}
+              </span>
+              {reviewingSeekerSub.isTestSubmission && (
+                <span className={styles.tagPill} style={{ backgroundColor: "#fff3cd", color: "#7b4300" }}>
+                  ISOLATED TEST DATA
+                </span>
+              )}
+              <span style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+                Created: {new Date(reviewingSeekerSub.createdAt).toLocaleString()}
+              </span>
+              {reviewingSeekerSub.reviewedAt && (
+                <span style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+                  • Reviewed: {new Date(reviewingSeekerSub.reviewedAt).toLocaleString()} by {reviewingSeekerSub.reviewedBy}
+                </span>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                gap: "0.75rem",
+                padding: "1rem",
+                background: "var(--muted)",
+                borderRadius: "var(--radius-md)",
+                marginBottom: "1rem",
+                fontSize: "0.85rem",
+              }}
+            >
+              <div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Requested Candidate</div>
+                <strong>{reviewingSeekerSub.candidateName}</strong>
+              </div>
+              <div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Preference</div>
+                <strong>
+                  {reviewingSeekerSub.selection === "LOOKING_FOR_BRIDE"
+                    ? "Looking for Bride"
+                    : "Looking for Groom"}
+                </strong>
+              </div>
+              <div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Seeker Gender</div>
+                <strong>
+                  {reviewingSeekerSub.seekerGender === "MALE" ? "Male / Groom" : "Female / Bride"}
+                </strong>
+              </div>
+              <div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Seeker Account</div>
+                <strong>{reviewingSeekerSub.userDisplayName || reviewingSeekerSub.uid}</strong>
+                <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
+                  {reviewingSeekerSub.userEmail || reviewingSeekerSub.uid}
+                </div>
+              </div>
+              {reviewingSeekerSub.githubRepository && (
+                <div>
+                  <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Private Storage Folder</div>
+                  <code style={{ fontSize: "0.75rem" }}>{reviewingSeekerSub.githubRepository.folderPath}</code>
+                </div>
+              )}
+            </div>
+
+            {/* Uploaded Documents List & Authenticated Viewer */}
+            <div style={{ marginBottom: "1.25rem" }}>
+              <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.95rem" }}>
+                Uploaded Documents ({reviewingSeekerSub.documentCount})
+              </h4>
+              {reviewingSeekerSub.documentPaths.length === 0 ? (
+                <p style={{ fontSize: "0.85rem", color: "var(--muted-foreground)" }}>
+                  No documents uploaded yet.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                  {reviewingSeekerSub.documentPaths.map((doc) => {
+                    const proxyUrl = `/api/github-content?path=${encodeURIComponent(doc.githubPath)}`;
+                    const isSelected = previewDocPath === doc.githubPath;
+                    return (
+                      <div
+                        key={doc.githubPath}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "0.75rem",
+                          padding: "0.6rem 0.85rem",
+                          border: `1px solid ${isSelected ? "var(--primary)" : "var(--border)"}`,
+                          borderRadius: "var(--radius-md)",
+                          background: isSelected ? "var(--secondary)" : "var(--card)",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+                          <FileText size={16} color="var(--primary)" />
+                          <div>
+                            <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                              {doc.fileIndex}. {doc.originalFileName}
+                            </div>
+                            <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
+                              Stored as {doc.storedFileName} · {doc.mimeType} · {(doc.fileSize / 1024).toFixed(1)} KB
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.3rem 0.65rem", fontSize: "0.78rem" }}
+                            onClick={() => setPreviewDocPath(isSelected ? null : doc.githubPath)}
+                          >
+                            {isSelected ? "Hide Preview" : "Preview"}
+                          </button>
+                          <a
+                            href={proxyUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontSize: "0.78rem",
+                              color: "var(--primary)",
+                              textDecoration: "underline",
+                              fontWeight: 600,
+                            }}
+                          >
+                            Open in Tab
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Inline Authenticated Document Preview */}
+              {previewDocPath && (() => {
+                const activeDoc = reviewingSeekerSub.documentPaths.find(
+                  (d) => d.githubPath === previewDocPath
+                );
+                const proxyUrl = `/api/github-content?path=${encodeURIComponent(previewDocPath)}`;
+                const isPdf =
+                  activeDoc?.mimeType === "application/pdf" ||
+                  previewDocPath.toLowerCase().endsWith(".pdf");
+                return (
+                  <div
+                    style={{
+                      marginTop: "0.85rem",
+                      border: "1px solid var(--border)",
+                      borderRadius: "var(--radius-md)",
+                      overflow: "hidden",
+                      background: "var(--muted)",
+                    }}
+                  >
+                    {isPdf ? (
+                      <iframe
+                        src={proxyUrl}
+                        title={activeDoc?.originalFileName || "PDF Preview"}
+                        style={{ width: "100%", height: "380px", border: "none" }}
+                      />
+                    ) : (
+                      <div style={{ padding: "0.75rem", textAlign: "center" }}>
+                        <img
+                          src={proxyUrl}
+                          alt={activeDoc?.originalFileName || "Document Preview"}
+                          style={{ maxWidth: "100%", maxHeight: "380px", objectFit: "contain" }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className={styles.modalFormGroup}>
+              <label className={styles.modalLabel}>Administrative Remarks / Audit Notes</label>
+              <textarea
+                className={styles.modalTextarea}
+                placeholder="Add reviewer notes or remarks..."
+                value={seekerReviewRemarks}
+                onChange={(e) => setSeekerReviewRemarks(e.target.value)}
+              />
+            </div>
+
+            <div className={styles.modalActions}>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={isSubmittingSeekerReview}
+                onClick={() => {
+                  setReviewingSeekerSub(null);
+                  setPreviewDocPath(null);
+                }}
+              >
+                Close
+              </button>
+
+              {reviewingSeekerSub.profileStatus !== "REJECTED" && (
+                <button
+                  type="button"
+                  style={{
+                    padding: "0.6rem 1.25rem",
+                    backgroundColor: "rgba(198, 40, 40, 0.1)",
+                    color: "var(--destructive)",
+                    border: "1px solid var(--destructive)",
+                    borderRadius: "var(--radius-md)",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                  disabled={isSubmittingSeekerReview}
+                  onClick={() => handleSeekerReviewAction("REJECT")}
+                >
+                  {isSubmittingSeekerReview ? "Processing..." : "Reject Submission"}
+                </button>
+              )}
+
+              {reviewingSeekerSub.profileStatus !== "APPROVED" && (
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={isSubmittingSeekerReview}
+                  onClick={() => handleSeekerReviewAction("APPROVE")}
+                >
+                  {isSubmittingSeekerReview ? "Approving..." : "Approve & Publish to Feed"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

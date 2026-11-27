@@ -35,6 +35,7 @@ export interface ProfileRecord {
   isDeleted: boolean;             // Soft deletion
   deletedAt?: string;
   deletedBy?: string;
+  isTestProfile?: boolean;        // Isolated test profile flag (excluded from public feed & real stats)
 }
 
 export interface CreateProfileInput {
@@ -62,6 +63,7 @@ export interface ProfileListQuery {
   search?: string;
   page?: number;
   limit?: number;
+  includeTest?: boolean;
 }
 
 export interface ProfileListResult {

@@ -2,6 +2,7 @@ import { getNotificationStore } from "@/lib/db";
 import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
 import { AdminNotification, UserNotification } from "@/types/notification";
 import { DocumentSubmissionRecord } from "@/types/submission";
+import { SeekerSubmissionRecord } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { generateUUID } from "@/lib/utils/uuid";
 
@@ -95,6 +96,29 @@ export class NotificationService {
   async markUserNotificationAsRead(user: VastSessionUser, notificationId: string): Promise<void> {
     assertAuthenticated(user);
     await this.store.markUserNotificationAsRead(user.yvUserId, notificationId);
+  }
+
+  /**
+   * Creates an administrator notification for a new seeker biodata submission.
+   */
+  async createSeekerAdminNotification(submission: SeekerSubmissionRecord): Promise<AdminNotification | null> {
+    const alreadyNotified = await this.store.hasNotificationForSubmission(submission.submissionId);
+    if (alreadyNotified) return null;
+
+    const notification: AdminNotification = {
+      id: generateUUID(),
+      submissionId: submission.submissionId,
+      subjectName: submission.candidateName,
+      submittingUserId: submission.uid,
+      submittingUserDisplay: submission.userDisplayName || submission.uid,
+      submissionDate: submission.updatedAt,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+      navLink: `/adminDahsboard?tab=seeker-submissions&review=${submission.submissionId}`,
+    };
+
+    await this.store.saveNotification(notification);
+    return notification;
   }
 }
 

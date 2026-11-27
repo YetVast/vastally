@@ -1,7 +1,10 @@
 import { getSessionUser } from "@/lib/auth/session";
 import { profileService } from "@/services/profile.service";
 import { submissionService } from "@/services/submission.service";
+import { seekerSubmissionService } from "@/services/seeker-submission.service";
+import { adminConfigService } from "@/services/admin-config.service";
 import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
+import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import Link from "next/link";
 import { AlertCircle, ShieldAlert, Sparkles, UserCheck } from "lucide-react";
 
@@ -15,9 +18,19 @@ export default async function HomePage({
 
   let initialProfile = null;
   let initialSubmissions: any[] = [];
+  let seekerSubmission = null;
+  let publicConfig = null;
   if (user) {
-    initialProfile = await profileService.getOwnProfile(user);
-    initialSubmissions = await submissionService.listUserSubmissions(user);
+    const [prof, subs, seekerSub, pubCfg] = await Promise.all([
+      profileService.getOwnProfile(user),
+      submissionService.listUserSubmissions(user),
+      seekerSubmissionService.getOwnSubmission(user),
+      adminConfigService.getPublicConfig(),
+    ]);
+    initialProfile = prof;
+    initialSubmissions = subs;
+    seekerSubmission = seekerSub;
+    publicConfig = pubCfg;
   }
 
   return (
@@ -181,11 +194,21 @@ export default async function HomePage({
             </div>
           )}
 
-          <ProfileWorkflowContainer
-            currentUser={user}
-            initialProfile={initialProfile}
-            initialSubmissions={initialSubmissions}
-          />
+          {user.role === "MATCH_SEEKER" && !initialProfile ? (
+            <SeekerOnboarding
+              currentUser={user}
+              existingSubmission={seekerSubmission}
+              brideImageUrl={publicConfig?.brideSelectionImageUrl ?? null}
+              groomImageUrl={publicConfig?.groomSelectionImageUrl ?? null}
+              isTestMode={false}
+            />
+          ) : (
+            <ProfileWorkflowContainer
+              currentUser={user}
+              initialProfile={initialProfile}
+              initialSubmissions={initialSubmissions}
+            />
+          )}
         </div>
       )}
     </div>

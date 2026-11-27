@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
   const search = searchParams.get("search") || undefined;
   const page = parseInt(searchParams.get("page") || "1", 10);
   const limit = parseInt(searchParams.get("limit") || "10", 10);
+  const includeTest = searchParams.get("includeTest") === "true";
 
   try {
     const result = await profileService.listProfiles(user, {
@@ -23,6 +24,7 @@ export async function GET(request: NextRequest) {
       search,
       page,
       limit,
+      includeTest,
     });
     return NextResponse.json(result, { status: 200 });
   } catch (error) {

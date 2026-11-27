@@ -93,7 +93,7 @@ export class InMemoryProfileStore implements IProfileStore {
 
   async getActiveProfileByUserId(userId: string): Promise<ProfileRecord | null> {
     for (const profile of Array.from(this.profiles.values())) {
-      if (profile.createdByUserId === userId && !profile.isDeleted) {
+      if (profile.createdByUserId === userId && !profile.isDeleted && !profile.isTestProfile) {
         return JSON.parse(JSON.stringify(profile));
       }
     }
@@ -105,7 +105,9 @@ export class InMemoryProfileStore implements IProfileStore {
   }
 
   async listProfiles(query: ProfileListQuery): Promise<ProfileListResult> {
-    let all = Array.from(this.profiles.values()).filter((p) => !p.isDeleted);
+    let all = Array.from(this.profiles.values()).filter(
+      (p) => !p.isDeleted && (query.includeTest ? true : !p.isTestProfile)
+    );
 
     if (query.status) {
       all = all.filter((p) => p.status === query.status);
@@ -149,9 +151,9 @@ export class InMemoryProfileStore implements IProfileStore {
     page?: number;
     limit?: number;
   }): Promise<PublicProfileListResult> {
-    // Strictly filter to VERIFIED and not deleted profiles
+    // Strictly filter to VERIFIED, not deleted, and non-test profiles
     let verified = Array.from(this.profiles.values()).filter(
-      (p) => !p.isDeleted && p.status === "VERIFIED"
+      (p) => !p.isDeleted && !p.isTestProfile && p.status === "VERIFIED"
     );
 
     if (query.search && query.search.trim()) {
@@ -187,8 +189,10 @@ export class InMemoryProfileStore implements IProfileStore {
     };
   }
 
-  async getStats(): Promise<AdminStats> {
-    const active = Array.from(this.profiles.values()).filter((p) => !p.isDeleted);
+  async getStats(includeTest = false): Promise<AdminStats> {
+    const active = Array.from(this.profiles.values()).filter(
+      (p) => !p.isDeleted && (includeTest ? true : !p.isTestProfile)
+    );
     let pending = 0;
     let verified = 0;
     let ignored = 0;
@@ -212,6 +216,14 @@ export class InMemoryProfileStore implements IProfileStore {
       addedByAdmin,
       addedBySeeker,
     };
+  }
+
+  async deleteTestProfiles(): Promise<void> {
+    for (const [id, profile] of this.profiles.entries()) {
+      if (profile.isTestProfile) {
+        this.profiles.delete(id);
+      }
+    }
   }
 
   async clearAll(): Promise<void> {

@@ -1,0 +1,348 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  setConfigStoreForTesting,
+  setNotificationStoreForTesting,
+  setProfileStoreForTesting,
+  setSeekerSubmissionStoreForTesting,
+} from "@/lib/db";
+import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
+import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
+import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
+import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
+import { VastSessionUser } from "@/types/user";
+import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
+import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
+import { AdminDashboard } from "@/components/admin/AdminDashboard";
+
+// Vitest runs with tsconfig jsx:"preserve" -> classic runtime expects global React
+(globalThis as unknown as { React: typeof React }).React = React;
+
+const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+
+vi.mock("@/lib/auth/session", () => ({
+  getSessionUser: vi.fn(async () => mockSessionHolder.user),
+}));
+
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((url: string) => {
+    const err = new Error(`NEXT_REDIRECT:${url}`);
+    throw err;
+  }),
+  usePathname: vi.fn(() => "/"),
+}));
+
+describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", () => {
+  const seekerUser: VastSessionUser = {
+    yvUserId: "seeker_ui_1",
+    role: "MATCH_SEEKER",
+    displayName: "Seeker User",
+    email: "seeker@example.com",
+    provider: "google",
+    authenticatedAt: "2026-11-27T08:00:00Z",
+  };
+
+  const adminUser: VastSessionUser = {
+    yvUserId: "admin_yv",
+    role: "ADMIN",
+    displayName: "Admin User",
+    email: "admin@example.com",
+    provider: "google",
+    authenticatedAt: "2026-11-27T08:00:00Z",
+  };
+
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    setProfileStoreForTesting(new InMemoryProfileStore());
+    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
+    setNotificationStoreForTesting(new InMemoryNotificationStore());
+    setConfigStoreForTesting(new InMemoryConfigStore());
+
+    process.env.GITHUB_PAT = "test-pat";
+    process.env.GITHUB_REPO_OWNER = "yetvast-org";
+    process.env.GITHUB_REPO_NAME = "vastalliance-docs";
+    process.env.GITHUB_REPO_BRANCH = "main";
+    mockSessionHolder.user = null;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.clearAllMocks();
+  });
+
+  it("enforces max 7 files, file type, magic bytes, and size limits in POST /api/seeker/upload", async () => {
+    const { POST: createSubPost } = await import("@/app/api/seeker/submissions/route");
+    const { POST: uploadPost } = await import("@/app/api/seeker/upload/route");
+
+    mockSessionHolder.user = seekerUser;
+
+    // 1. Create submission
+    const createReq = new NextRequest("http://localhost:3000/api/seeker/submissions", {
+      method: "POST",
+      body: JSON.stringify({
+        selection: "LOOKING_FOR_BRIDE",
+        candidateName: "Riya Patel",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    const createRes = await createSubPost(createReq);
+    expect(createRes.status).toBe(201);
+    const { submission } = await createRes.json();
+
+    // 2. Reject > 7 files
+    const tooManyForm = new FormData();
+    tooManyForm.append("submissionId", submission.submissionId);
+    for (let i = 0; i < 8; i++) {
+      tooManyForm.append(
+        "files[]",
+        new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], `doc${i}.pdf`, {
+          type: "application/pdf",
+        })
+      );
+    }
+    const tooManyRes = await uploadPost(
+      new NextRequest("http://localhost:3000/api/seeker/upload", {
+        method: "POST",
+        body: tooManyForm,
+      })
+    );
+    expect(tooManyRes.status).toBe(400);
+    expect((await tooManyRes.json()).error).toMatch(/Maximum 7 files/);
+
+    // 3. Reject unsupported file type
+    const badTypeForm = new FormData();
+    badTypeForm.append("submissionId", submission.submissionId);
+    badTypeForm.append(
+      "files[]",
+      new File(["console.log(1)"], "script.js", { type: "application/javascript" })
+    );
+    const badTypeRes = await uploadPost(
+      new NextRequest("http://localhost:3000/api/seeker/upload", {
+        method: "POST",
+        body: badTypeForm,
+      })
+    );
+    expect(badTypeRes.status).toBe(400);
+    expect((await badTypeRes.json()).error).toMatch(/unsupported type/i);
+
+    // 4. Reject spoofed MIME type with invalid magic bytes
+    const spoofedForm = new FormData();
+    spoofedForm.append("submissionId", submission.submissionId);
+    spoofedForm.append(
+      "files[]",
+      new File(["NOT_A_REAL_PDF"], "fake.pdf", { type: "application/pdf" })
+    );
+    const spoofedRes = await uploadPost(
+      new NextRequest("http://localhost:3000/api/seeker/upload", {
+        method: "POST",
+        body: spoofedForm,
+      })
+    );
+    expect(spoofedRes.status).toBe(400);
+    expect((await spoofedRes.json()).error).toMatch(/magic|declared type/i);
+
+    // 5. Reject oversized file (> 15MB)
+    const bigBuf = new Uint8Array(15 * 1024 * 1024 + 10);
+    bigBuf[0] = 0x25;
+    bigBuf[1] = 0x50;
+    bigBuf[2] = 0x44;
+    bigBuf[3] = 0x46;
+    const bigForm = new FormData();
+    bigForm.append("submissionId", submission.submissionId);
+    bigForm.append("files[]", new File([bigBuf], "huge.pdf", { type: "application/pdf" }));
+    const bigRes = await uploadPost(
+      new NextRequest("http://localhost:3000/api/seeker/upload", {
+        method: "POST",
+        body: bigForm,
+      })
+    );
+    expect(bigRes.status).toBe(400);
+    expect((await bigRes.json()).error).toMatch(/15MB/);
+
+    // 6. Successful valid upload (mocked GitHub API)
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (!init?.method || init.method === "GET") return new Response("Not Found", { status: 404 });
+      const pathPart = url.split("/contents/")[1];
+      return new Response(
+        JSON.stringify({ content: { path: pathPart, sha: "ok_sha", html_url: "https://github.com/ok" } }),
+        { status: 201 }
+      );
+    }) as typeof fetch;
+
+    const validForm = new FormData();
+    validForm.append("submissionId", submission.submissionId);
+    validForm.append(
+      "files[]",
+      new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "biodata.pdf", {
+        type: "application/pdf",
+      })
+    );
+    validForm.append(
+      "files[]",
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])], "portrait.png", {
+        type: "image/png",
+      })
+    );
+
+    const okRes = await uploadPost(
+      new NextRequest("http://localhost:3000/api/seeker/upload", {
+        method: "POST",
+        body: validForm,
+      })
+    );
+    expect(okRes.status).toBe(200);
+    const okData = await okRes.json();
+    expect(okData.submission.profileStatus).toBe("PENDING_REVIEW");
+    expect(okData.submission.documentCount).toBe(2);
+    expect(okData.submission.documentPaths[0].storedFileName).toBe(`${submission.submissionId}-1.pdf`);
+    expect(okData.submission.documentPaths[1].storedFileName).toBe(`${submission.submissionId}-2.png`);
+  });
+
+  it("rejects displayName modification in POST /api/admin/settings and enforces admin authorization", async () => {
+    const { POST: settingsPost, GET: settingsGet } = await import("@/app/api/admin/settings/route");
+
+    // Unauthenticated
+    mockSessionHolder.user = null;
+    const unauthRes = await settingsGet();
+    expect(unauthRes.status).toBe(401);
+
+    // Match Seeker forbidden
+    mockSessionHolder.user = seekerUser;
+    const seekerRes = await settingsGet();
+    expect(seekerRes.status).toBe(403);
+
+    // Admin attempting to modify displayName is rejected
+    mockSessionHolder.user = adminUser;
+    const badNameRes = await settingsPost(
+      new NextRequest("http://localhost:3000/api/admin/settings", {
+        method: "POST",
+        body: JSON.stringify({ displayName: "HackedName" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(badNameRes.status).toBe(400);
+    expect((await badNameRes.json()).error).toMatch(/cannot be modified/i);
+  });
+
+  it("enforces strict permissions and path traversal checks on GET /api/github-content", async () => {
+    const { GET: githubContentGet } = await import("@/app/api/github-content/route");
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200 });
+    }) as typeof fetch;
+
+    // Unauthenticated -> 401
+    mockSessionHolder.user = null;
+    const res401 = await githubContentGet(
+      new NextRequest("http://localhost:3000/api/github-content?path=appData/config/bride-selection.png")
+    );
+    expect(res401.status).toBe(401);
+
+    // Seeker CAN read config image under appData/config/
+    mockSessionHolder.user = seekerUser;
+    const resConfig = await githubContentGet(
+      new NextRequest("http://localhost:3000/api/github-content?path=appData/config/bride-selection.png")
+    );
+    expect(resConfig.status).toBe(200);
+
+    // Seeker CANNOT read private biodata documents under appData/SKR_...
+    const resForbidden = await githubContentGet(
+      new NextRequest("http://localhost:3000/api/github-content?path=appData/SKR_123/SKR_123-1.pdf")
+    );
+    expect(resForbidden.status).toBe(403);
+
+    // Path traversal blocked even for admin
+    mockSessionHolder.user = adminUser;
+    const resTraversal = await githubContentGet(
+      new NextRequest("http://localhost:3000/api/github-content?path=appData/../secrets.txt")
+    );
+    expect(resTraversal.status).toBe(400);
+
+    // Admin CAN read private biodata document
+    const resAdminDoc = await githubContentGet(
+      new NextRequest("http://localhost:3000/api/github-content?path=appData/SKR_123/SKR_123-1.pdf")
+    );
+    expect(resAdminDoc.status).toBe(200);
+    expect(resAdminDoc.headers.get("Content-Type")).toBe("application/pdf");
+  });
+
+  it("blocks unauthorized users from /testasadmin and /testasseeker and renders for admins", async () => {
+    const TestAsAdminPage = (await import("@/app/testasadmin/page")).default;
+    const TestAsSeekerPage = (await import("@/app/testasseeker/page")).default;
+
+    // Unauthenticated -> redirect
+    mockSessionHolder.user = null;
+    await expect(TestAsAdminPage()).rejects.toThrow(/NEXT_REDIRECT/);
+    await expect(TestAsSeekerPage()).rejects.toThrow(/NEXT_REDIRECT/);
+
+    // Match Seeker -> 403 Unauthorized markup
+    mockSessionHolder.user = seekerUser;
+    const seekerAdminHtml = renderToStaticMarkup(await TestAsAdminPage());
+    expect(seekerAdminHtml).toContain("403");
+    expect(seekerAdminHtml).toContain("Unauthorized Access");
+
+    const seekerTestHtml = renderToStaticMarkup(await TestAsSeekerPage());
+    expect(seekerTestHtml).toContain("403");
+    expect(seekerTestHtml).toContain("Unauthorized Access");
+
+    // Admin -> renders test routes cleanly
+    mockSessionHolder.user = adminUser;
+    const adminTestHtml = renderToStaticMarkup(await TestAsAdminPage());
+    expect(adminTestHtml).toContain("Admin Moderation Dashboard");
+    expect(adminTestHtml).toContain("/testasadmin");
+
+    const adminSeekerTestHtml = renderToStaticMarkup(await TestAsSeekerPage());
+    expect(adminSeekerTestHtml).toContain("TEST SEEKER ROUTE (/testasseeker)");
+    expect(adminSeekerTestHtml).toContain("Looking for Bride");
+    expect(adminSeekerTestHtml).toContain("Looking for Groom");
+  });
+
+  it("renders SeekerOnboarding, AdminSettingsForm (disabled display name), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
+    const seekerHtml = renderToStaticMarkup(
+      React.createElement(SeekerOnboarding, {
+        currentUser: seekerUser,
+        brideImageUrl: "/api/github-content?path=appData%2Fconfig%2Fbride-selection.png",
+        groomImageUrl: "/api/github-content?path=appData%2Fconfig%2Fgroom-selection.png",
+      })
+    );
+    expect(seekerHtml).toContain("Looking for Bride");
+    expect(seekerHtml).toContain("Looking for Groom");
+    expect(seekerHtml).toContain("bride-selection.png");
+    expect(seekerHtml).toContain("groom-selection.png");
+
+    const settingsHtml = renderToStaticMarkup(
+      React.createElement(AdminSettingsForm, {
+        initialConfig: {
+          id: "vastalliance_config",
+          displayName: "VastAlliance",
+          updatedAt: "2026-11-27T08:00:00Z",
+        },
+      })
+    );
+    expect(settingsHtml).toContain("VastAlliance Display Name");
+    expect(settingsHtml).toContain('value="VastAlliance"');
+    expect(settingsHtml).toContain("disabled");
+    expect(settingsHtml).toContain("Editing coming later");
+
+    const dashboardHtml = renderToStaticMarkup(
+      React.createElement(AdminDashboard, {
+        currentUser: adminUser,
+        initialStats: {
+          totalProfiles: 0,
+          pendingProfiles: 0,
+          verifiedProfiles: 0,
+          ignoredProfiles: 0,
+          addedByAdmin: 0,
+          addedBySeeker: 0,
+        },
+      })
+    );
+    expect(dashboardHtml).toContain('href="/admin/settings"');
+    expect(dashboardHtml).toContain("Edit VastAlliance");
+    expect(dashboardHtml).toContain("Seeker Biodata");
+  });
+});

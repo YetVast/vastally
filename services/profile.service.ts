@@ -210,9 +210,9 @@ export class ProfileService {
   /**
    * Admin-only: get aggregated overview statistics.
    */
-  async getAdminStats(user: VastSessionUser): Promise<AdminStats> {
+  async getAdminStats(user: VastSessionUser, includeTest = false): Promise<AdminStats> {
     assertAdmin(user);
-    return this.store.getStats();
+    return this.store.getStats(includeTest);
   }
 }
 
