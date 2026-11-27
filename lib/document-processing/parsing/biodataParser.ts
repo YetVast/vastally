@@ -1,6 +1,7 @@
 import {
   BiodataDetailEntry,
   BiodataFieldProvenance,
+  FamilyDetailEntry,
   HeuristicConfidenceLevel,
   PersonalInfo,
   StructuredBiodata,
@@ -11,6 +12,7 @@ import { parseCandidateNamesFromStructure } from "./nameParser";
 import { parseEducationFromStructure } from "./educationParser";
 import { parseEmploymentFromStructure } from "./employmentParser";
 import { isDocumentTitle, parseSectionBlocks } from "./sectionParser";
+import { isFamilyDetailLabel } from "../mapping/biodataOrdering";
 import {
   extractDateAndTime,
   formatDateAndTimeDisplay,
@@ -147,6 +149,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
 
   const personalInfo: PersonalInfo = { fullName };
   const candidateDetails: BiodataDetailEntry[] = [];
+  const familyDetails: FamilyDetailEntry[] = [];
   const contactDetails: BiodataDetailEntry[] = [];
   const unclassifiedFields: UnclassifiedBiodataItem[] = [];
 
@@ -396,7 +399,32 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    // 3g. All other personal, family, physical, salary, horoscope, religion/caste, or custom pairs
+    // 3g. Family Details: Family section items or explicit family labels
+    if (item.section === "family" || isFamilyDetailLabel(rawLabel)) {
+      const entry: FamilyDetailEntry = {
+        id: generateUUID(),
+        label: rawLabel,
+        value: val,
+        sourceOrder: item.sourceOrder,
+      };
+      familyDetails.push(entry);
+      provenance[`family.${entry.id}`] = makeProvenance(
+        `family.${entry.id}`,
+        "extracted",
+        "high",
+        "Preserved original family label-value pair in Family Details",
+        {
+          sourceText: item.rawLines.join(" "),
+          sourceLabel: rawLabel,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    // 3h. All other personal, physical, salary, horoscope, religion/caste, or custom pairs
     const entry: BiodataDetailEntry = {
       id: generateUUID(),
       label: rawLabel,
@@ -430,10 +458,33 @@ export function parseBiodata(rawText: string): StructuredBiodata {
       continue;
     }
 
-    if (item.section === "about" || item.section === "family") {
+    if (item.section === "family") {
+      const entry: FamilyDetailEntry = {
+        id: generateUUID(),
+        label: "Family Note",
+        value: line,
+        sourceOrder: item.sourceOrder,
+      };
+      familyDetails.push(entry);
+      provenance[`family.${entry.id}`] = makeProvenance(
+        `family.${entry.id}`,
+        "extracted",
+        "medium",
+        "Narrative text extracted from family section",
+        {
+          sourceText: line,
+          section: item.sectionTitle,
+          pageNumber: item.pageNumber,
+        }
+      );
+      item.consumed = true;
+      continue;
+    }
+
+    if (item.section === "about") {
       const entry: BiodataDetailEntry = {
         id: generateUUID(),
-        label: item.section === "family" ? "Family Note" : item.sectionTitle || "About Candidate",
+        label: item.sectionTitle || "About Candidate",
         value: line,
         sourceOrder: item.sourceOrder,
         fieldKind: "text",
@@ -444,7 +495,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
         `candidate.${entry.id}`,
         "extracted",
         "medium",
-        `Narrative text extracted from ${item.section} section`,
+        "Narrative text extracted from about section",
         {
           sourceText: line,
           section: item.sectionTitle,
@@ -552,6 +603,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     ...candidateDetails,
     ...employment,
     ...education,
+    ...familyDetails,
     ...contactDetails,
     ...unclassifiedFields,
   ];
@@ -571,6 +623,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
   assignInitialSortOrder(candidateDetails);
   assignInitialSortOrder(employment);
   assignInitialSortOrder(education);
+  assignInitialSortOrder(familyDetails);
   assignInitialSortOrder(contactDetails);
 
   return {
@@ -581,6 +634,7 @@ export function parseBiodata(rawText: string): StructuredBiodata {
     candidateDetails,
     employment,
     education,
+    familyDetails,
     contactDetails,
     unclassifiedFields,
     provenance,

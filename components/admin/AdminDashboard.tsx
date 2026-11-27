@@ -777,6 +777,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                   candidateDetails={grouped.candidateDetails}
                   employmentRows={grouped.employmentDetails}
                   educationRows={grouped.educationDetails}
+                  familyDetails={grouped.familyDetails}
                   contactDetails={grouped.contactDetails}
                   showContactActions={true}
                 />
@@ -923,6 +924,7 @@ export function AdminDashboard({ currentUser, initialStats }: AdminDashboardProp
                   candidateDetails={previewModel.candidateDetails}
                   employment={previewModel.employment}
                   education={previewModel.education}
+                  familyDetails={previewModel.familyDetails}
                   contactDetails={previewModel.contactDetails}
                   showContactActions={true}
                 />

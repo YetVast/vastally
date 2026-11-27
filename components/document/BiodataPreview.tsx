@@ -52,6 +52,7 @@ export function BiodataPreview({
         candidateDetails={viewModel.candidateDetails}
         employment={viewModel.employment}
         education={viewModel.education}
+        familyDetails={viewModel.familyDetails}
         contactDetails={viewModel.contactDetails}
         showContactActions={true}
       />

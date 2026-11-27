@@ -17,6 +17,7 @@ import {
   BiodataDetailEntry,
   EducationEntry,
   EmploymentEntry,
+  FamilyDetailEntry,
   StructuredBiodata,
   UnclassifiedBiodataItem,
 } from "@/types/biodata";
@@ -68,6 +69,7 @@ function initializeEditorState(initial: StructuredBiodata): StructuredBiodata {
     candidateDetails: sections.candidateDetails,
     employment: sections.employment,
     education: sections.education,
+    familyDetails: sections.familyDetails,
     contactDetails: sections.contactDetails,
   };
 }
@@ -167,15 +169,17 @@ export function BiodataReviewEditor({
   const candidateDetails = biodata.candidateDetails || [];
   const employment = biodata.employment || [];
   const education = biodata.education || [];
+  const familyDetails = biodata.familyDetails || [];
   const contactDetails = biodata.contactDetails || [];
 
-  // Section 1: Candidate Details dynamic rows
-  const handleAddCandidateDetail = () => {
+  // Candidate Details dynamic rows
+  const handleAddCandidateDetail = (scrollIntoView = false) => {
+    const newId = generatePrefixedId("cand");
     setBiodata((prev) => {
       const next = [
         ...(prev.candidateDetails || []),
         {
-          id: generatePrefixedId("cand"),
+          id: newId,
           label: "",
           value: "",
           fieldKind: "text" as const,
@@ -183,6 +187,17 @@ export function BiodataReviewEditor({
       ];
       return { ...prev, candidateDetails: reindexSortOrder(next) };
     });
+    if (scrollIntoView && typeof document !== "undefined") {
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLInputElement>(
+          `[data-detail-id="${newId}"]`
+        );
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.focus();
+        }
+      });
+    }
   };
 
   const handleUpdateCandidateDetail = (
@@ -269,7 +284,42 @@ export function BiodataReviewEditor({
     }));
   };
 
-  // Section 4: Contact Details
+  // Family Details dynamic rows
+  const handleAddFamilyDetail = () => {
+    setBiodata((prev) => {
+      const next: FamilyDetailEntry[] = [
+        ...(prev.familyDetails || []),
+        {
+          id: generatePrefixedId("fam"),
+          label: "",
+          value: "",
+        },
+      ];
+      return { ...prev, familyDetails: reindexSortOrder(next) };
+    });
+  };
+
+  const handleUpdateFamilyDetail = (
+    id: string,
+    updates: Partial<FamilyDetailEntry>
+  ) => {
+    setBiodata((prev) => ({
+      ...prev,
+      familyDetails: (prev.familyDetails || []).map((item) =>
+        item.id === id ? { ...item, ...updates } : item
+      ),
+    }));
+    markProvenanceModified(`family.${id}`);
+  };
+
+  const handleDeleteFamilyDetail = (id: string) => {
+    setBiodata((prev) => ({
+      ...prev,
+      familyDetails: removeEntryAndReindex(prev.familyDetails || [], id),
+    }));
+  };
+
+  // Contact Details
   const handleAddContactDetail = () => {
     setBiodata((prev) => {
       const next: BiodataDetailEntry[] = [
@@ -381,6 +431,18 @@ export function BiodataReviewEditor({
       const oldIdx = list.findIndex((x) => x.id === active.id);
       const newIdx = list.findIndex((x) => x.id === over.id);
       return { ...prev, education: reorderEntries(list, oldIdx, newIdx) };
+    });
+  };
+
+  const handleDragEndFamily = (event: DragEndEvent) => {
+    resetDraggingFlagSoon();
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setBiodata((prev) => {
+      const list = prev.familyDetails || [];
+      const oldIdx = list.findIndex((x) => x.id === active.id);
+      const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, familyDetails: reorderEntries(list, oldIdx, newIdx) };
     });
   };
 
@@ -568,16 +630,16 @@ export function BiodataReviewEditor({
       )}
 
       <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
-        {/* Section 1: Candidate Details */}
+        {/* Candidate Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>1. Candidate Details</span>
+            <span>Candidate Details</span>
             <button
               type="button"
               className={styles.addItemButton}
-              onClick={handleAddCandidateDetail}
+              onClick={() => handleAddCandidateDetail(false)}
             >
-              <Plus size={14} /> Add Field
+              <Plus size={14} /> Add Detail
             </button>
           </div>
 
@@ -608,7 +670,7 @@ export function BiodataReviewEditor({
           {/* Dynamic Candidate Details (sortable label-value rows) */}
           {candidateDetails.length === 0 ? (
             <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No candidate detail rows yet. Click &ldquo;Add Field&rdquo; to add personal, family, or horoscope attributes.
+              No candidate detail rows yet. Click &ldquo;Add Detail&rdquo; to add personal, horoscope, or other candidate attributes.
             </p>
           ) : (
             <DndContext
@@ -660,9 +722,10 @@ export function BiodataReviewEditor({
                         <div className={styles.fieldPairGrid}>
                           <input
                             type="text"
+                            data-detail-id={entry.id}
                             className={styles.input}
                             aria-label={`Label for ${entry.label || "candidate detail"}`}
-                            placeholder="Label (e.g. Height, Father's Name, Rashi)"
+                            placeholder="Label (e.g. Height, Complexion, Rashi)"
                             value={entry.label}
                             onChange={(e) =>
                               handleUpdateCandidateDetail(entry.id, (cur) => ({
@@ -863,12 +926,23 @@ export function BiodataReviewEditor({
               ))}
             </div>
           )}
+
+          {/* Bottom convenient Add Detail action inside Candidate Details */}
+          <div style={{ display: "flex", justifyContent: "flex-start" }}>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={() => handleAddCandidateDetail(false)}
+            >
+              <Plus size={14} /> Add Detail
+            </button>
+          </div>
         </div>
 
-        {/* Section 2: Employment Details */}
+        {/* Employment Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>2. Employment Details</span>
+            <span>Employment Details</span>
             <button
               type="button"
               className={styles.addItemButton}
@@ -994,10 +1068,10 @@ export function BiodataReviewEditor({
           )}
         </div>
 
-        {/* Section 3: Education Details */}
+        {/* Education Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>3. Education Details</span>
+            <span>Education Details</span>
             <button
               type="button"
               className={styles.addItemButton}
@@ -1123,10 +1197,99 @@ export function BiodataReviewEditor({
           )}
         </div>
 
-        {/* Section 4: Contact Details (Flexible label-value entries, empty permitted) */}
+        {/* Family Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>4. Contact Details</span>
+            <span>Family Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddFamilyDetail}
+            >
+              <Plus size={14} /> Add Detail
+            </button>
+          </div>
+
+          {familyDetails.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No family detail rows yet. Click &ldquo;Add Detail&rdquo; to add parents, siblings, or family background details.
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = familyDetails.find((f) => f.id === id);
+                  return found ? `${found.label || "Family"}: ${found.value}` : "Family Detail";
+                })
+              }
+              onDragEnd={handleDragEndFamily}
+              onDragCancel={resetDraggingFlagSoon}
+            >
+              <SortableContext
+                items={familyDetails.map((f) => f.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.dynamicRowList}>
+                  {familyDetails.map((fam, idx) => (
+                    <SortableRowWithMenu
+                      key={fam.id}
+                      id={fam.id}
+                      index={idx}
+                      total={familyDetails.length}
+                      isMenuOpen={openMenuId === fam.id}
+                      onToggleMenu={handleToggleMenu}
+                      onCloseMenu={handleCloseMenu}
+                      onDelete={handleDeleteFamilyDetail}
+                      onMoveUp={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          familyDetails: reorderEntries(prev.familyDetails || [], i, i - 1),
+                        }))
+                      }
+                      onMoveDown={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          familyDetails: reorderEntries(prev.familyDetails || [], i, i + 1),
+                        }))
+                      }
+                      wasDraggingRef={wasDraggingRef}
+                    >
+                      <div className={styles.fieldPairGrid}>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={`Family label for ${fam.label || "family detail"}`}
+                          placeholder="Label (e.g. Father's Name, Mother's Occupation)"
+                          value={fam.label}
+                          onChange={(e) =>
+                            handleUpdateFamilyDetail(fam.id, { label: e.target.value })
+                          }
+                        />
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={fam.label || "Family detail value"}
+                          placeholder="Value"
+                          value={fam.value}
+                          onChange={(e) =>
+                            handleUpdateFamilyDetail(fam.id, { value: e.target.value })
+                          }
+                        />
+                      </div>
+                    </SortableRowWithMenu>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
+        </div>
+
+        {/* Contact Details (Flexible label-value entries, empty permitted) */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>Contact Details</span>
             <button
               type="button"
               className={styles.addItemButton}
@@ -1224,6 +1387,15 @@ export function BiodataReviewEditor({
 
         {/* Footer Actions */}
         <div className={styles.footerActions}>
+          <button
+            type="button"
+            className={styles.secondaryButton}
+            disabled={isSubmitting}
+            onClick={() => handleAddCandidateDetail(true)}
+          >
+            <Plus size={16} /> Add Detail
+          </button>
+
           {onCancel && (
             <button
               type="button"

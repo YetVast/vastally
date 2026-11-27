@@ -429,6 +429,10 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
         ...c,
         sortOrder: idx + 1,
       })),
+      familyDetails: [...(parsed.familyDetails || [])].reverse().map((f, idx) => ({
+        ...f,
+        sortOrder: idx + 1,
+      })),
     };
     const sub2 = await submissionService.createSubmission(seeker2, {
       documentFileName: "reordered.png",
@@ -437,10 +441,16 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
       documentStoragePath: "private/reordered.png",
       biodata: reorderedParsed,
     });
-    await submissionService.reviewSubmission(sub2.submissionId, admin, { action: "APPROVE" });
+    const approved2 = await submissionService.reviewSubmission(sub2.submissionId, admin, {
+      action: "APPROVE",
+    });
     const feed2 = await profileStore.listPublicProfiles({ search: "John Smith" });
-    const reorderedPub = feed2.profiles.find((p) => p.profileId === sub2.profileId || p.details[0]?.label === "Brother's Occupation");
+    const reorderedPub = feed2.profiles.find((p) => p.profileId === approved2.profileId);
     expect(reorderedPub).toBeDefined();
-    expect(reorderedPub!.details[0].label).toBe("Brother's Occupation");
+    expect(reorderedPub!.details[0].label).toBe("Religion/Caste");
+    const pubFamilyLabels = reorderedPub!.details
+      .filter((d) => d.section === "family")
+      .map((d) => d.label);
+    expect(pubFamilyLabels[0]).toBe("Brother's Occupation");
   });
 });

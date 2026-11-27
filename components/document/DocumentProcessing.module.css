@@ -435,6 +435,7 @@
 /* Actions Footer */
 .footerActions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 1rem;
   padding-top: 1.5rem;

@@ -18,12 +18,13 @@ interface BiodataProfileViewProps {
   employmentRows?: ProfileViewRow[];
   education?: EducationEntry[];
   educationRows?: ProfileViewRow[];
+  familyDetails?: ProfileViewRow[];
   contactDetails: ProfileViewRow[];
   showContactActions?: boolean;
 }
 
 /**
- * Shared 4-group matrimonial biodata profile presentation used by BiodataPreview,
+ * Shared 5-group matrimonial biodata profile presentation used by BiodataPreview,
  * Approved Public Profiles, and Admin/User Profile Detail views.
  * Renders only populated data without internal IDs, provenance, or diagnostics.
  */
@@ -35,6 +36,7 @@ export function BiodataProfileView({
   employmentRows = [],
   education = [],
   educationRows = [],
+  familyDetails = [],
   contactDetails,
   showContactActions = true,
 }: BiodataProfileViewProps) {
@@ -137,7 +139,24 @@ export function BiodataProfileView({
         </section>
       )}
 
-      {/* 4. Contact Details (with working Phone & WhatsApp links for valid numbers) */}
+      {/* 4. Family Details */}
+      {familyDetails.length > 0 && (
+        <section className={styles.previewSectionBlock} aria-label="Family Details">
+          <h4 className={styles.previewSectionHeading}>Family Details</h4>
+          <dl className={styles.previewRows} style={{ margin: 0 }}>
+            {familyDetails.map((item) => (
+              <div key={item.id} className={styles.previewRow}>
+                <dt className={styles.previewLabel}>{item.label}</dt>
+                <dd className={styles.previewValue} style={{ margin: 0 }}>
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
+      {/* 5. Contact Details (with working Phone & WhatsApp links for valid numbers) */}
       {contactDetails.length > 0 && (
         <section className={styles.previewSectionBlock} aria-label="Contact Details">
           <h4 className={styles.previewSectionHeading}>Contact Details</h4>

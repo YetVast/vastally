@@ -119,7 +119,7 @@ export function confirmAmbiguousDateEntry(
 
 /**
  * Prepares the authoritative StructuredBiodata payload for submission,
- * persisting explicit `sortOrder` across all 4 sections and allowing empty contact entries.
+ * persisting explicit `sortOrder` across all 5 sections and allowing empty contact entries.
  */
 export function prepareBiodataSubmissionPayload(current: StructuredBiodata): StructuredBiodata {
   const candidateDetails = reindexSortOrder(
@@ -127,6 +127,9 @@ export function prepareBiodataSubmissionPayload(current: StructuredBiodata): Str
   );
   const employment = reindexSortOrder(current.employment || []);
   const education = reindexSortOrder(current.education || []);
+  const familyDetails = reindexSortOrder(
+    (current.familyDetails || []).filter((f) => f.label.trim() || f.value.trim())
+  );
   // Empty contact entries are explicitly permitted
   const contactDetails = reindexSortOrder(current.contactDetails || []);
 
@@ -135,6 +138,7 @@ export function prepareBiodataSubmissionPayload(current: StructuredBiodata): Str
     candidateDetails,
     employment,
     education,
+    familyDetails,
     contactDetails,
   };
 }

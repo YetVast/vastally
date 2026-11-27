@@ -90,7 +90,12 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
     }
   });
 
-  // 4. Contact Details (in saved display order, skipping empty rows on profile projection)
+  // 4. Family Details (in saved display order, between Education and Contact Details)
+  for (const fam of normalized.familyDetails) {
+    pushDetail(fam.label, fam.value, "family");
+  }
+
+  // 5. Contact Details (in saved display order, skipping empty rows on profile projection)
   for (const contact of normalized.contactDetails) {
     pushDetail(contact.label, contact.value, "contact");
   }

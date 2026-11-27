@@ -1,6 +1,6 @@
 export type ProfileStatus = "PENDING" | "VERIFIED" | "IGNORED";
 export type CreationSource = "MATCH_SEEKER" | "ADMIN";
-export type ProfileDetailSection = "candidate" | "employment" | "education" | "contact";
+export type ProfileDetailSection = "candidate" | "employment" | "education" | "family" | "contact";
 
 export interface ProfileDetailItem {
   id: string;      // Unique row ID

@@ -245,7 +245,8 @@ describe("Document Extraction Engine", () => {
         employer: "MayTech India Private Limited",
         location: "Hyderabad",
       });
-      expect(parsed.candidateDetails).toHaveLength(15);
+      expect(parsed.candidateDetails).toHaveLength(9);
+      expect(parsed.familyDetails).toHaveLength(6);
       expect(parsed.candidateDetails?.find((d) => d.label === "Birth Date and Time")?.value).toBe(
         "27 July 1997, 10:43 PM"
       );

@@ -115,9 +115,9 @@ export interface StructuredBiodata {
   candidateDetails?: BiodataDetailEntry[];
   employment: EmploymentEntry[];
   education: EducationEntry[];
-  contactDetails?: BiodataDetailEntry[];
-  // Legacy v2 fields retained optionally for backward-compatible reading of persisted submissions
   familyDetails?: FamilyDetailEntry[];
+  contactDetails?: BiodataDetailEntry[];
+  // Legacy v2 field retained optionally for backward-compatible reading of persisted submissions
   additionalDetails?: AdditionalDetailEntry[];
   unclassifiedFields?: UnclassifiedBiodataItem[];
   provenance: Record<string, BiodataFieldProvenance>;

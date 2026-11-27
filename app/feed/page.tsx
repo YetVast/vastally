@@ -170,6 +170,7 @@ export default function PublicFeedPage() {
               candidateDetails={selectedGrouped.candidateDetails}
               employmentRows={selectedGrouped.employmentDetails}
               educationRows={selectedGrouped.educationDetails}
+              familyDetails={selectedGrouped.familyDetails}
               contactDetails={selectedGrouped.contactDetails}
               showContactActions={true}
             />

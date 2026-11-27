@@ -21,8 +21,8 @@ import { SAMPLE_JOHN_SMITH_BIODATA } from "./fixtures/sampleBiodata";
 // Vitest runs with tsconfig jsx:"preserve" -> esbuild classic runtime expects global React
 (globalThis as unknown as { React: typeof React }).React = React;
 
-describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Preview", () => {
-  it("renders exactly the 4 primary sections with drag handles and no removed sections", () => {
+describe("Final Biodata Editor, Separated Family Details, DnD Ordering, Contact Actions & Preview", () => {
+  it("renders unnumbered sections in exact order with Family Details, Add Detail buttons, and drag handles", () => {
     const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
 
     const html = renderToStaticMarkup(
@@ -30,30 +30,55 @@ describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Previe
         initialBiodata: parsed,
         documentFileName: "john_smith_biodata.png",
         onSubmit: () => {},
+        onCancel: () => {},
       })
     );
 
-    // 4 primary sections in order
-    const s1 = html.indexOf("1. Candidate Details");
-    const s2 = html.indexOf("2. Employment Details");
-    const s3 = html.indexOf("3. Education Details");
-    const s4 = html.indexOf("4. Contact Details");
-    expect(s1).toBeGreaterThan(-1);
-    expect(s2).toBeGreaterThan(s1);
-    expect(s3).toBeGreaterThan(s2);
-    expect(s4).toBeGreaterThan(s3);
+    // Unnumbered primary sections in exact order
+    const sCandidate = html.indexOf(">Candidate Details<");
+    const sEmployment = html.indexOf(">Employment Details<");
+    const sEducation = html.indexOf(">Education Details<");
+    const sFamily = html.indexOf(">Family Details<");
+    const sContact = html.indexOf(">Contact Details<");
+    expect(sCandidate).toBeGreaterThan(-1);
+    expect(sEmployment).toBeGreaterThan(sCandidate);
+    expect(sEducation).toBeGreaterThan(sEmployment);
+    expect(sFamily).toBeGreaterThan(sEducation);
+    expect(sContact).toBeGreaterThan(sFamily);
 
-    // No removed sections
-    expect(html).not.toContain("Personal Information");
+    // No numbered headings or legacy Add Field label
+    expect(html).not.toContain("1. Candidate Details");
+    expect(html).not.toContain("2. Employment Details");
+    expect(html).not.toContain("3. Education Details");
     expect(html).not.toContain("4. Family Details");
+    expect(html).not.toContain("4. Contact Details");
     expect(html).not.toContain("5. Additional Details");
+    expect(html).not.toContain("Add Field");
+    expect(html).not.toContain("Personal Information");
     expect(html).not.toContain("Family Background (Summary)");
     expect(html).not.toContain("Personal Description / About Candidate");
     expect(html).not.toContain("<textarea");
 
-    // Drag handles present on Candidate Details, Employment, Education, and Contact Details
+    // Multiple "+ Add Detail" buttons: top & bottom of Candidate Details, Family Details header, and footer before Cancel
+    expect(html.match(/Add Detail</g)?.length).toBeGreaterThanOrEqual(4);
+
+    // Additional "+ Add Detail" sits at the bottom of Candidate Details before Employment Details
+    const firstAddDetail = html.indexOf("Add Detail<", sCandidate);
+    const secondAddDetail = html.indexOf("Add Detail<", firstAddDetail + 10);
+    expect(secondAddDetail).toBeGreaterThan(firstAddDetail);
+    expect(secondAddDetail).toBeLessThan(sEmployment);
+
+    // Final form action area places "+ Add Detail" immediately to the left of "Cancel"
+    const cancelIdx = html.lastIndexOf(">Cancel<");
+    const footerAddDetailIdx = html.lastIndexOf("Add Detail<", cancelIdx);
+    expect(cancelIdx).toBeGreaterThan(-1);
+    expect(footerAddDetailIdx).toBeGreaterThan(sContact);
+    expect(footerAddDetailIdx).toBeLessThan(cancelIdx);
+    expect(html.slice(footerAddDetailIdx, cancelIdx)).not.toContain("Preview");
+
+    // Drag handles present on Candidate Details, Employment, Education, Family Details, and Contact Details
     expect(html.match(/aria-label="Drag to reorder or click for options"/g)?.length).toBe(
-      15 + 1 + 1 + 3
+      9 + 1 + 1 + 6 + 3
     );
 
     // Candidate name & preserved source labels
@@ -145,7 +170,7 @@ describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Previe
     expect(emptyHtml).toBe("");
   });
 
-  it("renders 4-section Preview in saved order with Phone/WhatsApp actions and zero internal diagnostics", () => {
+  it("renders 5-section Preview in saved order with Family Details before Contact Details, Phone/WhatsApp actions, and zero internal diagnostics", () => {
     const parsed = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
 
     const previewHtml = renderToStaticMarkup(
@@ -159,11 +184,13 @@ describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Previe
     const g1 = previewHtml.indexOf("Candidate Details");
     const g2 = previewHtml.indexOf("Employment Details");
     const g3 = previewHtml.indexOf("Education Details");
-    const g4 = previewHtml.indexOf("Contact Details");
+    const g4 = previewHtml.indexOf("Family Details");
+    const g5 = previewHtml.indexOf("Contact Details");
     expect(g1).toBeGreaterThan(-1);
     expect(g2).toBeGreaterThan(g1);
     expect(g3).toBeGreaterThan(g2);
     expect(g4).toBeGreaterThan(g3);
+    expect(g5).toBeGreaterThan(g4);
 
     expect(previewHtml).toContain("John Smith");
     expect(previewHtml).toContain("Back to Edit");
@@ -257,6 +284,7 @@ describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Previe
         candidateDetails: grouped.candidateDetails,
         employmentRows: grouped.employmentDetails,
         educationRows: grouped.educationDetails,
+        familyDetails: grouped.familyDetails,
         contactDetails: grouped.contactDetails,
         showContactActions: true,
       })
@@ -264,5 +292,31 @@ describe("Final 4-Section Biodata Editor, DnD Ordering, Contact Actions & Previe
     expect(profileViewHtml.indexOf("Rashi")).toBeLessThan(profileViewHtml.indexOf("Birthplace"));
     expect(profileViewHtml).toContain('href="tel:+919876543210"');
     expect(profileViewHtml).toContain('href="https://wa.me/919876500000"');
+  });
+
+  it("reorders Family Details rows cleanly and migrates legacy 4-section payloads without duplication", () => {
+    const sample = parseBiodata(SAMPLE_JOHN_SMITH_BIODATA);
+    const reorderedFam = reorderEntries(sample.familyDetails || [], 5, 0);
+    expect(reorderedFam[0].label).toBe("Brother's Occupation");
+    expect(reorderedFam[0].sortOrder).toBe(1);
+
+    const legacyFourSectionPayload = {
+      ...sample,
+      candidateDetails: [
+        ...(sample.candidateDetails || []),
+        { id: "leg-f1", label: "Father's Name", value: "Jack Daniels", sortOrder: 99 },
+      ],
+      familyDetails: undefined,
+    };
+    const groupedLegacyPreview = renderToStaticMarkup(
+      React.createElement(BiodataPreview, {
+        biodata: legacyFourSectionPayload,
+        onBackToEdit: () => {},
+        onSubmit: () => {},
+      })
+    );
+    expect(groupedLegacyPreview).toContain("Family Details");
+    expect(groupedLegacyPreview).toContain("Jack Daniels");
+    expect(groupedLegacyPreview.match(/Jack Daniels/g)?.length).toBe(1);
   });
 });

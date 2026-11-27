@@ -207,7 +207,7 @@ describe("Deterministic Biodata Parser, 4-Section Model & Phone Normalization", 
       expect(biodata.candidateNameLabel).toBeUndefined();
       expect(biodata.candidateNames).toEqual(["John Smith"]);
 
-      // Section 1: Candidate Details (personal + horoscope + family in exact source order)
+      // Candidate Details (personal + horoscope in exact source order, without duplicating family fields)
       expect(biodata.candidateDetails?.map((c) => [c.label, c.value, c.sourceOrder, c.sortOrder])).toEqual([
         ["Birth Date and Time", "27 July 1997, 10:43 PM", 1, 1],
         ["Birthplace", "Kuala Lumpur, Malaysia", 2, 2],
@@ -218,12 +218,16 @@ describe("Deterministic Biodata Parser, 4-Section Model & Phone Normalization", 
         ["Star", "Jaista", 9, 7],
         ["Gothram", "Paidipalla", 10, 8],
         ["Religion/Caste", "Hindu/Kapu", 11, 9],
-        ["Father's Name", "Jack Daniels", 12, 10],
-        ["Father's Occupation", "Pilot", 13, 11],
-        ["Mother's Name", "Dayana Diesel", 14, 12],
-        ["Mother's Occupation", "Hollywood Actress", 15, 13],
-        ["Brother's Name", "Nethan Benzhmen", 16, 14],
-        ["Brother's Occupation", "FDI", 17, 15],
+      ]);
+
+      // Family Details (separated into its own section preserving source order & sortOrder)
+      expect(biodata.familyDetails?.map((f) => [f.label, f.value, f.sourceOrder, f.sortOrder])).toEqual([
+        ["Father's Name", "Jack Daniels", 12, 1],
+        ["Father's Occupation", "Pilot", 13, 2],
+        ["Mother's Name", "Dayana Diesel", 14, 3],
+        ["Mother's Occupation", "Hollywood Actress", 15, 4],
+        ["Brother's Name", "Nethan Benzhmen", 16, 5],
+        ["Brother's Occupation", "FDI", 17, 6],
       ]);
 
       // Date/Time metadata
@@ -265,11 +269,12 @@ describe("Deterministic Biodata Parser, 4-Section Model & Phone Normalization", 
       expect(biodata.rawExtractedText).toBe(SAMPLE_JOHN_SMITH_BIODATA);
       expect(biodata.unclassifiedFields).toEqual([]);
 
-      // 4-group Preview model
+      // 5-group Preview model
       const preview = buildBiodataPreviewViewModel(biodata);
-      expect(preview.candidateDetails).toHaveLength(15);
+      expect(preview.candidateDetails).toHaveLength(9);
       expect(preview.employment).toHaveLength(1);
       expect(preview.education).toHaveLength(1);
+      expect(preview.familyDetails).toHaveLength(6);
       expect(preview.contactDetails).toHaveLength(3);
 
       // Schema mapping preserves sections and sortOrder
