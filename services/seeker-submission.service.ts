@@ -2,28 +2,17 @@ import { getSeekerSubmissionStore, getProfileStore } from "@/lib/db";
 import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
 import { generateUUID } from "@/lib/utils/uuid";
 import {
-  CandidateGender,
   CreateSeekerSubmissionInput,
   ReviewSeekerSubmissionInput,
-  SeekerGender,
   SeekerSubmissionRecord,
   SeekerSubmissionStatus,
 } from "@/types/seeker";
+import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { VastSessionUser } from "@/types/user";
 import { notificationService } from "./notification.service";
 import { generateUniqueProfileId } from "@/lib/profile-id/generator";
 import { ProfileRecord } from "@/types/profile";
 import crypto from "crypto";
-
-function deriveGenders(selection: string): {
-  seekerGender: SeekerGender;
-  lookingFor: CandidateGender;
-} {
-  if (selection === "LOOKING_FOR_BRIDE") {
-    return { seekerGender: "MALE", lookingFor: "FEMALE" };
-  }
-  return { seekerGender: "FEMALE", lookingFor: "MALE" };
-}
 
 export class SeekerSubmissionService {
   private get store() {
@@ -71,7 +60,7 @@ export class SeekerSubmissionService {
       }
     }
 
-    const { seekerGender, lookingFor } = deriveGenders(input.selection);
+    const identity = resolveSeekerCandidateIdentity(input.selection);
     const now = new Date().toISOString();
     const submissionId = this.store.generateSubmissionId
       ? this.store.generateSubmissionId()
@@ -82,10 +71,12 @@ export class SeekerSubmissionService {
       uid: user.yvUserId,
       userDisplayName: user.displayName || user.email || user.yvUserId,
       userEmail: user.email || "",
-      selection: input.selection,
-      seekerGender,
-      candidateGender: lookingFor,
-      lookingFor,
+      selection: identity.selection,
+      seekerGender: identity.seekerGender,
+      seekerIdentity: identity.seekerIdentity,
+      candidateGender: identity.candidateGender,
+      candidateIdentity: identity.candidateIdentity,
+      lookingFor: identity.candidateGender,
       candidateName,
       isTestSubmission: isTest,
       profileStatus: "DRAFT",
@@ -279,31 +270,24 @@ export class SeekerSubmissionService {
         );
       }
 
-      const candidateGender = submission.candidateGender || submission.lookingFor;
+      const identity = resolveSeekerCandidateIdentity(submission.selection);
       const profileRecord: ProfileRecord = {
         profileId,
         name: submission.candidateName,
         details: [
           {
             id: generateUUID(),
-            label: "Looking For",
-            value: submission.selection === "LOOKING_FOR_BRIDE" ? "Bride" : "Groom",
+            label: "Profile Type",
+            value: identity.candidateIdentity,
             section: "candidate",
             sortOrder: 1,
           },
           {
             id: generateUUID(),
-            label: "Candidate Gender",
-            value: candidateGender === "FEMALE" ? "Female (Bride)" : "Male (Groom)",
+            label: "Gender",
+            value: identity.candidateGenderLabel,
             section: "candidate",
             sortOrder: 2,
-          },
-          {
-            id: generateUUID(),
-            label: "Seeker Gender",
-            value: submission.seekerGender === "MALE" ? "Male (Groom)" : "Female (Bride)",
-            section: "candidate",
-            sortOrder: 3,
           },
         ],
         createdBy: submission.userDisplayName,

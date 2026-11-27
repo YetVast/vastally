@@ -62,7 +62,7 @@
 ## 2. Quality Gate Verification Results
 
 Executed after the final code edit:
-- `npm test` (`vitest run`): **12 test files passed, 101 tests passed** (`5.60s`).
+- `npm test` (`vitest run`, `NODE_OPTIONS=--max-old-space-size=4096`): **12 test files passed, 103 tests passed** (`16.82s`).
 - `npm run typecheck` (`tsc --noEmit`): **Passed** (`0` errors).
 - `npm run lint` (`next lint`): **Passed** (`0` errors; dynamic `<img>` preview warnings only).
 - `npm run build` (`next build`): **Passed** (all 33 App Router routes compiled and traced cleanly).

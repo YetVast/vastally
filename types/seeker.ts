@@ -67,8 +67,14 @@ export interface SeekerSubmissionRecord {
   /** Seeker's gender (derived from selection) */
   seekerGender: SeekerGender;
 
+  /** Seeker's role identity ("Groom" | "Bride") */
+  seekerIdentity?: "Groom" | "Bride";
+
   /** Candidate gender they are looking for (alias for lookingFor) */
   candidateGender?: CandidateGender;
+
+  /** Candidate's role identity ("Bride" | "Groom") */
+  candidateIdentity?: "Bride" | "Groom";
 
   /** Candidate gender they are looking for */
   lookingFor: CandidateGender;

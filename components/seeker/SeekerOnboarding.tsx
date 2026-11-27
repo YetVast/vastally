@@ -19,6 +19,8 @@ import {
 import { VastSessionUser } from "@/types/user";
 import { SeekerSubmissionRecord, SeekerSelection } from "@/types/seeker";
 import { UserNotification } from "@/types/notification";
+import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
+import { SelectionIllustration } from "./SelectionIllustration";
 import styles from "./SeekerOnboarding.module.css";
 
 type Step = "selection" | "name" | "upload" | "confirmation";
@@ -84,6 +86,9 @@ export function SeekerOnboarding({
     existingSubmission ?? null
   );
 
+  const [brideImgFailed, setBrideImgFailed] = useState(false);
+  const [groomImgFailed, setGroomImgFailed] = useState(false);
+
   const [localFiles, setLocalFiles] = useState<LocalFile[]>([]);
   const [inspectingFile, setInspectingFile] = useState<LocalFile | null>(null);
   const [fileErrors, setFileErrors] = useState<string[]>([]);
@@ -122,37 +127,30 @@ export function SeekerOnboarding({
     loadNotifications();
   }, [isTestMode]);
 
-  const seekerGenderLabel =
-    selection === "LOOKING_FOR_BRIDE"
-      ? "Male / Groom"
-      : selection === "LOOKING_FOR_GROOM"
-      ? "Female / Bride"
-      : null;
-
-  const candidateLabel =
-    selection === "LOOKING_FOR_BRIDE"
-      ? "Enter Bride Name"
-      : selection === "LOOKING_FOR_GROOM"
-      ? "Enter Groom Name"
-      : "Candidate Name";
+  const activeSelection = selection ?? submissionRecord?.selection ?? null;
+  const identity = activeSelection ? resolveSeekerCandidateIdentity(activeSelection) : null;
+  const brideIdentity = resolveSeekerCandidateIdentity("LOOKING_FOR_BRIDE");
+  const groomIdentity = resolveSeekerCandidateIdentity("LOOKING_FOR_GROOM");
+  const seekerDisplayName = currentUser.displayName || currentUser.email || currentUser.yvUserId;
 
   /* ── Step 1: Selection ── */
   const handleSelection = (sel: SeekerSelection) => {
     setSelection(sel);
+    setNameError("");
     setStep("name");
   };
 
   /* ── Step 2: Name Entry ── */
   const validateName = (value: string): string => {
     const trimmed = value.trim();
-    if (!trimmed) return "Name is required.";
-    if (trimmed.length < 2) return "Name must be at least 2 characters.";
-    if (trimmed.length > 120) return "Name must not exceed 120 characters.";
+    if (!trimmed) return "Candidate name is required.";
+    if (trimmed.length < 2) return "Candidate name must be at least 2 characters.";
+    if (trimmed.length > 120) return "Candidate name must not exceed 120 characters.";
     return "";
   };
 
   const handleNameSubmit = async () => {
-    if (isCreatingProfile) return;
+    if (isCreatingProfile || !selection) return;
     const error = validateName(candidateName);
     if (error) {
       setNameError(error);
@@ -241,7 +239,9 @@ export function SeekerOnboarding({
       const sizeAccepted: LocalFile[] = [];
       for (const item of kept) {
         if (runningTotal + item.file.size > MAX_TOTAL_SIZE_BYTES) {
-          errors.push(`Adding "${item.file.name}" exceeds the ${MAX_TOTAL_SIZE_MB}MB total upload limit.`);
+          errors.push(
+            `Adding "${item.file.name}" exceeds the ${MAX_TOTAL_SIZE_MB}MB total upload limit.`
+          );
           URL.revokeObjectURL(item.previewUrl);
           activeUrlsRef.current.delete(item.previewUrl);
         } else {
@@ -323,7 +323,6 @@ export function SeekerOnboarding({
       setSubmissionRecord(data.submission);
       setUploadProgress(100);
 
-      // Cleanup local preview URLs after successful submission
       localFiles.forEach((f) => {
         URL.revokeObjectURL(f.previewUrl);
         activeUrlsRef.current.delete(f.previewUrl);
@@ -365,6 +364,49 @@ export function SeekerOnboarding({
 
   const currentStepIndex =
     step === "selection" ? 0 : step === "name" ? 1 : step === "upload" ? 2 : 3;
+
+  const renderIdentitySummary = (displayCandidateName?: string) => {
+    if (!identity) return null;
+    return (
+      <div
+        data-testid="seeker-candidate-summary"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+          gap: "0.75rem",
+          padding: "0.9rem 1rem",
+          background: "var(--secondary)",
+          border: "1px solid var(--brand-border)",
+          borderRadius: "var(--radius-md)",
+          fontSize: "0.84rem",
+        }}
+      >
+        <div>
+          <div style={{ color: "var(--muted-foreground)", fontSize: "0.74rem", fontWeight: 600 }}>
+            Uploaded By (Seeker Account — Locked)
+          </div>
+          <div style={{ fontWeight: 700, color: "var(--foreground)", marginTop: "0.15rem" }}>
+            {seekerDisplayName}
+          </div>
+          <div style={{ color: "var(--primary)", fontWeight: 600, fontSize: "0.78rem" }}>
+            Seeker Identity: {identity.seekerIdentity} ({identity.seekerGenderLabel})
+          </div>
+        </div>
+
+        <div>
+          <div style={{ color: "var(--muted-foreground)", fontSize: "0.74rem", fontWeight: 600 }}>
+            Candidate Profile (Biodata Subject)
+          </div>
+          <div style={{ fontWeight: 700, color: "var(--foreground)", marginTop: "0.15rem" }}>
+            {displayCandidateName?.trim() || `${identity.candidateIdentity} Candidate`}
+          </div>
+          <div style={{ color: "var(--primary)", fontWeight: 600, fontSize: "0.78rem" }}>
+            Candidate Identity: {identity.candidateIdentity} ({identity.candidateGenderLabel}) · {identity.preferenceLabel}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className={styles.container}>
@@ -469,7 +511,7 @@ export function SeekerOnboarding({
       {/* Step Indicator */}
       {step !== "confirmation" && (
         <div className={styles.stepIndicator}>
-          {["Choose", "Name", "Upload"].map((label, idx) => (
+          {["Preference", "Candidate Name", "Upload Biodata"].map((label, idx) => (
             <div key={label} style={{ display: "flex", alignItems: "center", gap: 0 }}>
               <div
                 className={`${styles.stepDot} ${
@@ -512,7 +554,7 @@ export function SeekerOnboarding({
           </div>
           <h1 className={styles.selectionTitle}>Welcome to VastAlliance</h1>
           <p className={styles.selectionSubtitle}>
-            Tell us who you are looking for to get started ({currentUser.displayName || currentUser.yvUserId})
+            Signed in as <strong>{seekerDisplayName}</strong>. Choose who you are looking for so we can set up the candidate biodata submission.
           </p>
 
           <div className={styles.selectionCards}>
@@ -521,21 +563,18 @@ export function SeekerOnboarding({
               onClick={() => handleSelection("LOOKING_FOR_BRIDE")}
               type="button"
             >
-              {brideImageUrl ? (
+              {brideImageUrl && !brideImgFailed ? (
                 <img
                   src={brideImageUrl}
                   alt="Looking for Bride"
                   className={styles.selectionCardImage}
+                  onError={() => setBrideImgFailed(true)}
                 />
               ) : (
-                <div className={styles.selectionCardImagePlaceholder} aria-hidden="true">
-                  B
-                </div>
+                <SelectionIllustration variant="bride" />
               )}
-              <div className={styles.selectionCardLabel}>Looking for Bride</div>
-              <div className={styles.selectionCardDesc}>
-                Submit biodata of a bride candidate (Seeker: Male / Groom)
-              </div>
+              <div className={styles.selectionCardLabel}>{brideIdentity.preferenceLabel}</div>
+              <div className={styles.selectionCardDesc}>{brideIdentity.selectionDescription}</div>
             </button>
 
             <button
@@ -543,51 +582,48 @@ export function SeekerOnboarding({
               onClick={() => handleSelection("LOOKING_FOR_GROOM")}
               type="button"
             >
-              {groomImageUrl ? (
+              {groomImageUrl && !groomImgFailed ? (
                 <img
                   src={groomImageUrl}
                   alt="Looking for Groom"
                   className={styles.selectionCardImage}
+                  onError={() => setGroomImgFailed(true)}
                 />
               ) : (
-                <div className={styles.selectionCardImagePlaceholder} aria-hidden="true">
-                  G
-                </div>
+                <SelectionIllustration variant="groom" />
               )}
-              <div className={styles.selectionCardLabel}>Looking for Groom</div>
-              <div className={styles.selectionCardDesc}>
-                Submit biodata of a groom candidate (Seeker: Female / Bride)
-              </div>
+              <div className={styles.selectionCardLabel}>{groomIdentity.preferenceLabel}</div>
+              <div className={styles.selectionCardDesc}>{groomIdentity.selectionDescription}</div>
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 2: Name Entry ── */}
-      {step === "name" && selection && (
+      {/* ── Step 2: Candidate Name Entry ── */}
+      {step === "name" && selection && identity && (
         <div className={styles.nameStep}>
           <div className={styles.stepHeader}>
-            <h2 className={styles.stepTitle}>Who are you looking for?</h2>
+            <div className={styles.genderBadge} data-testid="assigned-seeker-gender">
+              <UserCheck size={14} />
+              {identity.preferenceLabel} · Seeker: {identity.seekerIdentity} ({identity.seekerGenderLabel}) · Candidate: {identity.candidateIdentity} ({identity.candidateGenderLabel})
+            </div>
+            <h2 className={styles.stepTitle}>{identity.namePromptLabel}</h2>
             <p className={styles.stepSubtitle}>
-              Please enter the full name of the {selection === "LOOKING_FOR_BRIDE" ? "bride" : "groom"} whose biodata you are submitting.
+              Enter the full name of the <strong>{identity.candidateIdentity}</strong> candidate ({identity.candidateGenderLabel}) whose biodata will be uploaded and published upon approval.
             </p>
-            {seekerGenderLabel && (
-              <div className={styles.genderBadge} data-testid="assigned-seeker-gender">
-                <UserCheck size={14} />
-                Your Gender (Locked): {seekerGenderLabel}
-              </div>
-            )}
           </div>
+
+          {renderIdentitySummary(candidateName)}
 
           <div className={styles.inputGroup}>
             <label className={styles.inputLabel} htmlFor="candidateName">
-              {candidateLabel} <span style={{ color: "var(--destructive)" }}>*</span>
+              {identity.namePromptLabel} <span style={{ color: "var(--destructive)" }}>*</span>
             </label>
             <input
               id="candidateName"
               type="text"
               className={styles.textInput}
-              placeholder={`Enter ${candidateLabel.toLowerCase()}...`}
+              placeholder={identity.namePlaceholder}
               value={candidateName}
               onChange={(e) => {
                 setCandidateName(e.target.value);
@@ -623,33 +659,35 @@ export function SeekerOnboarding({
               onClick={handleNameSubmit}
               disabled={isCreatingProfile || !candidateName.trim()}
             >
-              {isCreatingProfile ? "Creating Profile..." : "Continue →"}
+              {isCreatingProfile ? "Creating Submission..." : "Continue →"}
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 3: Document Upload & Local Inspection ── */}
-      {step === "upload" && submissionRecord && (
+      {/* ── Step 3: Candidate Biodata Upload & Local Inspection ── */}
+      {step === "upload" && submissionRecord && identity && (
         <div className={styles.uploadStep}>
           <div className={styles.nameStep}>
             <div className={styles.stepHeader}>
-              <h2 className={styles.stepTitle}>Upload Biodata Documents</h2>
-              <p className={styles.stepSubtitle}>
-                Upload biodata for <strong>{submissionRecord.candidateName}</strong> (Profile ID:{" "}
-                <code>{submissionRecord.submissionId}</code>). Up to {MAX_FILES} files (PDF, JPG, JPEG, PNG, WebP), max {MAX_FILE_SIZE_MB}MB each.
-              </p>
               <div className={styles.genderBadge}>
                 <UserCheck size={14} />
-                {submissionRecord.selection === "LOOKING_FOR_BRIDE" ? "Looking for Bride" : "Looking for Groom"} · Seeker:{" "}
-                {submissionRecord.seekerGender === "MALE" ? "Male / Groom" : "Female / Bride"}
+                {identity.preferenceLabel} · Candidate: {identity.candidateIdentity} ({identity.candidateGenderLabel})
               </div>
+              <h2 className={styles.stepTitle}>{identity.uploadHeading}</h2>
+              <p className={styles.stepSubtitle}>
+                {identity.uploadInstructions} Submitting biodata for{" "}
+                <strong>{submissionRecord.candidateName}</strong> ({identity.candidateIdentity}, {identity.candidateGenderLabel}) · Submission ID:{" "}
+                <code>{submissionRecord.submissionId}</code>.
+              </p>
             </div>
+
+            {renderIdentitySummary(submissionRecord.candidateName)}
 
             <div className={styles.infoCard}>
               <Sparkles size={18} color="var(--primary)" style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Your files stay local</strong> until you click Submit Documents. Preview every image or PDF below and remove any file before submitting.
+                <strong>Files stay local in your browser</strong> until you click Submit Biodata. Add up to {MAX_FILES} files (max {MAX_FILE_SIZE_MB}MB each, {MAX_TOTAL_SIZE_MB}MB total), inspect every image or PDF below, and remove any file before submitting.
               </span>
             </div>
 
@@ -672,7 +710,9 @@ export function SeekerOnboarding({
               }}
             >
               <Upload size={32} className={styles.dropzoneIcon} />
-              <div className={styles.dropzoneLabel}>Drop files here or click to browse</div>
+              <div className={styles.dropzoneLabel}>
+                Drop {identity.candidateIdentity.toLowerCase()} biodata files here or click to browse
+              </div>
               <div className={styles.dropzoneSubLabel}>
                 PDF, JPG, JPEG, PNG, WebP • Max {MAX_FILE_SIZE_MB}MB per file • Up to {MAX_FILES} files
               </div>
@@ -707,7 +747,7 @@ export function SeekerOnboarding({
                     localFiles.length >= MAX_FILES ? styles.fileCountWarning : styles.fileCountInfo
                   }
                 >
-                  {localFiles.length} / {MAX_FILES} files selected
+                  {localFiles.length} / {MAX_FILES} files selected for {submissionRecord.candidateName} ({identity.candidateIdentity})
                 </div>
                 {localFiles.map((lf, idx) => (
                   <div key={lf.id} className={styles.fileItem}>
@@ -784,7 +824,9 @@ export function SeekerOnboarding({
                     fontWeight: 600,
                   }}
                 >
-                  <span>Inspecting: {inspectingFile.file.name}</span>
+                  <span>
+                    Inspecting {identity.candidateIdentity} Biodata ({submissionRecord.candidateName}): {inspectingFile.file.name}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setInspectingFile(null)}
@@ -838,7 +880,7 @@ export function SeekerOnboarding({
                 </div>
                 <div className={styles.statusMessage}>
                   <span className={styles.spinner} />
-                  <span>Uploading documents securely... {uploadProgress}%</span>
+                  <span>Uploading {identity.candidateIdentity.toLowerCase()} biodata securely... {uploadProgress}%</span>
                 </div>
               </div>
             )}
@@ -875,15 +917,22 @@ export function SeekerOnboarding({
           </div>
           <h2 className={styles.confirmationTitle}>
             {submissionRecord.profileStatus === "APPROVED"
-              ? "Submission Approved!"
-              : "Submission Received!"}
+              ? "Candidate Submission Approved!"
+              : "Candidate Biodata Submitted!"}
           </h2>
           <p className={styles.confirmationText}>
-            Your biodata for <strong>{submissionRecord.candidateName}</strong>{" "}
+            The {identity?.candidateIdentity.toLowerCase() || "candidate"} biodata for{" "}
+            <strong>{submissionRecord.candidateName}</strong>{" "}
+            {identity ? `(${identity.candidateGenderLabel})` : ""}{" "}
             {submissionRecord.profileStatus === "APPROVED"
               ? "has been verified by an administrator and published to the Public Feed."
-              : "has been submitted for administrative review. An administrator has been notified. Upon approval, the profile will be published to the public directory."}
+              : "has been submitted for administrative review. An administrator has been notified. Upon approval, the candidate profile will be published to the public directory."}
           </p>
+
+          <div style={{ width: "100%", textAlign: "left" }}>
+            {renderIdentitySummary(submissionRecord.candidateName)}
+          </div>
+
           {submissionRecord.documentCount > 0 && (
             <div
               style={{
@@ -894,7 +943,7 @@ export function SeekerOnboarding({
                 borderRadius: "var(--radius-md)",
               }}
             >
-              {submissionRecord.documentCount} document{submissionRecord.documentCount !== 1 ? "s" : ""} uploaded · Reference:{" "}
+              {submissionRecord.documentCount} document{submissionRecord.documentCount !== 1 ? "s" : ""} uploaded · Submission ID:{" "}
               {submissionRecord.submissionId}
             </div>
           )}

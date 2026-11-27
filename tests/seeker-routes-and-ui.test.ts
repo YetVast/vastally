@@ -381,6 +381,107 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(bodyText).not.toContain("gho_test_admin_oauth_token");
   });
 
+  it("ignores spoofed gender fields on POST /api/seeker/submissions and derives opposite genders server-side", async () => {
+    const { POST: createSubPost } = await import("@/app/api/seeker/submissions/route");
+    mockSessionHolder.user = seekerUser;
+
+    // Even if client sends wrong seekerGender/candidateGender, server derives FEMALE candidate + MALE seeker for LOOKING_FOR_BRIDE
+    const req = new NextRequest("http://localhost:3000/api/seeker/submissions", {
+      method: "POST",
+      body: JSON.stringify({
+        selection: "LOOKING_FOR_BRIDE",
+        candidateName: "Diya Kapoor",
+        seekerGender: "FEMALE",
+        candidateGender: "MALE",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await createSubPost(req);
+    expect(res.status).toBe(201);
+    const { submission } = await res.json();
+    expect(submission.seekerGender).toBe("MALE");
+    expect(submission.seekerIdentity).toBe("Groom");
+    expect(submission.candidateGender).toBe("FEMALE");
+    expect(submission.candidateIdentity).toBe("Bride");
+  });
+
+  it("renders SeekerOnboarding fallback illustrations, Looking for Bride (Female candidate) and Looking for Groom (Male candidate) upload screens accurately", () => {
+    // 1. Selection screen without configured images uses SVG fallback illustrations (no raw B/G boxes)
+    const fallbackHtml = renderToStaticMarkup(
+      React.createElement(SeekerOnboarding, {
+        currentUser: seekerUser,
+      })
+    );
+    expect(fallbackHtml).toContain("Bride illustration");
+    expect(fallbackHtml).toContain("Groom illustration");
+    expect(fallbackHtml).toContain("You are the Groom (Male). Enter the Bride&#x27;s name and upload the bride candidate&#x27;s biodata.");
+    expect(fallbackHtml).toContain("You are the Bride (Female). Enter the Groom&#x27;s name and upload the groom candidate&#x27;s biodata.");
+
+    // 2. Looking for Bride upload step MUST show Bride's Biodata (Female), NEVER Groom's Biodata or Male candidate
+    const brideUploadHtml = renderToStaticMarkup(
+      React.createElement(SeekerOnboarding, {
+        currentUser: seekerUser,
+        existingSubmission: {
+          submissionId: "doc_bride_1",
+          uid: seekerUser.yvUserId,
+          userDisplayName: "Seeker User",
+          userEmail: "seeker@example.com",
+          selection: "LOOKING_FOR_BRIDE",
+          seekerGender: "MALE",
+          seekerIdentity: "Groom",
+          candidateGender: "FEMALE",
+          candidateIdentity: "Bride",
+          lookingFor: "FEMALE",
+          candidateName: "Ananya Desai",
+          isTestSubmission: false,
+          profileStatus: "DRAFT",
+          documentPaths: [],
+          documentCount: 0,
+          createdAt: "2026-11-27T08:00:00Z",
+          updatedAt: "2026-11-27T08:00:00Z",
+        },
+      })
+    );
+    expect(brideUploadHtml).toContain("Upload Bride&#x27;s Biodata");
+    expect(brideUploadHtml).toContain("Upload the bride candidate&#x27;s biodata (PDF or images).");
+    expect(brideUploadHtml).toContain("Candidate Identity: Bride (Female)");
+    expect(brideUploadHtml).toContain("Seeker Identity: Groom (Male)");
+    expect(brideUploadHtml).not.toContain("Upload Groom&#x27;s Biodata");
+    expect(brideUploadHtml).not.toContain("Candidate Identity: Groom (Male)");
+
+    // 3. Looking for Groom upload step MUST show Groom's Biodata (Male), NEVER Bride's Biodata or Female candidate
+    const groomUploadHtml = renderToStaticMarkup(
+      React.createElement(SeekerOnboarding, {
+        currentUser: seekerUser,
+        existingSubmission: {
+          submissionId: "doc_groom_1",
+          uid: seekerUser.yvUserId,
+          userDisplayName: "Seeker User",
+          userEmail: "seeker@example.com",
+          selection: "LOOKING_FOR_GROOM",
+          seekerGender: "FEMALE",
+          seekerIdentity: "Bride",
+          candidateGender: "MALE",
+          candidateIdentity: "Groom",
+          lookingFor: "MALE",
+          candidateName: "Rohan Verma",
+          isTestSubmission: false,
+          profileStatus: "DRAFT",
+          documentPaths: [],
+          documentCount: 0,
+          createdAt: "2026-11-27T08:00:00Z",
+          updatedAt: "2026-11-27T08:00:00Z",
+        },
+      })
+    );
+    expect(groomUploadHtml).toContain("Upload Groom&#x27;s Biodata");
+    expect(groomUploadHtml).toContain("Upload the groom candidate&#x27;s biodata (PDF or images).");
+    expect(groomUploadHtml).toContain("Candidate Identity: Groom (Male)");
+    expect(groomUploadHtml).toContain("Seeker Identity: Bride (Female)");
+    expect(groomUploadHtml).not.toContain("Upload Bride&#x27;s Biodata");
+    expect(groomUploadHtml).not.toContain("Candidate Identity: Bride (Female)");
+  });
+
   it("renders SeekerOnboarding, AdminSettingsForm (disabled display name + repo connection), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
     const seekerHtml = renderToStaticMarkup(
       React.createElement(SeekerOnboarding, {

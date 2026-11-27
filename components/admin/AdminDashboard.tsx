@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { AdminStats, CreationSource, ProfileRecord, ProfileStatus } from "@/types/profile";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
+import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { VastSessionUser } from "@/types/user";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
@@ -917,7 +918,9 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                     </td>
                   </tr>
                 ) : (
-                  seekerSubmissions.map((sub) => (
+                  seekerSubmissions.map((sub) => {
+                    const idInfo = resolveSeekerCandidateIdentity(sub.selection);
+                    return (
                     <tr key={sub.submissionId}>
                       <td>
                         <span className={styles.profileIdText}>{sub.submissionId}</span>
@@ -933,23 +936,28 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                       <td style={{ fontSize: "0.8rem" }}>
                         {new Date(sub.updatedAt || sub.createdAt).toLocaleDateString()}
                       </td>
-                      <td style={{ fontWeight: 600 }}>{sub.candidateName}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{sub.candidateName}</div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
+                          Candidate ({idInfo.candidateIdentity})
+                        </div>
+                      </td>
                       <td>
                         <div style={{ fontSize: "0.85rem", fontWeight: 500 }}>
                           {sub.userDisplayName || sub.uid}
                         </div>
                         <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
-                          {sub.userEmail || sub.uid}
+                          Seeker ({idInfo.seekerIdentity}) · {sub.userEmail || sub.uid}
                         </div>
                       </td>
                       <td style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                        {sub.selection === "LOOKING_FOR_BRIDE" ? "Looking for Bride" : "Looking for Groom"}
+                        {idInfo.preferenceLabel}
                       </td>
                       <td style={{ fontSize: "0.82rem" }}>
-                        {(sub.candidateGender || sub.lookingFor) === "FEMALE" ? "Female" : "Male"}
+                        {idInfo.candidateGenderLabel} ({idInfo.candidateIdentity})
                       </td>
                       <td style={{ fontSize: "0.82rem" }}>
-                        {sub.seekerGender === "MALE" ? "Male" : "Female"}
+                        {idInfo.seekerGenderLabel} ({idInfo.seekerIdentity})
                       </td>
                       <td>
                         <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>
@@ -982,7 +990,8 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1314,12 +1323,14 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
       })()}
 
       {/* Review Seeker Biodata Submission Modal */}
-      {reviewingSeekerSub && (
+      {reviewingSeekerSub && (() => {
+        const modalIdInfo = resolveSeekerCandidateIdentity(reviewingSeekerSub.selection);
+        return (
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent} style={{ maxWidth: "860px" }}>
-            <h2 className={styles.modalTitle}>Review Seeker Biodata Submission</h2>
+            <h2 className={styles.modalTitle}>Review {modalIdInfo.candidateIdentity} Biodata Submission</h2>
             <p className={styles.modalSubtitle}>
-              Submission: <strong>{reviewingSeekerSub.submissionId}</strong> • Candidate:{" "}
+              Submission: <strong>{reviewingSeekerSub.submissionId}</strong> • Candidate ({modalIdInfo.candidateIdentity}):{" "}
               <strong>{reviewingSeekerSub.candidateName}</strong>
             </p>
 
@@ -1362,28 +1373,21 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               }}
             >
               <div>
-                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Requested Candidate</div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Candidate Name & Role</div>
                 <strong>{reviewingSeekerSub.candidateName}</strong>
+                <div style={{ fontSize: "0.75rem", color: "var(--primary)", fontWeight: 600 }}>
+                  {modalIdInfo.candidateIdentity} ({modalIdInfo.candidateGenderLabel})
+                </div>
               </div>
               <div>
                 <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Preference</div>
-                <strong>
-                  {reviewingSeekerSub.selection === "LOOKING_FOR_BRIDE"
-                    ? "Looking for Bride"
-                    : "Looking for Groom"}
-                </strong>
+                <strong>{modalIdInfo.preferenceLabel}</strong>
               </div>
               <div>
-                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Seeker Gender</div>
-                <strong>
-                  {reviewingSeekerSub.seekerGender === "MALE" ? "Male / Groom" : "Female / Bride"}
-                </strong>
-              </div>
-              <div>
-                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Seeker Account</div>
+                <div style={{ color: "var(--muted-foreground)", fontSize: "0.75rem" }}>Uploaded By (Seeker)</div>
                 <strong>{reviewingSeekerSub.userDisplayName || reviewingSeekerSub.uid}</strong>
                 <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)" }}>
-                  {reviewingSeekerSub.userEmail || reviewingSeekerSub.uid}
+                  {modalIdInfo.seekerIdentity} ({modalIdInfo.seekerGenderLabel}) · {reviewingSeekerSub.userEmail || reviewingSeekerSub.uid}
                 </div>
               </div>
               {reviewingSeekerSub.githubRepository && (
@@ -1593,7 +1597,8 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

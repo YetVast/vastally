@@ -25,6 +25,7 @@ import {
   GitHubPartialUploadError,
   uploadSeekerDocumentsToGitHub,
 } from "@/lib/github/github-storage";
+import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { VastSessionUser } from "@/types/user";
 
 describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
@@ -101,13 +102,34 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     vi.restoreAllMocks();
   });
 
-  it("assigns opposite seeker gender automatically for Looking for Bride and Looking for Groom", async () => {
+  it("assigns opposite seeker & candidate identities accurately for Looking for Bride and Looking for Groom", async () => {
+    const brideCase = resolveSeekerCandidateIdentity("LOOKING_FOR_BRIDE");
+    expect(brideCase.seekerGender).toBe("MALE");
+    expect(brideCase.seekerIdentity).toBe("Groom");
+    expect(brideCase.candidateGender).toBe("FEMALE");
+    expect(brideCase.candidateIdentity).toBe("Bride");
+    expect(brideCase.namePromptLabel).toBe("Enter Bride's Name");
+    expect(brideCase.uploadHeading).toBe("Upload Bride's Biodata");
+    expect(brideCase.uploadInstructions).toBe("Upload the bride candidate's biodata (PDF or images).");
+
+    const groomCase = resolveSeekerCandidateIdentity("LOOKING_FOR_GROOM");
+    expect(groomCase.seekerGender).toBe("FEMALE");
+    expect(groomCase.seekerIdentity).toBe("Bride");
+    expect(groomCase.candidateGender).toBe("MALE");
+    expect(groomCase.candidateIdentity).toBe("Groom");
+    expect(groomCase.namePromptLabel).toBe("Enter Groom's Name");
+    expect(groomCase.uploadHeading).toBe("Upload Groom's Biodata");
+    expect(groomCase.uploadInstructions).toBe("Upload the groom candidate's biodata (PDF or images).");
+
     const sub1 = await seekerSubmissionService.createSubmission(seeker1, {
       selection: "LOOKING_FOR_BRIDE",
       candidateName: "Ananya Desai",
     });
     expect(sub1.selection).toBe("LOOKING_FOR_BRIDE");
     expect(sub1.seekerGender).toBe("MALE");
+    expect(sub1.seekerIdentity).toBe("Groom");
+    expect(sub1.candidateGender).toBe("FEMALE");
+    expect(sub1.candidateIdentity).toBe("Bride");
     expect(sub1.lookingFor).toBe("FEMALE");
     expect(sub1.candidateName).toBe("Ananya Desai");
     expect(sub1.profileStatus).toBe("DRAFT");
@@ -120,6 +142,9 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     });
     expect(sub2.selection).toBe("LOOKING_FOR_GROOM");
     expect(sub2.seekerGender).toBe("FEMALE");
+    expect(sub2.seekerIdentity).toBe("Bride");
+    expect(sub2.candidateGender).toBe("MALE");
+    expect(sub2.candidateIdentity).toBe("Groom");
     expect(sub2.lookingFor).toBe("MALE");
   });
 
@@ -377,11 +402,15 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     expect(approved.reviewedAt).toBeDefined();
     expect(approved.profileId).toBeDefined();
 
-    // Public Feed now contains approved profile (without document paths)
+    // Public Feed now contains approved candidate profile (referring strictly to candidate, never seeker gender)
     const feedAfter = await profileStore.listPublicProfiles({});
     expect(feedAfter.profiles).toHaveLength(1);
     expect(feedAfter.profiles[0].name).toBe("Kavya Nair");
     expect(feedAfter.profiles[0].tags).toContain("Verified by Admin");
+    const detailMap = new Map(feedAfter.profiles[0].details.map((d) => [d.label, d.value]));
+    expect(detailMap.get("Profile Type")).toBe("Bride");
+    expect(detailMap.get("Gender")).toBe("Female");
+    expect(detailMap.has("Seeker Gender")).toBe(false);
 
     // Seeker receives approval notification
     const seekerNotifs = await notificationService.listUserNotifications(seeker1);

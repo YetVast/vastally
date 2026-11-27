@@ -378,7 +378,8 @@ The implementation is complete only when the complete seeker-to-admin-approval w
 - `app/api/github/connection/route.ts`, `app/api/github/repository/create/route.ts`, `app/api/github-content/route.ts`
 - `app/api/seeker/submissions/route.ts`, `app/api/seeker/submissions/[submissionId]/route.ts`, `app/api/seeker/upload/route.ts`
 - `app/api/admin/seeker-submissions/route.ts`, `app/api/admin/settings/route.ts`, `app/api/config/route.ts`
-- `components/seeker/SeekerOnboarding.tsx`, `components/seeker/SeekerOnboarding.module.css`
+- `components/seeker/SeekerOnboarding.tsx`, `components/seeker/SeekerOnboarding.module.css`, `components/seeker/SelectionIllustration.tsx`
+- `lib/seeker/identity.ts`
 - `app/vastalliance/page.tsx`
 - `app/admin/settings/page.tsx`, `app/admin/settings/AdminSettingsForm.tsx`, `app/admin/settings/AdminSettings.module.css`
 - `app/testasadmin/page.tsx`
@@ -414,7 +415,7 @@ The implementation is complete only when the complete seeker-to-admin-approval w
 ## Part D — Verification
 
 Executed after the final code edit:
-- `npm test` (`vitest run`): **12 test files passed, 101 tests passed** (`5.60s`), using `InMemory*Store` adapters and mocked GitHub `fetch`.
+- `npm test` (`vitest run`, `NODE_OPTIONS=--max-old-space-size=4096`): **12 test files passed, 103 tests passed** (`16.82s`), using `InMemory*Store` adapters and mocked GitHub `fetch`.
 - `npm run typecheck` (`tsc --noEmit`): **Passed** (`0` errors).
 - `npm run lint` (`next lint`): **Passed** (`0` errors; dynamic `<img>` preview warnings only).
 - `npm run build` (`next build`): **Passed** (`33` routes compiled cleanly).
