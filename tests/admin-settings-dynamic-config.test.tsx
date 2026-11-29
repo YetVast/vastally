@@ -1,0 +1,426 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { asApplicationId, asProviderSubjectId, asYvUserId } from "@yetvast/auth";
+import { NonProductionInMemoryAuthStore } from "@yetvast/auth/persistence";
+import {
+  clearApplicationDiscoveryCache,
+  generateAssertionSigningKeyPair,
+  GitHubStorageService,
+  SessionAndApplicationService,
+} from "@yetvast/auth/server";
+import AdminSettingsPage from "@/app/admin/settings/page";
+import { GET as callbackGet } from "@/app/api/auth/callback/route";
+import { GET as signInGet } from "@/app/api/auth/signin/route";
+import {
+  exchangeYetVastCode,
+  initiateYetVastGoogleLogin,
+  resolveTrustedAppOrigin,
+} from "@/lib/auth/oauth";
+import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
+import {
+  setConfigStoreForTesting,
+  setGitHubConnectionStoreForTesting,
+  setNotificationStoreForTesting,
+  setProfileStoreForTesting,
+  setSeekerSubmissionStoreForTesting,
+} from "@/lib/db";
+import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
+import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
+import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
+import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
+import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
+import { initiateCentralGitHubStorageConnect } from "@/lib/github/github-storage-auth";
+import { VastSessionUser } from "@/types/user";
+
+(globalThis as unknown as { React: typeof React }).React = React;
+
+const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+
+vi.mock("@/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/session")>();
+  return {
+    ...actual,
+    getSessionUser: vi.fn(async () => mockSessionHolder.user),
+  };
+});
+
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT:${url}`);
+  }),
+  usePathname: vi.fn(() => "/admin/settings"),
+}));
+
+describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NEXT_PUBLIC_APP_ORIGIN", () => {
+  const originalFetch = globalThis.fetch;
+  const savedEnv = { ...process.env };
+
+  const adminUser: VastSessionUser = {
+    yvUserId: "yvnowyv",
+    role: "ADMIN",
+    displayName: "Admin User",
+    email: "admin@yetvast.com",
+    provider: "google",
+    authenticatedAt: "2026-11-29T10:00:00Z",
+  };
+
+  function setupCentralAuthority() {
+    const store = new NonProductionInMemoryAuthStore();
+    const keyPair = generateAssertionSigningKeyPair({ kid: "va-dyn-key-1", alg: "EdDSA" });
+    const sessions = new SessionAndApplicationService(store, {
+      issuer: "https://auth.example.test",
+      assertionSigningSecret: "0123456789abcdef0123456789abcdef",
+      assertionSigningKey: keyPair,
+      dnsResolver: async () => [["yetvast-verified"]],
+    });
+
+    const githubStorage = new GitHubStorageService(store, {
+      authOrigin: "https://auth.example.test",
+      serviceTokenEncryptionKey: "service-token-key-distinct-at-least-32-chars",
+      oauth: {
+        clientId: "gh-oauth-client",
+        clientSecret: "gh-oauth-secret",
+      },
+      resolveApplication: (identifier, redirectUri, tx) =>
+        sessions.resolveRegisteredApplication(identifier, redirectUri, tx),
+    });
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+
+      if (url.origin !== "https://auth.example.test") {
+        return new Response("Unexpected host", { status: 500 });
+      }
+
+      if (url.pathname === "/api/applications/discover") {
+        if (init?.method !== "POST") {
+          return new Response(
+            JSON.stringify({
+              error: "CONFIGURATION_INVALID",
+              message: "Expected authenticated POST discovery when clientSecret is configured.",
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          client_secret?: string;
+          app_id?: string;
+          origin?: string;
+        };
+        try {
+          const resolved = await sessions.resolveApplicationConfigurationWithDiagnostics({
+            ...(body.client_secret ? { clientSecret: body.client_secret } : {}),
+            ...(body.app_id ? { applicationId: body.app_id } : {}),
+            ...(body.origin ? { expectedOrigin: body.origin } : {}),
+          });
+          return new Response(
+            JSON.stringify({
+              applicationId: resolved.application.applicationId,
+              name: resolved.application.name,
+              primaryOrigin: resolved.primaryOrigin,
+              primaryUrl: resolved.application.primaryUrl,
+              callbackUrl: resolved.callbackUrl,
+              allowedRedirectUris: resolved.application.allowedRedirectUris,
+              enabledProviders: resolved.application.enabledProviders,
+              status: resolved.application.status,
+              ownershipVerificationStatus: resolved.diagnostics.ownershipVerificationStatus,
+              diagnostics: resolved.diagnostics,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        } catch (err) {
+          const e = err as {
+            code?: string;
+            message?: string;
+            safeMessage?: string;
+            httpStatus?: number;
+          };
+          return new Response(
+            JSON.stringify({
+              error: e.code ?? "CONFIGURATION_INVALID",
+              message: e.message ?? "Discovery failed",
+              safeMessage: e.safeMessage ?? "Discovery failed",
+            }),
+            { status: e.httpStatus ?? 400, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/services/github/status") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          app_id: string;
+          client_secret: string;
+          grant_id?: string;
+        };
+        const status = await githubStorage.getStatusForApplication({
+          applicationId: asApplicationId(body.app_id),
+          clientSecret: body.client_secret,
+          ...(body.grant_id ? { grantId: body.grant_id } : {}),
+        });
+        return new Response(JSON.stringify(status), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      if (url.pathname === "/api/services/github/connect-intent") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          app_id: string;
+          client_secret: string;
+          initiator_yv_user_id: string;
+          return_to: string;
+          target_repo_name?: string;
+        };
+        const intent = await githubStorage.createConnectIntent({
+          applicationId: asApplicationId(body.app_id),
+          clientSecret: body.client_secret,
+          initiatorYvUserId: asYvUserId(body.initiator_yv_user_id),
+          returnTo: body.return_to,
+          ...(body.target_repo_name ? { targetRepoName: body.target_repo_name } : {}),
+        });
+        return new Response(JSON.stringify(intent), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      if (url.pathname === "/api/token") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          app_id: string;
+          code: string;
+          redirect_uri: string;
+          code_verifier?: string;
+          client_secret?: string;
+        };
+        const exchanged = await sessions.exchangeAuthorizationCode({
+          applicationId: asApplicationId(body.app_id),
+          code: body.code,
+          redirectUri: body.redirect_uri,
+          ...(body.code_verifier ? { codeVerifier: body.code_verifier } : {}),
+          ...(body.client_secret ? { clientSecret: body.client_secret } : {}),
+        });
+        return new Response(
+          JSON.stringify({
+            assertion_token: exchanged.assertionToken,
+            assertion: exchanged.assertion,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.pathname === "/.well-known/jwks.json") {
+        return new Response(JSON.stringify(sessions.getJwks()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response("Not Found", { status: 404 });
+    };
+
+    return { store, sessions, githubStorage, fetchMock };
+  }
+
+  beforeEach(() => {
+    setProfileStoreForTesting(new InMemoryProfileStore());
+    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
+    setNotificationStoreForTesting(new InMemoryNotificationStore());
+    setConfigStoreForTesting(new InMemoryConfigStore());
+    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+
+    delete process.env.NEXT_PUBLIC_APP_ORIGIN;
+    delete process.env.APP_ORIGIN;
+    delete process.env.YETVAST_APP_ID;
+    delete process.env.YETVAST_APPLICATION_ID;
+    process.env.YETVAST_AUTH_ORIGIN = "https://auth.example.test";
+    process.env.YETVAST_APP_ADMIN_USER_IDS = "yvnowyv";
+    clearApplicationDiscoveryCache();
+    mockSessionHolder.user = null;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    process.env = { ...savedEnv };
+    clearApplicationDiscoveryCache();
+    vi.restoreAllMocks();
+  });
+
+  it("renders /admin/settings Server Component cleanly without NEXT_PUBLIC_APP_ORIGIN using centrally resolved configuration", async () => {
+    const { store, sessions, fetchMock } = setupCentralAuthority();
+    const adminId = asYvUserId("yvnowyv");
+    const appOrigin = "https://alliance-prod.example.test";
+    const clientSecret = "va-prod-secret-0000000000000000001";
+
+    await store.runInTransaction(async (tx) => {
+      await tx.saveUser({
+        yvUserId: adminId,
+        status: "active",
+        displayName: "Admin User",
+        primaryEmail: "admin@yetvast.com",
+        primaryEmailVerified: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+
+    const reg = await sessions.requestApplicationRegistration(
+      {
+        applicationName: "Alliance Production",
+        primaryUrl: appOrigin,
+      },
+      adminId,
+    );
+    await sessions.verifyDomainOwnership(reg.applicationId);
+    const approved = await sessions.approveApplication(reg.applicationId, adminId, "Approved");
+    await sessions.registerApplication({
+      ...approved,
+      clientSecret,
+      adminUserIds: [adminId],
+      githubStoragePolicy: {
+        enabled: true,
+        tenancyMode: "app_delegated",
+        allowedRepoPatterns: ["YVSApps_Data_VastAlliance"],
+        requiredCapabilities: {
+          repositoryRead: true,
+          repositoryWrite: true,
+          repositoryCreate: true,
+        },
+      },
+    });
+
+    process.env.YETVAST_AUTH_CLIENT_SECRET = clientSecret;
+    globalThis.fetch = fetchMock;
+    mockSessionHolder.user = adminUser;
+
+    // Render Server Component directly with NEXT_PUBLIC_APP_ORIGIN & APP_ORIGIN deleted
+    const element = await AdminSettingsPage({
+      searchParams: Promise.resolve({}),
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(html).toContain("Edit VastAlliance");
+    expect(html).toContain("NOT_CONNECTED");
+    expect(html).toContain("Connect GitHub Account");
+    expect(html).not.toContain("Application origin is not configured");
+    expect(html).not.toContain("Could not verify central GitHub grant status");
+
+    // Also verify connect intent resolves returnTo from central primaryOrigin without NEXT_PUBLIC_APP_ORIGIN
+    const connectIntent = await initiateCentralGitHubStorageConnect({
+      adminYvUserId: "yvnowyv",
+    });
+    expect(connectIntent.connectUrl).toContain("https://auth.example.test/api/services/github/connect");
+  });
+
+  it("blocks untrusted request origins from overriding trusted clientSecret identity in OAuth flows", async () => {
+    const { sessions, fetchMock } = setupCentralAuthority();
+    const adminId = asYvUserId("yvnowyv");
+    const trustedOrigin = "https://alliance-trusted.example.test";
+    const otherAppOrigin = "https://other-registered-app.example.test";
+    const trustedSecret = "va-trusted-secret-00000000000000001";
+
+    const reg1 = await sessions.requestApplicationRegistration(
+      { applicationName: "Alliance Trusted", primaryUrl: trustedOrigin },
+      adminId,
+    );
+    await sessions.verifyDomainOwnership(reg1.applicationId);
+    const app1 = await sessions.approveApplication(reg1.applicationId, adminId, "Approved");
+    await sessions.registerApplication({ ...app1, clientSecret: trustedSecret });
+
+    const reg2 = await sessions.requestApplicationRegistration(
+      { applicationName: "Other App", primaryUrl: otherAppOrigin },
+      adminId,
+    );
+    await sessions.verifyDomainOwnership(reg2.applicationId);
+    const app2 = await sessions.approveApplication(reg2.applicationId, adminId, "Approved");
+    await sessions.registerApplication({
+      ...app2,
+      clientSecret: "other-secret-0000000000000000000002",
+    });
+
+    process.env.YETVAST_AUTH_CLIENT_SECRET = trustedSecret;
+    globalThis.fetch = fetchMock;
+
+    // Spoofed Host / requestOrigin targeting another registered app MUST be rejected
+    await expect(
+      initiateYetVastGoogleLogin({ requestOrigin: otherAppOrigin }),
+    ).rejects.toMatchObject({ code: "CONFIGURATION_INVALID" });
+
+    await expect(resolveTrustedAppOrigin(otherAppOrigin)).rejects.toMatchObject({
+      code: "CONFIGURATION_INVALID",
+    });
+
+    // Valid OAuth sign-in & callback work seamlessly without NEXT_PUBLIC_APP_ORIGIN
+    const signinRes = await signInGet(new NextRequest(`${trustedOrigin}/api/auth/signin`));
+    expect(signinRes.status).toBe(302);
+    const authUrl = new URL(signinRes.headers.get("location")!);
+    expect(authUrl.searchParams.get("app_id")).toBe(app1.applicationId);
+    expect(authUrl.searchParams.get("redirect_uri")).toBe(`${trustedOrigin}/api/auth/callback`);
+
+    const setCookieHeader = signinRes.headers.get("set-cookie") ?? "";
+    const match = setCookieHeader.match(new RegExp(`${OAUTH_COOKIE_NAME}=([^;]+)`));
+    expect(match).toBeTruthy();
+    const flowCookieRaw = decodeURIComponent(match![1]!);
+
+    const { rawCode } = await sessions.issueAuthorizationCode({
+      applicationId: app1.applicationId,
+      redirectUri: `${trustedOrigin}/api/auth/callback`,
+      appState: authUrl.searchParams.get("state")!,
+      appCodeChallenge: authUrl.searchParams.get("code_challenge")!,
+      authKind: "persistent",
+      yvUserId: asYvUserId("yvnowyv"),
+      provider: "google",
+      providerSubjectId: asProviderSubjectId("google-sub-admin-1"),
+      displayName: "Admin User",
+      email: "admin@yetvast.com",
+      emailVerified: true,
+      authenticatedAt: new Date().toISOString(),
+    });
+
+    const callbackRes = await callbackGet(
+      new NextRequest(
+        `${trustedOrigin}/api/auth/callback?code=${encodeURIComponent(rawCode)}&state=${encodeURIComponent(
+          authUrl.searchParams.get("state")!,
+        )}`,
+        {
+          headers: {
+            cookie: `${OAUTH_COOKIE_NAME}=${encodeURIComponent(flowCookieRaw)}`,
+          },
+        },
+      ),
+    );
+    expect(callbackRes.status).toBe(307);
+    expect(callbackRes.headers.get("location")).toBe(`${trustedOrigin}/adminDahsboard`);
+
+    const sessionHeader = callbackRes.headers.get("set-cookie") ?? "";
+    const sessionMatch = sessionHeader.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
+    expect(sessionMatch).toBeTruthy();
+    const verified = verifySessionToken(decodeURIComponent(sessionMatch![1]!));
+    expect(verified?.yvUserId).toBe("yvnowyv");
+    expect(verified?.role).toBe("ADMIN");
+
+    // Direct exchangeYetVastCode also works without appOrigin when clientSecret is configured
+    const { rawCode: rawCode2 } = await sessions.issueAuthorizationCode({
+      applicationId: app1.applicationId,
+      redirectUri: `${trustedOrigin}/api/auth/callback`,
+      appState: "direct-state",
+      appCodeChallenge: authUrl.searchParams.get("code_challenge")!,
+      authKind: "persistent",
+      yvUserId: asYvUserId("seeker_dyn_1"),
+      provider: "google",
+      providerSubjectId: asProviderSubjectId("google-sub-seeker-dyn"),
+      displayName: "Seeker",
+      email: "seeker@example.test",
+      emailVerified: true,
+      authenticatedAt: new Date().toISOString(),
+    });
+    const flowParsed = JSON.parse(flowCookieRaw) as { codeVerifier: string };
+    const directExchange = await exchangeYetVastCode({
+      code: rawCode2,
+      codeVerifier: flowParsed.codeVerifier,
+    });
+    expect(directExchange.applicationId).toBe(app1.applicationId);
+    expect(directExchange.appOrigin).toBe(trustedOrigin);
+  });
+});

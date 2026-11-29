@@ -8,7 +8,10 @@
  *
  * Target repository remains strictly: `YVSApps_Data_VastAlliance`.
  */
-import { createVastAllianceAuthClient, resolveAppOrigin } from "@/lib/auth/oauth";
+import {
+  createVastAllianceAuthClient,
+  resolveTrustedAppOrigin,
+} from "@/lib/auth/oauth";
 import { getGitHubConnectionStore } from "@/lib/db";
 import type { GitHubConnectionRecord, GitHubConnectionStatusDto } from "@/types/seeker";
 import {
@@ -93,10 +96,11 @@ export async function initiateCentralGitHubStorageConnect(params: {
   adminYvUserId: string;
   requestOrigin?: string | undefined;
 }): Promise<{ connectUrl: string; intentId: string; expiresAt: string }> {
-  const { authClient, appOrigin } = createVastAllianceAuthClient({
+  const { authClient } = createVastAllianceAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
-  const returnTo = `${resolveAppOrigin(appOrigin)}/admin/settings`;
+  const origin = await resolveTrustedAppOrigin(params.requestOrigin);
+  const returnTo = `${origin}/admin/settings`;
   const intent = await authClient.createGitHubStorageConnectIntent({
     initiatorYvUserId: params.adminYvUserId,
     returnTo,

@@ -67,11 +67,24 @@ function normalizeHttpOrigin(rawOrigin: string, label: string): string {
   return normalizeApplicationOrigin(parsed.origin);
 }
 
+function getConfiguredAppOrigin(): string | undefined {
+  const configuredRaw =
+    process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || process.env.APP_ORIGIN?.trim();
+  return configuredRaw
+    ? normalizeHttpOrigin(configuredRaw, "NEXT_PUBLIC_APP_ORIGIN / APP_ORIGIN")
+    : undefined;
+}
+
+function getConfiguredClientSecret(): string | undefined {
+  return process.env.YETVAST_AUTH_CLIENT_SECRET?.trim() || undefined;
+}
+
 /**
  * Resolves and normalizes the central Yet Vast Auth server origin.
  */
 export function getAuthServerOrigin(overrideOrigin?: string): string {
-  const raw = overrideOrigin?.trim() || process.env.YETVAST_AUTH_ORIGIN?.trim() || "https://auth.yetvast.com";
+  const raw =
+    overrideOrigin?.trim() || process.env.YETVAST_AUTH_ORIGIN?.trim() || "https://auth.yetvast.com";
   return normalizeHttpOrigin(raw, "YETVAST_AUTH_ORIGIN");
 }
 
@@ -83,19 +96,13 @@ export function getAuthServerOrigin(overrideOrigin?: string): string {
  * both must match exactly to block forged Host-header or wrong-origin flows.
  */
 export function resolveAppOrigin(requestOrigin?: string): string {
-  const configuredRaw =
-    process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || process.env.APP_ORIGIN?.trim();
+  const normalizedConfigured = getConfiguredAppOrigin();
 
   const normalizedRequest = requestOrigin
     ? normalizeHttpOrigin(requestOrigin, "Request origin")
     : undefined;
 
-  if (configuredRaw) {
-    const normalizedConfigured = normalizeHttpOrigin(
-      configuredRaw,
-      "NEXT_PUBLIC_APP_ORIGIN / APP_ORIGIN",
-    );
-
+  if (normalizedConfigured) {
     if (normalizedRequest && normalizedRequest !== normalizedConfigured) {
       throw new AuthError({
         code: "CONFIGURATION_INVALID",
@@ -115,7 +122,7 @@ export function resolveAppOrigin(requestOrigin?: string): string {
   throw new AuthError({
     code: "CONFIGURATION_INVALID",
     message:
-      "Application origin is not configured. Set NEXT_PUBLIC_APP_ORIGIN or provide a valid request origin.",
+      "Application origin is not configured. Configure YETVAST_AUTH_CLIENT_SECRET (for dynamic registry resolution) or set NEXT_PUBLIC_APP_ORIGIN / provide a valid request origin.",
     safeMessage: "Application authentication configuration is incomplete.",
     httpStatus: 500,
   });
@@ -129,34 +136,112 @@ export function getCallbackUri(origin: string): string {
 }
 
 /**
- * Instantiates the official `@yetvast/auth/server` client configured strictly
- * with `authServerOrigin` and `appOrigin` (never a hardcoded or env application ID).
+ * Instantiates the official `@yetvast/auth/server` client.
+ *
+ * - When `YETVAST_AUTH_CLIENT_SECRET` is configured and no static `appOrigin` is pinned,
+ *   the client resolves canonical `applicationId`, `primaryOrigin`, and `callbackUrl`
+ *   dynamically from Yet Vast Auth without requiring `NEXT_PUBLIC_APP_ORIGIN` or trusting
+ *   arbitrary request origins.
+ * - When `NEXT_PUBLIC_APP_ORIGIN` / `APP_ORIGIN` is configured, it is validated against
+ *   any incoming `requestOrigin` and forwarded to the SDK.
+ * - For public clients without `YETVAST_AUTH_CLIENT_SECRET`, falls back to `resolveAppOrigin`.
  */
 export function createVastAllianceAuthClient(options?: VastAllianceOAuthFlowOptions): {
   authClient: YetVastAuthConsumerClient;
   authServerOrigin: string;
-  appOrigin: string;
+  appOrigin?: string | undefined;
 } {
   const authServerOrigin = getAuthServerOrigin(options?.authServerOrigin);
-  const appOrigin = options?.appOrigin
-    ? normalizeHttpOrigin(options.appOrigin, "Application origin")
-    : resolveAppOrigin(options?.requestOrigin);
-  const clientSecret = process.env.YETVAST_AUTH_CLIENT_SECRET?.trim();
+  const clientSecret = getConfiguredClientSecret();
+  const normalizedRequest = options?.requestOrigin
+    ? normalizeHttpOrigin(options.requestOrigin, "Request origin")
+    : undefined;
+  const configuredOrigin = getConfiguredAppOrigin();
+
+  let staticAppOrigin: string | undefined;
+  if (options?.appOrigin) {
+    staticAppOrigin = normalizeHttpOrigin(options.appOrigin, "Application origin");
+    if (normalizedRequest && normalizedRequest !== staticAppOrigin) {
+      throw new AuthError({
+        code: "CONFIGURATION_INVALID",
+        message: `Request origin "${normalizedRequest}" does not match configured application origin "${staticAppOrigin}".`,
+        safeMessage: "Request origin does not match configured application origin.",
+        httpStatus: 400,
+      });
+    }
+  } else if (configuredOrigin) {
+    if (normalizedRequest && normalizedRequest !== configuredOrigin) {
+      throw new AuthError({
+        code: "CONFIGURATION_INVALID",
+        message: `Request origin "${normalizedRequest}" does not match configured application origin "${configuredOrigin}".`,
+        safeMessage: "Request origin does not match configured application origin.",
+        httpStatus: 400,
+      });
+    }
+    staticAppOrigin = configuredOrigin;
+  } else if (!clientSecret) {
+    staticAppOrigin = resolveAppOrigin(normalizedRequest);
+  }
 
   const authClient = createYetVastAuthClient({
     authServerOrigin,
-    appOrigin,
+    ...(staticAppOrigin ? { appOrigin: staticAppOrigin } : {}),
     ...(clientSecret ? { clientSecret } : {}),
     ...(options?.customJwksUrl ? { jwksUrl: options.customJwksUrl } : {}),
     ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
 
-  return { authClient, authServerOrigin, appOrigin };
+  return { authClient, authServerOrigin, appOrigin: staticAppOrigin };
+}
+
+function isRequestOriginPermittedByIdentity(
+  requestOrigin: string,
+  discoveredPrimaryOrigin: string,
+  identity: DiscoveredApplicationIdentity,
+): string | null {
+  if (requestOrigin === discoveredPrimaryOrigin) {
+    return discoveredPrimaryOrigin;
+  }
+  if (identity.allowedRedirectUris) {
+    for (const uri of identity.allowedRedirectUris) {
+      try {
+        if (normalizeHttpOrigin(uri, "Allowed redirect URI") === requestOrigin) {
+          return uri;
+        }
+      } catch {
+        // ignore invalid entry
+      }
+    }
+  }
+  return null;
 }
 
 /**
- * Discovers the canonical registered identity from Yet Vast Auth by origin and validates
- * primaryOrigin, canonical callback path, and approval status before returning.
+ * Resolves and validates the trusted consumer origin asynchronously, using static env config
+ * if present, or central Yet Vast Auth registry configuration via `clientSecret`, or `requestOrigin`
+ * for public clients.
+ */
+export async function resolveTrustedAppOrigin(
+  requestOrigin?: string,
+  options?: VastAllianceOAuthFlowOptions,
+): Promise<string> {
+  const configured = getConfiguredAppOrigin();
+  if (configured) {
+    return resolveAppOrigin(requestOrigin);
+  }
+  if (getConfiguredClientSecret()) {
+    const { appOrigin } = await discoverVastAllianceIdentity({
+      ...options,
+      ...(requestOrigin ? { requestOrigin } : {}),
+    });
+    return appOrigin;
+  }
+  return resolveAppOrigin(requestOrigin);
+}
+
+/**
+ * Discovers the canonical registered identity from Yet Vast Auth and validates
+ * primaryOrigin, canonical callback path, request origin (if provided), and approval status.
  */
 export async function discoverVastAllianceIdentity(
   options?: VastAllianceOAuthFlowOptions,
@@ -165,8 +250,10 @@ export async function discoverVastAllianceIdentity(
   authClient: YetVastAuthConsumerClient;
   authServerOrigin: string;
   appOrigin: string;
+  matchedCallbackUrl: string;
 }> {
-  const { authClient, authServerOrigin, appOrigin } = createVastAllianceAuthClient(options);
+  const { authClient, authServerOrigin, appOrigin: staticAppOrigin } =
+    createVastAllianceAuthClient(options);
 
   let identity: DiscoveredApplicationIdentity;
   try {
@@ -176,7 +263,7 @@ export async function discoverVastAllianceIdentity(
       ? error
       : new AuthError({
           code: "PROVIDER_UNAVAILABLE",
-          message: `Application identity discovery failed for "${appOrigin}" against "${authServerOrigin}": ${
+          message: `Application identity discovery failed against "${authServerOrigin}": ${
             error instanceof Error ? error.message : String(error)
           }`,
           safeMessage: "Unable to verify application registration with Yet Vast Auth.",
@@ -184,10 +271,10 @@ export async function discoverVastAllianceIdentity(
           cause: error,
         });
 
-    console.error("Yet Vast Auth origin discovery failed:", {
+    console.error("Yet Vast Auth configuration discovery failed:", {
       code: authError.code,
       httpStatus: authError.httpStatus,
-      appOrigin,
+      appOrigin: staticAppOrigin ?? null,
       authServerOrigin,
       message: authError.message,
     });
@@ -197,7 +284,7 @@ export async function discoverVastAllianceIdentity(
   if (!identity.applicationId || typeof identity.applicationId !== "string") {
     throw new AuthError({
       code: "APPLICATION_NOT_REGISTERED",
-      message: `Discovery response for "${appOrigin}" is missing a canonical applicationId.`,
+      message: "Discovery response is missing a canonical applicationId.",
       safeMessage: "Application registration discovery returned an invalid response.",
       httpStatus: 502,
     });
@@ -207,19 +294,19 @@ export async function discoverVastAllianceIdentity(
     identity.primaryOrigin,
     "Discovered primaryOrigin",
   );
-  if (discoveredPrimaryOrigin !== appOrigin) {
+  if (staticAppOrigin && discoveredPrimaryOrigin !== staticAppOrigin) {
     throw new AuthError({
       code: "CONFIGURATION_INVALID",
-      message: `Discovered primaryOrigin "${discoveredPrimaryOrigin}" does not match requesting origin "${appOrigin}".`,
+      message: `Discovered primaryOrigin "${discoveredPrimaryOrigin}" does not match configured origin "${staticAppOrigin}".`,
       safeMessage: "Discovered application origin does not match requesting application.",
       httpStatus: 400,
     });
   }
 
   const callbackUrlOrigin = normalizeHttpOrigin(identity.callbackUrl, "Discovered callbackUrl");
-  const expectedCallbackUrl = deriveCanonicalCallbackUrl(appOrigin);
+  const expectedCallbackUrl = deriveCanonicalCallbackUrl(discoveredPrimaryOrigin);
   if (
-    callbackUrlOrigin !== appOrigin ||
+    callbackUrlOrigin !== discoveredPrimaryOrigin ||
     new URL(identity.callbackUrl).pathname !== "/api/auth/callback"
   ) {
     throw new AuthError({
@@ -239,7 +326,37 @@ export async function discoverVastAllianceIdentity(
     });
   }
 
-  return { identity, authClient, authServerOrigin, appOrigin };
+  let effectiveOrigin = discoveredPrimaryOrigin;
+  let matchedCallbackUrl = identity.callbackUrl;
+
+  if (options?.requestOrigin && !staticAppOrigin) {
+    const normalizedRequest = normalizeHttpOrigin(options.requestOrigin, "Request origin");
+    const permittedMatch = isRequestOriginPermittedByIdentity(
+      normalizedRequest,
+      discoveredPrimaryOrigin,
+      identity,
+    );
+    if (!permittedMatch) {
+      throw new AuthError({
+        code: "CONFIGURATION_INVALID",
+        message: `Request origin "${normalizedRequest}" does not match registered application origin "${discoveredPrimaryOrigin}".`,
+        safeMessage: "Request origin does not match registered application origin.",
+        httpStatus: 400,
+      });
+    }
+    if (normalizedRequest !== discoveredPrimaryOrigin) {
+      effectiveOrigin = normalizedRequest;
+      matchedCallbackUrl = permittedMatch;
+    }
+  }
+
+  return {
+    identity,
+    authClient,
+    authServerOrigin,
+    appOrigin: effectiveOrigin,
+    matchedCallbackUrl,
+  };
 }
 
 /**
@@ -251,20 +368,15 @@ export async function initiateYetVastGoogleLogin(
 ): Promise<VastAllianceLoginInitiationResult> {
   const options: VastAllianceOAuthFlowOptions =
     typeof originOrOptions === "string"
-      ? { appOrigin: resolveAppOrigin(originOrOptions) }
-      : {
-          ...originOrOptions,
-          appOrigin: originOrOptions.appOrigin
-            ? normalizeHttpOrigin(originOrOptions.appOrigin, "Application origin")
-            : resolveAppOrigin(originOrOptions.requestOrigin),
-        };
+      ? { requestOrigin: originOrOptions }
+      : originOrOptions;
 
-  const { identity, authClient, authServerOrigin, appOrigin } =
+  const { identity, authClient, authServerOrigin, appOrigin, matchedCallbackUrl } =
     await discoverVastAllianceIdentity(options);
 
   const redirectResult = await authClient.createAuthorizeRedirect({
     provider: "google",
-    redirectUri: identity.callbackUrl,
+    redirectUri: matchedCallbackUrl,
   });
 
   if (redirectResult.applicationId !== identity.applicationId) {
@@ -297,21 +409,19 @@ export async function exchangeYetVastCode(params: {
   customJwksUrl?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
 }): Promise<VastAllianceCodeExchangeResult> {
-  const resolvedOrigin = params.appOrigin
-    ? normalizeHttpOrigin(params.appOrigin, "Application origin")
-    : resolveAppOrigin(params.requestOrigin);
-
-  const { identity, authClient, appOrigin } = await discoverVastAllianceIdentity({
-    appOrigin: resolvedOrigin,
-    authServerOrigin: params.authServerOrigin,
-    customJwksUrl: params.customJwksUrl,
-    fetchImpl: params.fetchImpl,
-  });
+  const { identity, authClient, appOrigin, matchedCallbackUrl } =
+    await discoverVastAllianceIdentity({
+      appOrigin: params.appOrigin,
+      requestOrigin: params.requestOrigin,
+      authServerOrigin: params.authServerOrigin,
+      customJwksUrl: params.customJwksUrl,
+      fetchImpl: params.fetchImpl,
+    });
 
   const exchangeResult = await authClient.exchangeCallback({
     code: params.code,
     codeVerifier: params.codeVerifier,
-    redirectUri: identity.callbackUrl,
+    redirectUri: matchedCallbackUrl,
   });
 
   if (

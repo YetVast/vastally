@@ -11,7 +11,7 @@
 | Feature | Status | Primary Files | Verification Evidence | Known Limitations |
 |---|---|---|---|---|
 | **Yet Vast Private Package Standard** | Tested | `.npmrc`, `package.json` | Isolated `npm view @yetvast/auth` with `${NODE_AUTH_TOKEN}`, `npm install` green | PAT required in CI/Vercel |
-| **Yet Vast Auth Google Sign-In** | Tested | `lib/auth/oauth.ts`, `app/api/auth/*` | Origin discovery (`createYetVastAuthClient`), authorize redirect, callback code exchange, session & logout tests | Requires Vercel env `NEXT_PUBLIC_APP_ORIGIN` without `YETVAST_APP_ID` |
+| **Yet Vast Auth Google Sign-In** | Tested | `lib/auth/oauth.ts`, `app/api/auth/*` | Authenticated `clientSecret` and origin-based dynamic configuration resolution (`createYetVastAuthClient`), authorize redirect, callback code exchange, session & logout tests | Confidential server mode resolves `primaryOrigin` centrally via `YETVAST_AUTH_CLIENT_SECRET`; public mode falls back to `NEXT_PUBLIC_APP_ORIGIN` |
 | **Session & Identity Boundaries** | Tested | `lib/auth/session.ts` | 4 passing unit tests in `tests/auth-session.test.ts` | Host-bound `yv_alliance_session` cookie |
 | **Application Roles (`ADMIN`, `MATCH_SEEKER`)** | Tested | `lib/auth/rbac.ts`, `app/adminDahsboard/page.tsx` | Tests in `tests/auth-session.test.ts` for `YETVAST_APP_ADMIN_USER_IDS` | Immutable server-only allowlist |
 | **Profile ID Generator** | Tested | `lib/profile-id/generator.ts` | 7 passing unit tests in `tests/profile-id.test.ts` | Format `FIRST5YYYYmmmDDHHmmxxx`, 10 retry ceiling |

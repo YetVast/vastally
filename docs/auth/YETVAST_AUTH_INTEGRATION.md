@@ -2,9 +2,9 @@
 
 **Standard ID:** YVA-AUTH-INT-001  
 **Authority:** Yet Vast Auth (`https://auth.yetvast.com`)  
-**Package:** `@yetvast/auth@^0.3.1`  
+**Package:** `@yetvast/auth@^0.3.2`  
 **Registry:** `https://npm.pkg.github.com`  
-**Effective Date:** 2026-11-26  
+**Effective Date:** 2026-11-29  
 
 ---
 
@@ -13,7 +13,7 @@
 VastAlliance consumes Yet Vast Auth for central identity. It does not maintain a competing identity store, user registry, or password database.
 
 ### 1.1 Identity Principles
-- **Dynamic Origin-Based Discovery:** VastAlliance never hardcodes or overrides `YETVAST_APP_ID`. `@yetvast/auth/server` (`createYetVastAuthClient`) discovers the canonical registered `applicationId` and `/api/auth/callback` URI dynamically from `https://auth.yetvast.com/api/applications/discover` using the verified application origin (`NEXT_PUBLIC_APP_ORIGIN` / runtime origin).
+- **Dynamic Configuration & Identity Resolution:** VastAlliance never hardcodes or overrides `YETVAST_APP_ID`. When `YETVAST_AUTH_CLIENT_SECRET` is configured, `@yetvast/auth/server` (`createYetVastAuthClient`) dynamically resolves canonical `applicationId`, `primaryOrigin`, `callbackUrl`, and `allowedRedirectUris` via authenticated `POST https://auth.yetvast.com/api/applications/discover`—enabling Next.js Server Components (such as `/admin/settings`) and background operations to run without duplicating `NEXT_PUBLIC_APP_ORIGIN` or trusting arbitrary browser-supplied request origins. For public-client flows without `clientSecret`, it resolves via `GET /api/applications/discover?origin=...`.
 - **Central Identity:** Canonical `yvUserId` derived from verified Google identity (e.g., `yvnowyv`).
 - **Single Identity Provider:** Google is the sole persistent identity provider in V0. GitHub sign-in is not enabled.
 - **Host-Bound Session:** VastAlliance manages its own local session cookie (`yv_alliance_session`) containing the verified `yvUserId`, application role (`ADMIN` vs. `MATCH_SEEKER`), display name, and session expiry.
@@ -53,15 +53,17 @@ sequenceDiagram
 
 VastAlliance uses `createYetVastAuthClient` from `@yetvast/auth/server` inside [lib/auth/oauth.ts](../../lib/auth/oauth.ts):
 
-### 3.1 Client Initialization & Origin Discovery
+### 3.1 Client Initialization & Dynamic Configuration Resolution
 ```typescript
 import { createYetVastAuthClient } from "@yetvast/auth/server";
 
+// Confidential server mode (no NEXT_PUBLIC_APP_ORIGIN duplication required):
 const authClient = createYetVastAuthClient({
   authServerOrigin: process.env.YETVAST_AUTH_ORIGIN || "https://auth.yetvast.com",
-  appOrigin, // Resolved from NEXT_PUBLIC_APP_ORIGIN / APP_ORIGIN and validated against request origin
+  clientSecret: process.env.YETVAST_AUTH_CLIENT_SECRET,
 });
 
+// Resolves canonical applicationId, primaryOrigin, callbackUrl, and allowedRedirectUris
 const discoveredIdentity = await authClient.discoverIdentity();
 ```
 

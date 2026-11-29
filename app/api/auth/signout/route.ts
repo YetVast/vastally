@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveAppOrigin } from "@/lib/auth/oauth";
+import { resolveTrustedAppOrigin } from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 
-function handleSignOut(request: NextRequest) {
+async function handleSignOut(request: NextRequest) {
   let origin: string;
   try {
-    origin = resolveAppOrigin(request.nextUrl.origin);
+    origin = await resolveTrustedAppOrigin(request.nextUrl.origin);
   } catch {
     origin = request.nextUrl.origin;
   }

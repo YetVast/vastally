@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeYetVastCode, resolveAppOrigin } from "@/lib/auth/oauth";
+import { exchangeYetVastCode, resolveTrustedAppOrigin } from "@/lib/auth/oauth";
 import { resolveUserRole } from "@/lib/auth/rbac";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
 
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
 
   let origin: string;
   try {
-    origin = resolveAppOrigin(request.nextUrl.origin);
+    origin = await resolveTrustedAppOrigin(request.nextUrl.origin);
   } catch (error) {
     return NextResponse.json(
       {
