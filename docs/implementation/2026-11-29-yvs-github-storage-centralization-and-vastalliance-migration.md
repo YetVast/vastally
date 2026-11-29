@@ -1,8 +1,10 @@
 # Implementation Record — YVS GitHub Storage Centralization, VastAlliance Migration & Documentation Compliance
 
 **Date:** 2026-11-29  
-**Workspaces Affected:** `yetvast-auth`, `yetvast-github-storage` (`@yetvast/github-storage`), `vastally` (`VastAlliance`)  
+**Workspaces Affected:** `yetvast-auth` (`packages/auth`, `packages/github-storage`), `vastally` (`VastAlliance`)  
 **Audit Baseline:** [YVS_GITHUB_INTEGRATION_ARCHITECTURE_AUDIT.md](../architecture/integrations/YVS_GITHUB_INTEGRATION_ARCHITECTURE_AUDIT.md)  
+
+> **Architectural Correction Note (2026-11-29):** The initial standalone `@yetvast/github-storage` package directory was consolidated directly into the `yetvast-auth` monorepo at `yetvast-auth/packages/github-storage/`. No separate `yetvast-github-storage` repository is maintained. See `yetvast-auth/docs/implementation/2026-11-29-consolidate-github-storage-into-yetvast-auth.md`.
 
 ---
 
@@ -371,7 +373,7 @@ Do not report a feature as complete merely because its code was written. Disting
   - `packages/auth/tests/github-storage-custody.test.ts` & `apps/auth-server/tests/github-storage-routes.test.ts`
 
 ### 3. Shared Storage Package (`@yetvast/github-storage`) — `Implemented and verified` (unit tests; not remotely published per safeguard)
-- **Created standalone package at `c:\Users\yviyv\yvscodes\YetVastSolutions\yetvast-github-storage`:**
+- **Package location (`yetvast-auth/packages/github-storage`, consolidated from initial standalone directory):**
   - `.npmrc` (`@yetvast:registry=https://npm.pkg.github.com` + `${NODE_AUTH_TOKEN}`), `package.json` (`publishConfig.registry = "https://npm.pkg.github.com"`, `access: "restricted"`, `files: ["dist"]`), `tsconfig.json`, `tsconfig.build.json`
   - `src/errors.ts` (`GitHubStorageError`, `GitHubBatchRollbackError`, `assertServerRuntime`)
   - `src/types.ts` (`GitHubCredentialProvider`, repo/file/tree/batch interfaces)
@@ -406,9 +408,9 @@ Do not report a feature as complete merely because its code was written. Disting
 
 | Repository / Package | Command | Result Observed |
 |---|---|---|
-| `yetvast-github-storage` (`@yetvast/github-storage`) | `npm.cmd run typecheck` | **Passed** (0 errors) |
-| `yetvast-github-storage` | `npm.cmd test` | **Passed** — 1 file, **6/6 tests passed** (`2.39s`) |
-| `yetvast-github-storage` | `npm.cmd run build` | **Passed** (`tsc -p tsconfig.build.json`) |
+| `yetvast-auth` (`packages/github-storage`, `@yetvast/github-storage`) | `npm.cmd run typecheck` | **Passed** (0 errors) |
+| `yetvast-auth` (`packages/github-storage`) | `npm.cmd test` | **Passed** — 1 file, **6/6 tests passed** (`2.39s`) |
+| `yetvast-auth` (`packages/github-storage`) | `npm.cmd run build` | **Passed** (`tsc -p tsconfig.build.json`) |
 | `yetvast-auth` | `npm.cmd run build:packages` | **Passed** (`@yetvast/auth`, `@yetvast/auth-ui`) |
 | `yetvast-auth` | `npm.cmd run typecheck` | **Passed** across all 4 workspaces |
 | `yetvast-auth` | `npm.cmd test` (after final cleanup edit) | **Passed** — `@yetvast/auth`: 24 files, **261/261**; `@yetvast/auth-ui`: 1 file, **20/20**; `@yetvast/auth-server`: 12 files, **156/156** (total **437/437 passed**) |
