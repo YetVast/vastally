@@ -174,30 +174,32 @@ export interface PublicVastAllianceConfig {
   displayName: string;
 }
 
-/** Server-persisted GitHub storage connection record (token encrypted at rest) */
+/** Non-secret server-persisted reference to the central Yet Vast Auth GitHub storage grant */
 export interface GitHubConnectionRecord {
   id: "github_storage";
+  grantId: string;
   githubLogin: string;
-  githubUserId: number;
+  githubUserId: string | number;
   githubName?: string;
   repoName: string; // Always "YVSApps_Data_VastAlliance"
   repoId?: number;
   repoFullName?: string;
   isPrivate?: boolean;
   defaultBranch?: string;
-  encryptedToken: string;
   connectedByYvUserId: string;
   connectedAt: string;
   updatedAt: string;
   status: "CONNECTED" | "EXPIRED" | "REVOKED" | "DISCONNECTED";
+  statusReason?: string;
 }
 
 /** Safe client-facing GitHub repository connection status (never exposes token) */
 export interface GitHubConnectionStatusDto {
   connected: boolean;
-  authSource?: "oauth" | "env_pat";
+  grantId?: string;
+  authSource?: "yetvast_central_github_app" | "yetvast_central_oauth" | "oauth";
   githubLogin?: string;
-  githubUserId?: number;
+  githubUserId?: string | number;
   repoName: string;
   repoId?: number;
   repoFullName?: string;

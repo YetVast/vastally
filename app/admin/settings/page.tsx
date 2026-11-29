@@ -1,7 +1,10 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { adminConfigService } from "@/services/admin-config.service";
-import { checkGitHubConnectionStatus } from "@/lib/github/github-storage-auth";
+import {
+  checkGitHubConnectionStatus,
+  syncConnectedGitHubGrant,
+} from "@/lib/github/github-storage-auth";
 import { AdminSettingsForm } from "./AdminSettingsForm";
 import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
@@ -9,7 +12,7 @@ import Link from "next/link";
 export default async function AdminSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ github?: string; github_error?: string }>;
+  searchParams: Promise<{ github?: string; grant_id?: string; github_error?: string }>;
 }) {
   const user = await getSessionUser();
 
@@ -54,8 +57,22 @@ export default async function AdminSettingsPage({
     );
   }
 
-  const [{ github, github_error }, config, githubStatus] = await Promise.all([
-    searchParams,
+  const params = await searchParams;
+  const { github, grant_id, github_error } = params;
+
+  let syncError = github_error;
+  if (github === "connected") {
+    try {
+      await syncConnectedGitHubGrant({
+        grantId: grant_id,
+        adminYvUserId: user.yvUserId,
+      });
+    } catch (err) {
+      syncError = err instanceof Error ? err.message : "Failed to verify GitHub storage grant.";
+    }
+  }
+
+  const [config, githubStatus] = await Promise.all([
     adminConfigService.getConfig(user),
     checkGitHubConnectionStatus(),
   ]);
@@ -64,8 +81,8 @@ export default async function AdminSettingsPage({
     <AdminSettingsForm
       initialConfig={config}
       initialGitHubStatus={githubStatus}
-      oauthSuccess={github === "connected"}
-      oauthError={github_error}
+      oauthSuccess={github === "connected" && !syncError}
+      oauthError={syncError}
     />
   );
 }

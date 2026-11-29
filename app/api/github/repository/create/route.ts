@@ -24,10 +24,10 @@ export async function POST() {
         repository: {
           id: result.repository.id,
           name: result.repository.name,
-          fullName: result.repository.full_name,
+          fullName: result.repository.fullName,
           private: result.repository.private,
-          defaultBranch: result.repository.default_branch,
-          owner: result.repository.owner.login,
+          defaultBranch: result.repository.defaultBranch,
+          owner: result.repository.ownerLogin,
         },
       },
       { status: 200 }

@@ -304,7 +304,7 @@ export function AdminSettingsForm({
         )}
 
         <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap" }}>
-          <a href="/api/auth/github/connect" className={styles.primaryBtn} style={{ textDecoration: "none" }}>
+          <a href="/api/github/connect" className={styles.primaryBtn} style={{ textDecoration: "none" }}>
             {githubStatus?.connected ? "Reconnect GitHub Account" : "Connect GitHub Account"}
           </a>
 
@@ -332,7 +332,7 @@ export function AdminSettingsForm({
             Refresh Status
           </button>
 
-          {githubStatus?.connected && githubStatus.authSource === "oauth" && (
+          {githubStatus?.connected && (
             <button
               type="button"
               className={styles.secondaryBtn}

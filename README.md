@@ -11,7 +11,8 @@ VastAlliance is a personal bio-data profile management and administration platfo
 ## Shared Ecosystem Dependencies
 
 Consumes official Yet Vast Solutions shared packages via private GitHub Packages registry (`npm.pkg.github.com`):
-- `@yetvast/auth@^0.3.0`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, and server JWKS verification.
+- `@yetvast/auth@^0.3.0`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, server JWKS verification, and central GitHub storage grant brokerage (`createGitHubStorageConnectIntent`, `getGitHubStorageStatus`, `brokerGitHubStorageToken`, `revokeGitHubStorageGrant`).
+- `@yetvast/github-storage@^0.1.0`: Shared server-only GitHub repository discovery, provisioning, file/tree CRUD, binary asset handling, rate-limit backoff, SHA conflict retry, and batch rollback adapter (`createYetVastCredentialProvider`).
 
 Package downloads are authorized via `${NODE_AUTH_TOKEN}` specified in `.npmrc` according to `YVS-STD-2026-PKG-001`.
 
@@ -40,9 +41,17 @@ npm run build
 ## Documentation Index
 
 - [Architecture Overview](docs/architecture/ARCHITECTURE.md)
+- [YVS GitHub Integration Architecture Audit](docs/architecture/integrations/YVS_GITHUB_INTEGRATION_ARCHITECTURE_AUDIT.md)
 - [Yet Vast Auth Integration Specification](docs/auth/YETVAST_AUTH_INTEGRATION.md)
 - [Profile Data Model & ID Generation](docs/data/PROFILE_DATA_MODEL.md)
+- [Biodata Parser Accuracy Report](docs/data/VASTALLY_BIODATA_PARSER_ACCURACY_REPORT.md)
 - [Authorization & Security Controls](docs/security/AUTHORIZATION_AND_SECURITY.md)
 - [Implementation Status Tracker](docs/implementation/IMPLEMENTATION_STATUS.md)
 - [Architecture Decision Records (ADRs)](docs/decisions/ARCHITECTURE_DECISIONS.md)
 - [V0 Implementation Record](docs/implementation/2026-11-16-vastalliance-v0-foundation.md)
+- [GitHub Storage Centralization & Migration](docs/implementation/2026-11-29-yvs-github-storage-centralization-and-vastalliance-migration.md)
+- [Post-Implementation Technical Audits](docs/implementation/audits/VASTALLY_POST_IMPLEMENTATION_AUDIT.md)
+- [Seeker Implementation Audit](docs/implementation/audits/VASTALLY_SEEKER_IMPLEMENTATION_AUDIT.md)
+- [Document Extraction Plan & Implementation](docs/implementation/document-extraction/VASTALLY_DOCUMENT_EXTRACTION_IMPLEMENTATION.md)
+- [Final Biodata Editor Implementation](docs/implementation/biodata-editor/VASTALLY_FINAL_BIODATA_EDITOR_IMPLEMENTATION.md)
+- [Biodata Review UX Improvement](docs/implementation/ux/VASTALLY_BIODATA_REVIEW_UX_IMPROVEMENT.md)

@@ -14,7 +14,8 @@ import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submiss
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { DATA_REPO_NAME, storeAdminGitHubConnection } from "@/lib/github/github-storage-auth";
+import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
+import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import { VastSessionUser } from "@/types/user";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
@@ -63,26 +64,30 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+    const ghConnectionStore = new InMemoryGitHubConnectionStore();
+    setGitHubConnectionStoreForTesting(ghConnectionStore);
 
-    delete process.env.GITHUB_PAT;
-    delete process.env.GITHUB_REPO_OWNER;
     process.env.GITHUB_REPO_BRANCH = "main";
-    process.env.CREDENTIAL_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+    process.env.YETVAST_AUTH_ORIGIN = "https://auth.yetvast.com";
+    process.env.NEXT_PUBLIC_APP_ORIGIN = "http://localhost:3000";
+    process.env.YETVAST_AUTH_CLIENT_SECRET = "test-va-client-secret-1234";
+    clearApplicationDiscoveryCache();
 
-    await storeAdminGitHubConnection({
-      yvUserId: "admin_yv",
-      token: "gho_test_admin_oauth_token",
-      githubUser: { login: "yetvast-admin", id: 999, name: "YetVast Admin" },
-      repo: {
-        id: 777001,
-        name: DATA_REPO_NAME,
-        full_name: `yetvast-admin/${DATA_REPO_NAME}`,
-        private: true,
-        default_branch: "main",
-        html_url: `https://github.com/yetvast-admin/${DATA_REPO_NAME}`,
-        owner: { login: "yetvast-admin" },
-      },
+    await ghConnectionStore.saveConnection({
+      id: "github_storage",
+      grantId: "ghgrant_test_1",
+      githubLogin: "yetvast-admin",
+      githubUserId: "999",
+      githubName: "YetVast Admin",
+      repoName: DATA_REPO_NAME,
+      repoId: 777001,
+      repoFullName: `yetvast-admin/${DATA_REPO_NAME}`,
+      isPrivate: true,
+      defaultBranch: "main",
+      connectedByYvUserId: "admin_yv",
+      connectedAt: "2026-11-27T08:00:00Z",
+      updatedAt: "2026-11-27T08:00:00Z",
+      status: "CONNECTED",
     });
 
     mockSessionHolder.user = null;
@@ -185,6 +190,33 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     // 6. Successful valid upload (mocked GitHub API targeting YVSApps_Data_VastAlliance)
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = String(input);
+      if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
+        return new Response(
+          JSON.stringify({
+            applicationId: "vastalliance-test-app",
+            name: "VastAlliance",
+            primaryOrigin: "http://localhost:3000",
+            callbackUrl: "http://localhost:3000/api/auth/callback",
+            status: "APPROVED",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/token") {
+        return new Response(
+          JSON.stringify({
+            grantId: "ghgrant_test_1",
+            applicationId: "vastalliance-test-app",
+            tenancyMode: "app_delegated",
+            accessToken: "ghs_central_brokered_token",
+            authMechanism: "github_app_installation",
+            githubLogin: "yetvast-admin",
+            githubAccountId: "999",
+            scopes: [],
+          }),
+          { status: 200 },
+        );
+      }
       if ((!init?.method || init.method === "GET") && url.endsWith(`/repos/yetvast-admin/${DATA_REPO_NAME}`)) {
         return new Response(
           JSON.stringify({
@@ -265,7 +297,46 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
   it("enforces strict permissions and path traversal checks on GET /api/github-content", async () => {
     const { GET: githubContentGet } = await import("@/app/api/github-content/route");
 
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
+        return new Response(
+          JSON.stringify({
+            applicationId: "vastalliance-test-app",
+            name: "VastAlliance",
+            primaryOrigin: "http://localhost:3000",
+            callbackUrl: "http://localhost:3000/api/auth/callback",
+            status: "APPROVED",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/token") {
+        return new Response(
+          JSON.stringify({
+            grantId: "ghgrant_test_1",
+            applicationId: "vastalliance-test-app",
+            tenancyMode: "app_delegated",
+            accessToken: "ghs_central_brokered_token",
+            authMechanism: "github_app_installation",
+            githubLogin: "yetvast-admin",
+            githubAccountId: "999",
+            scopes: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/contents/")) {
+        return new Response(
+          JSON.stringify({
+            type: "file",
+            sha: "cfg_sha",
+            size: 4,
+            content: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"),
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200 });
     }) as typeof fetch;
 
@@ -338,25 +409,82 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
   it("enforces admin authorization on GitHub connection & repository provisioning endpoints", async () => {
     const { GET: ghConnGet, DELETE: ghConnDelete } = await import("@/app/api/github/connection/route");
     const { POST: ghRepoCreatePost } = await import("@/app/api/github/repository/create/route");
-    const { GET: ghConnectGet } = await import("@/app/api/auth/github/connect/route");
+    const { GET: ghConnectGet } = await import("@/app/api/github/connect/route");
 
     // Unauthenticated -> 401
     mockSessionHolder.user = null;
     expect((await ghConnGet()).status).toBe(401);
     expect((await ghRepoCreatePost()).status).toBe(401);
-    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/auth/github/connect"))).status).toBe(401);
+    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status).toBe(401);
 
     // Match Seeker -> 403
     mockSessionHolder.user = seekerUser;
     expect((await ghConnGet()).status).toBe(403);
     expect((await ghConnDelete()).status).toBe(403);
     expect((await ghRepoCreatePost()).status).toBe(403);
-    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/auth/github/connect"))).status).toBe(403);
+    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status).toBe(403);
 
     // Admin -> allowed and never leaks token
     mockSessionHolder.user = adminUser;
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input);
+      if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
+        return new Response(
+          JSON.stringify({
+            applicationId: "vastalliance-test-app",
+            name: "VastAlliance",
+            primaryOrigin: "http://localhost:3000",
+            callbackUrl: "http://localhost:3000/api/auth/callback",
+            status: "APPROVED",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/status") {
+        return new Response(
+          JSON.stringify({
+            connected: true,
+            grant: {
+              grantId: "ghgrant_test_1",
+              applicationId: "vastalliance-test-app",
+              yvUserId: "admin_yv",
+              tenancyMode: "app_delegated",
+              githubAccountId: "999",
+              githubLogin: "yetvast-admin",
+              authMechanism: "github_app_installation",
+              scopes: [],
+              status: "ACTIVE",
+              createdAt: "2026-11-27T08:00:00Z",
+              updatedAt: "2026-11-27T08:00:00Z",
+            },
+            policy: {
+              enabled: true,
+              tenancyMode: "app_delegated",
+              requiredCapabilities: {
+                repositoryRead: true,
+                repositoryWrite: true,
+                repositoryCreate: true,
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/token") {
+        return new Response(
+          JSON.stringify({
+            grantId: "ghgrant_test_1",
+            applicationId: "vastalliance-test-app",
+            tenancyMode: "app_delegated",
+            accessToken: "gho_test_admin_oauth_token",
+            authMechanism: "github_app_installation",
+            githubLogin: "yetvast-admin",
+            githubAccountId: "999",
+            scopes: [],
+          }),
+          { status: 200 },
+        );
+      }
       if (url === "https://api.github.com/user") {
         return new Response(JSON.stringify({ login: "yetvast-admin", id: 999 }), { status: 200 });
       }

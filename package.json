@@ -16,6 +16,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@yetvast/auth": "^0.3.0",
+    "@yetvast/github-storage": "^0.1.0",
     "firebase-admin": "^14.5.1",
     "lucide-react": "^0.468.0",
     "next": "15.1.11",
