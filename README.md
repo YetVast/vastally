@@ -11,7 +11,7 @@ VastAlliance is a personal bio-data profile management and administration platfo
 ## Shared Ecosystem Dependencies
 
 Consumes official Yet Vast Solutions shared packages published from `yetvast/yetvast-auth` via the private GitHub Packages registry (`https://npm.pkg.github.com`):
-- `@yetvast/auth@^0.3.0`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, server JWKS verification, and central GitHub storage grant brokerage (`createGitHubStorageConnectIntent`, `getGitHubStorageStatus`, `brokerGitHubStorageToken`, `revokeGitHubStorageGrant`).
+- `@yetvast/auth@^0.3.1`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, server JWKS verification, and central GitHub storage grant brokerage (`createGitHubStorageConnectIntent`, `getGitHubStorageStatus`, `brokerGitHubStorageToken`, `revokeGitHubStorageGrant`).
 - `@yetvast/github-storage@^0.1.0`: Shared server-only GitHub repository discovery, provisioning, file/tree CRUD, binary asset handling, rate-limit backoff, SHA conflict retry, and batch rollback adapter (`createYetVastCredentialProvider`), maintained in `yetvast-auth/packages/github-storage`.
 
 Package downloads are authorized via `${NODE_AUTH_TOKEN}` specified in `.npmrc` according to `YVS-STD-2026-PKG-001`.

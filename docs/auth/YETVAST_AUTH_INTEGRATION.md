@@ -2,7 +2,7 @@
 
 **Standard ID:** YVA-AUTH-INT-001  
 **Authority:** Yet Vast Auth (`https://auth.yetvast.com`)  
-**Package:** `@yetvast/auth@^0.3.0`  
+**Package:** `@yetvast/auth@^0.3.1`  
 **Registry:** `https://npm.pkg.github.com`  
 **Effective Date:** 2026-11-26  
 
