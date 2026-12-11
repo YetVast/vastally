@@ -10,12 +10,14 @@ import {
   ImageIcon,
   Loader2,
   Lock,
+  Phone,
   RefreshCw,
   Save,
   Settings,
   Unlink,
 } from "lucide-react";
 import Link from "next/link";
+import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 
 interface AdminSettingsFormProps {
   initialConfig: VastAllianceConfig;
@@ -59,9 +61,15 @@ export function AdminSettingsForm({
 
   const [pendingBrideImage, setPendingBrideImage] = useState<PendingImage | null>(null);
   const [pendingGroomImage, setPendingGroomImage] = useState<PendingImage | null>(null);
+  const [adminContactPhone, setAdminContactPhone] = useState(
+    initialConfig.adminContactPhone ?? ""
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saveSuccess, setSaveSuccess] = useState("");
+
+  const isPhoneDirty =
+    adminContactPhone.trim() !== (config.adminContactPhone ?? "").trim();
 
   const brideInputRef = useRef<HTMLInputElement>(null);
   const groomInputRef = useRef<HTMLInputElement>(null);
@@ -178,8 +186,8 @@ export function AdminSettingsForm({
   );
 
   const handleSave = async () => {
-    if (!pendingBrideImage && !pendingGroomImage) {
-      setSaveError("No changes to save. Upload at least one image.");
+    if (!pendingBrideImage && !pendingGroomImage && !isPhoneDirty) {
+      setSaveError("No changes to save. Update an image or the admin contact phone number.");
       return;
     }
 
@@ -197,6 +205,9 @@ export function AdminSettingsForm({
         body.groomSelectionImageBase64 = pendingGroomImage.base64;
         body.groomSelectionImageMimeType = pendingGroomImage.mimeType;
       }
+      if (isPhoneDirty) {
+        body.adminContactPhone = adminContactPhone.trim();
+      }
 
       const res = await fetch("/api/admin/settings", {
         method: "POST",
@@ -211,6 +222,7 @@ export function AdminSettingsForm({
 
       const data = await res.json();
       setConfig(data.config);
+      setAdminContactPhone(data.config.adminContactPhone ?? "");
       if (pendingBrideImage) {
         URL.revokeObjectURL(pendingBrideImage.previewUrl);
         previewUrlsRef.current.delete(pendingBrideImage.previewUrl);
@@ -487,6 +499,44 @@ export function AdminSettingsForm({
         </div>
       </div>
 
+      {/* Admin Contact Phone Number */}
+      <div className={styles.card}>
+        <h2 className={styles.cardTitle}>
+          <Phone size={18} style={{ display: "inline", marginRight: "0.4rem" }} />
+          C. Admin Contact Phone Number
+        </h2>
+
+        <div className={styles.fieldGroup}>
+          <label className={styles.fieldLabel} htmlFor="vastalliance-admin-contact-phone">
+            Admin Contact Phone Number
+          </label>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+            <input
+              id="vastalliance-admin-contact-phone"
+              type="tel"
+              value={adminContactPhone}
+              onChange={(e) => {
+                setAdminContactPhone(e.target.value);
+                setSaveError("");
+                setSaveSuccess("");
+              }}
+              placeholder="e.g. +91 9876543210"
+              className={styles.textInput}
+              style={{ flex: "1 1 240px" }}
+            />
+            {adminContactPhone.trim() && (
+              <ContactActionLinks
+                value={adminContactPhone}
+                label="Admin Contact"
+              />
+            )}
+          </div>
+          <span className={styles.fieldHint}>
+            Shown to seekers with a &ldquo;Contact admin&rdquo; notice when a duplicate seeker profile is detected during Add Profile.
+          </span>
+        </div>
+      </div>
+
       {/* Feedback alerts */}
       {saveSuccess && (
         <div className={styles.alertSuccess}>
@@ -507,7 +557,7 @@ export function AdminSettingsForm({
           type="button"
           className={styles.primaryBtn}
           onClick={handleSave}
-          disabled={isSaving || (!pendingBrideImage && !pendingGroomImage)}
+          disabled={isSaving || (!pendingBrideImage && !pendingGroomImage && !isPhoneDirty)}
         >
           {isSaving ? (
             <>

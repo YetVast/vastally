@@ -2,10 +2,19 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // VastAlliance V0 Security Policy
-    // Client-side direct reads and writes to Firestore are forbidden.
-    // All profile queries and administrative mutations are executed strictly
-    // via Firebase Admin SDK on the Next.js server authority.
+    // VastAlliance Security Policy
+    // Client-side direct reads and writes to Firestore are forbidden across all collections,
+    // including `seekers` and `seeker_name_index`.
+    // All profile, seeker, configuration, and moderation reads/writes are executed strictly
+    // via Firebase Admin SDK on the trusted Next.js server authority.
+    match /seekers/{seekerId} {
+      allow read, write: if false;
+    }
+
+    match /seeker_name_index/{nameKey} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

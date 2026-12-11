@@ -2,9 +2,11 @@ import { getSessionUser } from "@/lib/auth/session";
 import { profileService } from "@/services/profile.service";
 import { submissionService } from "@/services/submission.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
+import { seekerService } from "@/services/seeker.service";
 import { adminConfigService } from "@/services/admin-config.service";
 import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
+import { SeekerRecord } from "@/types/seeker";
 import Link from "next/link";
 import { AlertCircle, ShieldAlert, Sparkles, UserCheck } from "lucide-react";
 
@@ -20,17 +22,20 @@ export default async function HomePage({
   let initialSubmissions: any[] = [];
   let seekerSubmission = null;
   let publicConfig = null;
+  let ownSeekers: SeekerRecord[] = [];
   if (user) {
-    const [prof, subs, seekerSub, pubCfg] = await Promise.all([
+    const [prof, subs, seekerSub, pubCfg, seekers] = await Promise.all([
       profileService.getOwnProfile(user),
       submissionService.listUserSubmissions(user),
       seekerSubmissionService.getOwnSubmission(user),
       adminConfigService.getPublicConfig(),
+      seekerService.listOwnSeekers(user),
     ]);
     initialProfile = prof;
     initialSubmissions = subs;
     seekerSubmission = seekerSub;
     publicConfig = pubCfg;
+    ownSeekers = seekers;
   }
 
   return (
@@ -191,6 +196,57 @@ export default async function HomePage({
               >
                 Go to Admin Dashboard →
               </Link>
+            </div>
+          )}
+
+          {ownSeekers.length > 0 && (
+            <div
+              style={{
+                backgroundColor: "var(--card)",
+                border: "1px solid var(--brand-border)",
+                borderRadius: "var(--radius-md)",
+                padding: "1rem 1.25rem",
+                marginBottom: "1.5rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.65rem",
+              }}
+            >
+              <div style={{ fontSize: "0.9rem", fontWeight: 700, color: "var(--foreground)" }}>
+                Your Seeker Bio-Data Profile{ownSeekers.length > 1 ? "s" : ""}
+              </div>
+              {ownSeekers.map((s) => (
+                <div
+                  key={s.seekerUniqueId}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "0.6rem",
+                    fontSize: "0.875rem",
+                  }}
+                >
+                  <div>
+                    <strong>{s.fullName}</strong> ({s.candidateIdentity}) ·{" "}
+                    <code>{s.seekerUniqueId}</code>
+                  </div>
+                  <Link
+                    href={`/editBioData/${encodeURIComponent(s.seekerUniqueId)}`}
+                    style={{
+                      padding: "0.4rem 0.85rem",
+                      backgroundColor: "var(--primary)",
+                      color: "var(--primary-foreground)",
+                      borderRadius: "var(--radius-md)",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      textDecoration: "none",
+                    }}
+                  >
+                    Edit Bio-Data →
+                  </Link>
+                </div>
+              ))}
             </div>
           )}
 

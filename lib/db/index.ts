@@ -16,6 +16,9 @@ import { FirestoreConfigStore } from "./firestore-config-store";
 import { IGitHubConnectionStore } from "./github-connection-types";
 import { InMemoryGitHubConnectionStore } from "./in-memory-github-connection-store";
 import { FirestoreGitHubConnectionStore } from "./firestore-github-connection-store";
+import { ISeekerStore } from "./seeker-types";
+import { InMemorySeekerStore } from "./in-memory-seeker-store";
+import { FirestoreSeekerStore } from "./firestore-seeker-store";
 
 let currentStore: IProfileStore | null = null;
 let currentSubmissionStore: ISubmissionStore | null = null;
@@ -23,6 +26,7 @@ let currentNotificationStore: INotificationStore | null = null;
 let currentSeekerSubmissionStore: ISeekerSubmissionStore | null = null;
 let currentConfigStore: IConfigStore | null = null;
 let currentGitHubConnectionStore: IGitHubConnectionStore | null = null;
+let currentSeekerStore: ISeekerStore | null = null;
 
 function hasFirebase(): boolean {
   return (
@@ -164,4 +168,29 @@ export function getGitHubConnectionStore(): IGitHubConnectionStore {
 
 export function setGitHubConnectionStoreForTesting(store: IGitHubConnectionStore | null) {
   currentGitHubConnectionStore = store;
+}
+
+export function getSeekerStore(): ISeekerStore {
+  if (currentSeekerStore) {
+    return currentSeekerStore;
+  }
+
+  if (hasFirebase() && process.env.NODE_ENV === "production") {
+    try {
+      currentSeekerStore = new FirestoreSeekerStore();
+      return currentSeekerStore;
+    } catch (err) {
+      console.warn(
+        "Failed to initialize FirestoreSeekerStore, falling back to in-memory:",
+        err
+      );
+    }
+  }
+
+  currentSeekerStore = new InMemorySeekerStore();
+  return currentSeekerStore;
+}
+
+export function setSeekerStoreForTesting(store: ISeekerStore | null) {
+  currentSeekerStore = store;
 }

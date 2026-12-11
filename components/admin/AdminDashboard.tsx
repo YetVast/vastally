@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { AdminStats, CreationSource, ProfileRecord, ProfileStatus } from "@/types/profile";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
-import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
+import { SeekerRecord, SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
 import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { VastSessionUser } from "@/types/user";
 import { ProfileForm } from "@/components/profile/ProfileForm";
@@ -50,9 +50,9 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
   const [totalCount, setTotalCount] = useState(0);
 
   // Modal States
-  const [showAddModal, setShowAddModal] = useState(false);
   const [editingProfile, setEditingProfile] = useState<ProfileRecord | null>(null);
   const [viewingProfile, setViewingProfile] = useState<ProfileRecord | null>(null);
+  const [viewingSeeker, setViewingSeeker] = useState<SeekerRecord | null>(null);
   const [moderatingProfile, setModeratingProfile] = useState<ProfileRecord | null>(null);
 
   // Moderation form state
@@ -60,8 +60,14 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
   const [modReason, setModReason] = useState("");
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
 
-  // Active Tab: Profiles vs Submissions
-  const [activeTab, setActiveTab] = useState<"profiles" | "submissions" | "seeker-submissions">("profiles");
+  // Active Tab: Profiles vs Seekers vs Submissions
+  const [activeTab, setActiveTab] = useState<
+    "profiles" | "seekers" | "submissions" | "seeker-submissions"
+  >("profiles");
+
+  // Seekers State (/addprofile -> seekers collection)
+  const [seekersList, setSeekersList] = useState<SeekerRecord[]>([]);
+  const [loadingSeekers, setLoadingSeekers] = useState(false);
 
   // Document Submissions State
   const [submissions, setSubmissions] = useState<DocumentSubmissionRecord[]>([]);
@@ -177,11 +183,31 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     }
   }, [seekerStatusFilter, isTestMode]);
 
+  const fetchSeekers = useCallback(async () => {
+    setLoadingSeekers(true);
+    try {
+      const res = await fetch("/api/admin/seekers");
+      if (res.ok) {
+        const data = await res.json();
+        setSeekersList(data.seekers || []);
+      }
+    } catch (err) {
+      console.error("Failed to load seekers:", err);
+    } finally {
+      setLoadingSeekers(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       const tabParam = sp.get("tab");
-      if (tabParam === "submissions" || tabParam === "seeker-submissions" || tabParam === "profiles") {
+      if (
+        tabParam === "submissions" ||
+        tabParam === "seeker-submissions" ||
+        tabParam === "profiles" ||
+        tabParam === "seekers"
+      ) {
         setActiveTab(tabParam);
       }
     }
@@ -205,10 +231,11 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
   useEffect(() => {
     fetchStats();
     fetchProfiles();
+    fetchSeekers();
     fetchSubmissions();
     fetchAdminNotifications();
     fetchSeekerSubmissions();
-  }, [fetchStats, fetchProfiles, fetchSubmissions, fetchAdminNotifications, fetchSeekerSubmissions]);
+  }, [fetchStats, fetchProfiles, fetchSeekers, fetchSubmissions, fetchAdminNotifications, fetchSeekerSubmissions]);
 
   // Handle Seeker Submission Review (Approve or Reject)
   const handleSeekerReviewAction = async (action: "APPROVE" | "REJECT") => {
@@ -430,12 +457,13 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
           >
             <Settings size={15} /> Edit VastAlliance
           </Link>
-          <button
+          <Link
+            href="/addprofile"
             className={styles.addProfileButton}
-            onClick={() => setShowAddModal(true)}
+            style={{ textDecoration: "none" }}
           >
             <Plus size={18} /> Add Profile (Admin)
-          </button>
+          </Link>
         </div>
       </div>
 
@@ -488,6 +516,15 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
           Candidate Profiles
           <span className={`${styles.tabBadge} ${activeTab === "profiles" ? styles.activeTabBadge : ""}`}>
             {stats?.totalProfiles || 0}
+          </span>
+        </button>
+        <button
+          className={`${styles.tabBtn} ${activeTab === "seekers" ? styles.activeTabBtn : ""}`}
+          onClick={() => setActiveTab("seekers")}
+        >
+          Seeker Profiles
+          <span className={`${styles.tabBadge} ${activeTab === "seekers" ? styles.activeTabBadge : ""}`}>
+            {seekersList.length}
           </span>
         </button>
         <button
@@ -999,32 +1036,139 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
         </>
       )}
 
-      {/* Add Profile Modal */}
-      {showAddModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent} style={{ maxWidth: "800px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-              <h2 className={styles.modalTitle}>Add Profile as Admin</h2>
+      {/* Seeker Profiles View (/addprofile -> seekers collection) */}
+      {activeTab === "seekers" && (
+        <>
+          <div className={styles.toolbar}>
+            <div style={{ fontSize: "0.9rem", color: "var(--muted-foreground)" }}>
+              Seeker profiles created via <code>/addprofile</code> (Firestore <code>seekers</code> collection).
+            </div>
+            <div className={styles.filterGroup}>
               <button
-                className={styles.secondaryBtn}
-                style={{ padding: "0.3rem 0.6rem" }}
-                onClick={() => setShowAddModal(false)}
+                className={styles.iconBtn}
+                title="Refresh seeker profiles"
+                onClick={fetchSeekers}
               >
-                Close
+                <RefreshCw size={16} />
               </button>
             </div>
-            <ProfileForm
-              currentUser={currentUser}
-              isAdminCreatingForOther={true}
-              onSuccess={() => {
-                setShowAddModal(false);
-                fetchStats();
-                fetchProfiles();
-              }}
-            />
           </div>
-        </div>
+
+          <div className={styles.tableContainer}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Seeker ID</th>
+                  <th>Candidate Name</th>
+                  <th>Type</th>
+                  <th>Birth Date &amp; Time</th>
+                  <th>Owner Identity</th>
+                  <th>Created By</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingSeekers ? (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: "center", padding: "2rem" }}>
+                      Loading seeker profiles...
+                    </td>
+                  </tr>
+                ) : seekersList.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: "center", padding: "2.5rem" }}>
+                      No seeker profiles created yet. Use Add Profile (Admin) to create one.
+                    </td>
+                  </tr>
+                ) : (
+                  seekersList.map((s) => (
+                    <tr key={s.seekerUniqueId}>
+                      <td>
+                        <span className={styles.profileIdText}>{s.seekerUniqueId}</span>
+                      </td>
+                      <td style={{ fontWeight: 600 }}>{s.fullName}</td>
+                      <td>
+                        <span className={`${styles.tagPill} ${styles.tagAdmin}`}>
+                          {s.candidateIdentity}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: "0.82rem" }}>
+                        {s.dateOfBirth} · {s.birthTime12h}
+                      </td>
+                      <td style={{ fontSize: "0.82rem" }}>
+                        {s.ownerEmail || s.ownerUserId || "Pending link"}
+                      </td>
+                      <td style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+                        {s.creationSource === "ADMIN" ? `Admin (${s.createdBy})` : "Seeker"}
+                      </td>
+                      <td>
+                        <div className={styles.actionButtons}>
+                          <button
+                            className={styles.iconBtn}
+                            title="View Seeker Bio-Data"
+                            onClick={() => setViewingSeeker(s)}
+                          >
+                            <Eye size={15} />
+                          </button>
+                          <Link
+                            href={`/editBioData/${encodeURIComponent(s.seekerUniqueId)}`}
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.3rem 0.65rem", fontSize: "0.78rem", textDecoration: "none" }}
+                          >
+                            <Edit2 size={13} style={{ marginRight: "4px" }} /> Edit Bio-Data
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
+
+      {/* View Seeker Read-Only Modal */}
+      {viewingSeeker && (() => {
+        const previewModel = buildBiodataPreviewViewModel(viewingSeeker.biodata);
+        return (
+          <div className={styles.modalOverlay}>
+            <div className={styles.modalContent} style={{ maxWidth: "780px" }}>
+              <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", alignItems: "center", flexWrap: "wrap" }}>
+                <span className={styles.profileIdText}>{viewingSeeker.seekerUniqueId}</span>
+                <span className={`${styles.tagPill} ${styles.tagAdmin}`}>
+                  {viewingSeeker.candidateIdentity}
+                </span>
+              </div>
+
+              <div style={{ maxHeight: "65vh", overflowY: "auto", marginBottom: "1rem" }}>
+                <BiodataProfileView
+                  name={previewModel.name}
+                  candidateDetails={previewModel.candidateDetails}
+                  employment={previewModel.employment}
+                  education={previewModel.education}
+                  familyDetails={previewModel.familyDetails}
+                  contactDetails={previewModel.contactDetails}
+                  showContactActions={true}
+                />
+              </div>
+
+              <div className={styles.modalActions}>
+                <Link
+                  href={`/editBioData/${encodeURIComponent(viewingSeeker.seekerUniqueId)}`}
+                  className={styles.primaryBtn}
+                  style={{ textDecoration: "none" }}
+                >
+                  Edit Bio-Data
+                </Link>
+                <button className={styles.secondaryBtn} onClick={() => setViewingSeeker(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Edit Profile Modal */}
       {editingProfile && (

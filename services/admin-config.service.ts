@@ -1,5 +1,7 @@
-import { getConfigStore } from "@/lib/db";
+import { getConfigStore, getGitHubConnectionStore } from "@/lib/db";
 import { assertAdmin } from "@/lib/auth/rbac";
+import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/phoneNormalizer";
+import { getDocumentStorage } from "@/lib/storage";
 import {
   PublicVastAllianceConfig,
   VastAllianceConfig,
@@ -42,13 +44,16 @@ export class AdminConfigService {
     return {
       brideSelectionImageUrl: cfg?.brideSelectionImageUrl ?? null,
       groomSelectionImageUrl: cfg?.groomSelectionImageUrl ?? null,
+      adminContactPhone: cfg?.adminContactPhone?.trim() || null,
       displayName: cfg?.displayName ?? "VastAlliance",
     };
   }
 
   /**
-   * Admin-only: update VastAlliance configuration images.
+   * Admin-only: update VastAlliance configuration images and contact settings.
    * Rejects any attempt to modify the locked displayName field.
+   * Uses GitHub config storage when a connected GitHub grant is active, and falls back
+   * cleanly to Firebase Storage / local private storage (`getDocumentStorage()`) otherwise.
    */
   async updateConfig(
     user: VastSessionUser,
@@ -71,36 +76,86 @@ export class AdminConfigService {
       updatedBy: user.yvUserId,
     };
 
-    // Upload bride image if provided
-    if (input.brideSelectionImageBase64 && input.brideSelectionImageMimeType) {
-      validateConfigImage(input.brideSelectionImageBase64, input.brideSelectionImageMimeType, "Bride selection image");
-      const ext = getExtFromMime(input.brideSelectionImageMimeType);
-      const fileName = `bride-selection-image${ext}`;
-      const githubPath = await uploadConfigImageToGitHub(
-        fileName,
-        input.brideSelectionImageBase64
-      );
+    if (input.adminContactPhone !== undefined) {
+      const trimmedPhone = String(input.adminContactPhone).trim();
+      if (!trimmedPhone) {
+        updated.adminContactPhone = undefined;
+      } else {
+        const parsedPhone = buildPhoneActionLinks(trimmedPhone);
+        if (!parsedPhone) {
+          const err = new Error("Please enter a valid admin contact phone number (7–15 digits).");
+          (err as unknown as { status: number }).status = 400;
+          throw err;
+        }
+        updated.adminContactPhone = trimmedPhone;
+      }
+    }
+
+    if (input.removeBrideSelectionImage) {
       updated = {
         ...updated,
-        brideSelectionImagePath: githubPath,
-        brideSelectionImageUrl: getGitHubContentProxyUrl(githubPath),
+        brideSelectionImagePath: undefined,
+        brideSelectionImageStoragePath: undefined,
+        brideSelectionImageUrl: undefined,
       };
     }
 
-    // Upload groom image if provided
-    if (input.groomSelectionImageBase64 && input.groomSelectionImageMimeType) {
-      validateConfigImage(input.groomSelectionImageBase64, input.groomSelectionImageMimeType, "Groom selection image");
-      const ext = getExtFromMime(input.groomSelectionImageMimeType);
-      const fileName = `groom-selection-image${ext}`;
-      const githubPath = await uploadConfigImageToGitHub(
-        fileName,
-        input.groomSelectionImageBase64
-      );
+    if (input.removeGroomSelectionImage) {
       updated = {
         ...updated,
-        groomSelectionImagePath: githubPath,
-        groomSelectionImageUrl: getGitHubContentProxyUrl(githubPath),
+        groomSelectionImagePath: undefined,
+        groomSelectionImageStoragePath: undefined,
+        groomSelectionImageUrl: undefined,
       };
+    }
+
+    const ghConn = await getGitHubConnectionStore().getConnection();
+    const useGitHub = ghConn?.status === "CONNECTED";
+
+    const slots: Array<{
+      slot: "bride" | "groom";
+      label: string;
+      base64?: string;
+      mimeType?: string;
+    }> = [
+      {
+        slot: "bride",
+        label: "Bride selection image",
+        base64: input.brideSelectionImageBase64,
+        mimeType: input.brideSelectionImageMimeType,
+      },
+      {
+        slot: "groom",
+        label: "Groom selection image",
+        base64: input.groomSelectionImageBase64,
+        mimeType: input.groomSelectionImageMimeType,
+      },
+    ];
+
+    for (const item of slots) {
+      if (!item.base64 || !item.mimeType) continue;
+      validateConfigImage(item.base64, item.mimeType, item.label);
+      const persisted = await persistSelectionImage(
+        item.slot,
+        item.base64,
+        item.mimeType,
+        useGitHub
+      );
+      if (item.slot === "bride") {
+        updated = {
+          ...updated,
+          brideSelectionImagePath: persisted.githubPath,
+          brideSelectionImageStoragePath: persisted.storagePath,
+          brideSelectionImageUrl: persisted.url,
+        };
+      } else {
+        updated = {
+          ...updated,
+          groomSelectionImagePath: persisted.githubPath,
+          groomSelectionImageStoragePath: persisted.storagePath,
+          groomSelectionImageUrl: persisted.url,
+        };
+      }
     }
 
     await this.store.saveConfig(updated);
@@ -114,6 +169,37 @@ export class AdminConfigService {
       updatedAt: new Date().toISOString(),
     };
   }
+}
+
+async function persistSelectionImage(
+  slot: "bride" | "groom",
+  base64: string,
+  mimeType: string,
+  useGitHub: boolean
+): Promise<{ githubPath?: string; storagePath?: string; url: string }> {
+  const ext = getExtFromMime(mimeType);
+  const fileName = `${slot}-selection-image${ext}`;
+
+  if (useGitHub) {
+    const githubPath = await uploadConfigImageToGitHub(fileName, base64);
+    return {
+      githubPath,
+      url: getGitHubContentProxyUrl(githubPath),
+    };
+  }
+
+  const storage = getDocumentStorage();
+  const buffer = Buffer.from(base64, "base64");
+  const storagePath = await storage.saveDocument(
+    buffer,
+    fileName,
+    mimeType,
+    "config_admin"
+  );
+  return {
+    storagePath,
+    url: `/api/config/image?slot=${slot}&v=${Date.now()}`,
+  };
 }
 
 function validateConfigImage(base64: string, mimeType: string, label: string) {

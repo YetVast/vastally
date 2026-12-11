@@ -150,8 +150,11 @@ export interface VastAllianceConfig {
   id: "vastalliance_config"; // singleton document ID
   brideSelectionImagePath?: string; // GitHub path
   groomSelectionImagePath?: string; // GitHub path
+  brideSelectionImageStoragePath?: string; // Firebase/local storage key fallback
+  groomSelectionImageStoragePath?: string; // Firebase/local storage key fallback
   brideSelectionImageUrl?: string; // Served URL
   groomSelectionImageUrl?: string; // Served URL
+  adminContactPhone?: string; // Admin contact phone displayed on duplicate seeker notice
   displayName: string; // "VastAlliance" (read-only for now)
   updatedAt: string;
   updatedBy?: string;
@@ -163,6 +166,9 @@ export interface UpdateVastAllianceConfigInput {
   brideSelectionImageMimeType?: string;
   groomSelectionImageBase64?: string;
   groomSelectionImageMimeType?: string;
+  removeBrideSelectionImage?: boolean;
+  removeGroomSelectionImage?: boolean;
+  adminContactPhone?: string;
   /** Rejected on server if supplied; displayName is locked in this phase */
   displayName?: string;
 }
@@ -171,7 +177,77 @@ export interface UpdateVastAllianceConfigInput {
 export interface PublicVastAllianceConfig {
   brideSelectionImageUrl: string | null;
   groomSelectionImageUrl: string | null;
+  adminContactPhone: string | null;
   displayName: string;
+}
+
+/** Profile type selected in /addprofile */
+export type SeekerProfileType = "BRIDE" | "GROOM";
+
+/**
+ * Authoritative seeker identity + bio-data record persisted in Firestore `seekers/{seekerUniqueId}`.
+ * Reuses StructuredBiodata + ProfileDetailItem[] conventions so /editBioData/{seekerUniqueId}
+ * operates directly on the established bio-data format.
+ */
+export interface SeekerRecord {
+  seekerUniqueId: string; // Firestore document ID & URL route ID
+  profileId: string; // Alias equal to seekerUniqueId for schema compatibility
+  profileType: SeekerProfileType;
+  candidateIdentity: "Bride" | "Groom";
+  candidateGender: CandidateGender;
+  firstName: string;
+  surname: string;
+  fullName: string;
+  name: string;
+  normalizedFirstName: string;
+  normalizedSurname: string;
+  normalizedFullName: string;
+  dateOfBirth: string; // YYYY-MM-DD (no UTC shift)
+  timeOfBirth: string; // 24h HH:MM (no UTC shift)
+  birthTime12h: string; // e.g. "7:47 AM"
+
+  // Primary ownership identity (separate from admin creator when admin-created)
+  ownerUserId: string | null; // Canonical YetVast UID when known/linked
+  ownerEmail: string | null; // Normalized lowercase email
+
+  // Creator & audit metadata
+  createdBy: string;
+  createdByUserId: string;
+  createdByEmail: string | null;
+  createdByRole: "ADMIN" | "MATCH_SEEKER";
+  creationSource: "ADMIN" | "MATCH_SEEKER";
+  createdAt: string; // ISO 8601 UTC
+  updatedAt: string; // ISO 8601 UTC
+
+  // Existing profile/biodata fields
+  status: "PENDING" | "VERIFIED" | "IGNORED";
+  tags: string[];
+  moderationHistory: import("./profile").ModerationAuditEntry[];
+  details: import("./profile").ProfileDetailItem[];
+  biodata: import("./biodata").StructuredBiodata;
+  isDeleted: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
+}
+
+export interface CreateSeekerRecordInput {
+  profileType: SeekerProfileType;
+  firstName: string;
+  surname: string;
+  dateOfBirth: string;
+  timeOfBirth: string;
+  seekerEmail?: string;
+}
+
+export interface UpdateSeekerBiodataInput {
+  biodata: import("./biodata").StructuredBiodata;
+}
+
+export interface SeekerDuplicateConflict {
+  code: "DUPLICATE_SEEKER_NAME";
+  error: string;
+  existingSeekerId?: string; // Only supplied to ADMIN users
+  adminContactPhone?: string | null; // Supplied to MATCH_SEEKER users
 }
 
 /** Non-secret server-persisted reference to the central Yet Vast Auth GitHub storage grant */

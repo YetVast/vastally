@@ -57,6 +57,9 @@ import {
 interface BiodataReviewEditorProps {
   initialBiodata: StructuredBiodata;
   documentFileName: string;
+  editorTitle?: string;
+  editorSubtitle?: string;
+  submitLabel?: string;
   isSubmitting?: boolean;
   onSubmit: (reviewedBiodata: StructuredBiodata) => void;
   onCancel?: () => void;
@@ -77,6 +80,9 @@ function initializeEditorState(initial: StructuredBiodata): StructuredBiodata {
 export function BiodataReviewEditor({
   initialBiodata,
   documentFileName,
+  editorTitle = "Review & Edit Extracted Biodata",
+  editorSubtitle,
+  submitLabel = "Submit Biodata",
   isSubmitting = false,
   onSubmit,
   onCancel,
@@ -530,6 +536,7 @@ export function BiodataReviewEditor({
       <BiodataPreview
         biodata={biodata}
         isSubmitting={isSubmitting}
+        submitLabel={submitLabel}
         onBackToEdit={() => setIsPreviewMode(false)}
         onSubmit={submitCurrentBiodata}
       />
@@ -541,9 +548,15 @@ export function BiodataReviewEditor({
       {/* Editor Header */}
       <div className={styles.editorHeader}>
         <div>
-          <h2 className={styles.editorTitle}>Review & Edit Extracted Biodata</h2>
+          <h2 className={styles.editorTitle}>{editorTitle}</h2>
           <p className={styles.editorSubtitle}>
-            Source: <strong>{documentFileName}</strong> • Long-press drag handles to reorder, or click a handle to delete.
+            {editorSubtitle ? (
+              editorSubtitle
+            ) : (
+              <>
+                Source: <strong>{documentFileName}</strong> • Long-press drag handles to reorder, or click a handle to delete.
+              </>
+            )}
           </p>
         </div>
 
@@ -1422,7 +1435,7 @@ export function BiodataReviewEditor({
             disabled={isSubmitting || isNameMissing || needsNameConfirmation}
           >
             <Send size={16} />
-            {isSubmitting ? "Submitting..." : "Submit Biodata"}
+            {isSubmitting ? "Submitting..." : submitLabel}
           </button>
         </div>
       </form>

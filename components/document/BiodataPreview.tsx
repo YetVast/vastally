@@ -9,6 +9,7 @@ import { ArrowLeft, Send } from "lucide-react";
 interface BiodataPreviewProps {
   biodata: StructuredBiodata;
   isSubmitting?: boolean;
+  submitLabel?: string;
   onBackToEdit: () => void;
   onSubmit: () => void;
 }
@@ -20,6 +21,7 @@ interface BiodataPreviewProps {
 export function BiodataPreview({
   biodata,
   isSubmitting = false,
+  submitLabel = "Submit Biodata",
   onBackToEdit,
   onSubmit,
 }: BiodataPreviewProps) {
@@ -74,7 +76,7 @@ export function BiodataPreview({
           onClick={onSubmit}
         >
           <Send size={16} />
-          {isSubmitting ? "Submitting..." : "Submit Biodata"}
+          {isSubmitting ? "Submitting..." : submitLabel}
         </button>
       </div>
     </div>

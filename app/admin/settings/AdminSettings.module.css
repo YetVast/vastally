@@ -84,6 +84,23 @@
   color: var(--muted-foreground);
 }
 
+.textInput {
+  padding: 0.65rem 1rem;
+  background: var(--background);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  font-size: 0.95rem;
+  color: var(--foreground);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.textInput:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.15);
+}
+
 .disabledBadge {
   padding: 0.2rem 0.5rem;
   background: var(--secondary);
