@@ -143,7 +143,7 @@ export class SeekerService {
       if (isAdmin) {
         throw new SeekerDuplicateError({
           code: "DUPLICATE_SEEKER_NAME",
-          error: "A seeker profile with this name already exists.",
+          error: "A profile with this name already exists.",
           existingSeekerId: result.duplicateOfSeekerId,
         });
       }
@@ -151,7 +151,7 @@ export class SeekerService {
       const publicCfg = await adminConfigService.getPublicConfig();
       throw new SeekerDuplicateError({
         code: "DUPLICATE_SEEKER_NAME",
-        error: "A seeker profile with this name already exists.",
+        error: "A profile with this name already exists.",
         adminContactPhone: publicCfg.adminContactPhone,
       });
     }

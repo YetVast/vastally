@@ -100,6 +100,19 @@ The work is complete when the dashboard’s Add Profile action opens `/addprofil
 - Checked workspace root for `AGENTS.md` and `sources/`: neither file/directory exists in `vastally`.
 - Observed pre-existing `npm.ps1` execution policy restriction on Windows PowerShell; executed Node npm scripts via `npm.cmd`.
 
+### Supplementary Follow-Up Prompt (UI Refinement on `/addprofile`)
+```text
+Make these UI changes to the existing `/addprofile` page only. Keep the current submission flow and backend behavior.
+
+- After Bride or Groom is selected, collapse the profile-type cards into a compact row showing the selected Bride/Groom label and its icon or image. Let the user reopen the choice and switch it.
+- Remove the Bride/Groom image upload controls and upload functionality from this page. Keep the existing images or emoji as display-only visuals.
+- Combine date and time of birth into one “Date & time of birth” component. Show an explicit AM/PM choice in the time control, with the existing default of **7:47 AM**. Preserve the current date and time limits.
+- Change “Seeker’s email address” to **“Email address.”** In all visible `/addprofile` text, refer to the person as Bride or Groom; remove “seeker” and “candidate” wording.
+- Keep the existing route, validation, role behavior, duplicate handling, Firestore submission, and edit-page handoff unchanged.
+
+Use the screenshot as a reference to the current UI. Treat the pasted text as implementation history, not as additional feature requirements.
+```
+
 ---
 
 ## Part B — Initial Repository Findings
@@ -128,19 +141,23 @@ The work is complete when the dashboard’s Add Profile action opens `/addprofil
 ## Part C — Implementation Report
 
 ### Files Created
-- `lib/seeker/profile.ts` — Pure normalization (`normalizeNameSegment`, `buildNormalizedSeekerNameKey`), dynamic birth-date bounds (`getBirthDateBounds` from `1947-08-15` at `22:43` through `Jan 1` of `currentYear - 18`), zero-UTC birth timestamp formatting (`formatSeekerBirthTimestamp`, `generateSeekerBaseId` as `{NAME7}{YYYYmmmDDHHMMA/P}`), validation (`validateAddProfileInput`), initial `StructuredBiodata` builder (`buildInitialSeekerBiodata`), `ProfileDetailItem[]` projection (`projectDetailsFromBiodata`), and access guard (`canUserAccessSeeker`).
+- `lib/seeker/profile.ts` — Pure normalization (`normalizeNameSegment`, `buildNormalizedSeekerNameKey`), dynamic birth-date bounds (`getBirthDateBounds` from `1947-08-15` at `22:43` through `Jan 1` of `currentYear - 18`), 12-hour/24-hour conversion helpers (`parse24HourTo12HourParts`, `to24HourFrom12HourParts`), zero-UTC birth timestamp formatting (`formatSeekerBirthTimestamp`, `generateSeekerBaseId` as `{NAME7}{YYYYmmmDDHHMMA/P}`), validation (`validateAddProfileInput` with `"Email address is required."` / `"Please enter a valid email address."`), initial `StructuredBiodata` builder (`buildInitialSeekerBiodata`), `ProfileDetailItem[]` projection (`projectDetailsFromBiodata`), and access guard (`canUserAccessSeeker`).
 - `lib/db/seeker-types.ts` — `ISeekerStore` repository interface and `CreateSeekerAtomicResult`.
 - `lib/db/firestore-seeker-store.ts` — `FirestoreSeekerStore` targeting Firestore `seekers` and `seeker_name_index` inside `db.runTransaction` for concurrency-safe duplicate-name prevention and collision-safe ID allocation (appending `2`, `3`, ... only when a base ID collision occurs), plus `claimOwnerUserId`.
 - `lib/db/in-memory-seeker-store.ts` — `InMemorySeekerStore` with promise-mutex serialization matching the exact transactional duplicate/collision semantics for local dev and tests.
-- `services/seeker.service.ts` — `SeekerService` (`createSeeker`, `getSeekerForEdit`, `updateSeekerBiodata`, `listSeekers`, `listOwnSeekers`) and `SeekerDuplicateError`.
+- `services/seeker.service.ts` — `SeekerService` (`createSeeker`, `getSeekerForEdit`, `updateSeekerBiodata`, `listSeekers`, `listOwnSeekers`) and `SeekerDuplicateError` (conflict message `"A profile with this name already exists."`).
 - `app/api/seekers/route.ts` — `GET` and `POST /api/seekers` enforcing `getSessionUser()`, server-side role resolution, ownership separation, and role-specific `409 DUPLICATE_SEEKER_NAME` responses.
 - `app/api/seekers/[seekerUniqueId]/route.ts` — `GET` and `PUT /api/seekers/[seekerUniqueId]` enforcing admin/owner access control and `validateBiodata`.
 - `app/api/admin/seekers/route.ts` — Admin-only `GET /api/admin/seekers` listing active `seekers` records.
 - `app/api/config/image/route.ts` — Authenticated `GET /api/config/image?slot=bride|groom` serving selection images persisted via Firebase Storage / `IDocumentStorage` fallback.
-- `components/add-profile/AddProfileForm.module.css` & `components/add-profile/AddProfileForm.tsx` — Standalone responsive Add Profile form with role-based title (`Add Profile as Admin` / `Add Profile as Seeker`), no Close button, selectable `Add Bride’s profile` / `Add Groom’s profile` cards, woman (`👩`) / man (`👨`) emoji defaults, admin-only image upload/replace/reset controls, dynamic date/time bounds (defaults `1991-01-01` & `07:47`), admin-only `Seeker’s email address`, accessible field-level errors, pending state, recoverable errors, role-specific duplicate handling, and redirect to `/editBioData/{seekerUniqueId}`.
+- `components/add-profile/AddProfileForm.module.css` & `components/add-profile/AddProfileForm.tsx` — Standalone responsive Add Profile form (updated per follow-up UI specification):
+  - Role-based title (`Add Profile as Admin` for admins; `Add Profile` with `Personal Account` pill for non-admin signed-in users), no Close button, and all visible `"seeker"` / `"candidate"` wording removed in favor of Bride/Groom terminology.
+  - Selectable `Add Bride’s profile` / `Add Groom’s profile` cards with display-only configured images or woman/man emoji defaults; upon selection, the cards collapse into a compact `selected-profile-type-bar` row displaying the selected label and visual with a `Change` button to reopen selection; all image upload controls were removed from `/addprofile` (remaining managed only in `/admin/settings`).
+  - Combined `Date & time of birth` `<fieldset>` combining `Date`, `birthHour` (`1..12`), `birthMinute` (`00..59`), and explicit `AM`/`PM` toggle buttons defaulted to `1991-01-01` and `7:47 AM`, preserving dynamic bounds (`1947-08-15` at `22:43` through `Jan 1` of `currentYear - 18`).
+  - Admin-only `Email address` field, accessible field-level errors, pending state, recoverable errors, role-specific duplicate conflict panels (`Bride profile already exists` / `Groom profile already exists`), and redirect to `/editBioData/{seekerUniqueId}`.
 - `app/addprofile/page.tsx` — Server Component loading session and public config (`brideSelectionImageUrl`, `groomSelectionImageUrl`, `adminContactPhone`).
 - `components/biodata/EditSeekerBiodataClient.tsx` & `app/editBioData/[seekerUniqueId]/page.tsx` — Access-controlled Server Component (`403` / `404` / redirect) handing `seeker.biodata` directly into `BiodataReviewEditor`.
-- `tests/add-profile-and-edit-biodata.test.ts` — 8 test suites covering ID formatting, dynamic DOB/TOB bounds, collision disambiguation, concurrent duplicate protection, role/ownership separation, access control on `/editBioData/[seekerUniqueId]` & `/api/seekers/[id]`, admin image & phone config persistence, and SSR component rendering.
+- `tests/add-profile-and-edit-biodata.test.ts` — 8 unit + SSR test suites covering ID formatting, dynamic DOB/TOB bounds, 12-hour/24-hour time conversion, collision disambiguation, concurrent duplicate protection, role/ownership separation, access control on `/editBioData/[seekerUniqueId]` & `/api/seekers/[id]`, admin image & phone config persistence, and SSR rendering of `/addprofile` (including collapsed bar, absent upload controls, `Date & time of birth` AM/PM UI, `"Email address"` label, and absence of `\b(seeker|candidate)\b` text).
 
 ### Files Modified
 - `types/seeker.ts` — Extended `VastAllianceConfig`, `UpdateVastAllianceConfigInput`, `PublicVastAllianceConfig` with `adminContactPhone`, storage path fallbacks, and image reset flags; added `SeekerProfileType`, `SeekerRecord`, `CreateSeekerRecordInput`, `UpdateSeekerBiodataInput`, `SeekerDuplicateConflict`.
@@ -166,14 +183,14 @@ The work is complete when the dashboard’s Add Profile action opens `/addprofil
 All four quality gates were executed after the final code edit on Windows via `npm.cmd`:
 
 1. **Automated Test Suite (`npm.cmd test` -> `vitest run`):**
-   - **Result:** **PASSED** — `Test Files 15 passed (15)`, `Tests 115 passed (115)`, `0 failed` (`Duration 7.58s`).
+   - **Result:** **PASSED** — `Test Files 15 passed (15)`, `Tests 115 passed (115)`, `0 failed` (`Duration 3.50s`).
    - Covered `tests/add-profile-and-edit-biodata.test.ts` (8 tests) alongside all 14 pre-existing suites using `InMemory*Store` and `LocalPrivateDocumentStorage` test adapters.
 2. **TypeScript Typecheck (`npm.cmd run typecheck` -> `tsc --noEmit`):**
    - **Result:** **PASSED** — Exit code `0` (zero errors).
 3. **Linter (`npm.cmd run lint` -> `next lint`):**
-   - **Result:** **PASSED** — Exit code `0` (zero ESLint errors; pre-existing `@next/next/no-img-element` warnings on dynamic preview `<img>` elements only).
+   - **Result:** **PASSED** — Exit code `0` (zero ESLint errors; `@next/next/no-img-element` warnings in `AdminSettingsForm.tsx`, `AddProfileForm.tsx`, `AdminDashboard.tsx`, and `SeekerOnboarding.tsx` only).
 4. **Production Build (`npm.cmd run build` -> `next build`):**
-   - **Result:** **PASSED** — Exit code `0`, `Generating static pages (35/35)`, compiled all 42 App/API routes including `/addprofile`, `/editBioData/[seekerUniqueId]`, `/api/seekers`, `/api/seekers/[seekerUniqueId]`, `/api/admin/seekers`, and `/api/config/image`.
+   - **Result:** **PASSED** — Exit code `0`, `✓ Compiled successfully`, `✓ Generating static pages (35/35)`, built `/addprofile` (`9.15 kB`, `254 kB` First Load JS), `/editBioData/[seekerUniqueId]` (`2.57 kB`, `274 kB` First Load JS), `/api/seekers`, `/api/seekers/[seekerUniqueId]`, `/api/admin/seekers`, and `/api/config/image`.
 
 ---
 

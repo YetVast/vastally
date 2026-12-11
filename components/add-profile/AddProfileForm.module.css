@@ -80,25 +80,89 @@
   color: var(--muted-foreground);
 }
 
+.compactSelectionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--primary);
+  background: var(--secondary);
+}
+
+.compactSelectionInfo {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.compactThumb {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--brand-border);
+  background: linear-gradient(135deg, rgba(75, 0, 132, 0.1), rgba(255, 255, 17, 0.15));
+  flex-shrink: 0;
+}
+
+.compactEmoji {
+  font-size: 1.55rem;
+  line-height: 1;
+  user-select: none;
+}
+
+.compactText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.compactLabel {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--foreground);
+}
+
+.compactSubLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.switchTypeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--brand-border);
+  background: var(--card);
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.switchTypeBtn:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.switchTypeBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .typeGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
-}
-
-@media (max-width: 640px) {
-  .typeGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .headerCard,
-  .sectionCard {
-    padding: 1.25rem;
-  }
-
-  .pageTitle {
-    font-size: 1.45rem;
-  }
 }
 
 .typeCardShell {
@@ -206,56 +270,10 @@
   color: var(--muted-foreground);
 }
 
-.adminImageToolbar {
-  border-top: 1px solid var(--border);
-  padding: 0.65rem 0.9rem;
-  background: var(--card);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.imageActionBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.38rem 0.7rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.imageActionBtn:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--secondary);
-}
-
-.imageActionBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.hiddenFileInput {
-  display: none;
-}
-
 .formGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.1rem;
-}
-
-@media (max-width: 640px) {
-  .formGrid {
-    grid-template-columns: 1fr;
-  }
 }
 
 .fieldGroup {
@@ -301,6 +319,133 @@
   border-color: var(--destructive);
 }
 
+.dateTimeFieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.1rem;
+  margin: 0;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.dateTimeFieldsetError {
+  border-color: var(--destructive);
+}
+
+.dateTimeLegend {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--foreground);
+  padding: 0 0.35rem;
+}
+
+.dateTimeControlsRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 1rem;
+  align-items: end;
+}
+
+.subControlGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.subControlLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.timePickerRow {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.timeSelect {
+  width: auto;
+  min-width: 72px;
+  padding: 0.7rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.95rem;
+  font-family: inherit;
+}
+
+.timeSelect:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.14);
+}
+
+.timeColon {
+  font-weight: 700;
+  color: var(--muted-foreground);
+  font-size: 1rem;
+}
+
+.meridiemGroup {
+  display: inline-flex;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--background);
+}
+
+.meridiemBtn {
+  padding: 0.65rem 0.9rem;
+  border: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.meridiemBtn:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.meridiemBtnActive {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.meridiemBtnActive:hover:not(:disabled) {
+  background: var(--primary);
+  opacity: 0.94;
+}
+
+.meridiemBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .typeGrid,
+  .formGrid,
+  .dateTimeControlsRow {
+    grid-template-columns: 1fr;
+  }
+
+  .headerCard,
+  .sectionCard {
+    padding: 1.25rem;
+  }
+
+  .pageTitle {
+    font-size: 1.45rem;
+  }
+}
+
 .fieldHint {
   font-size: 0.78rem;
   color: var(--muted-foreground);
@@ -334,18 +479,6 @@
   display: flex;
   align-items: flex-start;
   gap: 0.65rem;
-}
-
-.alertSuccess {
-  padding: 0.85rem 1.05rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--success);
-  background: rgba(22, 128, 60, 0.08);
-  color: var(--success);
-  font-size: 0.875rem;
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
 }
 
 .duplicateBox {

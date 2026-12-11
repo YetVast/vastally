@@ -242,9 +242,9 @@ export function validateAddProfileInput(
     const rawEmail = typeof rawInput.seekerEmail === "string" ? rawInput.seekerEmail : "";
     const cleanedEmail = normalizeEmail(rawEmail);
     if (!cleanedEmail) {
-      errors.seekerEmail = "Seeker's email address is required.";
+      errors.seekerEmail = "Email address is required.";
     } else if (cleanedEmail.length > 254 || !EMAIL_REGEX.test(cleanedEmail)) {
-      errors.seekerEmail = "Please enter a valid seeker email address.";
+      errors.seekerEmail = "Please enter a valid email address.";
     } else {
       normalizedEmail = cleanedEmail;
     }
@@ -286,6 +286,41 @@ export function extractSeekerNamePrefix(firstName: string, surname: string): str
     return "VAST";
   }
   return asciiLetters.slice(0, 7);
+}
+
+export function to24HourFrom12HourParts(
+  hour12: string,
+  minute: string,
+  meridiem: "AM" | "PM"
+): string {
+  const h = parseInt(hour12, 10);
+  let h24: number;
+  if (meridiem === "AM") {
+    h24 = h === 12 ? 0 : h;
+  } else {
+    h24 = h === 12 ? 12 : h + 12;
+  }
+  return `${String(h24).padStart(2, "0")}:${minute}`;
+}
+
+export function parse24HourTo12HourParts(time24: string): {
+  hour12: string;
+  minute: string;
+  meridiem: "AM" | "PM";
+} {
+  const match = time24.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) {
+    return { hour12: "07", minute: "47", meridiem: "AM" };
+  }
+  const h24 = parseInt(match[1], 10);
+  const minute = match[2];
+  const meridiem: "AM" | "PM" = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return {
+    hour12: String(h12).padStart(2, "0"),
+    minute,
+    meridiem,
+  };
 }
 
 /**
