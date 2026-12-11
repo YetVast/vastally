@@ -6,5 +6,6 @@ export interface ISubmissionStore {
   listSubmissionsByUserId(userId: string): Promise<DocumentSubmissionRecord[]>;
   listAllSubmissions(status?: SubmissionStatus): Promise<DocumentSubmissionRecord[]>;
   hasActivePendingSubmission(userId: string): Promise<boolean>;
+  deleteSubmissionById?(submissionId: string): Promise<void>;
   clearAll?(): Promise<void>;
 }

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
+import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
 import { adminConfigService } from "@/services/admin-config.service";
 import {
   checkGitHubConnectionStatus,
@@ -76,6 +77,7 @@ export default async function AdminSettingsPage({
     adminConfigService.getConfig(user),
     checkGitHubConnectionStatus(),
   ]);
+  const testDataEnabled = isTestDataEnvironmentAllowed();
 
   return (
     <AdminSettingsForm
@@ -83,6 +85,7 @@ export default async function AdminSettingsPage({
       initialGitHubStatus={githubStatus}
       oauthSuccess={github === "connected" && !syncError}
       oauthError={syncError}
+      testDataEnabled={testDataEnabled}
     />
   );
 }

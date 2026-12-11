@@ -11,6 +11,7 @@ export interface ISeekerSubmissionStore {
   listAllSubmissions(status?: SeekerSubmissionStatus, includeTest?: boolean): Promise<SeekerSubmissionRecord[]>;
   listSubmissionsByUserId(userId: string): Promise<SeekerSubmissionRecord[]>;
   hasActivePendingSubmission(userId: string): Promise<boolean>;
+  deleteSubmissionById?(submissionId: string): Promise<void>;
   deleteTestSubmissions?(): Promise<void>;
   clearAll?(): Promise<void>;
 }

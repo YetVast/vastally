@@ -5,16 +5,30 @@ import crypto from "crypto";
 export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
   private records = new Map<string, SeekerSubmissionRecord>();
 
+  exportSnapshot(): Record<string, SeekerSubmissionRecord> {
+    return Object.fromEntries(
+      Array.from(this.records.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
+    );
+  }
+
+  importSnapshot(data: Record<string, SeekerSubmissionRecord>): void {
+    this.records.clear();
+    for (const [k, v] of Object.entries(data || {})) {
+      this.records.set(k, JSON.parse(JSON.stringify(v)));
+    }
+  }
+
   generateSubmissionId(): string {
     return crypto.randomBytes(10).toString("hex");
   }
 
   async saveSubmission(submission: SeekerSubmissionRecord): Promise<void> {
-    this.records.set(submission.submissionId, { ...submission });
+    this.records.set(submission.submissionId, JSON.parse(JSON.stringify(submission)));
   }
 
   async getSubmissionById(submissionId: string): Promise<SeekerSubmissionRecord | null> {
-    return this.records.get(submissionId) ?? null;
+    const rec = this.records.get(submissionId);
+    return rec ? JSON.parse(JSON.stringify(rec)) : null;
   }
 
   async getActiveSubmissionByUserId(userId: string): Promise<SeekerSubmissionRecord | null> {
@@ -24,7 +38,7 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
         !record.isTestSubmission &&
         record.profileStatus !== "REJECTED"
       ) {
-        return record;
+        return JSON.parse(JSON.stringify(record));
       }
     }
     return null;
@@ -41,15 +55,16 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
     if (status) {
       results = results.filter((r) => r.profileStatus === status);
     }
-    return results.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    return results
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map((r) => JSON.parse(JSON.stringify(r)));
   }
 
   async listSubmissionsByUserId(userId: string): Promise<SeekerSubmissionRecord[]> {
     return Array.from(this.records.values())
       .filter((r) => r.uid === userId)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map((r) => JSON.parse(JSON.stringify(r)));
   }
 
   async hasActivePendingSubmission(userId: string): Promise<boolean> {
@@ -63,6 +78,10 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
       }
     }
     return false;
+  }
+
+  async deleteSubmissionById(submissionId: string): Promise<void> {
+    this.records.delete(submissionId);
   }
 
   async deleteTestSubmissions(): Promise<void> {

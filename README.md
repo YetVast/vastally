@@ -38,6 +38,26 @@ npm run build
 
 ---
 
+## Isolated Test Database & Module `/test` Workflow
+
+VastAlliance supports an isolated local/CI test database without touching production Cloud Firestore:
+
+- **Configuration template:** Copy [`.env.test.example`](.env.test.example) to `.env.test` (or `.env.local`) for local development/CI. By default in development and CLI test workflows, persistence uses `data/test-db/vastally-test.json` (`VASTALLY_DB_MODE="local-test-db"`), or the Firebase Local Emulator Suite when `FIRESTORE_EMULATOR_HOST` is set.
+- **Initialize and seed all modules:**
+  ```bash
+  npm run db:test:setup
+  ```
+- **Individual database commands:**
+  - `npm run db:test:init` — initialize the isolated test database if missing.
+  - `npm run db:test:seed` — idempotently seed fixtures for all modules (or pass `-- --module=profiles|seekers|submissions|seeker-submissions|settings`).
+  - `npm run db:test:cleanup` — remove only seeded fixture records while preserving custom/unrelated records.
+- **Admin `/test` UI workflows (dev/test environments only):**
+  - Dashboard modules (`profiles`, `seekers`, `submissions`, `seeker-submissions`): `/adminDahsboard/test?module=<module>` (linked from each tab on `/adminDahsboard`).
+  - Settings module: `/admin/settings/test` (linked from `/admin/settings`).
+  - Both routes and `/api/admin/test-data` enforce admin RBAC, CSRF protections, environment checks, and fail closed if `NODE_ENV=production` or production database credentials are detected.
+
+---
+
 ## Documentation Index
 
 - [Architecture Overview](docs/architecture/ARCHITECTURE.md)

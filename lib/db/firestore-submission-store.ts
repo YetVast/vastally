@@ -70,4 +70,8 @@ export class FirestoreSubmissionStore implements ISubmissionStore {
 
     return !snap.empty;
   }
+
+  async deleteSubmissionById(submissionId: string): Promise<void> {
+    await this.db.collection(this.collectionName).doc(submissionId).delete();
+  }
 }

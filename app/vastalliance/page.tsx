@@ -7,7 +7,7 @@ import Link from "next/link";
 /**
  * /vastalliance – The Seeker Onboarding entry point.
  * Shows the onboarding flow for authenticated Match Seekers.
- * Admins are directed to the admin dashboard (or /testasseeker for testing).
+ * Admins are directed to the Admin Dashboard.
  */
 export default async function VastAlliancePage() {
   const user = await getSessionUser();
@@ -66,7 +66,7 @@ export default async function VastAlliancePage() {
           Administrator Account
         </h1>
         <p style={{ color: "var(--muted-foreground)", marginBottom: "1.5rem" }}>
-          As an administrator, please use the Admin Dashboard or the isolated Seeker Test Route.
+          As an administrator, please use the Admin Dashboard to review profiles, seekers, and submissions.
         </p>
         <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
           <Link
@@ -82,21 +82,6 @@ export default async function VastAlliancePage() {
             }}
           >
             Go to Admin Dashboard →
-          </Link>
-          <Link
-            href="/testasseeker"
-            style={{
-              display: "inline-block",
-              padding: "0.65rem 1.4rem",
-              background: "var(--secondary)",
-              color: "var(--primary)",
-              border: "1px solid var(--brand-border)",
-              borderRadius: "var(--radius-md)",
-              fontWeight: 600,
-              textDecoration: "none",
-            }}
-          >
-            Test Seeker Flow
           </Link>
         </div>
       </div>
@@ -115,7 +100,6 @@ export default async function VastAlliancePage() {
         existingSubmission={existingSubmission}
         brideImageUrl={publicConfig.brideSelectionImageUrl}
         groomImageUrl={publicConfig.groomSelectionImageUrl}
-        isTestMode={false}
       />
     </div>
   );

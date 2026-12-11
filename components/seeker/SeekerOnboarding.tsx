@@ -9,7 +9,6 @@ import {
   Eye,
   FileText,
   Heart,
-  RotateCcw,
   Sparkles,
   Upload,
   UserCheck,
@@ -31,8 +30,6 @@ interface SeekerOnboardingProps {
   /** Config images from admin settings */
   brideImageUrl?: string | null;
   groomImageUrl?: string | null;
-  /** If true, submission is flagged as test data */
-  isTestMode?: boolean;
 }
 
 interface LocalFile {
@@ -61,7 +58,6 @@ export function SeekerOnboarding({
   existingSubmission,
   brideImageUrl,
   groomImageUrl,
-  isTestMode = false,
 }: SeekerOnboardingProps) {
   const [step, setStep] = useState<Step>(() => {
     if (existingSubmission) {
@@ -112,7 +108,6 @@ export function SeekerOnboarding({
 
   // Load seeker notifications
   useEffect(() => {
-    if (isTestMode) return;
     async function loadNotifications() {
       try {
         const res = await fetch("/api/notifications");
@@ -125,7 +120,7 @@ export function SeekerOnboarding({
       }
     }
     loadNotifications();
-  }, [isTestMode]);
+  }, []);
 
   const activeSelection = selection ?? submissionRecord?.selection ?? null;
   const identity = activeSelection ? resolveSeekerCandidateIdentity(activeSelection) : null;
@@ -166,7 +161,6 @@ export function SeekerOnboarding({
         body: JSON.stringify({
           selection,
           candidateName: candidateName.trim(),
-          isTestSubmission: isTestMode,
         }),
       });
 
@@ -338,24 +332,6 @@ export function SeekerOnboarding({
     }
   };
 
-  const handleResetTestFlow = () => {
-    localFiles.forEach((f) => {
-      URL.revokeObjectURL(f.previewUrl);
-      activeUrlsRef.current.delete(f.previewUrl);
-    });
-    setLocalFiles([]);
-    setInspectingFile(null);
-    setSelection(null);
-    setCandidateName("");
-    setNameError("");
-    setSubmissionId(null);
-    setSubmissionRecord(null);
-    setFileErrors([]);
-    setUploadError("");
-    setUploadProgress(0);
-    setStep("selection");
-  };
-
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -410,38 +386,6 @@ export function SeekerOnboarding({
 
   return (
     <div className={styles.container}>
-      {isTestMode && (
-        <div
-          style={{
-            background: "rgba(255, 196, 0, 0.14)",
-            border: "2px solid #b06000",
-            borderRadius: "var(--radius-md)",
-            padding: "0.65rem 1rem",
-            fontSize: "0.825rem",
-            fontWeight: 700,
-            color: "#7b4300",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "0.5rem",
-          }}
-        >
-          <span>
-            TEST SEEKER ROUTE (/testasseeker) — Isolated test mode. Submissions will not appear in the real public feed or notify real admins.
-          </span>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            style={{ padding: "0.3rem 0.7rem", fontSize: "0.78rem" }}
-            onClick={handleResetTestFlow}
-          >
-            <RotateCcw size={13} style={{ display: "inline", marginRight: 4 }} />
-            Reset Simulation
-          </button>
-        </div>
-      )}
-
       {/* User Status Notifications */}
       {notifications
         .filter((n) => !n.isRead)
@@ -953,15 +897,6 @@ export function SeekerOnboarding({
               Current Status: <strong>{submissionRecord.profileStatus}</strong>
             </span>
           </div>
-          {isTestMode && (
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              onClick={handleResetTestFlow}
-            >
-              Run Another Seeker Test
-            </button>
-          )}
         </div>
       )}
     </div>

@@ -19,6 +19,16 @@ import { FirestoreGitHubConnectionStore } from "./firestore-github-connection-st
 import { ISeekerStore } from "./seeker-types";
 import { InMemorySeekerStore } from "./in-memory-seeker-store";
 import { FirestoreSeekerStore } from "./firestore-seeker-store";
+import {
+  LocalFileConfigStore,
+  LocalFileGitHubConnectionStore,
+  LocalFileNotificationStore,
+  LocalFileProfileStore,
+  LocalFileSeekerStore,
+  LocalFileSeekerSubmissionStore,
+  LocalFileSubmissionStore,
+} from "./local-file-db";
+import { inspectTestDataEnvironment } from "@/lib/test-data/environment";
 
 let currentStore: IProfileStore | null = null;
 let currentSubmissionStore: ISubmissionStore | null = null;
@@ -35,21 +45,56 @@ function hasFirebase(): boolean {
   );
 }
 
-export function getProfileStore(): IProfileStore {
-  if (currentStore) {
-    return currentStore;
+type ResolvedBackend = "firestore" | "local-test-db" | "memory";
+
+function resolveBackend(): ResolvedBackend {
+  if (process.env.NODE_ENV === "production") {
+    return hasFirebase() ? "firestore" : "memory";
   }
 
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
+  const envStatus = inspectTestDataEnvironment();
+  if (
+    envStatus.allowed &&
+    (envStatus.dbKind === "firestore-emulator" || envStatus.dbKind === "firestore-test-project")
+  ) {
+    return "firestore";
+  }
+
+  if (envStatus.allowed && envStatus.dbKind === "local-test-db") {
+    return "local-test-db";
+  }
+
+  return "memory";
+}
+
+function createStore<T>(
+  name: string,
+  createFirestore: () => T,
+  createLocalFile: () => T,
+  createMemory: () => T
+): T {
+  const backend = resolveBackend();
+  if (backend === "firestore") {
     try {
-      currentStore = new FirestoreProfileStore();
-      return currentStore;
+      return createFirestore();
     } catch (err) {
-      console.warn("Failed to initialize FirestoreProfileStore, falling back to in-memory store:", err);
+      console.warn(`Failed to initialize Firestore${name}, falling back to in-memory store:`, err);
     }
+  } else if (backend === "local-test-db") {
+    return createLocalFile();
   }
+  return createMemory();
+}
 
-  currentStore = new InMemoryProfileStore();
+export function getProfileStore(): IProfileStore {
+  if (!currentStore) {
+    currentStore = createStore<IProfileStore>(
+      "ProfileStore",
+      () => new FirestoreProfileStore(),
+      () => new LocalFileProfileStore(),
+      () => new InMemoryProfileStore()
+    );
+  }
   return currentStore;
 }
 
@@ -58,20 +103,14 @@ export function setProfileStoreForTesting(store: IProfileStore | null) {
 }
 
 export function getSubmissionStore(): ISubmissionStore {
-  if (currentSubmissionStore) {
-    return currentSubmissionStore;
+  if (!currentSubmissionStore) {
+    currentSubmissionStore = createStore<ISubmissionStore>(
+      "SubmissionStore",
+      () => new FirestoreSubmissionStore(),
+      () => new LocalFileSubmissionStore(),
+      () => new InMemorySubmissionStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentSubmissionStore = new FirestoreSubmissionStore();
-      return currentSubmissionStore;
-    } catch (err) {
-      console.warn("Failed to initialize FirestoreSubmissionStore, falling back to in-memory store:", err);
-    }
-  }
-
-  currentSubmissionStore = new InMemorySubmissionStore();
   return currentSubmissionStore;
 }
 
@@ -80,20 +119,14 @@ export function setSubmissionStoreForTesting(store: ISubmissionStore | null) {
 }
 
 export function getNotificationStore(): INotificationStore {
-  if (currentNotificationStore) {
-    return currentNotificationStore;
+  if (!currentNotificationStore) {
+    currentNotificationStore = createStore<INotificationStore>(
+      "NotificationStore",
+      () => new FirestoreNotificationStore(),
+      () => new LocalFileNotificationStore(),
+      () => new InMemoryNotificationStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentNotificationStore = new FirestoreNotificationStore();
-      return currentNotificationStore;
-    } catch (err) {
-      console.warn("Failed to initialize FirestoreNotificationStore, falling back to in-memory store:", err);
-    }
-  }
-
-  currentNotificationStore = new InMemoryNotificationStore();
   return currentNotificationStore;
 }
 
@@ -102,20 +135,14 @@ export function setNotificationStoreForTesting(store: INotificationStore | null)
 }
 
 export function getSeekerSubmissionStore(): ISeekerSubmissionStore {
-  if (currentSeekerSubmissionStore) {
-    return currentSeekerSubmissionStore;
+  if (!currentSeekerSubmissionStore) {
+    currentSeekerSubmissionStore = createStore<ISeekerSubmissionStore>(
+      "SeekerSubmissionStore",
+      () => new FirestoreSeekerSubmissionStore(),
+      () => new LocalFileSeekerSubmissionStore(),
+      () => new InMemorySeekerSubmissionStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentSeekerSubmissionStore = new FirestoreSeekerSubmissionStore();
-      return currentSeekerSubmissionStore;
-    } catch (err) {
-      console.warn("Failed to initialize FirestoreSeekerSubmissionStore, falling back to in-memory:", err);
-    }
-  }
-
-  currentSeekerSubmissionStore = new InMemorySeekerSubmissionStore();
   return currentSeekerSubmissionStore;
 }
 
@@ -124,20 +151,14 @@ export function setSeekerSubmissionStoreForTesting(store: ISeekerSubmissionStore
 }
 
 export function getConfigStore(): IConfigStore {
-  if (currentConfigStore) {
-    return currentConfigStore;
+  if (!currentConfigStore) {
+    currentConfigStore = createStore<IConfigStore>(
+      "ConfigStore",
+      () => new FirestoreConfigStore(),
+      () => new LocalFileConfigStore(),
+      () => new InMemoryConfigStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentConfigStore = new FirestoreConfigStore();
-      return currentConfigStore;
-    } catch (err) {
-      console.warn("Failed to initialize FirestoreConfigStore, falling back to in-memory:", err);
-    }
-  }
-
-  currentConfigStore = new InMemoryConfigStore();
   return currentConfigStore;
 }
 
@@ -146,23 +167,14 @@ export function setConfigStoreForTesting(store: IConfigStore | null) {
 }
 
 export function getGitHubConnectionStore(): IGitHubConnectionStore {
-  if (currentGitHubConnectionStore) {
-    return currentGitHubConnectionStore;
+  if (!currentGitHubConnectionStore) {
+    currentGitHubConnectionStore = createStore<IGitHubConnectionStore>(
+      "GitHubConnectionStore",
+      () => new FirestoreGitHubConnectionStore(),
+      () => new LocalFileGitHubConnectionStore(),
+      () => new InMemoryGitHubConnectionStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentGitHubConnectionStore = new FirestoreGitHubConnectionStore();
-      return currentGitHubConnectionStore;
-    } catch (err) {
-      console.warn(
-        "Failed to initialize FirestoreGitHubConnectionStore, falling back to in-memory:",
-        err
-      );
-    }
-  }
-
-  currentGitHubConnectionStore = new InMemoryGitHubConnectionStore();
   return currentGitHubConnectionStore;
 }
 
@@ -171,26 +183,27 @@ export function setGitHubConnectionStoreForTesting(store: IGitHubConnectionStore
 }
 
 export function getSeekerStore(): ISeekerStore {
-  if (currentSeekerStore) {
-    return currentSeekerStore;
+  if (!currentSeekerStore) {
+    currentSeekerStore = createStore<ISeekerStore>(
+      "SeekerStore",
+      () => new FirestoreSeekerStore(),
+      () => new LocalFileSeekerStore(),
+      () => new InMemorySeekerStore()
+    );
   }
-
-  if (hasFirebase() && process.env.NODE_ENV === "production") {
-    try {
-      currentSeekerStore = new FirestoreSeekerStore();
-      return currentSeekerStore;
-    } catch (err) {
-      console.warn(
-        "Failed to initialize FirestoreSeekerStore, falling back to in-memory:",
-        err
-      );
-    }
-  }
-
-  currentSeekerStore = new InMemorySeekerStore();
   return currentSeekerStore;
 }
 
 export function setSeekerStoreForTesting(store: ISeekerStore | null) {
   currentSeekerStore = store;
+}
+
+export function resetAllStoresForTesting() {
+  currentStore = null;
+  currentSubmissionStore = null;
+  currentNotificationStore = null;
+  currentSeekerSubmissionStore = null;
+  currentConfigStore = null;
+  currentGitHubConnectionStore = null;
+  currentSeekerStore = null;
 }

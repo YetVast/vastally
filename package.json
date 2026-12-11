@@ -9,7 +9,11 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:test:init": "node scripts/test-db.mjs init",
+    "db:test:seed": "node scripts/test-db.mjs seed",
+    "db:test:setup": "node scripts/test-db.mjs setup",
+    "db:test:cleanup": "node scripts/test-db.mjs cleanup"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

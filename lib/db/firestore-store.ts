@@ -3,79 +3,16 @@ import {
   ProfileListQuery,
   ProfileListResult,
   ProfileRecord,
-  PublicProfileItem,
   PublicProfileListResult,
 } from "@/types/profile";
 import { IProfileStore } from "./types";
+import {
+  computeProfileStats,
+  isSensitiveProfileDetail,
+  projectPublicProfile,
+} from "./profile-query-helpers";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-
-const SENSITIVE_LABELS = new Set([
-  "phone",
-  "phone no",
-  "phone no.",
-  "phone number",
-  "phone numbers",
-  "mobile",
-  "mobile no",
-  "mobile no.",
-  "mobile number",
-  "contact",
-  "contact no",
-  "contact no.",
-  "contact number",
-  "contact numbers",
-  "office contact",
-  "work contact",
-  "work phone",
-  "home phone",
-  "home contact",
-  "alternate phone",
-  "alternate contact",
-  "secondary phone",
-  "whatsapp",
-  "whatsapp no",
-  "whatsapp number",
-  "email",
-  "e-mail",
-  "email address",
-  "email id",
-  "address",
-  "full address",
-  "residential address",
-  "permanent address",
-  "present address",
-  "current address",
-  "home address",
-  "tel",
-  "telephone",
-  "document url",
-  "storage path",
-]);
-
-function isSensitiveDetail(d: { label: string; section?: string }): boolean {
-  return d.section === "contact" || SENSITIVE_LABELS.has(d.label.toLowerCase());
-}
-
-function projectPublicProfile(profile: ProfileRecord): PublicProfileItem {
-  return {
-    profileId: profile.profileId,
-    name: profile.name,
-    details: (profile.details || [])
-      .filter((d) => !isSensitiveDetail(d))
-      .sort((a, b) => (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER))
-      .map((d) => ({
-        id: d.id,
-        label: d.label,
-        value: d.value,
-        ...(d.section ? { section: d.section } : {}),
-        ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
-      })),
-    tags: [...profile.tags],
-    createdAt: profile.createdAt,
-    updatedAt: profile.updatedAt,
-  };
-}
 
 export class FirestoreProfileStore implements IProfileStore {
   private db: FirebaseFirestore.Firestore;
@@ -204,7 +141,7 @@ export class FirestoreProfileStore implements IProfileStore {
           p.profileId.toLowerCase().includes(term) ||
           p.details.some(
             (d) =>
-              !isSensitiveDetail(d) &&
+              !isSensitiveProfileDetail(d) &&
               (d.value.toLowerCase().includes(term) || d.label.toLowerCase().includes(term))
           )
       );
@@ -228,33 +165,14 @@ export class FirestoreProfileStore implements IProfileStore {
 
   async getStats(includeTest = false): Promise<AdminStats> {
     const snap = await this.db.collection(this.collectionName).where("isDeleted", "==", false).get();
-    const active = snap.docs
-      .map((d) => d.data() as ProfileRecord)
-      .filter((p) => (includeTest ? true : !p.isTestProfile));
+    return computeProfileStats(
+      snap.docs.map((d) => d.data() as ProfileRecord),
+      includeTest
+    );
+  }
 
-    let pending = 0;
-    let verified = 0;
-    let ignored = 0;
-    let addedByAdmin = 0;
-    let addedBySeeker = 0;
-
-    for (const p of active) {
-      if (p.status === "PENDING") pending++;
-      else if (p.status === "VERIFIED") verified++;
-      else if (p.status === "IGNORED") ignored++;
-
-      if (p.creationSource === "ADMIN") addedByAdmin++;
-      else if (p.creationSource === "MATCH_SEEKER") addedBySeeker++;
-    }
-
-    return {
-      totalProfiles: active.length,
-      pendingProfiles: pending,
-      verifiedProfiles: verified,
-      ignoredProfiles: ignored,
-      addedByAdmin,
-      addedBySeeker,
-    };
+  async deleteProfileById(profileId: string): Promise<void> {
+    await this.db.collection(this.collectionName).doc(profileId).delete();
   }
 
   async deleteTestProfiles(): Promise<void> {

@@ -4,6 +4,19 @@ import { ISubmissionStore } from "./submission-types";
 export class InMemorySubmissionStore implements ISubmissionStore {
   private submissions = new Map<string, DocumentSubmissionRecord>();
 
+  exportSnapshot(): Record<string, DocumentSubmissionRecord> {
+    return Object.fromEntries(
+      Array.from(this.submissions.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
+    );
+  }
+
+  importSnapshot(data: Record<string, DocumentSubmissionRecord>): void {
+    this.submissions.clear();
+    for (const [k, v] of Object.entries(data || {})) {
+      this.submissions.set(k, JSON.parse(JSON.stringify(v)));
+    }
+  }
+
   async saveSubmission(submission: DocumentSubmissionRecord): Promise<void> {
     this.submissions.set(submission.submissionId, JSON.parse(JSON.stringify(submission)));
   }
@@ -36,6 +49,10 @@ export class InMemorySubmissionStore implements ISubmissionStore {
       }
     }
     return false;
+  }
+
+  async deleteSubmissionById(submissionId: string): Promise<void> {
+    this.submissions.delete(submissionId);
   }
 
   async clearAll(): Promise<void> {

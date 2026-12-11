@@ -375,35 +375,31 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(resAdminDoc.headers.get("Content-Type")).toBe("application/pdf");
   });
 
-  it("blocks unauthorized users from /testasadmin and /testasseeker and renders for admins", async () => {
-    const TestAsAdminPage = (await import("@/app/testasadmin/page")).default;
-    const TestAsSeekerPage = (await import("@/app/testasseeker/page")).default;
+  it("removes /testasadmin and /testasseeker routes and keeps /vastalliance safe for seekers and admins", async () => {
+    const fs = await import("fs/promises");
+    const path = await import("path");
+    const VastAlliancePage = (await import("@/app/vastalliance/page")).default;
 
-    // Unauthenticated -> redirect
-    mockSessionHolder.user = null;
-    await expect(TestAsAdminPage()).rejects.toThrow(/NEXT_REDIRECT/);
-    await expect(TestAsSeekerPage()).rejects.toThrow(/NEXT_REDIRECT/);
+    await expect(
+      fs.access(path.resolve(process.cwd(), "app/testasadmin/page.tsx"))
+    ).rejects.toThrow();
+    await expect(
+      fs.access(path.resolve(process.cwd(), "app/testasseeker/page.tsx"))
+    ).rejects.toThrow();
 
-    // Match Seeker -> 403 Unauthorized markup
-    mockSessionHolder.user = seekerUser;
-    const seekerAdminHtml = renderToStaticMarkup(await TestAsAdminPage());
-    expect(seekerAdminHtml).toContain("403");
-    expect(seekerAdminHtml).toContain("Unauthorized Access");
-
-    const seekerTestHtml = renderToStaticMarkup(await TestAsSeekerPage());
-    expect(seekerTestHtml).toContain("403");
-    expect(seekerTestHtml).toContain("Unauthorized Access");
-
-    // Admin -> renders test routes cleanly
+    // Admin visiting /vastalliance is directed only to /adminDahsboard (no /testasseeker link)
     mockSessionHolder.user = adminUser;
-    const adminTestHtml = renderToStaticMarkup(await TestAsAdminPage());
-    expect(adminTestHtml).toContain("Admin Moderation Dashboard");
-    expect(adminTestHtml).toContain("/testasadmin");
+    const adminHtml = renderToStaticMarkup(await VastAlliancePage());
+    expect(adminHtml).toContain('href="/adminDahsboard"');
+    expect(adminHtml).not.toContain("/testasseeker");
+    expect(adminHtml).not.toContain("/testasadmin");
 
-    const adminSeekerTestHtml = renderToStaticMarkup(await TestAsSeekerPage());
-    expect(adminSeekerTestHtml).toContain("TEST SEEKER ROUTE (/testasseeker)");
-    expect(adminSeekerTestHtml).toContain("Looking for Bride");
-    expect(adminSeekerTestHtml).toContain("Looking for Groom");
+    // Seeker visiting /vastalliance still accesses normal onboarding flow
+    mockSessionHolder.user = seekerUser;
+    const seekerHtml = renderToStaticMarkup(await VastAlliancePage());
+    expect(seekerHtml).toContain("Looking for Bride");
+    expect(seekerHtml).toContain("Looking for Groom");
+    expect(seekerHtml).not.toContain("/testasseeker");
   });
 
   it("enforces admin authorization on GitHub connection & repository provisioning endpoints", async () => {

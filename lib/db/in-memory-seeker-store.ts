@@ -6,6 +6,32 @@ export class InMemorySeekerStore implements ISeekerStore {
   private nameIndex = new Map<string, string>(); // nameKeyHash -> seekerUniqueId
   private mutexChain: Promise<void> = Promise.resolve();
 
+  exportSnapshot(): {
+    seekers: Record<string, SeekerRecord>;
+    seekerNameIndex: Record<string, string>;
+  } {
+    return {
+      seekers: Object.fromEntries(
+        Array.from(this.seekers.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
+      ),
+      seekerNameIndex: Object.fromEntries(this.nameIndex.entries()),
+    };
+  }
+
+  importSnapshot(data: {
+    seekers?: Record<string, SeekerRecord>;
+    seekerNameIndex?: Record<string, string>;
+  }): void {
+    this.seekers.clear();
+    this.nameIndex.clear();
+    for (const [k, v] of Object.entries(data?.seekers || {})) {
+      this.seekers.set(k, JSON.parse(JSON.stringify(v)));
+    }
+    for (const [k, v] of Object.entries(data?.seekerNameIndex || {})) {
+      this.nameIndex.set(k, v);
+    }
+  }
+
   private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
     const next = this.mutexChain.then(fn, fn);
     this.mutexChain = next.then(
@@ -136,6 +162,21 @@ export class InMemorySeekerStore implements ISeekerStore {
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .map((s) => JSON.parse(JSON.stringify(s)));
+  }
+
+  async deleteSeekerById(seekerUniqueId: string, nameKeyHash?: string): Promise<void> {
+    await this.runSerialized(() => {
+      this.seekers.delete(seekerUniqueId);
+      if (nameKeyHash && this.nameIndex.get(nameKeyHash) === seekerUniqueId) {
+        this.nameIndex.delete(nameKeyHash);
+      } else {
+        for (const [k, v] of this.nameIndex.entries()) {
+          if (v === seekerUniqueId) {
+            this.nameIndex.delete(k);
+          }
+        }
+      }
+    });
   }
 
   async clearAll(): Promise<void> {

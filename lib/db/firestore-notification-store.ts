@@ -82,5 +82,13 @@ export class FirestoreNotificationStore implements INotificationStore {
       await docRef.update({ isRead: true });
     }
   }
+
+  async deleteAdminNotificationById(notificationId: string): Promise<void> {
+    await this.db.collection(this.collectionName).doc(notificationId).delete();
+  }
+
+  async deleteUserNotificationById(notificationId: string): Promise<void> {
+    await this.db.collection(this.userCollectionName).doc(notificationId).delete();
+  }
 }
 

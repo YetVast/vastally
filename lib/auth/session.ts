@@ -6,7 +6,7 @@ export const SESSION_COOKIE_NAME = "yv_alliance_session";
 export const OAUTH_COOKIE_NAME = "yv_alliance_oauth_flow";
 const DEFAULT_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
-function getSessionSecret(): string {
+export function getSessionSecret(): string {
   const secret = process.env.SESSION_SECRET || process.env.YETVAST_SESSION_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === "production") {

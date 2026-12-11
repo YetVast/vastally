@@ -90,6 +90,10 @@ export class FirestoreSeekerSubmissionStore implements ISeekerSubmissionStore {
       .some((r) => !r.isTestSubmission && r.profileStatus === "PENDING_REVIEW");
   }
 
+  async deleteSubmissionById(submissionId: string): Promise<void> {
+    await this.db.collection(this.collectionName).doc(submissionId).delete();
+  }
+
   async deleteTestSubmissions(): Promise<void> {
     const snap = await this.db
       .collection(this.collectionName)

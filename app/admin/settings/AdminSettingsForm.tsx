@@ -6,6 +6,7 @@ import styles from "./AdminSettings.module.css";
 import {
   AlertCircle,
   CheckCircle2,
+  FlaskConical,
   GitBranch,
   ImageIcon,
   Loader2,
@@ -24,6 +25,7 @@ interface AdminSettingsFormProps {
   initialGitHubStatus?: GitHubConnectionStatusDto | null;
   oauthSuccess?: boolean;
   oauthError?: string;
+  testDataEnabled?: boolean;
 }
 
 interface PendingImage {
@@ -48,6 +50,7 @@ export function AdminSettingsForm({
   initialGitHubStatus = null,
   oauthSuccess = false,
   oauthError,
+  testDataEnabled = false,
 }: AdminSettingsFormProps) {
   const [config, setConfig] = useState<VastAllianceConfig>(initialConfig);
   const [githubStatus, setGithubStatus] = useState<GitHubConnectionStatusDto | null>(
@@ -254,9 +257,17 @@ export function AdminSettingsForm({
             Configure VastAlliance selection assets and the dedicated GitHub storage repository
           </p>
         </div>
-        <Link href="/adminDahsboard" className={styles.secondaryBtn}>
-          ← Back to Dashboard
-        </Link>
+        <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
+          {testDataEnabled && (
+            <Link href="/admin/settings/test" className={styles.secondaryBtn}>
+              <FlaskConical size={15} />
+              Test Data
+            </Link>
+          )}
+          <Link href="/adminDahsboard" className={styles.secondaryBtn}>
+            ← Back to Dashboard
+          </Link>
+        </div>
       </div>
 
       {/* Repository Connection (YVSApps_Data_VastAlliance) */}

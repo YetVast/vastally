@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
+import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
 import { profileService } from "@/services/profile.service";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import Link from "next/link";
@@ -85,6 +86,7 @@ export default async function AdminDashboardPage() {
   }
 
   const stats = await profileService.getAdminStats(user);
+  const testDataEnabled = isTestDataEnvironmentAllowed();
 
-  return <AdminDashboard currentUser={user} initialStats={stats} />;
+  return <AdminDashboard currentUser={user} initialStats={stats} testDataEnabled={testDataEnabled} />;
 }

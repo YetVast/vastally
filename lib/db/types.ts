@@ -14,6 +14,7 @@ export interface IProfileStore {
   listProfiles(query: ProfileListQuery): Promise<ProfileListResult>;
   listPublicProfiles(query: { search?: string; page?: number; limit?: number }): Promise<PublicProfileListResult>;
   getStats(includeTest?: boolean): Promise<AdminStats>;
+  deleteProfileById?(profileId: string): Promise<void>;
   deleteTestProfiles?(): Promise<void>;
   clearAll?(): Promise<void>;
 }

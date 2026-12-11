@@ -27,5 +27,7 @@ export interface ISeekerStore {
 
   listSeekersByOwner(userId: string, email: string | null): Promise<SeekerRecord[]>;
 
+  deleteSeekerById?(seekerUniqueId: string, nameKeyHash?: string): Promise<void>;
+
   clearAll?(): Promise<void>;
 }

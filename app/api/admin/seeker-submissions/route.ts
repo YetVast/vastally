@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
+import { assertSafeTestDataEnvironment } from "@/lib/test-data/environment";
 import { SeekerSubmissionStatus } from "@/types/seeker";
 
 /** GET /api/admin/seeker-submissions – list all seeker submissions (admin only) */
@@ -60,6 +61,7 @@ export async function DELETE() {
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
 
   try {
+    assertSafeTestDataEnvironment();
     await seekerSubmissionService.cleanupTestSubmissions(user);
     return NextResponse.json({ message: "Test submissions deleted." }, { status: 200 });
   } catch (error) {

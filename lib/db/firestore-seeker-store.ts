@@ -213,4 +213,18 @@ export class FirestoreSeekerStore implements ISeekerStore {
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }
+
+  async deleteSeekerById(seekerUniqueId: string, nameKeyHash?: string): Promise<void> {
+    await this.db.runTransaction(async (tx) => {
+      const seekerRef = this.db.collection(this.collectionName).doc(seekerUniqueId);
+      tx.delete(seekerRef);
+      if (nameKeyHash) {
+        const indexRef = this.db.collection(this.nameIndexCollection).doc(nameKeyHash);
+        const indexSnap = await tx.get(indexRef);
+        if (indexSnap.exists && indexSnap.data()?.seekerUniqueId === seekerUniqueId) {
+          tx.delete(indexRef);
+        }
+      }
+    });
+  }
 }

@@ -256,7 +256,6 @@ export default async function HomePage({
               existingSubmission={seekerSubmission}
               brideImageUrl={publicConfig?.brideSelectionImageUrl ?? null}
               groomImageUrl={publicConfig?.groomSelectionImageUrl ?? null}
-              isTestMode={false}
             />
           ) : (
             <ProfileWorkflowContainer

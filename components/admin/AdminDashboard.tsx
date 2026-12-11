@@ -20,6 +20,7 @@ import {
   Eye,
   FileCheck,
   FileText,
+  FlaskConical,
   Plus,
   RefreshCw,
   Search,
@@ -33,9 +34,13 @@ import Link from "next/link";
 interface AdminDashboardProps {
   currentUser: VastSessionUser;
   initialStats?: AdminStats | null;
-  isTestMode?: boolean;
+  testDataEnabled?: boolean;
 }
-export function AdminDashboard({ currentUser, initialStats, isTestMode = false }: AdminDashboardProps) {
+export function AdminDashboard({
+  currentUser,
+  initialStats,
+  testDataEnabled = false,
+}: AdminDashboardProps) {
   const [stats, setStats] = useState<AdminStats | null>(initialStats || null);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,13 +91,11 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
   const [previewDocPath, setPreviewDocPath] = useState<string | null>(null);
   const [seekerReviewRemarks, setSeekerReviewRemarks] = useState("");
   const [isSubmittingSeekerReview, setIsSubmittingSeekerReview] = useState(false);
-  const [isCleaningTest, setIsCleaningTest] = useState(false);
 
   // Fetch Dashboard Stats
   const fetchStats = useCallback(async () => {
     try {
-      const url = isTestMode ? "/api/admin/stats?includeTest=true" : "/api/admin/stats";
-      const res = await fetch(url);
+      const res = await fetch("/api/admin/stats");
       if (res.ok) {
         const data = await res.json();
         setStats(data);
@@ -100,7 +103,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     } catch (err) {
       console.error("Failed to load admin stats:", err);
     }
-  }, [isTestMode]);
+  }, []);
 
   // Fetch Profiles with filters & pagination
   const fetchProfiles = useCallback(async () => {
@@ -111,7 +114,6 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
       if (statusFilter) params.set("status", statusFilter);
       if (sourceFilter) params.set("creationSource", sourceFilter);
       if (searchQuery.trim()) params.set("search", searchQuery.trim());
-      if (isTestMode) params.set("includeTest", "true");
       params.set("page", page.toString());
       params.set("limit", "10");
 
@@ -130,7 +132,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, sourceFilter, searchQuery, page, isTestMode]);
+  }, [statusFilter, sourceFilter, searchQuery, page]);
 
   // Fetch Document Submissions
   const fetchSubmissions = useCallback(async () => {
@@ -168,7 +170,6 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     try {
       const params = new URLSearchParams();
       if (seekerStatusFilter) params.set("status", seekerStatusFilter);
-      if (isTestMode) params.set("includeTest", "true");
       const qs = params.toString();
       const url = qs ? `/api/admin/seeker-submissions?${qs}` : "/api/admin/seeker-submissions";
       const res = await fetch(url);
@@ -181,7 +182,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     } finally {
       setLoadingSeeker(false);
     }
-  }, [seekerStatusFilter, isTestMode]);
+  }, [seekerStatusFilter]);
 
   const fetchSeekers = useCallback(async () => {
     setLoadingSeekers(true);
@@ -268,25 +269,6 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
       alert((err as Error).message);
     } finally {
       setIsSubmittingSeekerReview(false);
-    }
-  };
-
-  const handleCleanupTestData = async () => {
-    if (!confirm("Delete all isolated test submissions and test profiles?")) return;
-    setIsCleaningTest(true);
-    try {
-      const res = await fetch("/api/admin/seeker-submissions", { method: "DELETE" });
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Cleanup failed");
-      }
-      fetchStats();
-      fetchProfiles();
-      fetchSeekerSubmissions();
-    } catch (err) {
-      alert((err as Error).message);
-    } finally {
-      setIsCleaningTest(false);
     }
   };
 
@@ -396,41 +378,31 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
     }
   };
 
+  const renderModuleTestLink = (
+    moduleId: "profiles" | "seekers" | "submissions" | "seeker-submissions"
+  ) => {
+    if (!testDataEnabled) return null;
+    return (
+      <Link
+        href={`/adminDahsboard/test?module=${moduleId}`}
+        className={styles.secondaryBtn}
+        style={{
+          padding: "0.42rem 0.78rem",
+          fontSize: "0.8rem",
+          textDecoration: "none",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.35rem",
+        }}
+      >
+        <FlaskConical size={14} />
+        Test Data
+      </Link>
+    );
+  };
+
   return (
     <div className={styles.dashboardContainer}>
-      {isTestMode && (
-        <div
-          style={{
-            background: "rgba(255, 196, 0, 0.14)",
-            border: "2px solid #b06000",
-            borderRadius: "var(--radius-md)",
-            padding: "0.85rem 1.25rem",
-            marginBottom: "1.25rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "0.75rem",
-            color: "#7b4300",
-            fontSize: "0.875rem",
-            fontWeight: 600,
-          }}
-        >
-          <span>
-            ADMIN TEST ROUTE (/testasadmin) — Isolated test data is visible here. Test profiles never appear in the real Public Feed.
-          </span>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            onClick={handleCleanupTestData}
-            disabled={isCleaningTest}
-            style={{ padding: "0.4rem 0.9rem", fontSize: "0.8rem" }}
-          >
-            {isCleaningTest ? "Cleaning..." : "Clean Up Test Data"}
-          </button>
-        </div>
-      )}
-
       {/* Header Area */}
       <div className={styles.headerArea}>
         <div className={styles.titleArea}>
@@ -618,6 +590,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               >
                 <RefreshCw size={16} />
               </button>
+              {renderModuleTestLink("profiles")}
             </div>
           </div>
 
@@ -816,6 +789,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               >
                 <RefreshCw size={16} />
               </button>
+              {renderModuleTestLink("submissions")}
             </div>
           </div>
 
@@ -922,6 +896,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               >
                 <RefreshCw size={16} />
               </button>
+              {renderModuleTestLink("seeker-submissions")}
             </div>
           </div>
 
@@ -1051,6 +1026,7 @@ export function AdminDashboard({ currentUser, initialStats, isTestMode = false }
               >
                 <RefreshCw size={16} />
               </button>
+              {renderModuleTestLink("seekers")}
             </div>
           </div>
 
