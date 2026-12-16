@@ -26,9 +26,10 @@ interface ProfileWorkflowContainerProps {
   currentUser: VastSessionUser;
   initialProfile: ProfileRecord | null;
   initialSubmissions: DocumentSubmissionRecord[];
+  apiBasePath?: string;
 }
 
-// Automated document extraction is paused for the current VastAlliance release.
+// Automated document extraction is paused for the current VastMatchesVerse release.
 // Extraction code under lib/document-processing and DocumentUploader is preserved for future phases.
 const DOCUMENT_EXTRACTION_PAUSED = true;
 
@@ -36,6 +37,7 @@ export function ProfileWorkflowContainer({
   currentUser,
   initialProfile,
   initialSubmissions,
+  apiBasePath = "/api",
 }: ProfileWorkflowContainerProps) {
   const [mode, setMode] = useState<"upload" | "manual">(
     DOCUMENT_EXTRACTION_PAUSED || initialProfile ? "manual" : "upload"
@@ -51,7 +53,7 @@ export function ProfileWorkflowContainer({
   useEffect(() => {
     async function loadNotifications() {
       try {
-        const res = await fetch("/api/notifications");
+        const res = await fetch(`${apiBasePath}/notifications`);
         if (res.ok) {
           const data = await res.json();
           setNotifications(data.notifications || []);
@@ -61,7 +63,7 @@ export function ProfileWorkflowContainer({
       }
     }
     loadNotifications();
-  }, []);
+  }, [apiBasePath]);
 
   const pendingSubmission = submissions.find((s) => s.status === "PENDING_REVIEW");
 
@@ -85,7 +87,7 @@ export function ProfileWorkflowContainer({
       const formData = new FormData();
       formData.append("file", uploadedFile);
 
-      const uploadRes = await fetch("/api/upload", {
+      const uploadRes = await fetch(`${apiBasePath}/upload`, {
         method: "POST",
         body: formData,
       });
@@ -99,7 +101,7 @@ export function ProfileWorkflowContainer({
       const { storagePath, fileSize, mimeType } = uploadData;
 
       // 2. Submit authoritative biodata
-      const subRes = await fetch("/api/submissions", {
+      const subRes = await fetch(`${apiBasePath}/submissions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -172,7 +174,7 @@ export function ProfileWorkflowContainer({
               type="button"
               onClick={async () => {
                 try {
-                  await fetch("/api/notifications", {
+                  await fetch(`${apiBasePath}/notifications`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ notificationId: notif.id }),
@@ -377,7 +379,11 @@ export function ProfileWorkflowContainer({
 
       {/* Manual Profile Form */}
       {mode === "manual" && (
-        <ProfileForm currentUser={currentUser} initialProfile={initialProfile} />
+        <ProfileForm
+          currentUser={currentUser}
+          initialProfile={initialProfile}
+          apiBasePath={apiBasePath}
+        />
       )}
     </div>
   );

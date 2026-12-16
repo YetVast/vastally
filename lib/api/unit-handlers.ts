@@ -1,0 +1,1447 @@
+import { NextRequest, NextResponse } from "next/server";
+import { assertProtectedMutation } from "@/lib/auth/csrf";
+import { isUnitAdminRole } from "@/lib/auth/rbac";
+import { getUnitDataPlane } from "@/lib/db";
+import { detectDocumentType } from "@/lib/document-processing/extraction/documentExtractor";
+import {
+  fetchGitHubFileContent,
+  getUnitAppDataPrefix,
+  uploadSeekerDocumentsToGitHub,
+} from "@/lib/github/github-storage";
+import {
+  checkGitHubConnectionStatus,
+  disconnectAdminGitHub,
+  initiateCentralGitHubStorageConnect,
+  provisionVastAllianceRepository,
+} from "@/lib/github/github-storage-auth";
+import { getDocumentStorage } from "@/lib/storage";
+import {
+  assertSafeTestDataEnvironment,
+  TestDataEnvironmentError,
+} from "@/lib/test-data/environment";
+import { isValidTestDataModuleId } from "@/lib/test-data/modules";
+import { adminConfigService } from "@/services/admin-config.service";
+import { moderationService } from "@/services/moderation.service";
+import { notificationService } from "@/services/notification.service";
+import { profileService } from "@/services/profile.service";
+import { seekerSubmissionService } from "@/services/seeker-submission.service";
+import { SeekerDuplicateError, seekerService } from "@/services/seeker.service";
+import { submissionService } from "@/services/submission.service";
+import { testSeedService } from "@/services/test-seed.service";
+import { CreationSource, ProfileStatus } from "@/types/profile";
+import { SeekerDocumentFile, SeekerSubmissionStatus } from "@/types/seeker";
+import { SubmissionStatus } from "@/types/submission";
+import {
+  resolveUnitAdminApi,
+  resolveUnitForPublicApi,
+  resolveUnitSeekerApi,
+} from "./unit-auth";
+
+const MAX_LEGACY_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_SEEKER_FILES = 7;
+const MAX_SEEKER_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_SEEKER_TOTAL_BYTES = 50 * 1024 * 1024;
+const ALLOWED_SEEKER_MIMES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+function getErrorStatus(error: unknown, fallback = 500): number {
+  return (
+    (error as { status?: number; httpStatus?: number })?.status ||
+    (error as { httpStatus?: number })?.httpStatus ||
+    fallback
+  );
+}
+
+function hasValidMagicBytes(bytes: Uint8Array, mimeType: string): boolean {
+  if (bytes.length < 4) return false;
+  if (mimeType === "application/pdf") {
+    return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  }
+  if (mimeType === "image/jpeg" || mimeType === "image/jpg") {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mimeType === "image/png") {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (mimeType === "image/gif") {
+    return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+  }
+  if (mimeType === "image/webp" && bytes.length >= 12) {
+    return (
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  return false;
+}
+
+function isDeploymentProduction(): boolean {
+  return (
+    process.env.NODE_ENV === "production" ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.APP_ENV === "production" ||
+    process.env.VASTALLY_ENV === "production"
+  );
+}
+
+// ---------- Public Unit Feed & Config ----------
+
+export async function handleFeedGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitForPublicApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (resolved.unit.features.publicFeedEnabled === false) {
+    return NextResponse.json(
+      { error: "Public feed is currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const searchParams = request.nextUrl.searchParams;
+    const search = searchParams.get("search") || undefined;
+    const page = parseInt(searchParams.get("page") || "1", 10);
+    const limit = parseInt(searchParams.get("limit") || "12", 10);
+
+    const store = getUnitDataPlane(resolved.unit).profiles;
+    const result = await store.listPublicProfiles({ search, page, limit });
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+
+export async function handleConfigGet(unitSlug: string | null) {
+  const resolved = await resolveUnitForPublicApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const config = await adminConfigService.getPublicConfig(resolved.unit);
+    return NextResponse.json({ config }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+
+export async function handleConfigImageGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug, { allowSuspendedForVmvAdmin: true });
+  if (!resolved.ok) return resolved.response;
+
+  const slot = request.nextUrl.searchParams.get("slot");
+  if (slot !== "bride" && slot !== "groom") {
+    return NextResponse.json({ error: "Invalid image slot." }, { status: 400 });
+  }
+
+  try {
+    const cfg = await getUnitDataPlane(resolved.unit).config.getConfig();
+    const storagePath =
+      slot === "bride"
+        ? cfg?.brideSelectionImageStoragePath
+        : cfg?.groomSelectionImageStoragePath;
+
+    if (!storagePath) {
+      return NextResponse.json({ error: "Image not configured." }, { status: 404 });
+    }
+
+    const storage = getDocumentStorage(resolved.unit);
+    const file = await storage.getDocument(storagePath);
+    if (!file) {
+      return NextResponse.json({ error: "Image file not found." }, { status: 404 });
+    }
+
+    const headers = new Headers();
+    headers.set("Content-Type", file.mimeType || "image/png");
+    headers.set("Content-Disposition", `inline; filename="${encodeURIComponent(file.fileName)}"`);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Cache-Control", "private, max-age=300");
+
+    return new NextResponse(new Uint8Array(file.buffer), { status: 200, headers });
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+
+// ---------- Seeker & User Workflows ----------
+
+export async function handleNotificationsGet(unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const notifications = await notificationService.listUserNotifications(
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ notifications }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleNotificationsPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const { notificationId } = body;
+    if (!notificationId) {
+      return NextResponse.json({ error: "notificationId is required" }, { status: 400 });
+    }
+    await notificationService.markUserNotificationAsRead(
+      resolved.ctx.user,
+      notificationId,
+      resolved.unit
+    );
+    return NextResponse.json({ success: true }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleProfilesGet(unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const profile = await profileService.getOwnProfile(resolved.ctx.user, resolved.unit);
+    return NextResponse.json({ profile }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleProfilesPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const profile = await profileService.createProfile(resolved.ctx.user, body, resolved.unit);
+    return NextResponse.json({ profile }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleProfileByIdGet(unitSlug: string | null, profileId: string) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const profile = await profileService.getProfileById(
+      profileId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ profile }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleProfileByIdPut(
+  request: NextRequest,
+  unitSlug: string | null,
+  profileId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const profile = await profileService.updateProfile(
+      profileId,
+      resolved.ctx.user,
+      body,
+      resolved.unit
+    );
+    return NextResponse.json({ profile }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleProfileByIdDelete(unitSlug: string | null, profileId: string) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    await profileService.deleteProfile(profileId, resolved.ctx.user, resolved.unit);
+    return NextResponse.json(
+      { success: true, message: "Profile deleted successfully" },
+      { status: 200 }
+    );
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekersGet(unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const seekers = isUnitAdminRole(resolved.ctx.user.role)
+      ? await seekerService.listSeekers(resolved.ctx.user, resolved.unit)
+      : await seekerService.listOwnSeekers(resolved.ctx.user, resolved.unit);
+    return NextResponse.json({ seekers }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekersPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (
+    resolved.unit.features.addProfileEnabled === false &&
+    !isUnitAdminRole(resolved.ctx.user.role)
+  ) {
+    return NextResponse.json(
+      { error: "Profile creation is currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  try {
+    const seeker = await seekerService.createSeeker(
+      resolved.ctx.user,
+      {
+        profileType: body?.profileType as "BRIDE" | "GROOM",
+        firstName: body?.firstName as string,
+        surname: body?.surname as string,
+        dateOfBirth: body?.dateOfBirth as string,
+        timeOfBirth: body?.timeOfBirth as string,
+        seekerEmail: body?.seekerEmail as string | undefined,
+      },
+      { unit: resolved.unit }
+    );
+
+    return NextResponse.json({ seeker }, { status: 201 });
+  } catch (error) {
+    if (error instanceof SeekerDuplicateError) {
+      return NextResponse.json(error.payload, { status: 409 });
+    }
+    const err = error as Error & { status?: number; fieldErrors?: Record<string, string> };
+    return NextResponse.json(
+      {
+        error: err.message,
+        ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
+      },
+      { status: err.status || 500 }
+    );
+  }
+}
+
+export async function handleSeekerByIdGet(unitSlug: string | null, seekerUniqueId: string) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const seeker = await seekerService.getSeekerForEdit(
+      seekerUniqueId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ seeker }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerByIdPut(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  let body: { biodata?: Parameters<typeof seekerService.updateSeekerBiodata>[2] };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  if (!body?.biodata) {
+    return NextResponse.json({ error: "biodata payload is required." }, { status: 400 });
+  }
+
+  try {
+    const seeker = await seekerService.updateSeekerBiodata(
+      seekerUniqueId,
+      resolved.ctx.user,
+      body.biodata,
+      resolved.unit
+    );
+    return NextResponse.json({ seeker }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerSubmissionsGet(unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submission = await seekerSubmissionService.getOwnSubmission(
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ submission }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerSubmissionsPost(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (
+    resolved.unit.features.seekerOnboardingEnabled === false &&
+    !isUnitAdminRole(resolved.ctx.user.role)
+  ) {
+    return NextResponse.json(
+      { error: "Seeker onboarding is currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const { selection, candidateName, isTestSubmission } = body;
+
+    if (!selection || !candidateName) {
+      return NextResponse.json(
+        { error: "selection and candidateName are required." },
+        { status: 400 }
+      );
+    }
+
+    if (!["LOOKING_FOR_BRIDE", "LOOKING_FOR_GROOM"].includes(selection)) {
+      return NextResponse.json({ error: "Invalid selection value." }, { status: 400 });
+    }
+
+    const allowedTestFlag =
+      isUnitAdminRole(resolved.ctx.user.role) && Boolean(isTestSubmission);
+
+    const submission = await seekerSubmissionService.createSubmission(
+      resolved.ctx.user,
+      {
+        selection,
+        candidateName,
+        isTestSubmission: allowedTestFlag,
+      },
+      resolved.unit
+    );
+
+    return NextResponse.json({ submission }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerSubmissionByIdGet(
+  unitSlug: string | null,
+  submissionId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submission = await seekerSubmissionService.getSubmissionById(
+      submissionId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ submission }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerUploadPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (
+    resolved.unit.features.seekerOnboardingEnabled === false &&
+    !isUnitAdminRole(resolved.ctx.user.role)
+  ) {
+    return NextResponse.json(
+      { error: "Seeker onboarding is currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  let lockedSubmissionId: string | null = null;
+
+  try {
+    const formData = await request.formData();
+    const submissionId = formData.get("submissionId") as string | null;
+    if (!submissionId) {
+      return NextResponse.json({ error: "submissionId is required." }, { status: 400 });
+    }
+
+    const submission = await seekerSubmissionService.getSubmissionById(
+      submissionId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    if (submission.profileStatus !== "DRAFT") {
+      return NextResponse.json(
+        { error: `Cannot upload to submission in status: ${submission.profileStatus}` },
+        { status: 409 }
+      );
+    }
+
+    const fileEntries = formData.getAll("files[]") as File[];
+    if (fileEntries.length === 0) {
+      return NextResponse.json({ error: "At least one file is required." }, { status: 400 });
+    }
+    if (fileEntries.length > MAX_SEEKER_FILES) {
+      return NextResponse.json(
+        { error: `Maximum ${MAX_SEEKER_FILES} files allowed per submission.` },
+        { status: 400 }
+      );
+    }
+
+    let totalSize = 0;
+    const filesForUpload: Array<{
+      name: string;
+      mimeType: string;
+      size: number;
+      base64Content: string;
+    }> = [];
+
+    for (const file of fileEntries) {
+      if (!ALLOWED_SEEKER_MIMES.has(file.type)) {
+        return NextResponse.json(
+          {
+            error: `File "${file.name}" has an unsupported type: ${file.type}. Allowed: PDF, JPG, PNG, WebP.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (file.size === 0) {
+        return NextResponse.json({ error: `File "${file.name}" is empty.` }, { status: 400 });
+      }
+      if (file.size > MAX_SEEKER_FILE_BYTES) {
+        return NextResponse.json(
+          { error: `File "${file.name}" exceeds the 15MB per-file size limit.` },
+          { status: 400 }
+        );
+      }
+      totalSize += file.size;
+      if (totalSize > MAX_SEEKER_TOTAL_BYTES) {
+        return NextResponse.json(
+          { error: "Total upload size across all files exceeds the 50MB limit." },
+          { status: 400 }
+        );
+      }
+
+      const arrayBuffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      if (!hasValidMagicBytes(bytes, file.type)) {
+        return NextResponse.json(
+          { error: `File "${file.name}" contents do not match declared type ${file.type}.` },
+          { status: 400 }
+        );
+      }
+
+      filesForUpload.push({
+        name: file.name,
+        mimeType: file.type,
+        size: file.size,
+        base64Content: Buffer.from(arrayBuffer).toString("base64"),
+      });
+    }
+
+    await seekerSubmissionService.markUploading(submissionId, resolved.ctx.user, resolved.unit);
+    lockedSubmissionId = submissionId;
+
+    const uploadResult = await uploadSeekerDocumentsToGitHub(submissionId, filesForUpload, {
+      isTest: submission.isTestSubmission,
+      verifyPrivateRepo: true,
+      unit: resolved.unit,
+    });
+
+    const documentPaths: SeekerDocumentFile[] = uploadResult.files.map((f) => ({
+      originalFileName: f.originalFileName,
+      storedFileName: f.storedFileName,
+      githubPath: f.githubPath,
+      mimeType: f.mimeType,
+      fileSize: f.fileSize,
+      fileIndex: f.fileIndex,
+      uploadedAt: f.uploadedAt,
+    }));
+
+    const finalized = await seekerSubmissionService.finalizeSubmission(
+      submissionId,
+      resolved.ctx.user,
+      documentPaths,
+      uploadResult.repository,
+      resolved.unit
+    );
+
+    return NextResponse.json({ submission: finalized }, { status: 200 });
+  } catch (error) {
+    if (lockedSubmissionId) {
+      await seekerSubmissionService
+        .revertToDraft(lockedSubmissionId, resolved.ctx.user, resolved.unit)
+        .catch(() => {});
+    }
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSubmissionsGet(unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submissions = await submissionService.listUserSubmissions(
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ submissions }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSubmissionsPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (
+    resolved.unit.features.documentSubmissionsEnabled === false &&
+    !isUnitAdminRole(resolved.ctx.user.role)
+  ) {
+    return NextResponse.json(
+      { error: "Document submissions are currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const submission = await submissionService.createSubmission(
+      resolved.ctx.user,
+      body,
+      resolved.unit
+    );
+    return NextResponse.json({ submission }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSubmissionByIdGet(
+  unitSlug: string | null,
+  submissionId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submission = await submissionService.getSubmissionById(
+      submissionId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ submission }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSubmissionDocumentGet(
+  unitSlug: string | null,
+  submissionId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submission = await submissionService.getSubmissionById(
+      submissionId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+
+    if (!submission.documentStoragePath) {
+      return NextResponse.json(
+        { error: "No document stored for this submission" },
+        { status: 404 }
+      );
+    }
+
+    const storage = getDocumentStorage(resolved.unit);
+    const doc = await storage.getDocument(submission.documentStoragePath);
+    if (!doc) {
+      return NextResponse.json({ error: "Stored document file not found" }, { status: 404 });
+    }
+
+    const headers = new Headers();
+    headers.set("Content-Type", doc.mimeType || "application/octet-stream");
+    headers.set(
+      "Content-Disposition",
+      `inline; filename="${encodeURIComponent(doc.fileName || "document")}"`
+    );
+    headers.set("Cache-Control", "private, no-cache, no-store, must-revalidate");
+    headers.set("X-Content-Type-Options", "nosniff");
+
+    return new NextResponse(new Uint8Array(doc.buffer), { status: 200, headers });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleUploadPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  if (
+    resolved.unit.features.documentSubmissionsEnabled === false &&
+    !isUnitAdminRole(resolved.ctx.user.role)
+  ) {
+    return NextResponse.json(
+      { error: "Document uploads are currently disabled for this unit." },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const formData = await request.formData();
+    const file = formData.get("file") as File | null;
+    if (!file) {
+      return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
+    }
+    if (file.size > MAX_LEGACY_UPLOAD_BYTES) {
+      return NextResponse.json({ error: "File exceeds 15MB limit." }, { status: 400 });
+    }
+
+    const arrayBuffer = await file.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    const docType = detectDocumentType(new Uint8Array(buffer), file.type, file.name);
+    if (docType === "unknown") {
+      return NextResponse.json(
+        { error: "Invalid document format. Only PDF, JPEG, and PNG files are allowed." },
+        { status: 400 }
+      );
+    }
+
+    const storage = getDocumentStorage(resolved.unit);
+    const storagePath = await storage.saveDocument(
+      buffer,
+      file.name,
+      file.type || "application/octet-stream",
+      resolved.ctx.userId
+    );
+
+    return NextResponse.json(
+      {
+        storagePath,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+
+export async function handleGitHubContentGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitSeekerApi(unitSlug, { allowSuspendedForVmvAdmin: true });
+  if (!resolved.ok) return resolved.response;
+
+  const filePath = request.nextUrl.searchParams.get("path");
+  if (!filePath) {
+    return NextResponse.json({ error: "path parameter is required" }, { status: 400 });
+  }
+
+  if (!filePath.startsWith("appData/") || filePath.includes("..") || filePath.includes("\\")) {
+    return NextResponse.json({ error: "Invalid path" }, { status: 400 });
+  }
+
+  const unitPrefix = getUnitAppDataPrefix(resolved.unit);
+  if (unitPrefix === "appData") {
+    if (filePath.startsWith("appData/units/")) {
+      return NextResponse.json(
+        { error: "Forbidden: Cross-unit file access denied." },
+        { status: 403 }
+      );
+    }
+  } else if (!filePath.startsWith(`${unitPrefix}/`)) {
+    return NextResponse.json(
+      { error: "Forbidden: Cross-unit file access denied." },
+      { status: 403 }
+    );
+  }
+
+  const isConfigAsset = filePath.startsWith(`${unitPrefix}/config/`);
+  const canReadPrivateDocs =
+    resolved.ctx.platformRole === "VMV_ADMIN" ||
+    (resolved.ctx.platformRole === "UNIT_ADMIN" &&
+      resolved.ctx.assignedUnitIds.includes(resolved.unit.unitId));
+
+  if (!isConfigAsset && !canReadPrivateDocs) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  try {
+    const fileResult = await fetchGitHubFileContent(filePath, resolved.unit);
+    if (!fileResult) {
+      return NextResponse.json({ error: "File not found" }, { status: 404 });
+    }
+
+    const fileName = encodeURIComponent(filePath.split("/").pop() || "document");
+    const headers = new Headers();
+    headers.set("Content-Type", fileResult.contentType);
+    headers.set("Content-Disposition", `inline; filename="${fileName}"`);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set(
+      "Cache-Control",
+      isConfigAsset ? "private, max-age=300" : "private, no-cache, no-store, must-revalidate"
+    );
+
+    return new NextResponse(new Uint8Array(fileResult.buffer), { status: 200, headers });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+// ---------- UnitAdmin Administration & GitHub Storage ----------
+
+export async function handleGitHubConnectGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const requestOrigin = new URL(request.url).origin;
+    const { connectUrl } = await initiateCentralGitHubStorageConnect({
+      adminYvUserId: resolved.ctx.userId,
+      requestOrigin,
+      unit: resolved.unit,
+    });
+    return NextResponse.redirect(connectUrl);
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleGitHubConnectionGet(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const status = await checkGitHubConnectionStatus(undefined, resolved.unit);
+    return NextResponse.json(status, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleGitHubConnectionDelete(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    await disconnectAdminGitHub(undefined, resolved.unit);
+    return NextResponse.json({ disconnected: true }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleGitHubRepoCreatePost(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const result = await provisionVastAllianceRepository(undefined, resolved.unit);
+    return NextResponse.json(
+      {
+        success: true,
+        alreadyExists: result.alreadyExists,
+        repository: {
+          id: result.repository.id,
+          name: result.repository.name,
+          fullName: result.repository.fullName,
+          private: result.repository.private,
+          defaultBranch: result.repository.defaultBranch,
+          owner: result.repository.ownerLogin,
+        },
+      },
+      { status: 200 }
+    );
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminStatsGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const includeTest = request.nextUrl.searchParams.get("includeTest") === "true";
+    const stats = await profileService.getAdminStats(
+      resolved.ctx.user,
+      includeTest,
+      resolved.unit
+    );
+    return NextResponse.json(stats, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminProfilesGet(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  const { searchParams } = new URL(request.url);
+  const status = (searchParams.get("status") || undefined) as ProfileStatus | undefined;
+  const creationSource = (searchParams.get("creationSource") || undefined) as
+    | CreationSource
+    | undefined;
+  const search = searchParams.get("search") || undefined;
+  const page = parseInt(searchParams.get("page") || "1", 10);
+  const limit = parseInt(searchParams.get("limit") || "10", 10);
+  const includeTest = searchParams.get("includeTest") === "true";
+
+  try {
+    const result = await profileService.listProfiles(
+      resolved.ctx.user,
+      { status, creationSource, search, page, limit, includeTest },
+      resolved.unit
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminProfilesPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const profile = await profileService.createProfile(
+      resolved.ctx.user,
+      body,
+      resolved.unit
+    );
+    return NextResponse.json({ profile }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSeekersGet(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const seekers = await seekerService.listSeekers(resolved.ctx.user, resolved.unit);
+    return NextResponse.json({ seekers }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSubmissionsGet(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const status = request.nextUrl.searchParams.get("status") as SubmissionStatus | null;
+    const submissions = await submissionService.listAllSubmissions(
+      resolved.ctx.user,
+      status || undefined,
+      resolved.unit
+    );
+    return NextResponse.json({ submissions }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSubmissionsPost(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const { submissionId, action, remarks } = body;
+    if (!submissionId || !action) {
+      return NextResponse.json(
+        { error: "submissionId and action are required." },
+        { status: 400 }
+      );
+    }
+    const updated = await submissionService.reviewSubmission(
+      submissionId,
+      resolved.ctx.user,
+      { action, remarks },
+      resolved.unit
+    );
+    return NextResponse.json({ submission: updated }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSeekerSubmissionsGet(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const searchParams = request.nextUrl.searchParams;
+    const status = searchParams.get("status") as SeekerSubmissionStatus | null;
+    const includeTest = searchParams.get("includeTest") === "true";
+
+    const submissions = await seekerSubmissionService.listAllSubmissions(
+      resolved.ctx.user,
+      status || undefined,
+      includeTest,
+      resolved.unit
+    );
+    return NextResponse.json({ submissions }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSeekerSubmissionsPost(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const { submissionId, action, remarks } = body;
+    if (!submissionId || !action) {
+      return NextResponse.json(
+        { error: "submissionId and action are required." },
+        { status: 400 }
+      );
+    }
+
+    const updated = await seekerSubmissionService.reviewSubmission(
+      submissionId,
+      resolved.ctx.user,
+      { action, remarks },
+      resolved.unit
+    );
+    return NextResponse.json({ submission: updated }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSeekerSubmissionsDelete(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    assertSafeTestDataEnvironment();
+    await seekerSubmissionService.cleanupTestSubmissions(resolved.ctx.user, resolved.unit);
+    return NextResponse.json({ message: "Test submissions deleted." }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminModerationPost(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const { profileId, action, reason, newStatus } = body;
+
+    if (!profileId || !action) {
+      return NextResponse.json(
+        { error: "profileId and action are required." },
+        { status: 400 }
+      );
+    }
+
+    let updated;
+    if (action === "VERIFY") {
+      updated = await moderationService.verifyProfile(
+        profileId,
+        resolved.ctx.user,
+        reason,
+        resolved.unit
+      );
+    } else if (action === "IGNORE") {
+      updated = await moderationService.ignoreProfile(
+        profileId,
+        resolved.ctx.user,
+        reason,
+        resolved.unit
+      );
+    } else if (action === "STATUS_CHANGE") {
+      if (!newStatus || !["PENDING", "VERIFIED", "IGNORED"].includes(newStatus)) {
+        return NextResponse.json(
+          { error: "Valid newStatus is required for STATUS_CHANGE." },
+          { status: 400 }
+        );
+      }
+      updated = await moderationService.changeStatus(
+        profileId,
+        resolved.ctx.user,
+        newStatus as ProfileStatus,
+        reason,
+        resolved.unit
+      );
+    } else {
+      return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
+    }
+
+    return NextResponse.json({ profile: updated }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminNotificationsGet(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const notifications = await notificationService.listAdminNotifications(
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ notifications }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminNotificationsPost(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    const { notificationId } = body;
+    if (!notificationId) {
+      return NextResponse.json({ error: "notificationId is required" }, { status: 400 });
+    }
+
+    await notificationService.markNotificationAsRead(
+      resolved.ctx.user,
+      notificationId,
+      resolved.unit
+    );
+    return NextResponse.json({ success: true }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSettingsGet(unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const config = await adminConfigService.getConfig(resolved.ctx.user, resolved.unit);
+    return NextResponse.json({ config }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminSettingsPost(request: NextRequest, unitSlug: string | null) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const body = await request.json();
+    if (body && body.displayName !== undefined) {
+      return NextResponse.json(
+        { error: "Unit Display Name is managed by VMVAdmin and cannot be modified here." },
+        { status: 400 }
+      );
+    }
+    const config = await adminConfigService.updateConfig(
+      resolved.ctx.user,
+      body,
+      resolved.unit
+    );
+    return NextResponse.json({ config }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminTestDataGet(request: NextRequest, unitSlug: string | null) {
+  if (isDeploymentProduction()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    assertSafeTestDataEnvironment();
+    const moduleId = request.nextUrl.searchParams.get("module");
+    if (!isValidTestDataModuleId(moduleId)) {
+      return NextResponse.json(
+        { error: "Valid module query parameter is required." },
+        { status: 400 }
+      );
+    }
+    const status = await testSeedService.getModuleStatus(
+      moduleId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json({ status }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminTestDataPost(request: NextRequest, unitSlug: string | null) {
+  if (isDeploymentProduction()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    assertSafeTestDataEnvironment();
+
+    const contentType = request.headers.get("content-type") || "";
+    let moduleRaw: string | null = null;
+    let actionRaw: string | null = null;
+    let bodyToken: string | null = null;
+
+    if (
+      contentType.includes("application/x-www-form-urlencoded") ||
+      contentType.includes("multipart/form-data")
+    ) {
+      const formData = await request.formData();
+      moduleRaw = (formData.get("module") as string | null) ?? null;
+      actionRaw = (formData.get("action") as string | null) ?? null;
+      bodyToken = (formData.get("csrfToken") as string | null) ?? null;
+    } else {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object") {
+        return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+      }
+      moduleRaw = typeof body.module === "string" ? body.module : null;
+      actionRaw = typeof body.action === "string" ? body.action : null;
+      bodyToken = typeof body.csrfToken === "string" ? body.csrfToken : null;
+    }
+
+    assertProtectedMutation(request, resolved.ctx.user, "admin-test-data", bodyToken);
+
+    if (!isValidTestDataModuleId(moduleRaw)) {
+      return NextResponse.json(
+        { error: "Unknown or missing test-data module." },
+        { status: 400 }
+      );
+    }
+
+    if (actionRaw !== "seed" && actionRaw !== "cleanup") {
+      return NextResponse.json(
+        { error: 'Unsupported action. Expected "seed" or "cleanup".' },
+        { status: 400 }
+      );
+    }
+
+    const result =
+      actionRaw === "seed"
+        ? await testSeedService.seedModuleAsAdmin(moduleRaw, resolved.ctx.user, resolved.unit)
+        : await testSeedService.cleanupModuleAsAdmin(
+            moduleRaw,
+            resolved.ctx.user,
+            resolved.unit
+          );
+    const status = await testSeedService.getModuleStatus(
+      moduleRaw,
+      resolved.ctx.user,
+      resolved.unit
+    );
+
+    return NextResponse.json({ result, status }, { status: 200 });
+  } catch (error) {
+    if (error instanceof TestDataEnvironmentError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}

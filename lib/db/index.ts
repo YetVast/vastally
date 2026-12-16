@@ -19,6 +19,10 @@ import { FirestoreGitHubConnectionStore } from "./firestore-github-connection-st
 import { ISeekerStore } from "./seeker-types";
 import { InMemorySeekerStore } from "./in-memory-seeker-store";
 import { FirestoreSeekerStore } from "./firestore-seeker-store";
+import { IVmvControlPlaneStore } from "./vmv-types";
+import { InMemoryVmvControlPlaneStore } from "./in-memory-vmv-store";
+import { FirestoreVmvControlPlaneStore } from "./firestore-vmv-store";
+import { resolveUnitFirestoreBinding } from "./firebase-registry";
 import {
   LocalFileConfigStore,
   LocalFileGitHubConnectionStore,
@@ -27,8 +31,28 @@ import {
   LocalFileSeekerStore,
   LocalFileSeekerSubmissionStore,
   LocalFileSubmissionStore,
+  LocalFileVmvControlPlaneStore,
 } from "./local-file-db";
 import { inspectTestDataEnvironment } from "@/lib/test-data/environment";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
+import type { UnitDataStoreConfig, UnitRecord } from "@/types/vmv";
+
+export interface UnitDataPlane {
+  unitId: string;
+  profiles: IProfileStore;
+  seekers: ISeekerStore;
+  submissions: ISubmissionStore;
+  seekerSubmissions: ISeekerSubmissionStore;
+  notifications: INotificationStore;
+  config: IConfigStore;
+  githubConnection: IGitHubConnectionStore;
+}
+
+export interface UnitDataScope {
+  unitId: string;
+  isLegacyDefaultUnit?: boolean;
+  dataStoreConfig?: UnitDataStoreConfig;
+}
 
 let currentStore: IProfileStore | null = null;
 let currentSubmissionStore: ISubmissionStore | null = null;
@@ -37,6 +61,9 @@ let currentSeekerSubmissionStore: ISeekerSubmissionStore | null = null;
 let currentConfigStore: IConfigStore | null = null;
 let currentGitHubConnectionStore: IGitHubConnectionStore | null = null;
 let currentSeekerStore: ISeekerStore | null = null;
+let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
+
+const unitDataPlanes = new Map<string, { fingerprint: string; plane: UnitDataPlane }>();
 
 function hasFirebase(): boolean {
   return (
@@ -84,6 +111,22 @@ function createStore<T>(
     return createLocalFile();
   }
   return createMemory();
+}
+
+export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
+  if (!currentVmvControlPlaneStore) {
+    currentVmvControlPlaneStore = createStore<IVmvControlPlaneStore>(
+      "VmvControlPlaneStore",
+      () => new FirestoreVmvControlPlaneStore(),
+      () => new LocalFileVmvControlPlaneStore(),
+      () => new InMemoryVmvControlPlaneStore()
+    );
+  }
+  return currentVmvControlPlaneStore;
+}
+
+export function setVmvControlPlaneStoreForTesting(store: IVmvControlPlaneStore | null) {
+  currentVmvControlPlaneStore = store;
 }
 
 export function getProfileStore(): IProfileStore {
@@ -198,6 +241,107 @@ export function setSeekerStoreForTesting(store: ISeekerStore | null) {
   currentSeekerStore = store;
 }
 
+function buildUnitDataPlane(scope: UnitDataScope): UnitDataPlane {
+  const firestoreScope = () =>
+    resolveUnitFirestoreBinding({
+      unitId: scope.unitId,
+      isLegacyDefaultUnit: scope.isLegacyDefaultUnit,
+      dataStoreConfig: scope.dataStoreConfig,
+    });
+
+  return {
+    unitId: scope.unitId,
+    profiles: createStore<IProfileStore>(
+      `ProfileStore(${scope.unitId})`,
+      () => new FirestoreProfileStore(firestoreScope()),
+      () => new LocalFileProfileStore(undefined, scope.unitId),
+      () => new InMemoryProfileStore()
+    ),
+    seekers: createStore<ISeekerStore>(
+      `SeekerStore(${scope.unitId})`,
+      () => new FirestoreSeekerStore(firestoreScope()),
+      () => new LocalFileSeekerStore(undefined, scope.unitId),
+      () => new InMemorySeekerStore()
+    ),
+    submissions: createStore<ISubmissionStore>(
+      `SubmissionStore(${scope.unitId})`,
+      () => new FirestoreSubmissionStore(firestoreScope()),
+      () => new LocalFileSubmissionStore(undefined, scope.unitId),
+      () => new InMemorySubmissionStore()
+    ),
+    seekerSubmissions: createStore<ISeekerSubmissionStore>(
+      `SeekerSubmissionStore(${scope.unitId})`,
+      () => new FirestoreSeekerSubmissionStore(firestoreScope()),
+      () => new LocalFileSeekerSubmissionStore(undefined, scope.unitId),
+      () => new InMemorySeekerSubmissionStore()
+    ),
+    notifications: createStore<INotificationStore>(
+      `NotificationStore(${scope.unitId})`,
+      () => new FirestoreNotificationStore(firestoreScope()),
+      () => new LocalFileNotificationStore(undefined, scope.unitId),
+      () => new InMemoryNotificationStore()
+    ),
+    config: createStore<IConfigStore>(
+      `ConfigStore(${scope.unitId})`,
+      () => new FirestoreConfigStore(firestoreScope()),
+      () => new LocalFileConfigStore(undefined, scope.unitId),
+      () => new InMemoryConfigStore()
+    ),
+    githubConnection: createStore<IGitHubConnectionStore>(
+      `GitHubConnectionStore(${scope.unitId})`,
+      () => new FirestoreGitHubConnectionStore(firestoreScope()),
+      () => new LocalFileGitHubConnectionStore(undefined, scope.unitId),
+      () => new InMemoryGitHubConnectionStore()
+    ),
+  };
+}
+
+/**
+ * Resolves the strictly isolated Data Plane stores for a validated Unit context.
+ * For the backward-compatible legacy default unit (`vastalliance`), delegates to the
+ * top-level singleton getters so existing VastAlly data and unit tests work identically.
+ * For every other unit, resolves isolated per-unit stores (dedicated Firebase project/DB,
+ * `units/{unitId}/...` Firestore subcollections, or isolated local/in-memory unit partition).
+ */
+export function getUnitDataPlane(
+  unitOrScope?: Pick<UnitRecord, "unitId" | "isLegacyDefaultUnit" | "dataStoreConfig"> | UnitDataScope | null
+): UnitDataPlane {
+  if (
+    !unitOrScope ||
+    unitOrScope.unitId === DEFAULT_LEGACY_UNIT_ID ||
+    unitOrScope.isLegacyDefaultUnit
+  ) {
+    return {
+      unitId: unitOrScope?.unitId || DEFAULT_LEGACY_UNIT_ID,
+      profiles: getProfileStore(),
+      seekers: getSeekerStore(),
+      submissions: getSubmissionStore(),
+      seekerSubmissions: getSeekerSubmissionStore(),
+      notifications: getNotificationStore(),
+      config: getConfigStore(),
+      githubConnection: getGitHubConnectionStore(),
+    };
+  }
+
+  const fingerprint = `${resolveBackend()}:${JSON.stringify(unitOrScope.dataStoreConfig ?? {})}`;
+  const cached = unitDataPlanes.get(unitOrScope.unitId);
+  if (cached && cached.fingerprint === fingerprint) {
+    return cached.plane;
+  }
+
+  const plane = buildUnitDataPlane(unitOrScope);
+  unitDataPlanes.set(unitOrScope.unitId, { fingerprint, plane });
+  return plane;
+}
+
+export function setUnitDataPlaneForTesting(unitId: string, plane: UnitDataPlane | null) {
+  if (!plane) {
+    unitDataPlanes.delete(unitId);
+    return;
+  }
+  unitDataPlanes.set(unitId, { fingerprint: "test-override", plane });
+}
+
 export function resetAllStoresForTesting() {
   currentStore = null;
   currentSubmissionStore = null;
@@ -206,4 +350,6 @@ export function resetAllStoresForTesting() {
   currentConfigStore = null;
   currentGitHubConnectionStore = null;
   currentSeekerStore = null;
+  currentVmvControlPlaneStore = null;
+  unitDataPlanes.clear();
 }

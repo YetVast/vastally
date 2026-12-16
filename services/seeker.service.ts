@@ -1,5 +1,5 @@
-import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
-import { getSeekerStore } from "@/lib/db";
+import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
 import {
@@ -32,22 +32,23 @@ export class SeekerDuplicateError extends Error {
 }
 
 export class SeekerService {
-  private get store() {
-    return getSeekerStore();
+  private getStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).seekers;
   }
 
   /**
-   * Shared add-profile creation for both ADMIN and MATCH_SEEKER roles.
+   * Shared add-profile creation for UnitAdmin and Seeker roles within an active unit.
    * Role and ownership are derived strictly from the server-verified session.
    */
   async createSeeker(
     user: VastSessionUser,
     input: Partial<CreateSeekerRecordInput>,
-    options?: { referenceDate?: Date }
+    options?: { referenceDate?: Date; unit?: UnitDataScope | null }
   ): Promise<SeekerRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(options?.unit);
 
-    const isAdmin = user.role === "ADMIN";
+    const isAdmin = isUnitAdminRole(user.role);
     const validation = validateAddProfileInput(input, {
       requireSeekerEmail: isAdmin,
       referenceDate: options?.referenceDate,
@@ -85,9 +86,6 @@ export class SeekerService {
     });
     const initialDetails = projectDetailsFromBiodata(initialBiodata);
 
-    // Ownership separation:
-    // - Admin creating for a seeker: creator = admin session; intended owner = normalized seekerEmail (UID null until linked)
-    // - Seeker creating for themselves: ignore any client-supplied email; owner = verified session UID & session email
     const ownerUserId = isAdmin ? null : user.yvUserId;
     const ownerEmail = isAdmin
       ? valid.seekerEmail || null
@@ -100,7 +98,7 @@ export class SeekerService {
     const creationSource = isAdmin ? "ADMIN" : "MATCH_SEEKER";
     const tags = isAdmin ? ["Added by Admin"] : [];
 
-    const result = await this.store.createSeekerAtomic({
+    const result = await store.createSeekerAtomic({
       baseId,
       nameKeyHash: nameKey.nameKeyHash,
       normalizedFirstName: nameKey.normalizedFirstName,
@@ -148,7 +146,7 @@ export class SeekerService {
         });
       }
 
-      const publicCfg = await adminConfigService.getPublicConfig();
+      const publicCfg = await adminConfigService.getPublicConfig(options?.unit);
       throw new SeekerDuplicateError({
         code: "DUPLICATE_SEEKER_NAME",
         error: "A profile with this name already exists.",
@@ -160,14 +158,17 @@ export class SeekerService {
   }
 
   /**
-   * Retrieves a seeker record for bio-data editing, strictly enforcing admin or owner access.
-   * When a verified seeker accesses an admin-created record matching their session email
-   * before an ownerUserId was bound, safely binds ownerUserId atomically.
+   * Retrieves a seeker record for bio-data editing within the active unit.
    */
-  async getSeekerForEdit(seekerUniqueId: string, user: VastSessionUser): Promise<SeekerRecord> {
+  async getSeekerForEdit(
+    seekerUniqueId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const existing = await this.store.getSeekerById(seekerUniqueId);
+    const existing = await store.getSeekerById(seekerUniqueId);
     if (!existing) {
       const err = new Error("Seeker profile not found.") as Error & { status?: number };
       err.status = 404;
@@ -183,13 +184,13 @@ export class SeekerService {
     }
 
     if (
-      user.role !== "ADMIN" &&
+      !isUnitAdminRole(user.role) &&
       !existing.ownerUserId &&
       existing.ownerEmail &&
       user.email &&
       existing.ownerEmail.toLowerCase() === user.email.trim().toLowerCase()
     ) {
-      const claimed = await this.store.claimOwnerUserId(
+      const claimed = await store.claimOwnerUserId(
         seekerUniqueId,
         user.yvUserId,
         user.email.trim().toLowerCase()
@@ -202,16 +203,17 @@ export class SeekerService {
 
   /**
    * Updates the established StructuredBiodata payload on a seeker record.
-   * Preserves immutable identity, ownership, and creation metadata.
    */
   async updateSeekerBiodata(
     seekerUniqueId: string,
     user: VastSessionUser,
-    biodata: StructuredBiodata
+    biodata: StructuredBiodata,
+    unit?: UnitDataScope | null
   ): Promise<SeekerRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const existing = await this.getSeekerForEdit(seekerUniqueId, user);
+    const existing = await this.getSeekerForEdit(seekerUniqueId, user, unit);
 
     if (!biodata || typeof biodata !== "object") {
       const err = new Error("Invalid biodata payload.") as Error & { status?: number };
@@ -246,7 +248,6 @@ export class SeekerService {
       },
       details,
       updatedAt: now,
-      // Preserved immutable fields
       seekerUniqueId: existing.seekerUniqueId,
       profileId: existing.profileId,
       profileType: existing.profileType,
@@ -274,24 +275,30 @@ export class SeekerService {
       isDeleted: false,
     };
 
-    await this.store.updateSeeker(updated);
+    await store.updateSeeker(updated);
     return updated;
   }
 
   /**
-   * Admin-only: list all active seeker records.
+   * UnitAdmin-only: list all active seeker records in the unit.
    */
-  async listSeekers(adminUser: VastSessionUser): Promise<SeekerRecord[]> {
+  async listSeekers(
+    adminUser: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerRecord[]> {
     assertAdmin(adminUser);
-    return this.store.listSeekers();
+    return this.getStore(unit).listSeekers();
   }
 
   /**
-   * Lists seeker records owned by the currently authenticated user.
+   * Lists seeker records owned by the currently authenticated user in the unit.
    */
-  async listOwnSeekers(user: VastSessionUser): Promise<SeekerRecord[]> {
+  async listOwnSeekers(
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerRecord[]> {
     assertAuthenticated(user);
-    return this.store.listSeekersByOwner(user.yvUserId, user.email);
+    return this.getStore(unit).listSeekersByOwner(user.yvUserId, user.email);
   }
 }
 

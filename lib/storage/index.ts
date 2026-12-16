@@ -2,7 +2,11 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { IDocumentStorage, StoredDocument } from "./types";
-import { FirebasePrivateDocumentStorage } from "./firebase-storage";
+import {
+  FirebasePrivateDocumentStorage,
+  type StorageUnitScope,
+} from "./firebase-storage";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
 /**
  * Local private filesystem document storage.
@@ -93,8 +97,46 @@ function hasFirebase(): boolean {
 }
 
 let storageInstance: IDocumentStorage | null = null;
+const unitStorageInstances = new Map<string, IDocumentStorage>();
 
-export function getDocumentStorage(): IDocumentStorage {
+export function getDocumentStorage(unitScope?: StorageUnitScope | null): IDocumentStorage {
+  if (storageInstance && (!unitScope || unitScope.unitId === DEFAULT_LEGACY_UNIT_ID || unitScope.isLegacyDefaultUnit)) {
+    return storageInstance;
+  }
+
+  if (
+    unitScope &&
+    unitScope.unitId !== DEFAULT_LEGACY_UNIT_ID &&
+    !unitScope.isLegacyDefaultUnit
+  ) {
+    if (storageInstance && process.env.NODE_ENV === "test") {
+      // Allow tests that override global document storage to inject isolated unit dirs if needed
+    }
+    const existing = unitStorageInstances.get(unitScope.unitId);
+    if (existing) return existing;
+
+    if (
+      hasFirebase() &&
+      (process.env.NODE_ENV === "production" ||
+        Boolean(unitScope.dataStoreConfig?.storageBucket) ||
+        Boolean(process.env.FIREBASE_STORAGE_BUCKET))
+    ) {
+      try {
+        const inst = new FirebasePrivateDocumentStorage(unitScope);
+        unitStorageInstances.set(unitScope.unitId, inst);
+        return inst;
+      } catch (err) {
+        console.warn("Failed to initialize unit FirebasePrivateDocumentStorage, falling back to local private storage:", err);
+      }
+    }
+
+    const inst = new LocalPrivateDocumentStorage(
+      path.join(process.cwd(), "data", "private-documents", "units", unitScope.unitId)
+    );
+    unitStorageInstances.set(unitScope.unitId, inst);
+    return inst;
+  }
+
   if (storageInstance) {
     return storageInstance;
   }
@@ -114,4 +156,13 @@ export function getDocumentStorage(): IDocumentStorage {
 
 export function setDocumentStorageForTesting(storage: IDocumentStorage | null) {
   storageInstance = storage;
+  unitStorageInstances.clear();
+}
+
+export function setUnitDocumentStorageForTesting(unitId: string, storage: IDocumentStorage | null) {
+  if (!storage) {
+    unitStorageInstances.delete(unitId);
+  } else {
+    unitStorageInstances.set(unitId, storage);
+  }
 }

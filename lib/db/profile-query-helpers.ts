@@ -90,7 +90,13 @@ export function filterAndPaginateProfiles(
   }
 
   if (query.creationSource) {
-    filtered = filtered.filter((p) => p.creationSource === query.creationSource);
+    const isAdminQuery =
+      query.creationSource === "ADMIN" || query.creationSource === "UNIT_ADMIN";
+    filtered = filtered.filter((p) =>
+      isAdminQuery
+        ? p.creationSource === "ADMIN" || p.creationSource === "UNIT_ADMIN"
+        : p.creationSource === "MATCH_SEEKER" || p.creationSource === "SEEKER"
+    );
   }
 
   if (query.search && query.search.trim()) {
@@ -174,8 +180,8 @@ export function computeProfileStats(records: ProfileRecord[], includeTest = fals
     else if (p.status === "VERIFIED") verified++;
     else if (p.status === "IGNORED") ignored++;
 
-    if (p.creationSource === "ADMIN") addedByAdmin++;
-    else if (p.creationSource === "MATCH_SEEKER") addedBySeeker++;
+    if (p.creationSource === "ADMIN" || p.creationSource === "UNIT_ADMIN") addedByAdmin++;
+    else if (p.creationSource === "MATCH_SEEKER" || p.creationSource === "SEEKER") addedBySeeker++;
   }
 
   return {

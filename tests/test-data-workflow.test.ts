@@ -20,6 +20,7 @@ import {
   setSeekerStoreForTesting,
   setSeekerSubmissionStoreForTesting,
   setSubmissionStoreForTesting,
+  setVmvControlPlaneStoreForTesting,
 } from "@/lib/db";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
@@ -28,6 +29,7 @@ import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
+import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { issueCsrfToken } from "@/lib/auth/csrf";
 import {
@@ -109,6 +111,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
       NODE_ENV: "test",
       NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",
       SESSION_SECRET: "test-session-secret-for-csrf-and-auth-2026",
+      YETVAST_APP_ADMIN_USER_IDS: "yvnowyv,yv_admin_2",
     };
     delete process.env.VERCEL_ENV;
     delete process.env.APP_ENV;
@@ -136,6 +139,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     setNotificationStoreForTesting(notificationStore);
     setConfigStoreForTesting(configStore);
     setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+    setVmvControlPlaneStoreForTesting(new InMemoryVmvControlPlaneStore());
 
     tempStorageDir = await fs.mkdtemp(path.join(os.tmpdir(), "vastally-testdata-"));
     setDocumentStorageForTesting(new LocalPrivateDocumentStorage(tempStorageDir));
@@ -277,7 +281,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     }
 
     const settingsHtml = renderToStaticMarkup(await SettingsTestPage());
-    expect(settingsHtml).toContain("Admin Settings (VastAlliance Config) — Test Data");
+    expect(settingsHtml).toContain("UnitAdmin Settings (Unit Config) — Test Data");
     expect(settingsHtml).toContain("Add test data");
 
     // Verify GET wrote nothing to any store

@@ -1,13 +1,15 @@
-import { getConfigStore, getGitHubConnectionStore } from "@/lib/db";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { assertAdmin } from "@/lib/auth/rbac";
 import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/phoneNormalizer";
 import { getDocumentStorage } from "@/lib/storage";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import {
   PublicVastAllianceConfig,
   VastAllianceConfig,
   UpdateVastAllianceConfigInput,
 } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
+import { UnitRecord } from "@/types/vmv";
 import {
   uploadConfigImageToGitHub,
   getGitHubContentProxyUrl,
@@ -21,57 +23,69 @@ const ALLOWED_IMAGE_MIMES = new Set([
 ]);
 const MAX_CONFIG_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 
+export type ConfigUnitContext =
+  | (UnitDataScope & { slug?: string; displayName?: string })
+  | UnitRecord
+  | null
+  | undefined;
+
 export class AdminConfigService {
-  private get store() {
-    return getConfigStore();
+  private getStore(unit?: ConfigUnitContext) {
+    return getUnitDataPlane(unit).config;
   }
 
   /**
-   * Returns the current VastAlliance configuration, with defaults if not set.
+   * Returns the current unit configuration, with defaults if not set.
    */
-  async getConfig(user: VastSessionUser): Promise<VastAllianceConfig> {
+  async getConfig(
+    user: VastSessionUser,
+    unit?: ConfigUnitContext
+  ): Promise<VastAllianceConfig> {
     assertAdmin(user);
-    const existing = await this.store.getConfig();
-    return existing ?? this.defaultConfig();
+    const existing = await this.getStore(unit).getConfig();
+    return existing ?? this.defaultConfig(unit);
   }
 
   /**
-   * Returns configuration for seeker onboarding consumption.
-   * Does not require admin role – config is non-sensitive display data.
+   * Returns configuration for seeker onboarding consumption within the unit.
    */
-  async getPublicConfig(): Promise<PublicVastAllianceConfig> {
-    const cfg = await this.store.getConfig();
+  async getPublicConfig(unit?: ConfigUnitContext): Promise<PublicVastAllianceConfig> {
+    const cfg = await this.getStore(unit).getConfig();
+    const fallbackDisplay =
+      (unit && "displayName" in unit && unit.displayName) || "VastAlliance";
     return {
       brideSelectionImageUrl: cfg?.brideSelectionImageUrl ?? null,
       groomSelectionImageUrl: cfg?.groomSelectionImageUrl ?? null,
       adminContactPhone: cfg?.adminContactPhone?.trim() || null,
-      displayName: cfg?.displayName ?? "VastAlliance",
+      displayName: cfg?.displayName ?? fallbackDisplay,
     };
   }
 
   /**
-   * Admin-only: update VastAlliance configuration images and contact settings.
-   * Rejects any attempt to modify the locked displayName field.
-   * Uses GitHub config storage when a connected GitHub grant is active, and falls back
-   * cleanly to Firebase Storage / local private storage (`getDocumentStorage()`) otherwise.
+   * UnitAdmin-only: update unit selection images and contact phone settings.
    */
   async updateConfig(
     user: VastSessionUser,
-    input: UpdateVastAllianceConfigInput
+    input: UpdateVastAllianceConfigInput,
+    unit?: ConfigUnitContext
   ): Promise<VastAllianceConfig> {
     assertAdmin(user);
 
     if (input.displayName !== undefined) {
-      const err = new Error("VastAlliance Display Name is locked and cannot be modified in this phase.");
+      const err = new Error("Unit Display Name is managed by VMVAdmin and cannot be modified here.");
       (err as unknown as { status: number }).status = 400;
       throw err;
     }
 
-    const existing = (await this.store.getConfig()) ?? this.defaultConfig();
+    const store = this.getStore(unit);
+    const existing = (await store.getConfig()) ?? this.defaultConfig(unit);
     const now = new Date().toISOString();
+    const lockedDisplayName =
+      (unit && "displayName" in unit && unit.displayName) || existing.displayName || "VastAlliance";
+
     let updated: VastAllianceConfig = {
       ...existing,
-      displayName: "VastAlliance",
+      displayName: lockedDisplayName,
       updatedAt: now,
       updatedBy: user.yvUserId,
     };
@@ -83,7 +97,7 @@ export class AdminConfigService {
       } else {
         const parsedPhone = buildPhoneActionLinks(trimmedPhone);
         if (!parsedPhone) {
-          const err = new Error("Please enter a valid admin contact phone number (7–15 digits).");
+          const err = new Error("Please enter a valid UnitAdmin contact phone number (7–15 digits).");
           (err as unknown as { status: number }).status = 400;
           throw err;
         }
@@ -109,7 +123,7 @@ export class AdminConfigService {
       };
     }
 
-    const ghConn = await getGitHubConnectionStore().getConnection();
+    const ghConn = await getUnitDataPlane(unit).githubConnection.getConnection();
     const useGitHub = ghConn?.status === "CONNECTED";
 
     const slots: Array<{
@@ -139,7 +153,8 @@ export class AdminConfigService {
         item.slot,
         item.base64,
         item.mimeType,
-        useGitHub
+        useGitHub,
+        unit
       );
       if (item.slot === "bride") {
         updated = {
@@ -158,14 +173,14 @@ export class AdminConfigService {
       }
     }
 
-    await this.store.saveConfig(updated);
+    await store.saveConfig(updated);
     return updated;
   }
 
-  private defaultConfig(): VastAllianceConfig {
+  private defaultConfig(unit?: ConfigUnitContext): VastAllianceConfig {
     return {
       id: "vastalliance_config",
-      displayName: "VastAlliance",
+      displayName: (unit && "displayName" in unit && unit.displayName) || "VastAlliance",
       updatedAt: new Date().toISOString(),
     };
   }
@@ -175,20 +190,21 @@ async function persistSelectionImage(
   slot: "bride" | "groom",
   base64: string,
   mimeType: string,
-  useGitHub: boolean
+  useGitHub: boolean,
+  unit?: ConfigUnitContext
 ): Promise<{ githubPath?: string; storagePath?: string; url: string }> {
   const ext = getExtFromMime(mimeType);
   const fileName = `${slot}-selection-image${ext}`;
 
   if (useGitHub) {
-    const githubPath = await uploadConfigImageToGitHub(fileName, base64);
+    const githubPath = await uploadConfigImageToGitHub(fileName, base64, unit);
     return {
       githubPath,
-      url: getGitHubContentProxyUrl(githubPath),
+      url: getGitHubContentProxyUrl(githubPath, unit),
     };
   }
 
-  const storage = getDocumentStorage();
+  const storage = getDocumentStorage(unit);
   const buffer = Buffer.from(base64, "base64");
   const storagePath = await storage.saveDocument(
     buffer,
@@ -196,9 +212,15 @@ async function persistSelectionImage(
     mimeType,
     "config_admin"
   );
+  const unitSlug =
+    unit && "slug" in unit && unit.slug && unit.unitId !== DEFAULT_LEGACY_UNIT_ID
+      ? unit.slug
+      : null;
   return {
     storagePath,
-    url: `/api/config/image?slot=${slot}&v=${Date.now()}`,
+    url: unitSlug
+      ? `/api/units/${encodeURIComponent(unitSlug)}/config/image?slot=${slot}&v=${Date.now()}`
+      : `/api/config/image?slot=${slot}&v=${Date.now()}`,
   };
 }
 

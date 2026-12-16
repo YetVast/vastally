@@ -6,6 +6,11 @@ export const SESSION_COOKIE_NAME = "yv_alliance_session";
 export const OAUTH_COOKIE_NAME = "yv_alliance_oauth_flow";
 const DEFAULT_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
+export type VerifiedSessionUserWithClaims = VastSessionUser & {
+  iat?: number;
+  exp?: number;
+};
+
 export function getSessionSecret(): string {
   const secret = process.env.SESSION_SECRET || process.env.YETVAST_SESSION_SECRET;
   if (!secret) {
@@ -34,12 +39,17 @@ function base64UrlDecode(str: string): string {
 }
 
 /**
- * Creates a signed host-bound session token.
+ * Creates a signed host-bound session token with a unique sessionId for revocation tracking.
  */
-export function signSessionToken(user: VastSessionUser, ttlSeconds = DEFAULT_SESSION_TTL_SECONDS): string {
+export function signSessionToken(
+  user: VastSessionUser,
+  ttlSeconds = DEFAULT_SESSION_TTL_SECONDS
+): string {
   const nowSeconds = Math.floor(Date.now() / 1000);
+  const sessionId = user.sessionId || crypto.randomBytes(16).toString("hex");
   const payload: VastSessionPayload = {
     ...user,
+    sessionId,
     iat: nowSeconds,
     exp: nowSeconds + ttlSeconds,
   };
@@ -73,7 +83,6 @@ export function verifySessionToken(token: string): VastSessionPayload | null {
     .update(encodedPayload)
     .digest("base64url");
 
-  // Timing safe equality
   if (signature.length !== expectedSignature.length) {
     return null;
   }
@@ -97,9 +106,9 @@ export function verifySessionToken(token: string): VastSessionPayload | null {
 }
 
 /**
- * Retrieves the current session user on the server.
+ * Retrieves the current verified session user on the server (including session validity metadata).
  */
-export async function getSessionUser(): Promise<VastSessionUser | null> {
+export async function getSessionUser(): Promise<VerifiedSessionUserWithClaims | null> {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -117,6 +126,11 @@ export async function getSessionUser(): Promise<VastSessionUser | null> {
       email: session.email,
       provider: session.provider,
       authenticatedAt: session.authenticatedAt,
+      ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+      ...(session.assertionJti ? { assertionJti: session.assertionJti } : {}),
+      ...(session.authKind ? { authKind: session.authKind } : {}),
+      iat: session.iat,
+      exp: session.exp,
     };
   } catch {
     return null;

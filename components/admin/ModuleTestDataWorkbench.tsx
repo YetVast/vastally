@@ -26,6 +26,9 @@ interface ModuleTestDataWorkbenchProps {
   initialStatus: ModuleTestStatusSnapshot;
   csrfToken: string;
   showDashboardModuleTabs?: boolean;
+  unitSlug?: string;
+  unitDisplayName?: string;
+  apiBasePath?: string;
 }
 
 export function ModuleTestDataWorkbench({
@@ -33,8 +36,24 @@ export function ModuleTestDataWorkbench({
   initialStatus,
   csrfToken,
   showDashboardModuleTabs = false,
+  unitSlug,
+  unitDisplayName,
+  apiBasePath = "/api",
 }: ModuleTestDataWorkbenchProps) {
   const descriptor = TEST_DATA_MODULES[moduleId];
+  const resolveModuleHref = (route: string) => {
+    if (!unitSlug) return route;
+    if (route === "/admin/settings") return `/${unitSlug}/admin/settings`;
+    if (route === "/admin/settings/test") return `/${unitSlug}/admin/settings/test`;
+    if (route.startsWith("/adminDahsboard/test")) {
+      return `/${unitSlug}/admin/test${route.slice("/adminDahsboard/test".length)}`;
+    }
+    if (route.startsWith("/adminDahsboard")) {
+      return `/${unitSlug}/admin${route.slice("/adminDahsboard".length)}`;
+    }
+    return route;
+  };
+  const backHref = resolveModuleHref(descriptor.moduleRoute);
   const [status, setStatus] = useState<ModuleTestStatusSnapshot>(initialStatus);
   const [lastResult, setLastResult] = useState<ModuleSeedResult | null>(null);
   const [busyAction, setBusyAction] = useState<"seed" | "cleanup" | null>(null);
@@ -46,7 +65,7 @@ export function ModuleTestDataWorkbench({
     setErrorMessage("");
 
     try {
-      const response = await fetch("/api/admin/test-data", {
+      const response = await fetch(`${apiBasePath}/admin/test-data`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -79,34 +98,34 @@ export function ModuleTestDataWorkbench({
         <div className={styles.titleGroup}>
           <span className={styles.eyebrow}>
             <FlaskConical size={14} />
-            Module Test Data Workflow
+            {unitDisplayName ? `Module Test Data Workflow · ${unitDisplayName}` : "Module Test Data Workflow"}
           </span>
           <h1 className={styles.title}>{descriptor.title} — Test Data</h1>
           <p className={styles.subtitle}>{descriptor.description}</p>
         </div>
 
-        <Link href={descriptor.moduleRoute} className={styles.secondaryBtn}>
+        <Link href={backHref} className={styles.secondaryBtn}>
           ← Back to {descriptor.shortLabel}
         </Link>
       </div>
 
       {showDashboardModuleTabs && (
-        <nav className={styles.moduleNav} aria-label="Admin dashboard test-data modules">
+        <nav className={styles.moduleNav} aria-label="UnitAdmin dashboard test-data modules">
           {DASHBOARD_TEST_DATA_MODULES.map((id) => {
             const mod = TEST_DATA_MODULES[id];
             const isActive = id === moduleId;
             return (
               <Link
                 key={id}
-                href={mod.testRoute}
+                href={resolveModuleHref(mod.testRoute)}
                 className={`${styles.moduleTab} ${isActive ? styles.activeModuleTab : ""}`}
               >
                 {mod.shortLabel}
               </Link>
             );
           })}
-          <Link href={TEST_DATA_MODULES.settings.testRoute} className={styles.moduleTab}>
-            Admin Settings →
+          <Link href={resolveModuleHref(TEST_DATA_MODULES.settings.testRoute)} className={styles.moduleTab}>
+            UnitAdmin Settings →
           </Link>
         </nav>
       )}
@@ -211,7 +230,7 @@ export function ModuleTestDataWorkbench({
               </span>
             </div>
 
-            <Link href={descriptor.moduleRoute} className={styles.secondaryBtn}>
+            <Link href={backHref} className={styles.secondaryBtn}>
               Open {descriptor.shortLabel} →
             </Link>
           </div>

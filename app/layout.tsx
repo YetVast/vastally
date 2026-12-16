@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import "@/lib/tokens/tokens.css";
-import { Navbar } from "@/components/layout/Navbar";
-import { getSessionUser } from "@/lib/auth/session";
+import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
+import { resolveServerAuthContext } from "@/lib/auth/context";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
+import { resolveDefaultLegacyUnit } from "@/lib/vmv/unit-resolver";
+import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const metadata: Metadata = {
-  title: "VastAlliance — Yet Vast Solutions",
-  description: "Personal bio-data profile management and administration platform for Yet Vast Solutions",
+  title: "VastMatchesVerse — Yet Vast Solutions",
+  description:
+    "Unified multi-unit matrimony platform and bio-data administration suite by Yet Vast Solutions",
 };
 
 export default async function RootLayout({
@@ -13,7 +17,38 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await getSessionUser();
+  const [authResolved, publicUnits] = await Promise.all([
+    resolveServerAuthContext().catch(() => ({
+      context: null,
+      unit: null,
+      unitNotFound: false,
+      sessionRevoked: false,
+    })),
+    vmvPlatformService.listPublicActiveUnits().catch(() => []),
+  ]);
+
+  const activeUnits: NavbarUnitSummary[] = publicUnits.map((u) => ({
+    unitId: u.unitId,
+    slug: u.slug,
+    displayName: u.displayName,
+  }));
+
+  const assignedUnits: NavbarUnitSummary[] = [];
+  if (authResolved.context?.assignedUnitIds.length) {
+    for (const unitId of authResolved.context.assignedUnitIds) {
+      const matched = activeUnits.find((u) => u.unitId === unitId);
+      if (matched) {
+        assignedUnits.push(matched);
+      } else if (unitId === DEFAULT_LEGACY_UNIT_ID) {
+        const legacy = await resolveDefaultLegacyUnit();
+        assignedUnits.push({
+          unitId: legacy.unitId,
+          slug: legacy.slug,
+          displayName: legacy.displayName,
+        });
+      }
+    }
+  }
 
   return (
     <html lang="en">
@@ -29,7 +64,12 @@ export default async function RootLayout({
           flexDirection: "column",
         }}
       >
-        <Navbar user={user} />
+        <Navbar
+          user={authResolved.context?.user ?? null}
+          platformRole={authResolved.context?.platformRole ?? null}
+          assignedUnits={assignedUnits}
+          activeUnits={activeUnits}
+        />
         <main style={{ flex: 1, padding: "2rem 1.5rem" }}>{children}</main>
         <footer
           style={{
@@ -41,7 +81,7 @@ export default async function RootLayout({
             backgroundColor: "var(--card)",
           }}
         >
-          &copy; 2026 Yet Vast Solutions. VastAlliance V0.
+          &copy; 2026 Yet Vast Solutions. VastMatchesVerse Platform.
         </footer>
       </body>
     </html>

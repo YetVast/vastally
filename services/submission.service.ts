@@ -1,5 +1,5 @@
-import { getProfileStore, getSubmissionStore } from "@/lib/db";
-import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
+import { assertAdmin, assertAuthenticated, isSeekerRole, isUnitAdminRole } from "@/lib/auth/rbac";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
 import { notificationService } from "./notification.service";
@@ -16,12 +16,12 @@ import { generateUUID } from "@/lib/utils/uuid";
 import crypto from "crypto";
 
 export class SubmissionService {
-  private get submissionStore() {
-    return getSubmissionStore();
+  private getSubmissionStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).submissions;
   }
 
-  private get profileStore() {
-    return getProfileStore();
+  private getProfileStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).profiles;
   }
 
   /**
@@ -29,11 +29,12 @@ export class SubmissionService {
    */
   async createSubmission(
     user: VastSessionUser,
-    input: CreateSubmissionInput
+    input: CreateSubmissionInput,
+    unit?: UnitDataScope | null
   ): Promise<DocumentSubmissionRecord> {
     assertAuthenticated(user);
+    const submissionStore = this.getSubmissionStore(unit);
 
-    // Validate structured biodata invariants
     const validation = validateBiodata(input.biodata);
     if (!validation.isValid) {
       const err = new Error(validation.errors[0]?.message || "Invalid biodata submitted.");
@@ -41,9 +42,8 @@ export class SubmissionService {
       throw err;
     }
 
-    // Match Seeker duplicate pending submission check
-    if (user.role === "MATCH_SEEKER") {
-      const hasPending = await this.submissionStore.hasActivePendingSubmission(user.yvUserId);
+    if (isSeekerRole(user.role)) {
+      const hasPending = await submissionStore.hasActivePendingSubmission(user.yvUserId);
       if (hasPending) {
         const err = new Error("You already have a pending biodata submission under administrative review.");
         (err as unknown as { status: number }).status = 409;
@@ -70,12 +70,10 @@ export class SubmissionService {
       updatedAt: now,
     };
 
-    // 1. Persist submission first
-    await this.submissionStore.saveSubmission(submission);
+    await submissionStore.saveSubmission(submission);
 
-    // 2. Generate administrator notification
     try {
-      await notificationService.createAdminNotification(submission);
+      await notificationService.createAdminNotification(submission, unit);
     } catch (notifErr) {
       console.warn("Failed to generate admin notification:", notifErr);
     }
@@ -84,19 +82,23 @@ export class SubmissionService {
   }
 
   /**
-   * Retrieves a submission by ID with strict ownership/admin access checks.
+   * Retrieves a submission by ID with strict ownership/UnitAdmin access checks.
    */
-  async getSubmissionById(submissionId: string, user: VastSessionUser): Promise<DocumentSubmissionRecord> {
+  async getSubmissionById(
+    submissionId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<DocumentSubmissionRecord> {
     assertAuthenticated(user);
 
-    const submission = await this.submissionStore.getSubmissionById(submissionId);
+    const submission = await this.getSubmissionStore(unit).getSubmissionById(submissionId);
     if (!submission) {
       const err = new Error("Submission not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    if (user.role !== "ADMIN" && submission.userId !== user.yvUserId) {
+    if (!isUnitAdminRole(user.role) && submission.userId !== user.yvUserId) {
       const err = new Error("Forbidden: You do not have permission to view this submission.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -106,36 +108,42 @@ export class SubmissionService {
   }
 
   /**
-   * Retrieves all submissions for the currently authenticated user.
+   * Retrieves all submissions for the currently authenticated user in the active unit.
    */
-  async listUserSubmissions(user: VastSessionUser): Promise<DocumentSubmissionRecord[]> {
+  async listUserSubmissions(
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<DocumentSubmissionRecord[]> {
     assertAuthenticated(user);
-    return this.submissionStore.listSubmissionsByUserId(user.yvUserId);
+    return this.getSubmissionStore(unit).listSubmissionsByUserId(user.yvUserId);
   }
 
   /**
-   * Admin-only: list all submissions across users with optional status filter.
+   * UnitAdmin-only: list all submissions across users in the unit.
    */
   async listAllSubmissions(
     adminUser: VastSessionUser,
-    status?: SubmissionStatus
+    status?: SubmissionStatus,
+    unit?: UnitDataScope | null
   ): Promise<DocumentSubmissionRecord[]> {
     assertAdmin(adminUser);
-    return this.submissionStore.listAllSubmissions(status);
+    return this.getSubmissionStore(unit).listAllSubmissions(status);
   }
 
   /**
-   * Admin-only: review, approve, or reject a submission.
-   * On approval, securely projects and publishes the profile into the public profile collection.
+   * UnitAdmin-only: review, approve, or reject a submission.
    */
   async reviewSubmission(
     submissionId: string,
     adminUser: VastSessionUser,
-    input: ReviewSubmissionInput
+    input: ReviewSubmissionInput,
+    unit?: UnitDataScope | null
   ): Promise<DocumentSubmissionRecord> {
     assertAdmin(adminUser);
+    const submissionStore = this.getSubmissionStore(unit);
+    const profileStore = this.getProfileStore(unit);
 
-    const submission = await this.submissionStore.getSubmissionById(submissionId);
+    const submission = await submissionStore.getSubmissionById(submissionId);
     if (!submission) {
       const err = new Error("Submission not found.");
       (err as unknown as { status: number }).status = 404;
@@ -146,17 +154,15 @@ export class SubmissionService {
     const action = input.action;
 
     if (action === "APPROVE") {
-      // Map biodata to profile input
       const profileInput = mapBiodataToProfileInput(submission.biodata);
 
-      // Check if user already has an active profile
       let profileId = submission.profileId;
       let existingProfile: ProfileRecord | null = null;
 
       if (profileId) {
-        existingProfile = await this.profileStore.getProfileById(profileId);
+        existingProfile = await profileStore.getProfileById(profileId);
       } else {
-        existingProfile = await this.profileStore.getActiveProfileByUserId(submission.userId);
+        existingProfile = await profileStore.getActiveProfileByUserId(submission.userId);
         if (existingProfile) {
           profileId = existingProfile.profileId;
         }
@@ -164,7 +170,7 @@ export class SubmissionService {
 
       if (!profileId) {
         profileId = await generateUniqueProfileId(profileInput.name, (id) =>
-          this.profileStore.checkProfileIdExists(id)
+          profileStore.checkProfileIdExists(id)
         );
       }
 
@@ -205,10 +211,8 @@ export class SubmissionService {
         isDeleted: false,
       };
 
-      // Save approved public profile
-      await this.profileStore.saveProfile(profileRecord);
+      await profileStore.saveProfile(profileRecord);
 
-      // Update submission record
       const updatedSub: DocumentSubmissionRecord = {
         ...submission,
         status: "APPROVED",
@@ -219,19 +223,21 @@ export class SubmissionService {
         updatedAt: now,
       };
 
-      await this.submissionStore.saveSubmission(updatedSub);
+      await submissionStore.saveSubmission(updatedSub);
 
-      // Notify submitter of approval
       try {
-        await notificationService.createUserNotification({
-          userId: submission.userId,
-          submissionId: submission.submissionId,
-          title: "Biodata Submission Approved",
-          message: `Your biodata submission for "${submission.biodata.fullName}" has been verified and published.`,
-          status: "APPROVED",
-          remarks: input.remarks?.trim(),
-          profileId,
-        });
+        await notificationService.createUserNotification(
+          {
+            userId: submission.userId,
+            submissionId: submission.submissionId,
+            title: "Biodata Submission Approved",
+            message: `Your biodata submission for "${submission.biodata.fullName}" has been verified and published.`,
+            status: "APPROVED",
+            remarks: input.remarks?.trim(),
+            profileId,
+          },
+          unit
+        );
       } catch (userNotifErr) {
         console.warn("Failed to generate user approval notification:", userNotifErr);
       }
@@ -247,18 +253,20 @@ export class SubmissionService {
         updatedAt: now,
       };
 
-      await this.submissionStore.saveSubmission(updatedSub);
+      await submissionStore.saveSubmission(updatedSub);
 
-      // Notify submitter of rejection
       try {
-        await notificationService.createUserNotification({
-          userId: submission.userId,
-          submissionId: submission.submissionId,
-          title: "Biodata Submission Needs Attention",
-          message: `Your biodata submission for "${submission.biodata.fullName}" could not be approved.${input.remarks ? ` Reason: ${input.remarks}` : ""}`,
-          status: "REJECTED",
-          remarks: input.remarks?.trim(),
-        });
+        await notificationService.createUserNotification(
+          {
+            userId: submission.userId,
+            submissionId: submission.submissionId,
+            title: "Biodata Submission Needs Attention",
+            message: `Your biodata submission for "${submission.biodata.fullName}" could not be approved.${input.remarks ? ` Reason: ${input.remarks}` : ""}`,
+            status: "REJECTED",
+            remarks: input.remarks?.trim(),
+          },
+          unit
+        );
       } catch (userNotifErr) {
         console.warn("Failed to generate user rejection notification:", userNotifErr);
       }

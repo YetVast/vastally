@@ -12,8 +12,10 @@ import {
   createVastAllianceAuthClient,
   resolveTrustedAppOrigin,
 } from "@/lib/auth/oauth";
-import { getGitHubConnectionStore } from "@/lib/db";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import type { GitHubConnectionRecord, GitHubConnectionStatusDto } from "@/types/seeker";
+import type { UnitRecord } from "@/types/vmv";
 import {
   createYetVastCredentialProvider,
   GitHubStorageClient,
@@ -23,10 +25,20 @@ import {
 
 export const DATA_REPO_NAME = "YVSApps_Data_VastAlliance" as const;
 
+export type GitHubUnitContext =
+  | (UnitDataScope & { slug?: string })
+  | UnitRecord
+  | null
+  | undefined;
+
+export function resolveUnitRepoName(unit?: GitHubUnitContext): string {
+  return unit?.dataStoreConfig?.githubRepoName?.trim() || DATA_REPO_NAME;
+}
+
 export interface GitHubContextMetadata {
   grantId: string;
   owner: string;
-  repo: typeof DATA_REPO_NAME;
+  repo: string;
   repoId?: number;
   branch: string;
   client: GitHubStorageClient;
@@ -43,16 +55,19 @@ function mapAuthMechanismToDtoSource(
 
 /**
  * Creates a `@yetvast/github-storage` client backed by Yet Vast Auth's
- * server-to-server delegated token broker. No raw tokens are stored in VastAlliance.
+ * server-to-server delegated token broker. No raw tokens are stored locally.
  */
 export function createVastAllianceGitHubClient(options?: {
   grantId?: string | undefined;
   requestOrigin?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
+  unit?: GitHubUnitContext;
 }): GitHubStorageClient {
   const { authClient } = createVastAllianceAuthClient({
     ...(options?.requestOrigin ? { requestOrigin: options.requestOrigin } : {}),
   });
+
+  const connStore = getUnitDataPlane(options?.unit).githubConnection;
 
   const credentialProvider = createYetVastCredentialProvider({
     authClient,
@@ -61,17 +76,16 @@ export function createVastAllianceGitHubClient(options?: {
       if (options?.grantId) {
         return { grantId: options.grantId };
       }
-      const conn = await getGitHubConnectionStore().getConnection();
+      const conn = await connStore.getConnection();
       if (conn && conn.status === "CONNECTED" && conn.grantId) {
         return { grantId: conn.grantId };
       }
       return {};
     },
     async onCredentialFailure(err: GitHubStorageError) {
-      const store = getGitHubConnectionStore();
-      const conn = await store.getConnection();
+      const conn = await connStore.getConnection();
       if (conn) {
-        await store.saveConnection({
+        await connStore.saveConnection({
           ...conn,
           status: err.status === 401 ? "EXPIRED" : "REVOKED",
           statusReason: err.code,
@@ -90,21 +104,29 @@ export function createVastAllianceGitHubClient(options?: {
 
 /**
  * Initiates central Yet Vast Auth GitHub storage consent (`app_delegated` mode)
- * for an authenticated VastAlliance ADMIN user.
+ * for an authenticated UnitAdmin user.
  */
 export async function initiateCentralGitHubStorageConnect(params: {
   adminYvUserId: string;
   requestOrigin?: string | undefined;
+  unit?: GitHubUnitContext;
 }): Promise<{ connectUrl: string; intentId: string; expiresAt: string }> {
   const { authClient } = createVastAllianceAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
   const origin = await resolveTrustedAppOrigin(params.requestOrigin);
-  const returnTo = `${origin}/admin/settings`;
+  const unitSlug =
+    params.unit && "slug" in params.unit && params.unit.slug && params.unit.unitId !== DEFAULT_LEGACY_UNIT_ID
+      ? params.unit.slug
+      : null;
+  const returnTo = unitSlug
+    ? `${origin}/${encodeURIComponent(unitSlug)}/admin/settings`
+    : `${origin}/admin/settings`;
+  const targetRepoName = resolveUnitRepoName(params.unit);
   const intent = await authClient.createGitHubStorageConnectIntent({
     initiatorYvUserId: params.adminYvUserId,
     returnTo,
-    targetRepoName: DATA_REPO_NAME,
+    targetRepoName,
   });
   return {
     connectUrl: intent.connectUrl,
@@ -115,13 +137,13 @@ export async function initiateCentralGitHubStorageConnect(params: {
 
 /**
  * Verifies a newly returned `grantId` directly with Yet Vast Auth server-to-server
- * (never trusting query params without server verification) and saves non-secret
- * repository binding metadata locally.
+ * and saves non-secret repository binding metadata inside the unit's data plane.
  */
 export async function syncConnectedGitHubGrant(params: {
   grantId?: string | undefined;
   adminYvUserId: string;
   requestOrigin?: string | undefined;
+  unit?: GitHubUnitContext;
 }): Promise<GitHubConnectionRecord> {
   const { authClient } = createVastAllianceAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
@@ -140,8 +162,9 @@ export async function syncConnectedGitHubGrant(params: {
   }
 
   const grant = centralStatus.grant;
-  const store = getGitHubConnectionStore();
+  const store = getUnitDataPlane(params.unit).githubConnection;
   const existing = await store.getConnection();
+  const repoName = resolveUnitRepoName(params.unit);
   const now = new Date().toISOString();
 
   let repoInfo: GitHubRepositoryInfo | null = null;
@@ -149,8 +172,9 @@ export async function syncConnectedGitHubGrant(params: {
     const client = createVastAllianceGitHubClient({
       grantId: grant.grantId,
       requestOrigin: params.requestOrigin,
+      unit: params.unit,
     });
-    repoInfo = await client.getRepository(grant.githubLogin, DATA_REPO_NAME);
+    repoInfo = await client.getRepository(grant.githubLogin, repoName);
   } catch {
     repoInfo = null;
   }
@@ -160,7 +184,7 @@ export async function syncConnectedGitHubGrant(params: {
     grantId: grant.grantId,
     githubLogin: grant.githubLogin,
     githubUserId: grant.githubAccountId,
-    repoName: DATA_REPO_NAME,
+    repoName,
     ...(repoInfo
       ? {
           repoId: repoInfo.id,
@@ -187,11 +211,14 @@ export async function syncConnectedGitHubGrant(params: {
 }
 
 /**
- * Disconnects VastAlliance GitHub storage: revokes grant centrally on Yet Vast Auth
- * and clears non-secret tenant binding metadata locally.
+ * Disconnects unit GitHub storage: revokes grant centrally on Yet Vast Auth
+ * and clears non-secret binding metadata locally.
  */
-export async function disconnectAdminGitHub(requestOrigin?: string): Promise<void> {
-  const store = getGitHubConnectionStore();
+export async function disconnectAdminGitHub(
+  requestOrigin?: string,
+  unit?: GitHubUnitContext
+): Promise<void> {
+  const store = getUnitDataPlane(unit).githubConnection;
   const conn = await store.getConnection();
   const { authClient } = createVastAllianceAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
@@ -210,7 +237,7 @@ export async function disconnectAdminGitHub(requestOrigin?: string): Promise<voi
   if (grantIdToRevoke) {
     await authClient.revokeGitHubStorageGrant({
       grantId: grantIdToRevoke,
-      reason: "disconnected_by_vastalliance_admin",
+      reason: "disconnected_by_unit_admin",
     });
   }
 
@@ -218,18 +245,19 @@ export async function disconnectAdminGitHub(requestOrigin?: string): Promise<voi
 }
 
 /**
- * Resolves active delegated GitHub storage context for server-side uploads/downloads
- * (including offline seeker biodata submissions when admin is not signed in).
+ * Resolves active delegated GitHub storage context for server-side uploads/downloads.
  */
 export async function resolveActiveGitHubContext(
   requestOrigin?: string,
+  unit?: GitHubUnitContext,
 ): Promise<GitHubContextMetadata> {
-  const store = getGitHubConnectionStore();
+  const store = getUnitDataPlane(unit).githubConnection;
+  const repoName = resolveUnitRepoName(unit);
   let conn = await store.getConnection();
 
   if (conn && (conn.status === "EXPIRED" || conn.status === "REVOKED")) {
     const err = new Error(
-      "GitHub storage authorization has expired or been revoked. An administrator must reconnect GitHub in Admin Settings.",
+      "GitHub storage authorization has expired or been revoked. A UnitAdmin must reconnect GitHub in Unit Settings.",
     );
     (err as unknown as { status: number }).status = conn.status === "EXPIRED" ? 401 : 403;
     throw err;
@@ -248,7 +276,7 @@ export async function resolveActiveGitHubContext(
           grantId: central.grant.grantId,
           githubLogin: central.grant.githubLogin,
           githubUserId: central.grant.githubAccountId,
-          repoName: DATA_REPO_NAME,
+          repoName,
           connectedByYvUserId: central.grant.yvUserId,
           connectedAt: central.grant.createdAt || now,
           updatedAt: now,
@@ -261,7 +289,7 @@ export async function resolveActiveGitHubContext(
         (central.grant.status === "REVOKED" || central.grant.status === "EXPIRED")
       ) {
         const err = new Error(
-          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. An administrator must reconnect GitHub in Admin Settings.`,
+          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. A UnitAdmin must reconnect GitHub in Unit Settings.`,
         );
         (err as unknown as { status: number }).status =
           central.grant.status === "EXPIRED" ? 401 : 403;
@@ -279,7 +307,7 @@ export async function resolveActiveGitHubContext(
 
   if (!conn || conn.status !== "CONNECTED" || !conn.grantId) {
     const err = new Error(
-      "GitHub storage is not connected. An administrator must authorize GitHub storage in Admin Settings.",
+      "GitHub storage is not connected. A UnitAdmin must authorize GitHub storage in Unit Settings.",
     );
     (err as unknown as { status: number }).status = 503;
     throw err;
@@ -288,21 +316,22 @@ export async function resolveActiveGitHubContext(
   return {
     grantId: conn.grantId,
     owner: conn.githubLogin,
-    repo: DATA_REPO_NAME,
+    repo: repoName,
     repoId: conn.repoId,
     branch: conn.defaultBranch || process.env.GITHUB_REPO_BRANCH || "main",
-    client: createVastAllianceGitHubClient({ grantId: conn.grantId, requestOrigin }),
+    client: createVastAllianceGitHubClient({ grantId: conn.grantId, requestOrigin, unit }),
   };
 }
 
 /**
- * Inspects and verifies the current central GitHub grant and `YVSApps_Data_VastAlliance`
- * repository state without returning or locally persisting any secret credentials.
+ * Inspects and verifies the current central GitHub grant and unit repository state.
  */
 export async function checkGitHubConnectionStatus(
   requestOrigin?: string,
+  unit?: GitHubUnitContext,
 ): Promise<GitHubConnectionStatusDto> {
-  const store = getGitHubConnectionStore();
+  const store = getUnitDataPlane(unit).githubConnection;
+  const repoName = resolveUnitRepoName(unit);
   const conn = await store.getConnection();
   const { authClient } = createVastAllianceAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
@@ -316,7 +345,7 @@ export async function checkGitHubConnectionStatus(
   } catch (err) {
     return {
       connected: false,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoExists: Boolean(conn?.repoId),
       repoPrivate: Boolean(conn?.isPrivate),
       repoOwnerMatch: false,
@@ -328,7 +357,7 @@ export async function checkGitHubConnectionStatus(
   if (!centralStatus.grant) {
     return {
       connected: false,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoExists: false,
       repoPrivate: false,
       repoOwnerMatch: false,
@@ -352,7 +381,7 @@ export async function checkGitHubConnectionStatus(
       authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoId: conn?.repoId,
       repoFullName: conn?.repoFullName,
       repoExists: Boolean(conn?.repoId),
@@ -372,7 +401,7 @@ export async function checkGitHubConnectionStatus(
       authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoExists: false,
       repoPrivate: false,
       repoOwnerMatch: false,
@@ -382,8 +411,8 @@ export async function checkGitHubConnectionStatus(
   }
 
   try {
-    const client = createVastAllianceGitHubClient({ grantId: grant.grantId, requestOrigin });
-    const repo = await client.getRepository(grant.githubLogin, DATA_REPO_NAME);
+    const client = createVastAllianceGitHubClient({ grantId: grant.grantId, requestOrigin, unit });
+    const repo = await client.getRepository(grant.githubLogin, repoName);
 
     if (!repo) {
       await store.saveConnection({
@@ -391,7 +420,7 @@ export async function checkGitHubConnectionStatus(
         grantId: grant.grantId,
         githubLogin: grant.githubLogin,
         githubUserId: grant.githubAccountId,
-        repoName: DATA_REPO_NAME,
+        repoName,
         connectedByYvUserId: grant.yvUserId,
         connectedAt: conn?.connectedAt || grant.createdAt,
         updatedAt: new Date().toISOString(),
@@ -403,7 +432,7 @@ export async function checkGitHubConnectionStatus(
         authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
         githubLogin: grant.githubLogin,
         githubUserId: grant.githubAccountId,
-        repoName: DATA_REPO_NAME,
+        repoName,
         repoExists: false,
         repoPrivate: false,
         repoOwnerMatch: true,
@@ -419,7 +448,7 @@ export async function checkGitHubConnectionStatus(
       grantId: grant.grantId,
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoId: repo.id,
       repoFullName: repo.fullName,
       isPrivate: repo.private,
@@ -437,7 +466,7 @@ export async function checkGitHubConnectionStatus(
         authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
         githubLogin: grant.githubLogin,
         githubUserId: grant.githubAccountId,
-        repoName: DATA_REPO_NAME,
+        repoName,
         repoId: repo.id,
         repoFullName: repo.fullName,
         repoExists: true,
@@ -446,7 +475,7 @@ export async function checkGitHubConnectionStatus(
         defaultBranch: repo.defaultBranch,
         connectionStatus: "REPO_PUBLIC",
         connectedAt: conn?.connectedAt || grant.createdAt,
-        error: `Repository ${DATA_REPO_NAME} exists but is public. It must be private.`,
+        error: `Repository ${repoName} exists but is public. It must be private.`,
       };
     }
 
@@ -456,7 +485,7 @@ export async function checkGitHubConnectionStatus(
       authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoId: repo.id,
       repoFullName: repo.fullName,
       repoExists: true,
@@ -476,7 +505,7 @@ export async function checkGitHubConnectionStatus(
         authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
         githubLogin: grant.githubLogin,
         githubUserId: grant.githubAccountId,
-        repoName: DATA_REPO_NAME,
+        repoName,
         repoExists: Boolean(conn?.repoId),
         repoPrivate: Boolean(conn?.isPrivate),
         repoOwnerMatch: false,
@@ -491,7 +520,7 @@ export async function checkGitHubConnectionStatus(
       authSource: mapAuthMechanismToDtoSource(grant.authMechanism),
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
-      repoName: DATA_REPO_NAME,
+      repoName,
       repoExists: false,
       repoPrivate: false,
       repoOwnerMatch: false,
@@ -502,22 +531,25 @@ export async function checkGitHubConnectionStatus(
 }
 
 /**
- * Provision (verify existing or create private) `YVSApps_Data_VastAlliance` repository
- * using `@yetvast/github-storage` and the centrally authorized administrator grant.
+ * Provision (verify existing or create private) data repository for the unit.
  */
-export async function provisionVastAllianceRepository(requestOrigin?: string): Promise<{
+export async function provisionVastAllianceRepository(
+  requestOrigin?: string,
+  unit?: GitHubUnitContext
+): Promise<{
   alreadyExists: boolean;
   repository: GitHubRepositoryInfo;
 }> {
-  const ctx = await resolveActiveGitHubContext(requestOrigin);
+  const repoName = resolveUnitRepoName(unit);
+  const ctx = await resolveActiveGitHubContext(requestOrigin, unit);
   const result = await ctx.client.ensurePrivateRepository({
-    name: DATA_REPO_NAME,
+    name: repoName,
     expectedOwner: ctx.owner,
     autoInit: true,
-    description: "Private biodata & configuration storage managed by VastAlliance (Yet Vast Solutions)",
+    description: "Private biodata & configuration storage managed by VastMatchesVerse (Yet Vast Solutions)",
   });
 
-  const store = getGitHubConnectionStore();
+  const store = getUnitDataPlane(unit).githubConnection;
   const conn = await store.getConnection();
   if (conn) {
     await store.saveConnection({

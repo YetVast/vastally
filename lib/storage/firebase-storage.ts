@@ -1,8 +1,15 @@
 import path from "path";
 import crypto from "crypto";
 import { IDocumentStorage, StoredDocument } from "./types";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getStorage } from "firebase-admin/storage";
+import { getUnitStorageBucket } from "@/lib/db/firebase-registry";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
+import type { UnitDataStoreConfig } from "@/types/vmv";
+
+export interface StorageUnitScope {
+  unitId: string;
+  isLegacyDefaultUnit?: boolean;
+  dataStoreConfig?: UnitDataStoreConfig;
+}
 
 /**
  * Production Firebase / Google Cloud Storage adapter for private document persistence.
@@ -10,28 +17,20 @@ import { getStorage } from "firebase-admin/storage";
  */
 export class FirebasePrivateDocumentStorage implements IDocumentStorage {
   private bucket: any;
+  private pathPrefix: string;
 
-  constructor() {
-    if (!getApps().length) {
-      const projectId = process.env.FIREBASE_PROJECT_ID;
-      const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-      const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-
-      if (projectId && clientEmail && privateKey) {
-        initializeApp({
-          credential: cert({
-            projectId,
-            clientEmail,
-            privateKey,
-          }),
-        });
-      } else {
-        initializeApp();
-      }
+  constructor(scope?: StorageUnitScope) {
+    this.bucket = getUnitStorageBucket(scope?.unitId, scope?.dataStoreConfig);
+    if (
+      scope &&
+      scope.unitId !== DEFAULT_LEGACY_UNIT_ID &&
+      !scope.isLegacyDefaultUnit &&
+      scope.dataStoreConfig?.mode !== "dedicated_firebase_app"
+    ) {
+      this.pathPrefix = `units/${scope.unitId}/`;
+    } else {
+      this.pathPrefix = "";
     }
-
-    const bucketName = process.env.FIREBASE_STORAGE_BUCKET;
-    this.bucket = bucketName ? getStorage().bucket(bucketName) : getStorage().bucket();
   }
 
   async saveDocument(
@@ -43,7 +42,7 @@ export class FirebasePrivateDocumentStorage implements IDocumentStorage {
     const timestamp = Date.now();
     const randomHex = crypto.randomBytes(16).toString("hex");
     const safeExt = path.extname(fileName) || ".bin";
-    const storagePath = `private_documents/${userId}/${timestamp}_${randomHex}${safeExt}`;
+    const storagePath = `${this.pathPrefix}private_documents/${userId}/${timestamp}_${randomHex}${safeExt}`;
 
     const file = this.bucket.file(storagePath);
 

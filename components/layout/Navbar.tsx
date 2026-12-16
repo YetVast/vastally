@@ -2,59 +2,256 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { VastSessionUser } from "@/types/user";
-import styles from "./Navbar.module.css";
 import { ShieldCheck, User } from "lucide-react";
+import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
+import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
+import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
+import styles from "./Navbar.module.css";
+
+export interface NavbarUnitSummary {
+  unitId: string;
+  slug: string;
+  displayName: string;
+}
 
 interface NavbarProps {
   user: VastSessionUser | null;
+  platformRole?: CanonicalVastRole | null;
+  assignedUnits?: NavbarUnitSummary[];
+  activeUnits?: NavbarUnitSummary[];
 }
 
-export function Navbar({ user }: NavbarProps) {
-  const pathname = usePathname();
+function initialsFromTitle(title: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  return title.trim().slice(0, 2).toUpperCase() || "VM";
+}
+
+export function Navbar({
+  user,
+  platformRole = null,
+  assignedUnits = [],
+  activeUnits = [],
+}: NavbarProps) {
+  const pathname = usePathname() || "/";
+  const segments = pathname.split("/").filter(Boolean);
+  const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
+
+  const isVmvRoute = firstSegment === "vmv-admin";
+  const isReservedPlatformPath = !firstSegment || RESERVED_UNIT_SLUGS.has(firstSegment);
+  const matchedActiveUnit = !isReservedPlatformPath
+    ? activeUnits.find((u) => u.slug === firstSegment)
+    : undefined;
+  const isUnitScopedRoute = Boolean(!isReservedPlatformPath && firstSegment);
+
+  const effectivePlatformRole =
+    platformRole ?? (user ? (user.role === "VMV_ADMIN" ? "VMV_ADMIN" : isUnitAdminRole(user.role) ? "UNIT_ADMIN" : "SEEKER") : null);
+  const isVmvAdmin = effectivePlatformRole === "VMV_ADMIN";
+
+  const canAdminActiveUnit = isUnitScopedRoute
+    ? Boolean(
+        isVmvAdmin ||
+          (matchedActiveUnit && assignedUnits.some((u) => u.unitId === matchedActiveUnit.unitId)) ||
+          assignedUnits.some((u) => u.slug === firstSegment)
+      )
+    : Boolean(isVmvAdmin || (user && isUnitAdminRole(user.role)));
+
+  const brandHref = isVmvRoute
+    ? "/vmv-admin"
+    : isUnitScopedRoute
+      ? `/${firstSegment}`
+      : "/";
+  const brandTitle = isVmvRoute
+    ? "VastMatchesVerse"
+    : matchedActiveUnit
+      ? matchedActiveUnit.displayName
+      : isUnitScopedRoute
+        ? firstSegment
+        : "VastMatchesVerse";
+  const brandSub = isVmvRoute
+    ? "VMVAdmin Console"
+    : isUnitScopedRoute
+      ? "VastMatchesVerse Unit"
+      : "Yet Vast Solutions";
+  const brandInitials = isVmvRoute
+    ? "VM"
+    : matchedActiveUnit
+      ? initialsFromTitle(matchedActiveUnit.displayName)
+      : isUnitScopedRoute
+        ? initialsFromTitle(firstSegment)
+        : "VM";
+
+  let displayRoleBadge = user ? formatRoleLabel(user.role) : "Seeker";
+  let showAdminStyle = Boolean(user && isUnitAdminRole(user.role));
+  if (user && isUnitScopedRoute) {
+    if (isVmvAdmin) {
+      displayRoleBadge = "VMVAdmin";
+      showAdminStyle = true;
+    } else if (canAdminActiveUnit) {
+      displayRoleBadge = "UnitAdmin";
+      showAdminStyle = true;
+    } else {
+      displayRoleBadge = "Seeker";
+      showAdminStyle = false;
+    }
+  } else if (user && effectivePlatformRole) {
+    displayRoleBadge = formatRoleLabel(effectivePlatformRole);
+    showAdminStyle = isUnitAdminRole(effectivePlatformRole);
+  }
+
+  const primaryAssignedUnit = assignedUnits[0];
+  const signInHref =
+    pathname && pathname !== "/"
+      ? `/api/auth/signin?returnTo=${encodeURIComponent(pathname)}`
+      : "/api/auth/signin";
 
   return (
     <header className={styles.header}>
       <div className={styles.container}>
-        <Link href="/" className={styles.brandLink}>
-          <div className={styles.brandLogo}>VA</div>
+        <Link href={brandHref} className={styles.brandLink}>
+          <div className={styles.brandLogo}>{brandInitials}</div>
           <div className={styles.brandText}>
-            <span className={styles.brandTitle}>VastAlliance</span>
-            <span className={styles.brandSub}>Yet Vast Solutions</span>
+            <span className={styles.brandTitle}>{brandTitle}</span>
+            <span className={styles.brandSub}>{brandSub}</span>
           </div>
         </Link>
 
         <nav className={styles.navLinks}>
-          <Link
-            href="/"
-            className={`${styles.navLink} ${pathname === "/" ? styles.activeNavLink : ""}`}
-          >
-            My Profile
-          </Link>
+          {isVmvRoute && isVmvAdmin ? (
+            <>
+              <Link
+                href="/"
+                className={`${styles.navLink} ${pathname === "/" ? styles.activeNavLink : ""}`}
+              >
+                Platform Portal
+              </Link>
+              <Link
+                href="/vmv-admin"
+                className={`${styles.navLink} ${pathname === "/vmv-admin" ? styles.activeNavLink : ""}`}
+              >
+                Overview
+              </Link>
+              <Link
+                href="/vmv-admin/units"
+                className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/units") ? styles.activeNavLink : ""}`}
+              >
+                Units
+              </Link>
+              <Link
+                href="/vmv-admin/applications"
+                className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/applications") ? styles.activeNavLink : ""}`}
+              >
+                Applications
+              </Link>
+              <Link
+                href="/vmv-admin/unit-admins"
+                className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/unit-admins") ? styles.activeNavLink : ""}`}
+              >
+                UnitAdmins
+              </Link>
+            </>
+          ) : isUnitScopedRoute ? (
+            <>
+              <Link href="/" className={styles.navLink}>
+                Units
+              </Link>
+              <Link
+                href={`/${firstSegment}`}
+                className={`${styles.navLink} ${pathname === `/${firstSegment}` ? styles.activeNavLink : ""}`}
+              >
+                Unit Home
+              </Link>
+              <Link
+                href={`/${firstSegment}/feed`}
+                className={`${styles.navLink} ${pathname === `/${firstSegment}/feed` ? styles.activeNavLink : ""}`}
+              >
+                Public Feed
+              </Link>
+              {user && (
+                <Link
+                  href={`/${firstSegment}/addprofile`}
+                  className={`${styles.navLink} ${pathname === `/${firstSegment}/addprofile` ? styles.activeNavLink : ""}`}
+                >
+                  Add Profile
+                </Link>
+              )}
+              {canAdminActiveUnit && (
+                <Link
+                  href={`/${firstSegment}/admin`}
+                  className={`${styles.navLink} ${pathname.startsWith(`/${firstSegment}/admin`) ? styles.activeNavLink : ""}`}
+                >
+                  UnitAdmin Dashboard
+                </Link>
+              )}
+              {isVmvAdmin && (
+                <Link href="/vmv-admin" className={styles.navLink}>
+                  VMVAdmin
+                </Link>
+              )}
+            </>
+          ) : (
+            <>
+              <Link
+                href="/"
+                className={`${styles.navLink} ${pathname === "/" ? styles.activeNavLink : ""}`}
+              >
+                My Profile
+              </Link>
 
-          <Link
-            href="/feed"
-            className={`${styles.navLink} ${pathname === "/feed" ? styles.activeNavLink : ""}`}
-          >
-            Public Feed
-          </Link>
+              <Link
+                href="/feed"
+                className={`${styles.navLink} ${pathname === "/feed" ? styles.activeNavLink : ""}`}
+              >
+                Public Feed
+              </Link>
 
-          {user && (
-            <Link
-              href="/addprofile"
-              className={`${styles.navLink} ${pathname === "/addprofile" ? styles.activeNavLink : ""}`}
-            >
-              Add Profile
-            </Link>
-          )}
+              {user && (
+                <Link
+                  href="/addprofile"
+                  className={`${styles.navLink} ${pathname === "/addprofile" ? styles.activeNavLink : ""}`}
+                >
+                  Add Profile
+                </Link>
+              )}
 
-          {user?.role === "ADMIN" && (
-            <Link
-              href="/adminDahsboard"
-              className={`${styles.navLink} ${pathname === "/adminDahsboard" ? styles.activeNavLink : ""}`}
-            >
-              Admin Dashboard
-            </Link>
+              {primaryAssignedUnit && (
+                <Link
+                  href={`/${primaryAssignedUnit.slug}/admin`}
+                  className={styles.navLink}
+                >
+                  UnitAdmin ({primaryAssignedUnit.displayName})
+                </Link>
+              )}
+
+              {!primaryAssignedUnit && canAdminActiveUnit && !isVmvAdmin && (
+                <Link
+                  href="/adminDahsboard"
+                  className={`${styles.navLink} ${pathname === "/adminDahsboard" ? styles.activeNavLink : ""}`}
+                >
+                  UnitAdmin Dashboard
+                </Link>
+              )}
+
+              {isVmvAdmin && (
+                <Link
+                  href="/vmv-admin"
+                  className={`${styles.navLink} ${pathname.startsWith("/vmv-admin") ? styles.activeNavLink : ""}`}
+                >
+                  VMVAdmin
+                </Link>
+              )}
+
+              {user && !isVmvAdmin && (
+                <Link
+                  href="/apply"
+                  className={`${styles.navLink} ${pathname === "/apply" ? styles.activeNavLink : ""}`}
+                >
+                  Launch a Unit
+                </Link>
+              )}
+            </>
           )}
         </nav>
 
@@ -62,7 +259,7 @@ export function Navbar({ user }: NavbarProps) {
           {user ? (
             <>
               <div className={styles.userBadge}>
-                {user.role === "ADMIN" ? (
+                {showAdminStyle ? (
                   <ShieldCheck size={16} color="var(--primary)" />
                 ) : (
                   <User size={16} />
@@ -70,18 +267,19 @@ export function Navbar({ user }: NavbarProps) {
                 <span>{user.displayName || user.email || user.yvUserId}</span>
                 <span
                   className={`${styles.roleTag} ${
-                    user.role === "ADMIN" ? styles.roleAdmin : styles.roleSeeker
+                    showAdminStyle ? styles.roleAdmin : styles.roleSeeker
                   }`}
                 >
-                  {user.role === "ADMIN" ? "Admin" : "Match Seeker"}
+                  {displayRoleBadge}
                 </span>
               </div>
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
               <a href="/api/auth/signout" className={styles.signOutButton}>
                 Sign Out
               </a>
             </>
           ) : (
-            <a href="/api/auth/signin" className={styles.signInButton}>
+            <a href={signInHref} className={styles.signInButton}>
               <svg width="18" height="18" viewBox="0 0 24 24">
                 <path
                   fill="#4285F4"

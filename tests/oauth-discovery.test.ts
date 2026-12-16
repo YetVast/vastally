@@ -279,7 +279,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     const verifiedSession = verifySessionToken(sessionCookie!);
     expect(verifiedSession).not.toBeNull();
     expect(verifiedSession?.yvUserId).toBe("seeker_existing_01");
-    expect(verifiedSession?.role).toBe("MATCH_SEEKER");
+    expect(verifiedSession?.role).toBe("SEEKER");
     expect(verifiedSession?.provider).toBe("google");
 
     // Ensure session cookie is strictly host-bound (no Domain= attribute)
@@ -391,11 +391,11 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       ),
     );
     expect(adminCallbackRes.status).toBe(307);
-    expect(adminCallbackRes.headers.get("location")).toBe(`${consumerOrigin}/adminDahsboard`);
+    expect(adminCallbackRes.headers.get("location")).toBe(`${consumerOrigin}/vmv-admin`);
     const adminSession = verifySessionToken(
       getCookieHeaderValue(adminCallbackRes, SESSION_COOKIE_NAME)!,
     );
-    expect(adminSession?.role).toBe("ADMIN");
+    expect(adminSession?.role).toBe("VMV_ADMIN");
   });
 
   it("rejects wrong request origins against NEXT_PUBLIC_APP_ORIGIN with explicit diagnostics", async () => {

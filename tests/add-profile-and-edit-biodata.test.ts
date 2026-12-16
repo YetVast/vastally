@@ -575,9 +575,9 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
       })
     );
     expect(dashboardHtml).toContain('href="/addprofile"');
-    expect(dashboardHtml).toContain("Add Profile (Admin)");
+    expect(dashboardHtml).toContain("Add Profile (UnitAdmin)");
     expect(dashboardHtml).toContain("Seeker Profiles");
-    expect(dashboardHtml).not.toContain("Add Profile as Admin");
+    expect(dashboardHtml).not.toContain("Add Profile as UnitAdmin");
 
     // Admin AddProfileForm with default emoji visuals and ZERO upload controls
     const adminAddHtml = renderToStaticMarkup(
@@ -586,7 +586,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
         referenceYear: 2026,
       })
     );
-    expect(adminAddHtml).toContain("Add Profile as Admin");
+    expect(adminAddHtml).toContain("Add Profile as UnitAdmin");
     expect(adminAddHtml).toContain("Add Bride’s profile");
     expect(adminAddHtml).toContain("Add Groom’s profile");
     expect(adminAddHtml).toContain("👩");
@@ -676,7 +676,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
         },
       })
     );
-    expect(settingsHtml).toContain("Admin Contact Phone Number");
+    expect(settingsHtml).toContain("UnitAdmin Contact Phone Number");
     expect(settingsHtml).toContain("+91 9876543210");
 
     // EditSeekerBiodataClient renders the established 5-section BiodataReviewEditor

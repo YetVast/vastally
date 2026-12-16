@@ -10,7 +10,9 @@
 import {
   DATA_REPO_NAME,
   resolveActiveGitHubContext,
+  type GitHubUnitContext,
 } from "./github-storage-auth";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import {
   assertRelativeGitHubPath,
   GitHubBatchRollbackError,
@@ -19,6 +21,13 @@ import {
 } from "@yetvast/github-storage";
 
 export { DATA_REPO_NAME };
+
+export function getUnitAppDataPrefix(unit?: GitHubUnitContext): string {
+  if (unit && unit.unitId && unit.unitId !== DEFAULT_LEGACY_UNIT_ID && !unit.isLegacyDefaultUnit) {
+    return `appData/units/${unit.unitId}`;
+  }
+  return "appData";
+}
 
 export interface GitHubUploadResult {
   path: string;
@@ -53,21 +62,22 @@ export class GitHubPartialUploadError extends GitHubBatchRollbackError {
  */
 export async function getGitHubConfig(options?: {
   verifyPrivate?: boolean;
+  unit?: GitHubUnitContext;
 }): Promise<GitHubConfig> {
-  const ctx = await resolveActiveGitHubContext();
+  const ctx = await resolveActiveGitHubContext(undefined, options?.unit);
 
   if (options?.verifyPrivate) {
-    const repoInfo = await ctx.client.getRepository(ctx.owner, DATA_REPO_NAME);
+    const repoInfo = await ctx.client.getRepository(ctx.owner, ctx.repo);
     if (!repoInfo) {
       const err = new Error(
-        `Private repository "${DATA_REPO_NAME}" does not exist under @${ctx.owner}. Please provision it in Admin Settings.`,
+        `Private repository "${ctx.repo}" does not exist under @${ctx.owner}. Please provision it in Unit Settings.`,
       );
       (err as unknown as { status: number }).status = 503;
       throw err;
     }
     if (!repoInfo.private) {
       const err = new Error(
-        `Repository "${DATA_REPO_NAME}" is not private. Biodata storage is blocked until the repository is private.`,
+        `Repository "${ctx.repo}" is not private. Biodata storage is blocked until the repository is private.`,
       );
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -75,7 +85,7 @@ export async function getGitHubConfig(options?: {
     return {
       grantId: ctx.grantId,
       owner: repoInfo.ownerLogin,
-      repo: DATA_REPO_NAME,
+      repo: ctx.repo,
       repoId: repoInfo.id,
       branch: repoInfo.defaultBranch || ctx.branch,
       client: ctx.client,
@@ -85,7 +95,7 @@ export async function getGitHubConfig(options?: {
   return {
     grantId: ctx.grantId,
     owner: ctx.owner,
-    repo: DATA_REPO_NAME,
+    repo: ctx.repo,
     repoId: ctx.repoId,
     branch: ctx.branch,
     client: ctx.client,
@@ -93,9 +103,7 @@ export async function getGitHubConfig(options?: {
 }
 
 /**
- * Upload multiple seeker biodata files into `YVSApps_Data_VastAlliance/appData/{submissionId}/`
- * (or `appData/test/{submissionId}/`). Supports offline seeker uploads using the admin's
- * centrally delegated Yet Vast Auth grant and performs best-effort rollback on failure.
+ * Upload multiple seeker biodata files into the unit's isolated appData directory.
  */
 export async function uploadSeekerDocumentsToGitHub(
   submissionId: string,
@@ -105,7 +113,7 @@ export async function uploadSeekerDocumentsToGitHub(
     size: number;
     base64Content: string;
   }>,
-  options?: { isTest?: boolean; verifyPrivateRepo?: boolean },
+  options?: { isTest?: boolean; verifyPrivateRepo?: boolean; unit?: GitHubUnitContext },
 ): Promise<{
   files: Array<{
     originalFileName: string;
@@ -132,10 +140,12 @@ export async function uploadSeekerDocumentsToGitHub(
 
   const config = await getGitHubConfig({
     verifyPrivate: options?.verifyPrivateRepo ?? true,
+    unit: options?.unit,
   });
+  const basePrefix = getUnitAppDataPrefix(options?.unit);
   const folderPath = options?.isTest
-    ? `appData/test/${submissionId}`
-    : `appData/${submissionId}`;
+    ? `${basePrefix}/test/${submissionId}`
+    : `${basePrefix}/${submissionId}`;
 
   const prepared = files.map((file, i) => {
     const ext = getFileExtension(file.name, file.mimeType);
@@ -202,13 +212,15 @@ export async function uploadSeekerDocumentsToGitHub(
 export async function uploadConfigImageToGitHub(
   fileName: string,
   base64Content: string,
+  unit?: GitHubUnitContext,
 ): Promise<string> {
   const safeName = assertRelativeGitHubPath(fileName);
   if (safeName.includes("/")) {
     throw new Error("Config image filename must not contain subdirectories.");
   }
-  const config = await getGitHubConfig({ verifyPrivate: true });
-  const filePath = `appData/config/${safeName}`;
+  const config = await getGitHubConfig({ verifyPrivate: true, unit });
+  const basePrefix = getUnitAppDataPrefix(unit);
+  const filePath = `${basePrefix}/config/${safeName}`;
   const existingSha = await config.client.getFileSha(
     config.owner,
     config.repo,
@@ -222,7 +234,7 @@ export async function uploadConfigImageToGitHub(
     path: filePath,
     branch: config.branch,
     content: Buffer.from(base64Content, "base64"),
-    message: `chore: update VastAlliance config image ${safeName}`,
+    message: `chore: update unit config image ${safeName}`,
     expectedSha: existingSha ?? undefined,
     retryOnConflict: true,
   });
@@ -231,19 +243,20 @@ export async function uploadConfigImageToGitHub(
 }
 
 /**
- * Fetch raw binary content from the private `YVSApps_Data_VastAlliance` repository
- * using server-side centrally brokered credentials.
+ * Fetch raw binary content from the private repository using server-side centrally brokered credentials.
  */
 export async function fetchGitHubFileContent(
   filePath: string,
+  unit?: GitHubUnitContext,
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   const safePath = assertRelativeGitHubPath(filePath);
-  if (!safePath.startsWith("appData/")) {
-    const err = new Error("Storage access is restricted to appData/");
-    (err as unknown as { status: number }).status = 400;
+  const expectedPrefix = `${getUnitAppDataPrefix(unit)}/`;
+  if (!safePath.startsWith(expectedPrefix)) {
+    const err = new Error(`Storage access is restricted to ${expectedPrefix}`);
+    (err as unknown as { status: number }).status = 403;
     throw err;
   }
-  const config = await getGitHubConfig();
+  const config = await getGitHubConfig({ unit });
   try {
     const result = await config.client.getFile({
       owner: config.owner,
@@ -269,7 +282,17 @@ export async function fetchGitHubFileContent(
 /**
  * Get a served URL for a private GitHub file via our authenticated RBAC content proxy.
  */
-export function getGitHubContentProxyUrl(githubPath: string): string {
+export function getGitHubContentProxyUrl(
+  githubPath: string,
+  unit?: GitHubUnitContext,
+): string {
+  const unitSlug =
+    unit && "slug" in unit && unit.slug && unit.unitId !== DEFAULT_LEGACY_UNIT_ID
+      ? unit.slug
+      : null;
+  if (unitSlug) {
+    return `/api/units/${encodeURIComponent(unitSlug)}/github-content?path=${encodeURIComponent(githubPath)}`;
+  }
   return `/api/github-content?path=${encodeURIComponent(githubPath)}`;
 }
 

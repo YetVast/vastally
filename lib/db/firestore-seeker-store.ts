@@ -1,20 +1,7 @@
 import { SeekerRecord } from "@/types/seeker";
 import { CreateSeekerAtomicResult, ISeekerStore } from "./seeker-types";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
-
-function initFirebase() {
-  if (!getApps().length) {
-    const projectId = process.env.FIREBASE_PROJECT_ID;
-    const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-    const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-    if (projectId && clientEmail && privateKey) {
-      initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
-    } else {
-      initializeApp();
-    }
-  }
-}
+import { getDefaultFirestore } from "./firebase-registry";
+import type { FirestoreStoreScopeOptions } from "./firestore-store";
 
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -34,12 +21,14 @@ function stripUndefinedDeep<T>(value: T): T {
 
 export class FirestoreSeekerStore implements ISeekerStore {
   private db: FirebaseFirestore.Firestore;
-  private readonly collectionName = "seekers";
-  private readonly nameIndexCollection = "seeker_name_index";
+  private readonly collectionName: string;
+  private readonly nameIndexCollection: string;
 
-  constructor() {
-    initFirebase();
-    this.db = getFirestore();
+  constructor(scope?: FirestoreStoreScopeOptions) {
+    this.db = scope?.db ?? getDefaultFirestore();
+    const prefix = scope?.collectionPrefix ?? "";
+    this.collectionName = `${prefix}seekers`;
+    this.nameIndexCollection = `${prefix}seeker_name_index`;
   }
 
   async createSeekerAtomic(params: {

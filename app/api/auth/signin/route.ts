@@ -1,12 +1,17 @@
 import { isAuthError } from "@yetvast/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthServerOrigin, initiateYetVastGoogleLogin } from "@/lib/auth/oauth";
+import {
+  getAuthServerOrigin,
+  initiateYetVastGoogleLogin,
+  sanitizeRelativeReturnTo,
+} from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const requestOrigin = request.nextUrl.origin;
+  const returnTo = sanitizeRelativeReturnTo(request.nextUrl.searchParams.get("returnTo"));
 
   try {
     const redirectResult = await initiateYetVastGoogleLogin({ requestOrigin });
@@ -17,6 +22,7 @@ export async function GET(request: NextRequest) {
       applicationId: redirectResult.applicationId,
       redirectUri: redirectResult.redirectUri,
       appOrigin: redirectResult.appOrigin,
+      ...(returnTo ? { returnTo } : {}),
     });
 
     const response = NextResponse.redirect(redirectResult.authorizeUrl, 302);

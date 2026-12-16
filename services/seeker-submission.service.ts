@@ -1,5 +1,5 @@
-import { getSeekerSubmissionStore, getProfileStore } from "@/lib/db";
-import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
+import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
 import { generateUUID } from "@/lib/utils/uuid";
 import {
   CreateSeekerSubmissionInput,
@@ -15,23 +15,24 @@ import { ProfileRecord } from "@/types/profile";
 import crypto from "crypto";
 
 export class SeekerSubmissionService {
-  private get store() {
-    return getSeekerSubmissionStore();
+  private getStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).seekerSubmissions;
   }
 
-  private get profileStore() {
-    return getProfileStore();
+  private getProfileStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).profiles;
   }
 
   /**
-   * Creates a seeker submission profile in Firestore (pre-upload step).
-   * Prevents duplicates for the same authenticated user.
+   * Creates a seeker submission profile in the unit's data plane (pre-upload step).
    */
   async createSubmission(
     user: VastSessionUser,
-    input: CreateSeekerSubmissionInput
+    input: CreateSeekerSubmissionInput,
+    unit?: UnitDataScope | null
   ): Promise<SeekerSubmissionRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
     const candidateName = input.candidateName?.trim();
     if (!candidateName || candidateName.length < 2) {
@@ -45,12 +46,10 @@ export class SeekerSubmissionService {
       throw err;
     }
 
-    // Only authenticated admins can create isolated test submissions
-    const isTest = user.role === "ADMIN" && Boolean(input.isTestSubmission);
+    const isTest = isUnitAdminRole(user.role) && Boolean(input.isTestSubmission);
 
-    // Prevent duplicate active submissions for real users
     if (!isTest) {
-      const existing = await this.store.getActiveSubmissionByUserId(user.yvUserId);
+      const existing = await store.getActiveSubmissionByUserId(user.yvUserId);
       if (existing) {
         const err = new Error(
           "You already have an active biodata submission. Please wait for review or contact support."
@@ -62,8 +61,8 @@ export class SeekerSubmissionService {
 
     const identity = resolveSeekerCandidateIdentity(input.selection);
     const now = new Date().toISOString();
-    const submissionId = this.store.generateSubmissionId
-      ? this.store.generateSubmissionId()
+    const submissionId = store.generateSubmissionId
+      ? store.generateSubmissionId()
       : crypto.randomBytes(10).toString("hex");
 
     const submission: SeekerSubmissionRecord = {
@@ -86,16 +85,17 @@ export class SeekerSubmissionService {
       updatedAt: now,
     };
 
-    await this.store.saveSubmission(submission);
+    await store.saveSubmission(submission);
     return submission;
   }
 
-  /**
-   * Transitions a DRAFT submission to UPLOADING to prevent duplicate concurrent uploads.
-   */
-  async markUploading(submissionId: string, user: VastSessionUser): Promise<SeekerSubmissionRecord> {
+  async markUploading(
+    submissionId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerSubmissionRecord> {
     assertAuthenticated(user);
-    const existing = await this.getSubmissionById(submissionId, user);
+    const existing = await this.getSubmissionById(submissionId, user, unit);
     if (existing.profileStatus !== "DRAFT") {
       const err = new Error(`Submission is not in DRAFT state (current: ${existing.profileStatus}).`);
       (err as unknown as { status: number }).status = 409;
@@ -106,18 +106,19 @@ export class SeekerSubmissionService {
       profileStatus: "UPLOADING",
       updatedAt: new Date().toISOString(),
     };
-    await this.store.saveSubmission(updated);
+    await this.getStore(unit).saveSubmission(updated);
     return updated;
   }
 
-  /**
-   * Reverts an UPLOADING submission back to DRAFT if GitHub upload fails, keeping it recoverable.
-   */
-  async revertToDraft(submissionId: string, user: VastSessionUser): Promise<void> {
+  async revertToDraft(
+    submissionId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<void> {
     assertAuthenticated(user);
-    const existing = await this.getSubmissionById(submissionId, user);
+    const existing = await this.getSubmissionById(submissionId, user, unit);
     if (existing.profileStatus === "UPLOADING") {
-      await this.store.saveSubmission({
+      await this.getStore(unit).saveSubmission({
         ...existing,
         profileStatus: "DRAFT",
         updatedAt: new Date().toISOString(),
@@ -125,27 +126,24 @@ export class SeekerSubmissionService {
     }
   }
 
-  /**
-   * Updates a submission with uploaded document metadata and sets status to PENDING_REVIEW.
-   * This is called after a successful GitHub upload.
-   */
   async finalizeSubmission(
     submissionId: string,
     user: VastSessionUser,
     documentPaths: SeekerSubmissionRecord["documentPaths"],
-    githubRepository: SeekerSubmissionRecord["githubRepository"]
+    githubRepository: SeekerSubmissionRecord["githubRepository"],
+    unit?: UnitDataScope | null
   ): Promise<SeekerSubmissionRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const existing = await this.store.getSubmissionById(submissionId);
+    const existing = await store.getSubmissionById(submissionId);
     if (!existing) {
       const err = new Error("Submission not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    // Authorization: only owner can finalize their own submission
-    if (user.role !== "ADMIN" && existing.uid !== user.yvUserId) {
+    if (!isUnitAdminRole(user.role) && existing.uid !== user.yvUserId) {
       const err = new Error("Forbidden.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -175,12 +173,11 @@ export class SeekerSubmissionService {
       updatedAt: now,
     };
 
-    await this.store.saveSubmission(updated);
+    await store.saveSubmission(updated);
 
-    // Notify administrators
     if (!existing.isTestSubmission) {
       try {
-        await notificationService.createSeekerAdminNotification(updated);
+        await notificationService.createSeekerAdminNotification(updated, unit);
       } catch (err) {
         console.warn("Failed to generate seeker admin notification:", err);
       }
@@ -189,21 +186,19 @@ export class SeekerSubmissionService {
     return updated;
   }
 
-  /**
-   * Get a seeker submission by ID with ownership/admin access check.
-   */
   async getSubmissionById(
     submissionId: string,
-    user: VastSessionUser
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
   ): Promise<SeekerSubmissionRecord> {
     assertAuthenticated(user);
-    const submission = await this.store.getSubmissionById(submissionId);
+    const submission = await this.getStore(unit).getSubmissionById(submissionId);
     if (!submission) {
       const err = new Error("Submission not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
-    if (user.role !== "ADMIN" && submission.uid !== user.yvUserId) {
+    if (!isUnitAdminRole(user.role) && submission.uid !== user.yvUserId) {
       const err = new Error("Forbidden.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -211,45 +206,41 @@ export class SeekerSubmissionService {
     return submission;
   }
 
-  /**
-   * Admin-only: list all seeker submissions.
-   */
   async listAllSubmissions(
     adminUser: VastSessionUser,
     status?: SeekerSubmissionStatus,
-    includeTest?: boolean
+    includeTest?: boolean,
+    unit?: UnitDataScope | null
   ): Promise<SeekerSubmissionRecord[]> {
     assertAdmin(adminUser);
-    return this.store.listAllSubmissions(status, includeTest);
+    return this.getStore(unit).listAllSubmissions(status, includeTest);
   }
 
-  /**
-   * Get the current user's own active submission.
-   */
-  async getOwnSubmission(user: VastSessionUser): Promise<SeekerSubmissionRecord | null> {
+  async getOwnSubmission(
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerSubmissionRecord | null> {
     assertAuthenticated(user);
-    return this.store.getActiveSubmissionByUserId(user.yvUserId);
+    return this.getStore(unit).getActiveSubmissionByUserId(user.yvUserId);
   }
 
-  /**
-   * Admin-only: approve or reject a seeker submission.
-   * On approval, creates a public ProfileRecord.
-   */
   async reviewSubmission(
     submissionId: string,
     adminUser: VastSessionUser,
-    input: ReviewSeekerSubmissionInput
+    input: ReviewSeekerSubmissionInput,
+    unit?: UnitDataScope | null
   ): Promise<SeekerSubmissionRecord> {
     assertAdmin(adminUser);
+    const store = this.getStore(unit);
+    const profileStore = this.getProfileStore(unit);
 
-    const submission = await this.store.getSubmissionById(submissionId);
+    const submission = await store.getSubmissionById(submissionId);
     if (!submission) {
       const err = new Error("Submission not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    // Prevent repeated approval/rejection calls from creating duplicate profiles or inconsistent state
     if (submission.profileStatus !== "PENDING_REVIEW") {
       const err = new Error(
         `Submission cannot be moderated because its status is already ${submission.profileStatus}.`
@@ -261,12 +252,11 @@ export class SeekerSubmissionService {
     const now = new Date().toISOString();
 
     if (input.action === "APPROVE") {
-      // Generate or reuse profile ID
       let profileId = submission.profileId;
       if (!profileId) {
         profileId = await generateUniqueProfileId(
           submission.candidateName,
-          (id) => this.profileStore.checkProfileIdExists(id)
+          (id) => profileStore.checkProfileIdExists(id)
         );
       }
 
@@ -312,7 +302,7 @@ export class SeekerSubmissionService {
         ...(submission.isTestSubmission ? { isTestProfile: true } : {}),
       };
 
-      await this.profileStore.saveProfile(profileRecord);
+      await profileStore.saveProfile(profileRecord);
 
       const updated: SeekerSubmissionRecord = {
         ...submission,
@@ -324,20 +314,22 @@ export class SeekerSubmissionService {
         updatedAt: now,
       };
 
-      await this.store.saveSubmission(updated);
+      await store.saveSubmission(updated);
 
-      // Notify seeker
       if (!submission.isTestSubmission) {
         try {
-          await notificationService.createUserNotification({
-            userId: submission.uid,
-            submissionId: submission.submissionId,
-            title: "Biodata Submission Approved",
-            message: `Your biodata submission for "${submission.candidateName}" has been verified and published.`,
-            status: "APPROVED",
-            remarks: input.remarks?.trim(),
-            profileId,
-          });
+          await notificationService.createUserNotification(
+            {
+              userId: submission.uid,
+              submissionId: submission.submissionId,
+              title: "Biodata Submission Approved",
+              message: `Your biodata submission for "${submission.candidateName}" has been verified and published.`,
+              status: "APPROVED",
+              remarks: input.remarks?.trim(),
+              profileId,
+            },
+            unit
+          );
         } catch (err) {
           console.warn("Failed to send seeker approval notification:", err);
         }
@@ -354,18 +346,21 @@ export class SeekerSubmissionService {
         updatedAt: now,
       };
 
-      await this.store.saveSubmission(updated);
+      await store.saveSubmission(updated);
 
       if (!submission.isTestSubmission) {
         try {
-          await notificationService.createUserNotification({
-            userId: submission.uid,
-            submissionId: submission.submissionId,
-            title: "Biodata Submission Needs Attention",
-            message: `Your biodata submission for "${submission.candidateName}" could not be approved.${input.remarks ? ` Reason: ${input.remarks}` : ""}`,
-            status: "REJECTED",
-            remarks: input.remarks?.trim(),
-          });
+          await notificationService.createUserNotification(
+            {
+              userId: submission.uid,
+              submissionId: submission.submissionId,
+              title: "Biodata Submission Needs Attention",
+              message: `Your biodata submission for "${submission.candidateName}" could not be approved.${input.remarks ? ` Reason: ${input.remarks}` : ""}`,
+              status: "REJECTED",
+              remarks: input.remarks?.trim(),
+            },
+            unit
+          );
         } catch (err) {
           console.warn("Failed to send seeker rejection notification:", err);
         }
@@ -379,16 +374,18 @@ export class SeekerSubmissionService {
     }
   }
 
-  /**
-   * Admin-only: clean up test submissions and isolated test profiles.
-   */
-  async cleanupTestSubmissions(adminUser: VastSessionUser): Promise<void> {
+  async cleanupTestSubmissions(
+    adminUser: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<void> {
     assertAdmin(adminUser);
-    if (this.store.deleteTestSubmissions) {
-      await this.store.deleteTestSubmissions();
+    const store = this.getStore(unit);
+    const profileStore = this.getProfileStore(unit);
+    if (store.deleteTestSubmissions) {
+      await store.deleteTestSubmissions();
     }
-    if (this.profileStore.deleteTestProfiles) {
-      await this.profileStore.deleteTestProfiles();
+    if (profileStore.deleteTestProfiles) {
+      await profileStore.deleteTestProfiles();
     }
   }
 }

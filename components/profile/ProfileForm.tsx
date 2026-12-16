@@ -56,6 +56,7 @@ interface ProfileFormProps {
   initialProfile?: ProfileRecord | null;
   currentUser: VastSessionUser;
   isAdminCreatingForOther?: boolean;
+  apiBasePath?: string;
   onSuccess?: (profile: ProfileRecord) => void;
   onDeleteSuccess?: () => void;
 }
@@ -64,6 +65,7 @@ export function ProfileForm({
   initialProfile,
   currentUser,
   isAdminCreatingForOther = false,
+  apiBasePath = "/api",
   onSuccess,
   onDeleteSuccess,
 }: ProfileFormProps) {
@@ -205,14 +207,14 @@ export function ProfileForm({
 
     setIsSubmitting(true);
     try {
-      let endpoint = "/api/profiles";
+      let endpoint = `${apiBasePath}/profiles`;
       let method = "POST";
 
       if (profile) {
-        endpoint = `/api/profiles/${profile.profileId}`;
+        endpoint = `${apiBasePath}/profiles/${profile.profileId}`;
         method = "PUT";
       } else if (isAdminCreatingForOther) {
-        endpoint = "/api/admin/profiles";
+        endpoint = `${apiBasePath}/admin/profiles`;
         method = "POST";
       }
 
@@ -264,7 +266,7 @@ export function ProfileForm({
     setErrorMessage("");
 
     try {
-      const res = await fetch(`/api/profiles/${profile.profileId}`, {
+      const res = await fetch(`${apiBasePath}/profiles/${profile.profileId}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -315,11 +317,11 @@ export function ProfileForm({
             </span>
 
             {profile.tags.includes("Verified by Admin") && (
-              <span className={styles.tagVerified}>Verified by Admin</span>
+              <span className={styles.tagVerified}>Verified by UnitAdmin</span>
             )}
 
             {profile.tags.includes("Added by Admin") && (
-              <span className={styles.tagAdmin}>Added by Admin</span>
+              <span className={styles.tagAdmin}>Added by UnitAdmin</span>
             )}
           </div>
         )}
@@ -333,7 +335,11 @@ export function ProfileForm({
           </div>
           <div className={styles.metaItem}>
             <span className={styles.metaLabel}>Source:</span>
-            <span>{profile.creationSource === "ADMIN" ? "Added by Admin" : "Match Seeker"}</span>
+            <span>
+              {profile.creationSource === "ADMIN" || profile.creationSource === "UNIT_ADMIN"
+                ? "Added by UnitAdmin"
+                : "Seeker"}
+            </span>
           </div>
           <div className={styles.metaItem}>
             <span className={styles.metaLabel}>Created:</span>

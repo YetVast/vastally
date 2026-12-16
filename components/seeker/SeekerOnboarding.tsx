@@ -27,9 +27,11 @@ type Step = "selection" | "name" | "upload" | "confirmation";
 interface SeekerOnboardingProps {
   currentUser: VastSessionUser;
   existingSubmission?: SeekerSubmissionRecord | null;
-  /** Config images from admin settings */
+  /** Config images from UnitAdmin settings */
   brideImageUrl?: string | null;
   groomImageUrl?: string | null;
+  unitDisplayName?: string;
+  apiBasePath?: string;
 }
 
 interface LocalFile {
@@ -58,6 +60,8 @@ export function SeekerOnboarding({
   existingSubmission,
   brideImageUrl,
   groomImageUrl,
+  unitDisplayName = "VastAlliance",
+  apiBasePath = "/api",
 }: SeekerOnboardingProps) {
   const [step, setStep] = useState<Step>(() => {
     if (existingSubmission) {
@@ -110,7 +114,7 @@ export function SeekerOnboarding({
   useEffect(() => {
     async function loadNotifications() {
       try {
-        const res = await fetch("/api/notifications");
+        const res = await fetch(`${apiBasePath}/notifications`);
         if (res.ok) {
           const data = await res.json();
           setNotifications(data.notifications || []);
@@ -120,7 +124,7 @@ export function SeekerOnboarding({
       }
     }
     loadNotifications();
-  }, []);
+  }, [apiBasePath]);
 
   const activeSelection = selection ?? submissionRecord?.selection ?? null;
   const identity = activeSelection ? resolveSeekerCandidateIdentity(activeSelection) : null;
@@ -155,7 +159,7 @@ export function SeekerOnboarding({
     setIsCreatingProfile(true);
 
     try {
-      const res = await fetch("/api/seeker/submissions", {
+      const res = await fetch(`${apiBasePath}/seeker/submissions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -301,7 +305,7 @@ export function SeekerOnboarding({
 
       setUploadProgress(35);
 
-      const res = await fetch("/api/seeker/upload", {
+      const res = await fetch(`${apiBasePath}/seeker/upload`, {
         method: "POST",
         body: formData,
       });
@@ -426,7 +430,7 @@ export function SeekerOnboarding({
               type="button"
               onClick={async () => {
                 try {
-                  await fetch("/api/notifications", {
+                  await fetch(`${apiBasePath}/notifications`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ notificationId: notif.id }),
@@ -496,7 +500,7 @@ export function SeekerOnboarding({
           >
             <Heart size={28} />
           </div>
-          <h1 className={styles.selectionTitle}>Welcome to VastAlliance</h1>
+          <h1 className={styles.selectionTitle}>Welcome to {unitDisplayName}</h1>
           <p className={styles.selectionSubtitle}>
             Signed in as <strong>{seekerDisplayName}</strong>. Choose who you are looking for so we can set up the candidate biodata submission.
           </p>

@@ -4,9 +4,18 @@ import { ShieldAlert } from "lucide-react";
 interface AdminUnauthorizedCardProps {
   yvUserId: string;
   routeLabel: string;
+  requiredRoleLabel?: string;
+  returnHref?: string;
+  returnLabel?: string;
 }
 
-export function AdminUnauthorizedCard({ yvUserId, routeLabel }: AdminUnauthorizedCardProps) {
+export function AdminUnauthorizedCard({
+  yvUserId,
+  routeLabel,
+  requiredRoleLabel = "authorized UnitAdmins",
+  returnHref = "/",
+  returnLabel = "← Return Home",
+}: AdminUnauthorizedCardProps) {
   return (
     <div
       style={{
@@ -47,11 +56,11 @@ export function AdminUnauthorizedCard({ yvUserId, routeLabel }: AdminUnauthorize
           marginBottom: "1.5rem",
         }}
       >
-        Your account (<strong>{yvUserId}</strong>) does not have administrator privileges.
-        The <code>{routeLabel}</code> route is restricted strictly to authorized administrators.
+        Your account (<strong>{yvUserId}</strong>) does not have the required permissions.
+        The <code>{routeLabel}</code> route is restricted strictly to {requiredRoleLabel}.
       </p>
       <Link
-        href="/"
+        href={returnHref}
         style={{
           display: "inline-block",
           padding: "0.65rem 1.25rem",
@@ -63,7 +72,7 @@ export function AdminUnauthorizedCard({ yvUserId, routeLabel }: AdminUnauthorize
           textDecoration: "none",
         }}
       >
-        ← Return Home
+        {returnLabel}
       </Link>
     </div>
   );

@@ -85,17 +85,17 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
   },
   settings: {
     id: "settings",
-    title: "Admin Settings (VastAlliance Config)",
-    shortLabel: "Admin Settings",
+    title: "UnitAdmin Settings (Unit Config)",
+    shortLabel: "UnitAdmin Settings",
     description:
-      "Seeds VastAlliance configuration in app_config/vastalliance_config with a synthetic admin contact phone number and valid Bride/Groom selection preview PNG assets while preserving any user-customized settings and displayName.",
+      "Seeds unit configuration in app_config/vastalliance_config with a synthetic UnitAdmin contact phone number and valid Bride/Groom selection preview PNG assets while preserving any user-customized settings and displayName.",
     moduleRoute: "/admin/settings",
     testRoute: "/admin/settings/test",
     collections: ["app_config"],
     scenarios: [
-      "Synthetic Admin Contact Phone Number (+91 90000 12345) when unset",
+      "Synthetic UnitAdmin Contact Phone Number (+91 90000 12345) when unset",
       "Synthetic Bride & Groom selection preview PNG assets served via /api/config/image when unset",
-      "Preserves locked displayName ('VastAlliance') and never overwrites custom user settings",
+      "Preserves managed unit displayName and never overwrites custom user settings",
     ],
   },
 };

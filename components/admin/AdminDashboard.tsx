@@ -35,12 +35,36 @@ interface AdminDashboardProps {
   currentUser: VastSessionUser;
   initialStats?: AdminStats | null;
   testDataEnabled?: boolean;
+  unitSlug?: string;
+  unitDisplayName?: string;
+  apiBasePath?: string;
+  unitBasePath?: string;
+  settingsHref?: string;
+  addProfileHref?: string;
+  testHrefBase?: string;
 }
 export function AdminDashboard({
   currentUser,
   initialStats,
   testDataEnabled = false,
+  unitSlug,
+  unitDisplayName,
+  apiBasePath,
+  unitBasePath,
+  settingsHref,
+  addProfileHref,
+  testHrefBase,
 }: AdminDashboardProps) {
+  const resolvedApiBase =
+    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
+  const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
+  const resolvedDisplayName = unitDisplayName || "VastAlliance";
+  const resolvedSettingsHref =
+    settingsHref ?? (unitSlug ? `/${unitSlug}/admin/settings` : "/admin/settings");
+  const resolvedAddProfileHref =
+    addProfileHref ?? (unitSlug ? `/${unitSlug}/addprofile` : "/addprofile");
+  const resolvedTestHrefBase =
+    testHrefBase ?? (unitSlug ? `/${unitSlug}/admin/test` : "/adminDahsboard/test");
   const [stats, setStats] = useState<AdminStats | null>(initialStats || null);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,15 +119,15 @@ export function AdminDashboard({
   // Fetch Dashboard Stats
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/stats");
+      const res = await fetch(`${resolvedApiBase}/admin/stats`);
       if (res.ok) {
         const data = await res.json();
         setStats(data);
       }
     } catch (err) {
-      console.error("Failed to load admin stats:", err);
+      console.error("Failed to load UnitAdmin stats:", err);
     }
-  }, []);
+  }, [resolvedApiBase]);
 
   // Fetch Profiles with filters & pagination
   const fetchProfiles = useCallback(async () => {
@@ -117,7 +141,7 @@ export function AdminDashboard({
       params.set("page", page.toString());
       params.set("limit", "10");
 
-      const res = await fetch(`/api/admin/profiles?${params.toString()}`);
+      const res = await fetch(`${resolvedApiBase}/admin/profiles?${params.toString()}`);
       if (!res.ok) {
         const errData = await res.json();
         throw new Error(errData.error || "Failed to load profiles");
@@ -132,15 +156,15 @@ export function AdminDashboard({
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, sourceFilter, searchQuery, page]);
+  }, [resolvedApiBase, statusFilter, sourceFilter, searchQuery, page]);
 
   // Fetch Document Submissions
   const fetchSubmissions = useCallback(async () => {
     setLoadingSubmissions(true);
     try {
       const url = subStatusFilter
-        ? `/api/admin/submissions?status=${subStatusFilter}`
-        : "/api/admin/submissions";
+        ? `${resolvedApiBase}/admin/submissions?status=${subStatusFilter}`
+        : `${resolvedApiBase}/admin/submissions`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -151,19 +175,19 @@ export function AdminDashboard({
     } finally {
       setLoadingSubmissions(false);
     }
-  }, [subStatusFilter]);
+  }, [resolvedApiBase, subStatusFilter]);
 
   const fetchAdminNotifications = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/notifications");
+      const res = await fetch(`${resolvedApiBase}/admin/notifications`);
       if (res.ok) {
         const data = await res.json();
         setAdminNotifications(data.notifications || []);
       }
     } catch (err) {
-      console.warn("Failed to load admin notifications:", err);
+      console.warn("Failed to load UnitAdmin notifications:", err);
     }
-  }, []);
+  }, [resolvedApiBase]);
 
   const fetchSeekerSubmissions = useCallback(async () => {
     setLoadingSeeker(true);
@@ -171,7 +195,9 @@ export function AdminDashboard({
       const params = new URLSearchParams();
       if (seekerStatusFilter) params.set("status", seekerStatusFilter);
       const qs = params.toString();
-      const url = qs ? `/api/admin/seeker-submissions?${qs}` : "/api/admin/seeker-submissions";
+      const url = qs
+        ? `${resolvedApiBase}/admin/seeker-submissions?${qs}`
+        : `${resolvedApiBase}/admin/seeker-submissions`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -182,12 +208,12 @@ export function AdminDashboard({
     } finally {
       setLoadingSeeker(false);
     }
-  }, [seekerStatusFilter]);
+  }, [resolvedApiBase, seekerStatusFilter]);
 
   const fetchSeekers = useCallback(async () => {
     setLoadingSeekers(true);
     try {
-      const res = await fetch("/api/admin/seekers");
+      const res = await fetch(`${resolvedApiBase}/admin/seekers`);
       if (res.ok) {
         const data = await res.json();
         setSeekersList(data.seekers || []);
@@ -197,7 +223,7 @@ export function AdminDashboard({
     } finally {
       setLoadingSeekers(false);
     }
-  }, []);
+  }, [resolvedApiBase]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -243,7 +269,7 @@ export function AdminDashboard({
     if (!reviewingSeekerSub) return;
     setIsSubmittingSeekerReview(true);
     try {
-      const res = await fetch("/api/admin/seeker-submissions", {
+      const res = await fetch(`${resolvedApiBase}/admin/seeker-submissions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -277,7 +303,7 @@ export function AdminDashboard({
     if (!reviewingSubmission) return;
     setIsSubmittingReview(true);
     try {
-      const res = await fetch("/api/admin/submissions", {
+      const res = await fetch(`${resolvedApiBase}/admin/submissions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -307,7 +333,7 @@ export function AdminDashboard({
   // Handle Quick Moderation (Verify or Ignore)
   const handleQuickModerate = async (profileId: string, action: "VERIFY" | "IGNORE") => {
     try {
-      const res = await fetch("/api/admin/moderation", {
+      const res = await fetch(`${resolvedApiBase}/admin/moderation`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ profileId, action }),
@@ -330,7 +356,7 @@ export function AdminDashboard({
 
     setIsSubmittingMod(true);
     try {
-      const res = await fetch("/api/admin/moderation", {
+      const res = await fetch(`${resolvedApiBase}/admin/moderation`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -364,7 +390,7 @@ export function AdminDashboard({
     }
 
     try {
-      const res = await fetch(`/api/profiles/${profile.profileId}`, {
+      const res = await fetch(`${resolvedApiBase}/profiles/${profile.profileId}`, {
         method: "DELETE",
       });
       if (!res.ok) {
@@ -384,7 +410,7 @@ export function AdminDashboard({
     if (!testDataEnabled) return null;
     return (
       <Link
-        href={`/adminDahsboard/test?module=${moduleId}`}
+        href={`${resolvedTestHrefBase}?module=${moduleId}`}
         className={styles.secondaryBtn}
         style={{
           padding: "0.42rem 0.78rem",
@@ -406,13 +432,16 @@ export function AdminDashboard({
       {/* Header Area */}
       <div className={styles.headerArea}>
         <div className={styles.titleArea}>
-          <h1>Admin Moderation Dashboard</h1>
-          <p>Review, verify, manage, and moderate all candidate bio-data profiles across VastAlliance.</p>
+          <h1>{resolvedDisplayName} — UnitAdmin Dashboard</h1>
+          <p>
+            Review, verify, manage, and moderate candidate bio-data profiles across{" "}
+            {resolvedDisplayName}.
+          </p>
         </div>
 
         <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
           <Link
-            href="/admin/settings"
+            href={resolvedSettingsHref}
             style={{
               padding: "0.6rem 1.1rem",
               background: "var(--secondary)",
@@ -427,14 +456,14 @@ export function AdminDashboard({
               gap: "0.4rem",
             }}
           >
-            <Settings size={15} /> Edit VastAlliance
+            <Settings size={15} /> Edit {resolvedDisplayName}
           </Link>
           <Link
-            href="/addprofile"
+            href={resolvedAddProfileHref}
             className={styles.addProfileButton}
             style={{ textDecoration: "none" }}
           >
-            <Plus size={18} /> Add Profile (Admin)
+            <Plus size={18} /> Add Profile (UnitAdmin)
           </Link>
         </div>
       </div>
@@ -468,13 +497,13 @@ export function AdminDashboard({
             <span className={styles.statValue} style={{ color: "var(--primary)" }}>
               {stats.addedByAdmin}
             </span>
-            <span className={styles.statLabel}>Added by Admin</span>
+            <span className={styles.statLabel}>Added by UnitAdmin</span>
           </div>
           <div className={styles.statCard}>
             <span className={styles.statValue}>
               {stats.addedBySeeker}
             </span>
-            <span className={styles.statLabel}>Match Seekers</span>
+            <span className={styles.statLabel}>Seekers</span>
           </div>
         </div>
       )}
@@ -576,8 +605,8 @@ export function AdminDashboard({
                 }}
               >
                 <option value="">All Creation Sources</option>
-                <option value="ADMIN">Added by Admin</option>
-                <option value="MATCH_SEEKER">Added by Match Seeker</option>
+                <option value="ADMIN">Added by UnitAdmin</option>
+                <option value="MATCH_SEEKER">Added by Seeker</option>
               </select>
 
               <button
@@ -636,7 +665,9 @@ export function AdminDashboard({
                       <td style={{ fontWeight: 600 }}>{p.name}</td>
                       <td>
                         <span style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
-                          {p.creationSource === "ADMIN" ? "Admin" : "Seeker"}
+                          {p.creationSource === "ADMIN" || p.creationSource === "UNIT_ADMIN"
+                            ? "UnitAdmin"
+                            : "Seeker"}
                         </span>
                       </td>
                       <td style={{ fontSize: "0.8rem" }}>
@@ -663,7 +694,7 @@ export function AdminDashboard({
                           )}
                           {p.tags.includes("Added by Admin") && (
                             <span className={`${styles.tagPill} ${styles.tagAdmin}`}>
-                              Admin
+                              UnitAdmin
                             </span>
                           )}
                         </div>
@@ -1075,7 +1106,9 @@ export function AdminDashboard({
                         {s.ownerEmail || s.ownerUserId || "Pending link"}
                       </td>
                       <td style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
-                        {s.creationSource === "ADMIN" ? `Admin (${s.createdBy})` : "Seeker"}
+                        {s.creationSource === "ADMIN" || s.creationSource === "UNIT_ADMIN"
+                          ? `UnitAdmin (${s.createdBy})`
+                          : "Seeker"}
                       </td>
                       <td>
                         <div className={styles.actionButtons}>
@@ -1087,7 +1120,7 @@ export function AdminDashboard({
                             <Eye size={15} />
                           </button>
                           <Link
-                            href={`/editBioData/${encodeURIComponent(s.seekerUniqueId)}`}
+                            href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(s.seekerUniqueId)}`}
                             className={styles.secondaryBtn}
                             style={{ padding: "0.3rem 0.65rem", fontSize: "0.78rem", textDecoration: "none" }}
                           >
@@ -1131,7 +1164,7 @@ export function AdminDashboard({
 
               <div className={styles.modalActions}>
                 <Link
-                  href={`/editBioData/${encodeURIComponent(viewingSeeker.seekerUniqueId)}`}
+                  href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(viewingSeeker.seekerUniqueId)}`}
                   className={styles.primaryBtn}
                   style={{ textDecoration: "none" }}
                 >
@@ -1163,6 +1196,7 @@ export function AdminDashboard({
             <ProfileForm
               initialProfile={editingProfile}
               currentUser={currentUser}
+              apiBasePath={resolvedApiBase}
               onSuccess={() => {
                 setEditingProfile(null);
                 fetchStats();
@@ -1246,8 +1280,8 @@ export function AdminDashboard({
                   onChange={(e) => setModTargetStatus(e.target.value as ProfileStatus)}
                 >
                   <option value="PENDING">PENDING</option>
-                  <option value="VERIFIED">VERIFIED (Sets &ldquo;Verified by Admin&rdquo; tag)</option>
-                  <option value="IGNORED">IGNORED (Removes &ldquo;Verified by Admin&rdquo; tag)</option>
+                  <option value="VERIFIED">VERIFIED (Sets &ldquo;Verified by UnitAdmin&rdquo; tag)</option>
+                  <option value="IGNORED">IGNORED (Removes &ldquo;Verified by UnitAdmin&rdquo; tag)</option>
                 </select>
               </div>
 
@@ -1367,7 +1401,7 @@ export function AdminDashboard({
                 {reviewingSubmission.documentStoragePath && (
                   <div style={{ paddingTop: "0.5rem", borderTop: "1px dashed var(--border)" }}>
                     <a
-                      href={`/api/submissions/${reviewingSubmission.submissionId}/document`}
+                      href={`${resolvedApiBase}/submissions/${reviewingSubmission.submissionId}/document`}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{
@@ -1530,7 +1564,7 @@ export function AdminDashboard({
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                   {reviewingSeekerSub.documentPaths.map((doc) => {
-                    const proxyUrl = `/api/github-content?path=${encodeURIComponent(doc.githubPath)}`;
+                    const proxyUrl = `${resolvedApiBase}/github-content?path=${encodeURIComponent(doc.githubPath)}`;
                     const isSelected = previewDocPath === doc.githubPath;
                     return (
                       <div
@@ -1592,7 +1626,7 @@ export function AdminDashboard({
                 const docs = reviewingSeekerSub.documentPaths;
                 const activeIndex = docs.findIndex((d) => d.githubPath === previewDocPath);
                 const activeDoc = activeIndex >= 0 ? docs[activeIndex] : undefined;
-                const proxyUrl = `/api/github-content?path=${encodeURIComponent(previewDocPath)}`;
+                const proxyUrl = `${resolvedApiBase}/github-content?path=${encodeURIComponent(previewDocPath)}`;
                 const isPdf =
                   activeDoc?.mimeType === "application/pdf" ||
                   previewDocPath.toLowerCase().endsWith(".pdf");

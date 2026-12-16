@@ -1,12 +1,5 @@
 import { assertAdmin } from "@/lib/auth/rbac";
-import {
-  getConfigStore,
-  getNotificationStore,
-  getProfileStore,
-  getSeekerStore,
-  getSeekerSubmissionStore,
-  getSubmissionStore,
-} from "@/lib/db";
+import { getUnitDataPlane } from "@/lib/db";
 import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
 import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
@@ -1043,6 +1036,8 @@ function emptyResult(
   };
 }
 
+export type TestSeedUnitScope = Parameters<typeof getUnitDataPlane>[0];
+
 export class TestSeedService {
   /**
    * Read-only inspection of current fixture presence for a module.
@@ -1050,21 +1045,24 @@ export class TestSeedService {
    */
   async getModuleStatus(
     moduleId: TestDataModuleId,
-    adminUser: VastSessionUser
+    adminUser: VastSessionUser,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleTestStatusSnapshot> {
     assertAdmin(adminUser);
     const environment = assertSafeTestDataEnvironment();
-    return this.getModuleStatusInternal(moduleId, environment);
+    return this.getModuleStatusInternal(moduleId, environment, unit);
   }
 
   private async getModuleStatusInternal(
     moduleId: TestDataModuleId,
-    environment: TestDataEnvironmentStatus
+    environment: TestDataEnvironmentStatus,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleTestStatusSnapshot> {
+    const dataPlane = getUnitDataPlane(unit);
     const items: Array<FixtureItemSummary & { present: boolean }> = [];
 
     if (moduleId === "profiles") {
-      const store = getProfileStore();
+      const store = dataPlane.profiles;
       for (const def of buildProfileFixtureDefinitions()) {
         const existing = await store.getProfileById(def.profileId);
         items.push({
@@ -1076,7 +1074,7 @@ export class TestSeedService {
         });
       }
     } else if (moduleId === "seekers") {
-      const store = getSeekerStore();
+      const store = dataPlane.seekers;
       for (const spec of buildSeekerFixtureSpecs()) {
         const existing = await store.getSeekerById(spec.expectedSeekerUniqueId);
         const rec = spec.buildRecord(spec.expectedSeekerUniqueId);
@@ -1089,7 +1087,7 @@ export class TestSeedService {
         });
       }
     } else if (moduleId === "submissions") {
-      const store = getSubmissionStore();
+      const store = dataPlane.submissions;
       const bundle = buildSubmissionFixtureBundle("");
       for (const sub of bundle.submissions) {
         const existing = await store.getSubmissionById(sub.submissionId);
@@ -1102,7 +1100,7 @@ export class TestSeedService {
         });
       }
     } else if (moduleId === "seeker-submissions") {
-      const store = getSeekerSubmissionStore();
+      const store = dataPlane.seekerSubmissions;
       const bundle = buildSeekerSubmissionFixtureBundle();
       for (const sub of bundle.submissions) {
         const existing = await store.getSubmissionById(sub.submissionId);
@@ -1115,7 +1113,7 @@ export class TestSeedService {
         });
       }
     } else if (moduleId === "settings") {
-      const cfg = await getConfigStore().getConfig();
+      const cfg = await dataPlane.config.getConfig();
       items.push({
         key: "adminContactPhone",
         label: "Admin Contact Phone",
@@ -1162,37 +1160,39 @@ export class TestSeedService {
   }
 
   /**
-   * Admin-authenticated module fixture seeding (used by `/api/admin/test-data`).
+   * UnitAdmin-authenticated module fixture seeding.
    */
   async seedModuleAsAdmin(
     moduleId: TestDataModuleId,
-    adminUser: VastSessionUser
+    adminUser: VastSessionUser,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleSeedResult> {
     assertAdmin(adminUser);
     const environment = assertSafeTestDataEnvironment();
-    return this.seedModuleInternal(moduleId, environment, adminUser.yvUserId);
+    return this.seedModuleInternal(moduleId, environment, adminUser.yvUserId, unit);
   }
 
   /**
-   * Admin-authenticated scoped cleanup of module fixtures (used by `/api/admin/test-data`).
+   * UnitAdmin-authenticated scoped cleanup of module fixtures.
    */
   async cleanupModuleAsAdmin(
     moduleId: TestDataModuleId,
-    adminUser: VastSessionUser
+    adminUser: VastSessionUser,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleSeedResult> {
     assertAdmin(adminUser);
     const environment = assertSafeTestDataEnvironment();
-    return this.cleanupModuleInternal(moduleId, environment, adminUser.yvUserId);
+    return this.cleanupModuleInternal(moduleId, environment, adminUser.yvUserId, unit);
   }
 
   /**
    * CLI-only entrypoint for initializing/seeding all modules in an isolated test database.
    */
-  async seedAllModulesFromCli(): Promise<ModuleSeedResult[]> {
+  async seedAllModulesFromCli(unit?: TestSeedUnitScope): Promise<ModuleSeedResult[]> {
     const environment = assertSafeTestDataEnvironment();
     const results: ModuleSeedResult[] = [];
     for (const moduleId of TEST_DATA_MODULE_ORDER) {
-      results.push(await this.seedModuleInternal(moduleId, environment, "cli_test_seed"));
+      results.push(await this.seedModuleInternal(moduleId, environment, "cli_test_seed", unit));
     }
     return results;
   }
@@ -1200,19 +1200,24 @@ export class TestSeedService {
   /**
    * CLI-only entrypoint for seeding a single module in an isolated test database.
    */
-  async seedModuleFromCli(moduleId: TestDataModuleId): Promise<ModuleSeedResult> {
+  async seedModuleFromCli(
+    moduleId: TestDataModuleId,
+    unit?: TestSeedUnitScope
+  ): Promise<ModuleSeedResult> {
     const environment = assertSafeTestDataEnvironment();
-    return this.seedModuleInternal(moduleId, environment, "cli_test_seed");
+    return this.seedModuleInternal(moduleId, environment, "cli_test_seed", unit);
   }
 
   /**
    * CLI-only entrypoint for scoped cleanup of all fixture modules in an isolated test database.
    */
-  async cleanupAllModulesFromCli(): Promise<ModuleSeedResult[]> {
+  async cleanupAllModulesFromCli(unit?: TestSeedUnitScope): Promise<ModuleSeedResult[]> {
     const environment = assertSafeTestDataEnvironment();
     const results: ModuleSeedResult[] = [];
     for (const moduleId of TEST_DATA_MODULE_ORDER) {
-      results.push(await this.cleanupModuleInternal(moduleId, environment, "cli_test_cleanup"));
+      results.push(
+        await this.cleanupModuleInternal(moduleId, environment, "cli_test_cleanup", unit)
+      );
     }
     return results;
   }
@@ -1220,12 +1225,14 @@ export class TestSeedService {
   private async seedModuleInternal(
     moduleId: TestDataModuleId,
     environment: TestDataEnvironmentStatus,
-    actorId: string
+    actorId: string,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleSeedResult> {
     const result = emptyResult(moduleId, "seed", environment);
+    const dataPlane = getUnitDataPlane(unit);
 
     if (moduleId === "profiles") {
-      const store = getProfileStore();
+      const store = dataPlane.profiles;
       for (const fixture of buildProfileFixtureDefinitions()) {
         const existing = await store.getProfileById(fixture.profileId);
         if (existing) {
@@ -1249,7 +1256,7 @@ export class TestSeedService {
     }
 
     if (moduleId === "seekers") {
-      const store = getSeekerStore();
+      const store = dataPlane.seekers;
       for (const spec of buildSeekerFixtureSpecs()) {
         const existing = await store.getSeekerById(spec.expectedSeekerUniqueId);
         if (existing) {
@@ -1296,14 +1303,14 @@ export class TestSeedService {
     }
 
     if (moduleId === "submissions") {
-      const submissionStore = getSubmissionStore();
-      const profileStore = getProfileStore();
-      const notificationStore = getNotificationStore();
+      const submissionStore = dataPlane.submissions;
+      const profileStore = dataPlane.profiles;
+      const notificationStore = dataPlane.notifications;
 
       const existingPending = await submissionStore.getSubmissionById("SUB_FIXTURE_DOC_PENDING_1");
       let pendingStoragePath = existingPending?.documentStoragePath || "";
       if (!existingPending) {
-        const storage = getDocumentStorage();
+        const storage = getDocumentStorage(unit);
         pendingStoragePath = await storage.saveDocument(
           SAMPLE_PDF_BYTES,
           "vikramaditya-rao-biodata.pdf",
@@ -1358,9 +1365,9 @@ export class TestSeedService {
     }
 
     if (moduleId === "seeker-submissions") {
-      const seekerSubStore = getSeekerSubmissionStore();
-      const profileStore = getProfileStore();
-      const notificationStore = getNotificationStore();
+      const seekerSubStore = dataPlane.seekerSubmissions;
+      const profileStore = dataPlane.profiles;
+      const notificationStore = dataPlane.notifications;
       const bundle = buildSeekerSubmissionFixtureBundle();
 
       const existingApprovedProfile = await profileStore.getProfileById(
@@ -1407,18 +1414,23 @@ export class TestSeedService {
     }
 
     if (moduleId === "settings") {
-      const configStore = getConfigStore();
-      const storage = getDocumentStorage();
+      const configStore = dataPlane.config;
+      const storage = getDocumentStorage(unit);
       const now = new Date().toISOString();
       const current = await configStore.getConfig();
+      const unitDisplay =
+        unit && "displayName" in unit && typeof unit.displayName === "string"
+          ? unit.displayName
+          : undefined;
+      const resolvedDisplayName = current?.displayName || unitDisplay || "VastAlliance";
       const nextConfig: VastAllianceConfig = {
         ...(current ?? {
           id: "vastalliance_config" as const,
-          displayName: "VastAlliance",
+          displayName: resolvedDisplayName,
           updatedAt: now,
         }),
         id: "vastalliance_config",
-        displayName: "VastAlliance",
+        displayName: resolvedDisplayName,
         updatedAt: now,
         updatedBy: actorId,
       };
@@ -1552,12 +1564,14 @@ export class TestSeedService {
   private async cleanupModuleInternal(
     moduleId: TestDataModuleId,
     environment: TestDataEnvironmentStatus,
-    actorId: string
+    actorId: string,
+    unit?: TestSeedUnitScope
   ): Promise<ModuleSeedResult> {
     const result = emptyResult(moduleId, "cleanup", environment);
+    const dataPlane = getUnitDataPlane(unit);
 
     if (moduleId === "profiles") {
-      const store = getProfileStore();
+      const store = dataPlane.profiles;
       for (const fixture of buildProfileFixtureDefinitions()) {
         const exists = await store.checkProfileIdExists(fixture.profileId);
         if (!exists) {
@@ -1581,7 +1595,7 @@ export class TestSeedService {
     }
 
     if (moduleId === "seekers") {
-      const store = getSeekerStore();
+      const store = dataPlane.seekers;
       for (const spec of buildSeekerFixtureSpecs()) {
         const existing = await store.getSeekerById(spec.expectedSeekerUniqueId);
         if (!existing) {
@@ -1605,9 +1619,9 @@ export class TestSeedService {
     }
 
     if (moduleId === "submissions") {
-      const submissionStore = getSubmissionStore();
-      const profileStore = getProfileStore();
-      const notificationStore = getNotificationStore();
+      const submissionStore = dataPlane.submissions;
+      const profileStore = dataPlane.profiles;
+      const notificationStore = dataPlane.notifications;
       const bundle = buildSubmissionFixtureBundle("");
 
       for (const sub of bundle.submissions) {
@@ -1647,9 +1661,9 @@ export class TestSeedService {
     }
 
     if (moduleId === "seeker-submissions") {
-      const seekerSubStore = getSeekerSubmissionStore();
-      const profileStore = getProfileStore();
-      const notificationStore = getNotificationStore();
+      const seekerSubStore = dataPlane.seekerSubmissions;
+      const profileStore = dataPlane.profiles;
+      const notificationStore = dataPlane.notifications;
       const bundle = buildSeekerSubmissionFixtureBundle();
 
       for (const sub of bundle.submissions) {
@@ -1689,12 +1703,12 @@ export class TestSeedService {
     }
 
     if (moduleId === "settings") {
-      const configStore = getConfigStore();
+      const configStore = dataPlane.config;
       const current = await configStore.getConfig();
       if (!current) {
         result.notPresent.push({
           key: "vastalliance_config",
-          label: "VastAlliance Config",
+          label: "Unit Settings Config",
           status: "NOT_PRESENT",
         });
         return result;
@@ -1702,7 +1716,7 @@ export class TestSeedService {
 
       const nextConfig: VastAllianceConfig = {
         ...current,
-        displayName: "VastAlliance",
+        displayName: current.displayName || "VastAlliance",
         updatedAt: new Date().toISOString(),
         updatedBy: actorId,
       };

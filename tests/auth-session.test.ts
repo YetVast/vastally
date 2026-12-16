@@ -49,13 +49,13 @@ describe("Session Management & RBAC Security", () => {
     expect(verifySessionToken(expiredToken)).toBeNull();
   });
 
-  it("correctly identifies ADMIN vs MATCH_SEEKER from YETVAST_APP_ADMIN_USER_IDS", () => {
+  it("correctly identifies VMV_ADMIN vs SEEKER from YETVAST_APP_ADMIN_USER_IDS", () => {
     process.env.YETVAST_APP_ADMIN_USER_IDS = "yvnowyv,admin_user";
 
-    expect(resolveUserRole("yvnowyv")).toBe("ADMIN");
-    expect(resolveUserRole("YVNOWYV")).toBe("ADMIN"); // Case-insensitive
-    expect(resolveUserRole("admin_user")).toBe("ADMIN");
-    expect(resolveUserRole("regular_seeker")).toBe("MATCH_SEEKER");
-    expect(resolveUserRole("unknown")).toBe("MATCH_SEEKER");
+    expect(resolveUserRole("yvnowyv")).toBe("VMV_ADMIN");
+    expect(resolveUserRole("YVNOWYV")).toBe("VMV_ADMIN"); // Case-insensitive
+    expect(resolveUserRole("admin_user")).toBe("VMV_ADMIN");
+    expect(resolveUserRole("regular_seeker")).toBe("SEEKER");
+    expect(resolveUserRole("unknown")).toBe("SEEKER");
   });
 });

@@ -26,6 +26,11 @@ interface AdminSettingsFormProps {
   oauthSuccess?: boolean;
   oauthError?: string;
   testDataEnabled?: boolean;
+  unitSlug?: string;
+  unitDisplayName?: string;
+  apiBasePath?: string;
+  dashboardHref?: string;
+  testHref?: string;
 }
 
 interface PendingImage {
@@ -51,7 +56,19 @@ export function AdminSettingsForm({
   oauthSuccess = false,
   oauthError,
   testDataEnabled = false,
+  unitSlug,
+  unitDisplayName,
+  apiBasePath,
+  dashboardHref,
+  testHref,
 }: AdminSettingsFormProps) {
+  const resolvedApiBase =
+    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
+  const resolvedDisplayName = unitDisplayName || initialConfig.displayName || "VastAlliance";
+  const resolvedDashboardHref =
+    dashboardHref ?? (unitSlug ? `/${unitSlug}/admin` : "/adminDahsboard");
+  const resolvedTestHref =
+    testHref ?? (unitSlug ? `/${unitSlug}/admin/test?module=settings` : "/admin/settings/test");
   const [config, setConfig] = useState<VastAllianceConfig>(initialConfig);
   const [githubStatus, setGithubStatus] = useState<GitHubConnectionStatusDto | null>(
     initialGitHubStatus
@@ -90,7 +107,7 @@ export function AdminSettingsForm({
     setRepoBusy(true);
     setRepoError("");
     try {
-      const res = await fetch("/api/github/connection");
+      const res = await fetch(`${resolvedApiBase}/github/connection`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to verify GitHub connection.");
       setGithubStatus(data);
@@ -106,7 +123,7 @@ export function AdminSettingsForm({
     setRepoError("");
     setRepoMessage("");
     try {
-      const res = await fetch("/api/github/repository/create", { method: "POST" });
+      const res = await fetch(`${resolvedApiBase}/github/repository/create`, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Repository provisioning failed.");
       setRepoMessage(
@@ -123,12 +140,12 @@ export function AdminSettingsForm({
   };
 
   const handleDisconnectGitHub = async () => {
-    if (!confirm("Disconnect the administrator GitHub storage account?")) return;
+    if (!confirm("Disconnect the UnitAdmin GitHub storage account?")) return;
     setRepoBusy(true);
     setRepoError("");
     setRepoMessage("");
     try {
-      const res = await fetch("/api/github/connection", { method: "DELETE" });
+      const res = await fetch(`${resolvedApiBase}/github/connection`, { method: "DELETE" });
       if (!res.ok) {
         const data = await res.json();
         throw new Error(data.error || "Failed to disconnect GitHub.");
@@ -190,7 +207,7 @@ export function AdminSettingsForm({
 
   const handleSave = async () => {
     if (!pendingBrideImage && !pendingGroomImage && !isPhoneDirty) {
-      setSaveError("No changes to save. Update an image or the admin contact phone number.");
+      setSaveError("No changes to save. Update an image or the UnitAdmin contact phone number.");
       return;
     }
 
@@ -212,7 +229,7 @@ export function AdminSettingsForm({
         body.adminContactPhone = adminContactPhone.trim();
       }
 
-      const res = await fetch("/api/admin/settings", {
+      const res = await fetch(`${resolvedApiBase}/admin/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -251,21 +268,22 @@ export function AdminSettingsForm({
         <div className={styles.headerLeft}>
           <h1 className={styles.title}>
             <Settings size={22} style={{ display: "inline", marginRight: "0.5rem" }} />
-            Edit VastAlliance
+            Edit {resolvedDisplayName}
           </h1>
           <p className={styles.subtitle}>
-            Configure VastAlliance selection assets and the dedicated GitHub storage repository
+            Configure {resolvedDisplayName} selection assets and the dedicated GitHub storage
+            repository
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
           {testDataEnabled && (
-            <Link href="/admin/settings/test" className={styles.secondaryBtn}>
+            <Link href={resolvedTestHref} className={styles.secondaryBtn}>
               <FlaskConical size={15} />
               Test Data
             </Link>
           )}
-          <Link href="/adminDahsboard" className={styles.secondaryBtn}>
-            ← Back to Dashboard
+          <Link href={resolvedDashboardHref} className={styles.secondaryBtn}>
+            ← Back to UnitAdmin Dashboard
           </Link>
         </div>
       </div>
@@ -327,7 +345,7 @@ export function AdminSettingsForm({
         )}
 
         <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap" }}>
-          <a href="/api/github/connect" className={styles.primaryBtn} style={{ textDecoration: "none" }}>
+          <a href={`${resolvedApiBase}/github/connect`} className={styles.primaryBtn} style={{ textDecoration: "none" }}>
             {githubStatus?.connected ? "Reconnect GitHub Account" : "Connect GitHub Account"}
           </a>
 
@@ -372,7 +390,7 @@ export function AdminSettingsForm({
 
       {/* Selection Images */}
       <div className={styles.card}>
-        <h2 className={styles.cardTitle}>A. VastAlliance Selection Images</h2>
+        <h2 className={styles.cardTitle}>A. {resolvedDisplayName} Selection Images</h2>
 
         <p style={{ fontSize: "0.875rem", color: "var(--muted-foreground)", margin: 0 }}>
           These images appear on the seeker onboarding screen. Replacement images are saved securely under{" "}
@@ -486,11 +504,11 @@ export function AdminSettingsForm({
 
       {/* Display Name – disabled field */}
       <div className={styles.card}>
-        <h2 className={styles.cardTitle}>B. VastAlliance Display Name</h2>
+        <h2 className={styles.cardTitle}>B. Unit Display Name</h2>
 
         <div className={styles.fieldGroup}>
           <label className={styles.fieldLabel} htmlFor="vastalliance-display-name">
-            VastAlliance Display Name
+            Unit Display Name
           </label>
           <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
             <input
@@ -502,24 +520,24 @@ export function AdminSettingsForm({
               className={styles.disabledField}
               style={{ flex: 1, cursor: "not-allowed" }}
             />
-            <span className={styles.disabledBadge}>Editing coming later</span>
+            <span className={styles.disabledBadge}>Managed by VMVAdmin</span>
           </div>
           <span className={styles.fieldHint}>
-            The platform display name is locked in this phase and cannot be modified.
+            The unit display name is managed by VMVAdmin in the platform console and cannot be modified here.
           </span>
         </div>
       </div>
 
-      {/* Admin Contact Phone Number */}
+      {/* UnitAdmin Contact Phone Number */}
       <div className={styles.card}>
         <h2 className={styles.cardTitle}>
           <Phone size={18} style={{ display: "inline", marginRight: "0.4rem" }} />
-          C. Admin Contact Phone Number
+          C. UnitAdmin Contact Phone Number
         </h2>
 
         <div className={styles.fieldGroup}>
           <label className={styles.fieldLabel} htmlFor="vastalliance-admin-contact-phone">
-            Admin Contact Phone Number
+            UnitAdmin Contact Phone Number
           </label>
           <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
             <input
@@ -538,12 +556,12 @@ export function AdminSettingsForm({
             {adminContactPhone.trim() && (
               <ContactActionLinks
                 value={adminContactPhone}
-                label="Admin Contact"
+                label="UnitAdmin Contact"
               />
             )}
           </div>
           <span className={styles.fieldHint}>
-            Shown to seekers with a &ldquo;Contact admin&rdquo; notice when a duplicate seeker profile is detected during Add Profile.
+            Shown with a &ldquo;Contact UnitAdmin&rdquo; notice when a duplicate profile is detected during Add Profile.
           </span>
         </div>
       </div>

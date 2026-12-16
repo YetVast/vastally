@@ -443,4 +443,20 @@ export async function exchangeYetVastCode(params: {
   };
 }
 
+export function sanitizeRelativeReturnTo(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/")) return null;
+  if (trimmed.startsWith("//") || trimmed.includes("\\") || /[\r\n\0]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const testUrl = new URL(trimmed, "https://vmv.local");
+    if (testUrl.origin !== "https://vmv.local") return null;
+    return `${testUrl.pathname}${testUrl.search}${testUrl.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 export { clearApplicationDiscoveryCache };

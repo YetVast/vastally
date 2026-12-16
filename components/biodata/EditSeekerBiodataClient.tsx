@@ -10,6 +10,7 @@ import {
   User,
 } from "lucide-react";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
+import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { StructuredBiodata } from "@/types/biodata";
 import { SeekerRecord } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
@@ -17,18 +18,31 @@ import { VastSessionUser } from "@/types/user";
 interface EditSeekerBiodataClientProps {
   initialSeeker: SeekerRecord;
   currentUser: VastSessionUser;
+  unitSlug?: string;
+  apiBasePath?: string;
+  dashboardHref?: string;
+  homeHref?: string;
 }
 
 export function EditSeekerBiodataClient({
   initialSeeker,
   currentUser,
+  unitSlug,
+  apiBasePath,
+  dashboardHref,
+  homeHref,
 }: EditSeekerBiodataClientProps) {
   const [seeker, setSeeker] = useState<SeekerRecord>(initialSeeker);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState("");
   const [saveError, setSaveError] = useState("");
 
-  const isAdmin = currentUser.role === "ADMIN";
+  const isAdmin = isUnitAdminRole(currentUser.role);
+  const resolvedApiBase =
+    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
+  const resolvedDashboardHref =
+    dashboardHref ?? (unitSlug ? `/${unitSlug}/admin` : "/adminDahsboard");
+  const resolvedHomeHref = homeHref ?? (unitSlug ? `/${unitSlug}` : "/");
 
   const handleSaveBiodata = async (reviewedBiodata: StructuredBiodata) => {
     if (isSaving) return;
@@ -38,7 +52,7 @@ export function EditSeekerBiodataClient({
 
     try {
       const res = await fetch(
-        `/api/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`,
+        `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -123,17 +137,17 @@ export function EditSeekerBiodataClient({
             <strong style={{ color: "var(--foreground)" }}>
               {seeker.ownerEmail || seeker.ownerUserId || "Pending link"}
             </strong>
-            {seeker.creationSource === "ADMIN" && (
+            {(seeker.creationSource === "ADMIN" || seeker.creationSource === "UNIT_ADMIN") && (
               <>
                 {" "}
-                · Added by Admin (<strong>{seeker.createdBy}</strong>)
+                · Added by UnitAdmin (<strong>{seeker.createdBy}</strong>)
               </>
             )}
           </div>
         </div>
 
         <Link
-          href={isAdmin ? "/adminDahsboard" : "/"}
+          href={isAdmin ? resolvedDashboardHref : resolvedHomeHref}
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -149,7 +163,7 @@ export function EditSeekerBiodataClient({
           }}
         >
           <ArrowLeft size={15} />
-          {isAdmin ? "Back to Admin Dashboard" : "Back to My Profile"}
+          {isAdmin ? "Back to UnitAdmin Dashboard" : "Back to My Profile"}
         </Link>
       </div>
 

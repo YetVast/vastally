@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeYetVastCode, resolveTrustedAppOrigin } from "@/lib/auth/oauth";
-import { resolveUserRole } from "@/lib/auth/rbac";
+import {
+  exchangeYetVastCode,
+  resolveTrustedAppOrigin,
+  sanitizeRelativeReturnTo,
+} from "@/lib/auth/oauth";
+import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +15,7 @@ interface StoredOAuthFlowData {
   codeVerifier?: unknown;
   applicationId?: unknown;
   appOrigin?: unknown;
+  returnTo?: unknown;
 }
 
 export async function GET(request: NextRequest) {
@@ -98,17 +104,36 @@ export async function GET(request: NextRequest) {
       return redirectWithError("Only Google authentication is supported.");
     }
 
-    const role = resolveUserRole(assertion.yvUserId);
+    const { platformRole, activeAssignments } = await resolvePlatformRoleAndUnits(
+      assertion.yvUserId,
+      assertion.email ?? null
+    );
+    const sessionId = crypto.randomBytes(16).toString("hex");
     const sessionToken = signSessionToken({
       yvUserId: assertion.yvUserId,
-      role,
+      role: platformRole,
       displayName: assertion.displayName,
       email: assertion.email,
       provider: "google",
       authenticatedAt: assertion.authenticatedAt,
+      sessionId,
+      assertionJti: assertion.jti,
+      authKind: assertion.authKind,
     });
 
-    const targetUrl = role === "ADMIN" ? "/adminDahsboard" : "/";
+    const safeReturnTo =
+      typeof flowData.returnTo === "string"
+        ? sanitizeRelativeReturnTo(flowData.returnTo)
+        : null;
+
+    let targetUrl = safeReturnTo || "/";
+    if (!safeReturnTo) {
+      if (platformRole === "VMV_ADMIN") {
+        targetUrl = "/vmv-admin";
+      } else if (platformRole === "UNIT_ADMIN" && activeAssignments[0]?.unitSlug) {
+        targetUrl = `/${activeAssignments[0].unitSlug}/admin`;
+      }
+    }
     const response = NextResponse.redirect(new URL(targetUrl, origin));
 
     // Set host-bound session cookie (never sets domain=.yetvast.com)

@@ -485,7 +485,9 @@ export function canUserAccessSeeker(
 ): boolean {
   if (!user || !user.yvUserId) return false;
   if (seeker.isDeleted) return false;
-  if (user.role === "ADMIN") return true;
+  if (user.role === "ADMIN" || user.role === "UNIT_ADMIN" || user.role === "VMV_ADMIN") {
+    return true;
+  }
 
   if (seeker.ownerUserId) {
     return seeker.ownerUserId === user.yvUserId;

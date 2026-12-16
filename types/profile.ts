@@ -1,5 +1,5 @@
 export type ProfileStatus = "PENDING" | "VERIFIED" | "IGNORED";
-export type CreationSource = "MATCH_SEEKER" | "ADMIN";
+export type CreationSource = "MATCH_SEEKER" | "SEEKER" | "ADMIN" | "UNIT_ADMIN";
 export type ProfileDetailSection = "candidate" | "employment" | "education" | "family" | "contact";
 
 export interface ProfileDetailItem {

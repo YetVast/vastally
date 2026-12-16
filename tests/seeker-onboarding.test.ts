@@ -651,13 +651,13 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     }) as typeof fetch;
 
     // Non-admin blocked
-    await expect(adminConfigService.getConfig(seeker1)).rejects.toThrow(/Administrator/);
+    await expect(adminConfigService.getConfig(seeker1)).rejects.toThrow(/UnitAdmin/);
     await expect(
       adminConfigService.updateConfig(seeker1, {
         brideSelectionImageBase64: "AAAA",
         brideSelectionImageMimeType: "image/png",
       })
-    ).rejects.toThrow(/Administrator/);
+    ).rejects.toThrow(/UnitAdmin/);
 
     // Locked displayName modification rejected
     await expect(

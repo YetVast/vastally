@@ -26,11 +26,24 @@ import { InMemorySeekerSubmissionStore } from "./in-memory-seeker-submission-sto
 import { InMemoryNotificationStore } from "./in-memory-notification-store";
 import { InMemoryConfigStore } from "./in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "./in-memory-github-connection-store";
+import {
+  InMemoryVmvControlPlaneStore,
+  type VmvControlPlaneSnapshot,
+} from "./in-memory-vmv-store";
+import type { IVmvControlPlaneStore } from "./vmv-types";
+import type {
+  SessionRevocationRecord,
+  UnitAdminAssignmentRecord,
+  UnitAdminAssignmentStatus,
+  UnitApplicationRecord,
+  UnitApplicationStatus,
+  UnitRecord,
+  VmvAuditLogRecord,
+  VmvPlatformSettingsRecord,
+} from "@/types/vmv";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
-export interface LocalTestDatabaseSnapshot {
-  schemaVersion: 1;
-  databaseKind: "vastally-isolated-test-db";
-  updatedAt: string;
+export interface UnitLocalPartitionSnapshot {
   profiles: Record<string, ProfileRecord>;
   seekers: Record<string, SeekerRecord>;
   seekerNameIndex: Record<string, string>;
@@ -42,11 +55,16 @@ export interface LocalTestDatabaseSnapshot {
   githubConnection: GitHubConnectionRecord | null;
 }
 
-function createEmptySnapshot(): LocalTestDatabaseSnapshot {
+export interface LocalTestDatabaseSnapshot extends UnitLocalPartitionSnapshot {
+  schemaVersion: 1;
+  databaseKind: "vastally-isolated-test-db";
+  updatedAt: string;
+  vmvControlPlane?: VmvControlPlaneSnapshot;
+  unitPartitions?: Record<string, UnitLocalPartitionSnapshot>;
+}
+
+function createEmptyUnitPartition(): UnitLocalPartitionSnapshot {
   return {
-    schemaVersion: 1,
-    databaseKind: "vastally-isolated-test-db",
-    updatedAt: new Date().toISOString(),
     profiles: {},
     seekers: {},
     seekerNameIndex: {},
@@ -57,6 +75,42 @@ function createEmptySnapshot(): LocalTestDatabaseSnapshot {
     config: null,
     githubConnection: null,
   };
+}
+
+function createEmptySnapshot(): LocalTestDatabaseSnapshot {
+  return {
+    schemaVersion: 1,
+    databaseKind: "vastally-isolated-test-db",
+    updatedAt: new Date().toISOString(),
+    ...createEmptyUnitPartition(),
+    unitPartitions: {},
+  };
+}
+
+function getOrCreatePartition(
+  snap: LocalTestDatabaseSnapshot,
+  unitId?: string
+): UnitLocalPartitionSnapshot {
+  if (!unitId || unitId === DEFAULT_LEGACY_UNIT_ID) {
+    return snap;
+  }
+  if (!snap.unitPartitions) {
+    snap.unitPartitions = {};
+  }
+  if (!snap.unitPartitions[unitId]) {
+    snap.unitPartitions[unitId] = createEmptyUnitPartition();
+  }
+  return snap.unitPartitions[unitId];
+}
+
+function readPartition(
+  snap: LocalTestDatabaseSnapshot,
+  unitId?: string
+): UnitLocalPartitionSnapshot {
+  if (!unitId || unitId === DEFAULT_LEGACY_UNIT_ID) {
+    return snap;
+  }
+  return snap.unitPartitions?.[unitId] ?? createEmptyUnitPartition();
 }
 
 function normalizeSnapshot(raw: unknown): LocalTestDatabaseSnapshot {
@@ -84,6 +138,8 @@ function normalizeSnapshot(raw: unknown): LocalTestDatabaseSnapshot {
     userNotifications: obj.userNotifications ?? {},
     config: obj.config ?? null,
     githubConnection: obj.githubConnection ?? null,
+    ...(obj.vmvControlPlane ? { vmvControlPlane: obj.vmvControlPlane } : {}),
+    unitPartitions: obj.unitPartitions ?? {},
   };
 }
 
@@ -183,22 +239,27 @@ export function getDefaultLocalTestDatabaseFile(): LocalTestDatabaseFile {
 }
 
 export class LocalFileProfileStore implements IProfileStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   private withReadStore<T>(fn: (store: InMemoryProfileStore) => Promise<T>): Promise<T> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemoryProfileStore();
-      mem.importSnapshot(snap.profiles);
+      mem.importSnapshot(part.profiles);
       return fn(mem);
     });
   }
 
   private withMutateStore<T>(fn: (store: InMemoryProfileStore) => Promise<T>): Promise<T> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryProfileStore();
-      mem.importSnapshot(snap.profiles);
+      mem.importSnapshot(part.profiles);
       const res = await fn(mem);
-      snap.profiles = mem.exportSnapshot();
+      part.profiles = mem.exportSnapshot();
       return res;
     });
   }
@@ -249,14 +310,18 @@ export class LocalFileProfileStore implements IProfileStore {
 }
 
 export class LocalFileSeekerStore implements ISeekerStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   private withReadStore<T>(fn: (store: InMemorySeekerStore) => Promise<T>): Promise<T> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemorySeekerStore();
       mem.importSnapshot({
-        seekers: snap.seekers,
-        seekerNameIndex: snap.seekerNameIndex,
+        seekers: part.seekers,
+        seekerNameIndex: part.seekerNameIndex,
       });
       return fn(mem);
     });
@@ -264,15 +329,16 @@ export class LocalFileSeekerStore implements ISeekerStore {
 
   private withMutateStore<T>(fn: (store: InMemorySeekerStore) => Promise<T>): Promise<T> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemorySeekerStore();
       mem.importSnapshot({
-        seekers: snap.seekers,
-        seekerNameIndex: snap.seekerNameIndex,
+        seekers: part.seekers,
+        seekerNameIndex: part.seekerNameIndex,
       });
       const res = await fn(mem);
       const exported = mem.exportSnapshot();
-      snap.seekers = exported.seekers;
-      snap.seekerNameIndex = exported.seekerNameIndex;
+      part.seekers = exported.seekers;
+      part.seekerNameIndex = exported.seekerNameIndex;
       return res;
     });
   }
@@ -321,22 +387,27 @@ export class LocalFileSeekerStore implements ISeekerStore {
 }
 
 export class LocalFileSubmissionStore implements ISubmissionStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   private withReadStore<T>(fn: (store: InMemorySubmissionStore) => Promise<T>): Promise<T> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemorySubmissionStore();
-      mem.importSnapshot(snap.documentSubmissions);
+      mem.importSnapshot(part.documentSubmissions);
       return fn(mem);
     });
   }
 
   private withMutateStore<T>(fn: (store: InMemorySubmissionStore) => Promise<T>): Promise<T> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemorySubmissionStore();
-      mem.importSnapshot(snap.documentSubmissions);
+      mem.importSnapshot(part.documentSubmissions);
       const res = await fn(mem);
-      snap.documentSubmissions = mem.exportSnapshot();
+      part.documentSubmissions = mem.exportSnapshot();
       return res;
     });
   }
@@ -371,22 +442,27 @@ export class LocalFileSubmissionStore implements ISubmissionStore {
 }
 
 export class LocalFileSeekerSubmissionStore implements ISeekerSubmissionStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   private withReadStore<T>(fn: (store: InMemorySeekerSubmissionStore) => Promise<T>): Promise<T> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemorySeekerSubmissionStore();
-      mem.importSnapshot(snap.seekerSubmissions);
+      mem.importSnapshot(part.seekerSubmissions);
       return fn(mem);
     });
   }
 
   private withMutateStore<T>(fn: (store: InMemorySeekerSubmissionStore) => Promise<T>): Promise<T> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemorySeekerSubmissionStore();
-      mem.importSnapshot(snap.seekerSubmissions);
+      mem.importSnapshot(part.seekerSubmissions);
       const res = await fn(mem);
-      snap.seekerSubmissions = mem.exportSnapshot();
+      part.seekerSubmissions = mem.exportSnapshot();
       return res;
     });
   }
@@ -436,14 +512,18 @@ export class LocalFileSeekerSubmissionStore implements ISeekerSubmissionStore {
 }
 
 export class LocalFileNotificationStore implements INotificationStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   private withReadStore<T>(fn: (store: InMemoryNotificationStore) => Promise<T>): Promise<T> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemoryNotificationStore();
       mem.importSnapshot({
-        adminNotifications: snap.adminNotifications,
-        userNotifications: snap.userNotifications,
+        adminNotifications: part.adminNotifications,
+        userNotifications: part.userNotifications,
       });
       return fn(mem);
     });
@@ -451,15 +531,16 @@ export class LocalFileNotificationStore implements INotificationStore {
 
   private withMutateStore<T>(fn: (store: InMemoryNotificationStore) => Promise<T>): Promise<T> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryNotificationStore();
       mem.importSnapshot({
-        adminNotifications: snap.adminNotifications,
-        userNotifications: snap.userNotifications,
+        adminNotifications: part.adminNotifications,
+        userNotifications: part.userNotifications,
       });
       const res = await fn(mem);
       const exported = mem.exportSnapshot();
-      snap.adminNotifications = exported.adminNotifications;
-      snap.userNotifications = exported.userNotifications;
+      part.adminNotifications = exported.adminNotifications;
+      part.userNotifications = exported.userNotifications;
       return res;
     });
   }
@@ -506,52 +587,172 @@ export class LocalFileNotificationStore implements INotificationStore {
 }
 
 export class LocalFileConfigStore implements IConfigStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   getConfig(): Promise<VastAllianceConfig | null> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemoryConfigStore();
-      mem.importSnapshot(snap.config);
+      mem.importSnapshot(part.config);
       return mem.getConfig();
     });
   }
 
   saveConfig(config: VastAllianceConfig): Promise<void> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryConfigStore();
-      mem.importSnapshot(snap.config);
+      mem.importSnapshot(part.config);
       await mem.saveConfig(config);
-      snap.config = mem.exportSnapshot();
+      part.config = mem.exportSnapshot();
     });
   }
 }
 
 export class LocalFileGitHubConnectionStore implements IGitHubConnectionStore {
-  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
 
   getConnection(): Promise<GitHubConnectionRecord | null> {
     return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
       const mem = new InMemoryGitHubConnectionStore();
-      mem.importSnapshot(snap.githubConnection);
+      mem.importSnapshot(part.githubConnection);
       return mem.getConnection();
     });
   }
 
   saveConnection(connection: GitHubConnectionRecord): Promise<void> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryGitHubConnectionStore();
-      mem.importSnapshot(snap.githubConnection);
+      mem.importSnapshot(part.githubConnection);
       await mem.saveConnection(connection);
-      snap.githubConnection = mem.exportSnapshot();
+      part.githubConnection = mem.exportSnapshot();
     });
   }
 
   deleteConnection(): Promise<void> {
     return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryGitHubConnectionStore();
-      mem.importSnapshot(snap.githubConnection);
+      mem.importSnapshot(part.githubConnection);
       await mem.deleteConnection();
-      snap.githubConnection = mem.exportSnapshot();
+      part.githubConnection = mem.exportSnapshot();
     });
+  }
+}
+
+export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
+  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+
+  private withReadStore<T>(fn: (store: InMemoryVmvControlPlaneStore) => Promise<T>): Promise<T> {
+    return this.dbFile.read((snap) => {
+      const mem = new InMemoryVmvControlPlaneStore();
+      mem.importSnapshot(snap.vmvControlPlane);
+      return fn(mem);
+    });
+  }
+
+  private withMutateStore<T>(fn: (store: InMemoryVmvControlPlaneStore) => Promise<T>): Promise<T> {
+    return this.dbFile.mutate(async (snap) => {
+      const mem = new InMemoryVmvControlPlaneStore();
+      mem.importSnapshot(snap.vmvControlPlane);
+      const res = await fn(mem);
+      snap.vmvControlPlane = mem.exportSnapshot();
+      return res;
+    });
+  }
+
+  createUnitAtomic(unit: UnitRecord) {
+    return this.withMutateStore((s) => s.createUnitAtomic(unit));
+  }
+
+  updateUnit(unitId: string, updater: (existing: UnitRecord) => { updated: UnitRecord }) {
+    return this.withMutateStore((s) => s.updateUnit(unitId, updater));
+  }
+
+  getUnitById(unitId: string) {
+    return this.withReadStore((s) => s.getUnitById(unitId));
+  }
+
+  getUnitBySlug(slug: string) {
+    return this.withReadStore((s) => s.getUnitBySlug(slug));
+  }
+
+  listUnits() {
+    return this.withReadStore((s) => s.listUnits());
+  }
+
+  saveApplication(application: UnitApplicationRecord) {
+    return this.withMutateStore((s) => s.saveApplication(application));
+  }
+
+  getApplicationById(applicationId: string) {
+    return this.withReadStore((s) => s.getApplicationById(applicationId));
+  }
+
+  listApplications(status?: UnitApplicationStatus) {
+    return this.withReadStore((s) => s.listApplications(status));
+  }
+
+  listApplicationsByApplicant(userId: string) {
+    return this.withReadStore((s) => s.listApplicationsByApplicant(userId));
+  }
+
+  saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord) {
+    return this.withMutateStore((s) => s.saveUnitAdminAssignment(assignment));
+  }
+
+  getUnitAdminAssignmentById(assignmentId: string) {
+    return this.withReadStore((s) => s.getUnitAdminAssignmentById(assignmentId));
+  }
+
+  listUnitAdminAssignments(filter?: {
+    unitId?: string;
+    status?: UnitAdminAssignmentStatus;
+  }) {
+    return this.withReadStore((s) => s.listUnitAdminAssignments(filter));
+  }
+
+  listAssignmentsForUser(yvUserId: string, email: string | null) {
+    return this.withReadStore((s) => s.listAssignmentsForUser(yvUserId, email));
+  }
+
+  claimUnitAdminAssignment(assignmentId: string, yvUserId: string, expectedEmail: string) {
+    return this.withMutateStore((s) => s.claimUnitAdminAssignment(assignmentId, yvUserId, expectedEmail));
+  }
+
+  getPlatformSettings() {
+    return this.withReadStore((s) => s.getPlatformSettings());
+  }
+
+  savePlatformSettings(settings: VmvPlatformSettingsRecord) {
+    return this.withMutateStore((s) => s.savePlatformSettings(settings));
+  }
+
+  appendAuditLog(log: VmvAuditLogRecord) {
+    return this.withMutateStore((s) => s.appendAuditLog(log));
+  }
+
+  listAuditLogs(limit?: number) {
+    return this.withReadStore((s) => s.listAuditLogs(limit));
+  }
+
+  saveSessionRevocation(record: SessionRevocationRecord) {
+    return this.withMutateStore((s) => s.saveSessionRevocation(record));
+  }
+
+  getSessionRevocation(key: string) {
+    return this.withReadStore((s) => s.getSessionRevocation(key));
+  }
+
+  clearAll() {
+    return this.withMutateStore((s) => s.clearAll());
   }
 }

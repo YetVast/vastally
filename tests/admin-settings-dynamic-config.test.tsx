@@ -391,14 +391,14 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       ),
     );
     expect(callbackRes.status).toBe(307);
-    expect(callbackRes.headers.get("location")).toBe(`${trustedOrigin}/adminDahsboard`);
+    expect(callbackRes.headers.get("location")).toBe(`${trustedOrigin}/vmv-admin`);
 
     const sessionHeader = callbackRes.headers.get("set-cookie") ?? "";
     const sessionMatch = sessionHeader.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
     expect(sessionMatch).toBeTruthy();
     const verified = verifySessionToken(decodeURIComponent(sessionMatch![1]!));
     expect(verified?.yvUserId).toBe("yvnowyv");
-    expect(verified?.role).toBe("ADMIN");
+    expect(verified?.role).toBe("VMV_ADMIN");
 
     // Direct exchangeYetVastCode also works without appOrigin when clientSecret is configured
     const { rawCode: rawCode2 } = await sessions.issueAuthorizationCode({

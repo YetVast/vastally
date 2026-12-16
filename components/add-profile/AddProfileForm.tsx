@@ -23,6 +23,7 @@ import {
   to24HourFrom12HourParts,
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
+import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { SeekerDuplicateConflict, SeekerProfileType } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
@@ -36,6 +37,9 @@ interface AddProfileFormProps {
   referenceYear?: number;
   initialProfileType?: SeekerProfileType | null;
   initialTypePickerOpen?: boolean;
+  unitSlug?: string;
+  apiBasePath?: string;
+  unitBasePath?: string;
 }
 
 const HOURS_12 = Array.from({ length: 12 }, (_, idx) =>
@@ -53,10 +57,16 @@ export function AddProfileForm({
   referenceYear,
   initialProfileType = null,
   initialTypePickerOpen,
+  unitSlug,
+  apiBasePath,
+  unitBasePath,
 }: AddProfileFormProps) {
   const router = useRouter();
-  const isAdmin = currentUser.role === "ADMIN";
-  const pageTitle = isAdmin ? "Add Profile as Admin" : "Add Profile";
+  const isAdmin = isUnitAdminRole(currentUser.role);
+  const pageTitle = isAdmin ? "Add Profile as UnitAdmin" : "Add Profile";
+  const resolvedApiBase =
+    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
+  const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
 
   const bounds = useMemo(() => {
     const refDate =
@@ -193,7 +203,7 @@ export function AddProfileForm({
         payload.seekerEmail = validation.data.seekerEmail;
       }
 
-      const res = await fetch("/api/seekers", {
+      const res = await fetch(`${resolvedApiBase}/seekers`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -229,7 +239,7 @@ export function AddProfileForm({
         return;
       }
 
-      router.push(`/editBioData/${encodeURIComponent(seekerUniqueId)}`);
+      router.push(`${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}`);
     } catch {
       setSubmitError("Network error while saving profile. Please try again.");
     } finally {
@@ -249,7 +259,7 @@ export function AddProfileForm({
       <div className={styles.headerCard}>
         <span className={styles.rolePill}>
           {isAdmin ? <ShieldCheck size={14} /> : <User size={14} />}
-          {isAdmin ? "Administrator Session" : "Personal Account"}
+          {isAdmin ? "UnitAdmin Session" : "Personal Account"}
         </span>
         <h1 className={styles.pageTitle}>{pageTitle}</h1>
         <p className={styles.pageSubtitle}>
@@ -426,7 +436,7 @@ export function AddProfileForm({
 
               {isAdmin && duplicateConflict.existingSeekerId ? (
                 <Link
-                  href={`/editBioData/${encodeURIComponent(duplicateConflict.existingSeekerId)}`}
+                  href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(duplicateConflict.existingSeekerId)}`}
                   className={styles.duplicateActionLink}
                 >
                   Edit Existing {personLabel} Profile ({duplicateConflict.existingSeekerId})
@@ -434,7 +444,7 @@ export function AddProfileForm({
                 </Link>
               ) : (
                 <div className={styles.duplicateContactRow}>
-                  <strong>Contact admin:</strong>
+                  <strong>Contact UnitAdmin:</strong>
                   {effectiveAdminPhone ? (
                     <>
                       <a
@@ -446,12 +456,12 @@ export function AddProfileForm({
                       </a>
                       <ContactActionLinks
                         value={effectiveAdminPhone}
-                        label="Admin Contact"
+                        label="UnitAdmin Contact"
                       />
                     </>
                   ) : (
                     <span style={{ color: "var(--muted-foreground)" }}>
-                      Please contact the administrator (no admin contact phone number has been configured yet).
+                      Please contact the UnitAdmin (no UnitAdmin contact phone number has been configured yet).
                     </span>
                   )}
                 </div>

@@ -1,30 +1,139 @@
-import { VastRole, VastSessionUser } from "@/types/user";
+import { getVmvControlPlaneStore } from "@/lib/db";
+import {
+  formatRoleLabel,
+  isSeekerRole,
+  isUnitAdminRole,
+  isVmvAdminRole,
+  normalizeRole,
+} from "@/lib/auth/role-utils";
+import type {
+  CanonicalVastRole,
+  ServerAuthorizationContext,
+  VastSessionUser,
+} from "@/types/user";
+import type { UnitAdminAssignmentRecord, UnitRecord } from "@/types/vmv";
+
+export {
+  formatRoleLabel,
+  isSeekerRole,
+  isUnitAdminRole,
+  isVmvAdminRole,
+  normalizeRole,
+};
 
 /**
- * Returns the list of designated canonical Yet Vast user IDs that have ADMIN privileges in VastAlliance.
- * Read exclusively from server-only environment variable YETVAST_APP_ADMIN_USER_IDS.
+ * Returns the list of designated canonical Yet Vast user IDs that have VMV_ADMIN privileges.
+ * Reads YETVAST_VMV_ADMIN_USER_IDS and backward-compatible YETVAST_APP_ADMIN_USER_IDS.
+ */
+export function getVmvAdminUserIds(): string[] {
+  const combined = [
+    process.env.YETVAST_VMV_ADMIN_USER_IDS || "",
+    process.env.YETVAST_APP_ADMIN_USER_IDS || "",
+  ]
+    .filter(Boolean)
+    .join(",");
+
+  return Array.from(
+    new Set(
+      combined
+        .split(",")
+        .map((id) => id.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+}
+
+/**
+ * Backward-compatible alias for getVmvAdminUserIds().
  */
 export function getAdminUserIds(): string[] {
-  const raw = process.env.YETVAST_APP_ADMIN_USER_IDS || "";
-  return raw
-    .split(",")
-    .map((id) => id.trim().toLowerCase())
-    .filter(Boolean);
+  return getVmvAdminUserIds();
+}
+
+export function isVmvAdminUserId(yvUserId: string | null | undefined): boolean {
+  if (!yvUserId) return false;
+  return getVmvAdminUserIds().includes(yvUserId.trim().toLowerCase());
 }
 
 /**
- * Resolves the application role for a verified canonical Yet Vast user ID.
+ * Synchronous role resolution from VMVAdmin allowlist.
+ * For full live DB UnitAdmin assignment resolution, use resolvePlatformRoleAndUnits().
  */
-export function resolveUserRole(yvUserId: string): VastRole {
-  if (!yvUserId) return "MATCH_SEEKER";
-  const admins = getAdminUserIds();
-  return admins.includes(yvUserId.toLowerCase()) ? "ADMIN" : "MATCH_SEEKER";
+export function resolveUserRole(yvUserId: string): CanonicalVastRole {
+  if (!yvUserId) return "SEEKER";
+  return isVmvAdminUserId(yvUserId) ? "VMV_ADMIN" : "SEEKER";
 }
 
 /**
- * Asserts that the user is authenticated. Throws an error if not.
+ * Authoritative live platform role and active unit assignments resolver.
+ * Atomically claims pending email-invited UnitAdmin assignments matching verified email.
  */
-export function assertAuthenticated(user: VastSessionUser | null): asserts user is VastSessionUser {
+export async function resolvePlatformRoleAndUnits(
+  yvUserId: string,
+  email: string | null
+): Promise<{
+  platformRole: CanonicalVastRole;
+  activeAssignments: UnitAdminAssignmentRecord[];
+  assignedUnitIds: string[];
+  hasStoredAssignments: boolean;
+}> {
+  const store = getVmvControlPlaneStore();
+  const rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
+  const claimedAssignments: UnitAdminAssignmentRecord[] = [];
+
+  for (const item of rawAssignments) {
+    let resolved = item;
+    if (
+      !resolved.yvUserId &&
+      email &&
+      resolved.email.trim().toLowerCase() === email.trim().toLowerCase()
+    ) {
+      const claimed = await store.claimUnitAdminAssignment(
+        resolved.assignmentId,
+        yvUserId,
+        email.trim().toLowerCase()
+      );
+      if (claimed) resolved = claimed;
+    }
+    if (resolved.status === "ACTIVE") {
+      claimedAssignments.push(resolved);
+    }
+  }
+
+  const assignedUnitIds = Array.from(new Set(claimedAssignments.map((a) => a.unitId)));
+
+  if (isVmvAdminUserId(yvUserId)) {
+    return {
+      platformRole: "VMV_ADMIN",
+      activeAssignments: claimedAssignments,
+      assignedUnitIds,
+      hasStoredAssignments: rawAssignments.length > 0,
+    };
+  }
+
+  if (assignedUnitIds.length > 0) {
+    return {
+      platformRole: "UNIT_ADMIN",
+      activeAssignments: claimedAssignments,
+      assignedUnitIds,
+      hasStoredAssignments: rawAssignments.length > 0,
+    };
+  }
+
+  return {
+    platformRole: "SEEKER",
+    activeAssignments: [],
+    assignedUnitIds: [],
+    hasStoredAssignments: rawAssignments.length > 0,
+  };
+}
+
+/**
+ * Asserts that the user is authenticated. Throws 401 if not.
+ */
+export function assertAuthenticated(
+  user: VastSessionUser | null
+): asserts user is VastSessionUser {
   if (!user || !user.yvUserId) {
     const error = new Error("Authentication required.");
     (error as unknown as { status: number }).status = 401;
@@ -33,12 +142,110 @@ export function assertAuthenticated(user: VastSessionUser | null): asserts user 
 }
 
 /**
- * Asserts that the user is authenticated and has the ADMIN role.
+ * Asserts that the user or authorization context has VMVAdmin privileges.
  */
-export function assertAdmin(user: VastSessionUser | null): asserts user is VastSessionUser & { role: "ADMIN" } {
-  assertAuthenticated(user);
-  if (user.role !== "ADMIN") {
-    const error = new Error("Forbidden: Administrator privileges required.");
+export function assertVmvAdmin(
+  userOrContext: VastSessionUser | ServerAuthorizationContext | null
+): void {
+  if (!userOrContext) {
+    const error = new Error("Authentication required.");
+    (error as unknown as { status: number }).status = 401;
+    throw error;
+  }
+
+  if ("platformRole" in userOrContext) {
+    if (!userOrContext.session.isValid) {
+      const error = new Error("Session has been revoked or expired.");
+      (error as unknown as { status: number }).status = 401;
+      throw error;
+    }
+    if (userOrContext.platformRole !== "VMV_ADMIN") {
+      const error = new Error("Forbidden: VMVAdmin privileges required.");
+      (error as unknown as { status: number }).status = 403;
+      throw error;
+    }
+    return;
+  }
+
+  assertAuthenticated(userOrContext);
+  if (userOrContext.role !== "VMV_ADMIN" && !isVmvAdminUserId(userOrContext.yvUserId)) {
+    const error = new Error("Forbidden: VMVAdmin privileges required.");
+    (error as unknown as { status: number }).status = 403;
+    throw error;
+  }
+}
+
+/**
+ * Asserts UnitAdmin (or VMVAdmin) access to a specific Unit.
+ * Strictly blocks Seekers and UnitAdmins assigned only to other units.
+ */
+export function assertUnitAdminAccess(
+  context: ServerAuthorizationContext,
+  unit: Pick<UnitRecord, "unitId" | "slug" | "status" | "isLegacyDefaultUnit">
+): void {
+  if (!context.session.isValid) {
+    const error = new Error("Session has been revoked or expired.");
+    (error as unknown as { status: number }).status = 401;
+    throw error;
+  }
+
+  if (context.platformRole === "VMV_ADMIN") {
+    return;
+  }
+
+  if (unit.status === "SUSPENDED" || unit.status === "ARCHIVED") {
+    const error = new Error(`Unit "${unit.slug}" is currently ${unit.status.toLowerCase()}.`);
+    (error as unknown as { status: number }).status = 403;
+    throw error;
+  }
+
+  if (
+    context.platformRole === "UNIT_ADMIN" &&
+    context.assignedUnitIds.includes(unit.unitId)
+  ) {
+    return;
+  }
+
+  const error = new Error(
+    `Forbidden: UnitAdmin privileges for unit "${unit.slug}" are required.`
+  );
+  (error as unknown as { status: number }).status = 403;
+  throw error;
+}
+
+/**
+ * Asserts unit administration access on unit-scoped or legacy unit operations.
+ * Accepts either a resolved ServerAuthorizationContext or a VastSessionUser (used by single-unit services).
+ */
+export function assertAdmin(
+  userOrContext: VastSessionUser | ServerAuthorizationContext | null
+): asserts userOrContext is (VastSessionUser & { role: "VMV_ADMIN" | "UNIT_ADMIN" | "ADMIN" }) {
+  if (!userOrContext) {
+    const error = new Error("Authentication required.");
+    (error as unknown as { status: number }).status = 401;
+    throw error;
+  }
+
+  if ("platformRole" in userOrContext) {
+    if (!userOrContext.session.isValid) {
+      const error = new Error("Session has been revoked or expired.");
+      (error as unknown as { status: number }).status = 401;
+      throw error;
+    }
+    if (
+      userOrContext.platformRole !== "VMV_ADMIN" &&
+      userOrContext.unitRole !== "UNIT_ADMIN"
+    ) {
+      const error = new Error("Forbidden: UnitAdmin privileges required.");
+      (error as unknown as { status: number }).status = 403;
+      throw error;
+    }
+    return;
+  }
+
+  assertAuthenticated(userOrContext);
+  if (!isUnitAdminRole(userOrContext.role)) {
+    const error = new Error("Forbidden: UnitAdmin privileges required.");
     (error as unknown as { status: number }).status = 403;
     throw error;
   }

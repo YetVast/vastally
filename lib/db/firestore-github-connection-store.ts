@@ -1,29 +1,16 @@
 import { IGitHubConnectionStore } from "./github-connection-types";
 import { GitHubConnectionRecord } from "@/types/seeker";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
-
-function initFirebase() {
-  if (!getApps().length) {
-    const projectId = process.env.FIREBASE_PROJECT_ID;
-    const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-    const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-    if (projectId && clientEmail && privateKey) {
-      initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
-    } else {
-      initializeApp();
-    }
-  }
-}
+import { getDefaultFirestore } from "./firebase-registry";
+import type { FirestoreStoreScopeOptions } from "./firestore-store";
 
 export class FirestoreGitHubConnectionStore implements IGitHubConnectionStore {
   private db: FirebaseFirestore.Firestore;
-  private readonly collectionName = "app_integrations";
+  private readonly collectionName: string;
   private readonly docId = "github_storage";
 
-  constructor() {
-    initFirebase();
-    this.db = getFirestore();
+  constructor(scope?: FirestoreStoreScopeOptions) {
+    this.db = scope?.db ?? getDefaultFirestore();
+    this.collectionName = `${scope?.collectionPrefix ?? ""}app_integrations`;
   }
 
   async getConnection(): Promise<GitHubConnectionRecord | null> {

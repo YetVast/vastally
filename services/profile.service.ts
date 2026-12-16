@@ -1,6 +1,6 @@
-import { getProfileStore } from "@/lib/db";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { generateUniqueProfileId } from "@/lib/profile-id/generator";
-import { assertAdmin, assertAuthenticated } from "@/lib/auth/rbac";
+import { assertAdmin, assertAuthenticated, isSeekerRole, isUnitAdminRole } from "@/lib/auth/rbac";
 import {
   AdminStats,
   CreateProfileInput,
@@ -14,15 +14,20 @@ import { VastSessionUser } from "@/types/user";
 import { generateUUID } from "@/lib/utils/uuid";
 
 export class ProfileService {
-  private get store() {
-    return getProfileStore();
+  private getStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).profiles;
   }
 
   /**
    * Creates a new profile with strict validation and server-side role enforcement.
    */
-  async createProfile(user: VastSessionUser, input: CreateProfileInput): Promise<ProfileRecord> {
+  async createProfile(
+    user: VastSessionUser,
+    input: CreateProfileInput,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
     const trimmedName = input.name?.trim();
     if (!trimmedName) {
@@ -31,9 +36,9 @@ export class ProfileService {
       throw err;
     }
 
-    // Match Seeker one-profile restriction
-    if (user.role === "MATCH_SEEKER") {
-      const existing = await this.store.getActiveProfileByUserId(user.yvUserId);
+    // Seeker one-profile restriction (scoped to active unit)
+    if (isSeekerRole(user.role)) {
+      const existing = await store.getActiveProfileByUserId(user.yvUserId);
       if (existing) {
         const err = new Error("A Match Seeker can create only one active profile.");
         (err as unknown as { status: number }).status = 409;
@@ -42,11 +47,19 @@ export class ProfileService {
     }
 
     // Generate unique immutable profile ID
-    const profileId = await generateUniqueProfileId(trimmedName, (id) => this.store.checkProfileIdExists(id));
+    const profileId = await generateUniqueProfileId(trimmedName, (id) =>
+      store.checkProfileIdExists(id)
+    );
 
     const now = new Date().toISOString();
-    const isAdmin = user.role === "ADMIN";
-    const creationSource = isAdmin ? "ADMIN" : "MATCH_SEEKER";
+    const isAdmin = isUnitAdminRole(user.role);
+    const creationSource = isAdmin
+      ? user.role === "UNIT_ADMIN"
+        ? "UNIT_ADMIN"
+        : "ADMIN"
+      : user.role === "SEEKER"
+        ? "SEEKER"
+        : "MATCH_SEEKER";
     const tags: string[] = isAdmin ? ["Added by Admin"] : [];
 
     // Filter and sanitize detail rows
@@ -75,25 +88,30 @@ export class ProfileService {
       isDeleted: false,
     };
 
-    await this.store.saveProfile(profile);
+    await store.saveProfile(profile);
     return profile;
   }
 
   /**
-   * Retrieves a profile by ID with strict ownership/admin access checks.
+   * Retrieves a profile by ID with strict ownership/UnitAdmin access checks.
    */
-  async getProfileById(profileId: string, user: VastSessionUser): Promise<ProfileRecord> {
+  async getProfileById(
+    profileId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const profile = await this.store.getProfileById(profileId);
+    const profile = await store.getProfileById(profileId);
     if (!profile) {
       const err = new Error("Profile not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    // Admins can view any profile. Seekers can view ONLY their own profile.
-    if (user.role !== "ADMIN" && profile.createdByUserId !== user.yvUserId) {
+    // UnitAdmins can view any profile in their unit. Seekers can view ONLY their own profile.
+    if (!isUnitAdminRole(user.role) && profile.createdByUserId !== user.yvUserId) {
       const err = new Error("Forbidden: You do not have permission to view this profile.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -103,28 +121,36 @@ export class ProfileService {
   }
 
   /**
-   * Retrieves the currently authenticated Match Seeker's active profile.
+   * Retrieves the currently authenticated Seeker's active profile within the unit.
    */
-  async getOwnProfile(user: VastSessionUser): Promise<ProfileRecord | null> {
+  async getOwnProfile(
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord | null> {
     assertAuthenticated(user);
-    return this.store.getActiveProfileByUserId(user.yvUserId);
+    return this.getStore(unit).getActiveProfileByUserId(user.yvUserId);
   }
 
   /**
    * Updates an existing profile preserving immutable fields.
    */
-  async updateProfile(profileId: string, user: VastSessionUser, input: UpdateProfileInput): Promise<ProfileRecord> {
+  async updateProfile(
+    profileId: string,
+    user: VastSessionUser,
+    input: UpdateProfileInput,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const existing = await this.store.getProfileById(profileId);
+    const existing = await store.getProfileById(profileId);
     if (!existing) {
       const err = new Error("Profile not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    // Only Admin or the profile owner can edit
-    if (user.role !== "ADMIN" && existing.createdByUserId !== user.yvUserId) {
+    if (!isUnitAdminRole(user.role) && existing.createdByUserId !== user.yvUserId) {
       const err = new Error("Forbidden: You do not have permission to edit this profile.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -164,25 +190,29 @@ export class ProfileService {
       isDeleted: false,
     };
 
-    await this.store.saveProfile(updated);
+    await store.saveProfile(updated);
     return updated;
   }
 
   /**
    * Soft-deletes a profile with authorization checks.
    */
-  async deleteProfile(profileId: string, user: VastSessionUser): Promise<void> {
+  async deleteProfile(
+    profileId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<void> {
     assertAuthenticated(user);
+    const store = this.getStore(unit);
 
-    const existing = await this.store.getProfileById(profileId);
+    const existing = await store.getProfileById(profileId);
     if (!existing) {
       const err = new Error("Profile not found.");
       (err as unknown as { status: number }).status = 404;
       throw err;
     }
 
-    // Only Admin or the owner can delete
-    if (user.role !== "ADMIN" && existing.createdByUserId !== user.yvUserId) {
+    if (!isUnitAdminRole(user.role) && existing.createdByUserId !== user.yvUserId) {
       const err = new Error("Forbidden: You do not have permission to delete this profile.");
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -196,23 +226,31 @@ export class ProfileService {
       updatedAt: new Date().toISOString(),
     };
 
-    await this.store.saveProfile(softDeleted);
+    await store.saveProfile(softDeleted);
   }
 
   /**
-   * Admin-only: list all profiles with filters, search, and pagination.
+   * UnitAdmin-only: list all profiles in unit with filters, search, and pagination.
    */
-  async listProfiles(user: VastSessionUser, query: ProfileListQuery): Promise<ProfileListResult> {
+  async listProfiles(
+    user: VastSessionUser,
+    query: ProfileListQuery,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileListResult> {
     assertAdmin(user);
-    return this.store.listProfiles(query);
+    return this.getStore(unit).listProfiles(query);
   }
 
   /**
-   * Admin-only: get aggregated overview statistics.
+   * UnitAdmin-only: get aggregated overview statistics for the unit.
    */
-  async getAdminStats(user: VastSessionUser, includeTest = false): Promise<AdminStats> {
+  async getAdminStats(
+    user: VastSessionUser,
+    includeTest = false,
+    unit?: UnitDataScope | null
+  ): Promise<AdminStats> {
     assertAdmin(user);
-    return this.store.getStats(includeTest);
+    return this.getStore(unit).getStats(includeTest);
   }
 }
 

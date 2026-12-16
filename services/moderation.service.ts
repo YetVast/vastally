@@ -1,40 +1,58 @@
-import { getProfileStore } from "@/lib/db";
+import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { assertAdmin } from "@/lib/auth/rbac";
 import { ModerationAuditEntry, ProfileRecord, ProfileStatus } from "@/types/profile";
 import { VastSessionUser } from "@/types/user";
 
 export class ModerationService {
-  private get store() {
-    return getProfileStore();
+  private getStore(unit?: UnitDataScope | null) {
+    return getUnitDataPlane(unit).profiles;
   }
 
   /**
-   * Admin-only: Verifies a profile.
+   * UnitAdmin-only: Verifies a profile.
    */
-  async verifyProfile(profileId: string, adminUser: VastSessionUser, reason?: string): Promise<ProfileRecord> {
+  async verifyProfile(
+    profileId: string,
+    adminUser: VastSessionUser,
+    reason?: string,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord> {
     assertAdmin(adminUser);
-    return this.applyStatusTransition(profileId, adminUser, "VERIFY", "VERIFIED", reason);
+    return this.applyStatusTransition(profileId, adminUser, "VERIFY", "VERIFIED", reason, unit);
   }
 
   /**
-   * Admin-only: Ignores a profile.
+   * UnitAdmin-only: Ignores a profile.
    */
-  async ignoreProfile(profileId: string, adminUser: VastSessionUser, reason?: string): Promise<ProfileRecord> {
+  async ignoreProfile(
+    profileId: string,
+    adminUser: VastSessionUser,
+    reason?: string,
+    unit?: UnitDataScope | null
+  ): Promise<ProfileRecord> {
     assertAdmin(adminUser);
-    return this.applyStatusTransition(profileId, adminUser, "IGNORE", "IGNORED", reason);
+    return this.applyStatusTransition(profileId, adminUser, "IGNORE", "IGNORED", reason, unit);
   }
 
   /**
-   * Admin-only: Changes status to any valid ProfileStatus.
+   * UnitAdmin-only: Changes status to any valid ProfileStatus.
    */
   async changeStatus(
     profileId: string,
     adminUser: VastSessionUser,
     newStatus: ProfileStatus,
-    reason?: string
+    reason?: string,
+    unit?: UnitDataScope | null
   ): Promise<ProfileRecord> {
     assertAdmin(adminUser);
-    return this.applyStatusTransition(profileId, adminUser, "STATUS_CHANGE", newStatus, reason);
+    return this.applyStatusTransition(
+      profileId,
+      adminUser,
+      "STATUS_CHANGE",
+      newStatus,
+      reason,
+      unit
+    );
   }
 
   private async applyStatusTransition(
@@ -42,9 +60,11 @@ export class ModerationService {
     adminUser: VastSessionUser,
     action: "VERIFY" | "IGNORE" | "STATUS_CHANGE",
     targetStatus: ProfileStatus,
-    reason?: string
+    reason?: string,
+    unit?: UnitDataScope | null
   ): Promise<ProfileRecord> {
-    const existing = await this.store.getProfileById(profileId);
+    const store = this.getStore(unit);
+    const existing = await store.getProfileById(profileId);
     if (!existing) {
       const err = new Error("Profile not found.");
       (err as unknown as { status: number }).status = 404;
@@ -64,12 +84,12 @@ export class ModerationService {
       reason: reason?.trim() || undefined,
     };
 
-    // Keep tags consistent with moderation status
     const tagSet = new Set(existing.tags);
     if (targetStatus === "VERIFIED") {
       tagSet.add("Verified by Admin");
     } else {
       tagSet.delete("Verified by Admin");
+      tagSet.delete("Verified by UnitAdmin");
     }
 
     const updated: ProfileRecord = {
@@ -80,7 +100,7 @@ export class ModerationService {
       updatedAt: now,
     };
 
-    await this.store.saveProfile(updated);
+    await store.saveProfile(updated);
     return updated;
   }
 }

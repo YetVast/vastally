@@ -11,32 +11,20 @@ import {
   isSensitiveProfileDetail,
   projectPublicProfile,
 } from "./profile-query-helpers";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getDefaultFirestore } from "./firebase-registry";
+
+export interface FirestoreStoreScopeOptions {
+  db?: FirebaseFirestore.Firestore;
+  collectionPrefix?: string;
+}
 
 export class FirestoreProfileStore implements IProfileStore {
   private db: FirebaseFirestore.Firestore;
-  private collectionName = "profiles";
+  private collectionName: string;
 
-  constructor() {
-    if (!getApps().length) {
-      const projectId = process.env.FIREBASE_PROJECT_ID;
-      const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-      const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-
-      if (projectId && clientEmail && privateKey) {
-        initializeApp({
-          credential: cert({
-            projectId,
-            clientEmail,
-            privateKey,
-          }),
-        });
-      } else {
-        initializeApp();
-      }
-    }
-    this.db = getFirestore();
+  constructor(scope?: FirestoreStoreScopeOptions) {
+    this.db = scope?.db ?? getDefaultFirestore();
+    this.collectionName = `${scope?.collectionPrefix ?? ""}profiles`;
   }
 
   async saveProfile(profile: ProfileRecord): Promise<void> {
@@ -80,16 +68,22 @@ export class FirestoreProfileStore implements IProfileStore {
       q = q.where("status", "==", query.status);
     }
 
-    if (query.creationSource) {
-      q = q.where("creationSource", "==", query.creationSource);
-    }
-
     q = q.orderBy("createdAt", "desc");
 
     const snap = await q.get();
     let all = snap.docs
       .map((d) => d.data() as ProfileRecord)
       .filter((p) => (query.includeTest ? true : !p.isTestProfile));
+
+    if (query.creationSource) {
+      const isAdminQuery =
+        query.creationSource === "ADMIN" || query.creationSource === "UNIT_ADMIN";
+      all = all.filter((p) =>
+        isAdminQuery
+          ? p.creationSource === "ADMIN" || p.creationSource === "UNIT_ADMIN"
+          : p.creationSource === "MATCH_SEEKER" || p.creationSource === "SEEKER"
+      );
+    }
 
     if (query.search && query.search.trim()) {
       const term = query.search.trim().toLowerCase();

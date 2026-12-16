@@ -628,10 +628,10 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
         },
       })
     );
-    expect(settingsHtml).toContain("VastAlliance Display Name");
+    expect(settingsHtml).toContain("Unit Display Name");
     expect(settingsHtml).toContain('value="VastAlliance"');
     expect(settingsHtml).toContain("disabled");
-    expect(settingsHtml).toContain("Editing coming later");
+    expect(settingsHtml).toContain("Managed by VMVAdmin");
     expect(settingsHtml).toContain("YVSApps_Data_VastAlliance");
 
     const dashboardHtml = renderToStaticMarkup(

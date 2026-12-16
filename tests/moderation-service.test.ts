@@ -88,10 +88,10 @@ describe("ModerationService & Audit Trail", () => {
 
     await expect(
       moderationService.verifyProfile(profile.profileId, matchSeeker)
-    ).rejects.toThrow(/Administrator privileges required/);
+    ).rejects.toThrow(/UnitAdmin privileges required/);
 
     await expect(
       moderationService.ignoreProfile(profile.profileId, matchSeeker)
-    ).rejects.toThrow(/Administrator privileges required/);
+    ).rejects.toThrow(/UnitAdmin privileges required/);
   });
 });

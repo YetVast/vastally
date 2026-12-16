@@ -214,8 +214,8 @@ export interface SeekerRecord {
   createdBy: string;
   createdByUserId: string;
   createdByEmail: string | null;
-  createdByRole: "ADMIN" | "MATCH_SEEKER";
-  creationSource: "ADMIN" | "MATCH_SEEKER";
+  createdByRole: import("./user").VastRole;
+  creationSource: "ADMIN" | "UNIT_ADMIN" | "MATCH_SEEKER" | "SEEKER";
   createdAt: string; // ISO 8601 UTC
   updatedAt: string; // ISO 8601 UTC
 
