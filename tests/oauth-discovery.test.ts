@@ -175,6 +175,8 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     delete process.env.APP_ORIGIN;
     delete process.env.YETVAST_AUTH_ORIGIN;
     delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+    delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
+    delete process.env.YETVAST_VMV_ADMIN_USER_ID;
   });
 
   afterEach(() => {
@@ -217,7 +219,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
 
     process.env.YETVAST_AUTH_ORIGIN = "https://auth.example.test";
     process.env.NEXT_PUBLIC_APP_ORIGIN = consumerOrigin;
-    process.env.YETVAST_APP_ADMIN_USER_IDS = "admin_canonical";
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "admin_canonical";
     globalThis.fetch = mockFetch;
 
     // 1. Login initiation via GET /api/auth/signin

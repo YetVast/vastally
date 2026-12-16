@@ -36,6 +36,9 @@ export function Navbar({
   activeUnits = [],
 }: NavbarProps) {
   const pathname = usePathname() || "/";
+  if (pathname === "/") {
+    return null;
+  }
   const segments = pathname.split("/").filter(Boolean);
   const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
 
@@ -141,12 +144,14 @@ export function Navbar({
               >
                 Units
               </Link>
-              <Link
-                href="/vmv-admin/editunit"
-                className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/editunit") ? styles.activeNavLink : ""}`}
-              >
-                Add Unit
-              </Link>
+              {pathname !== "/vmv-admin/editunit" && (
+                <Link
+                  href="/vmv-admin/editunit"
+                  className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/editunit") ? styles.activeNavLink : ""}`}
+                >
+                  Add Unit
+                </Link>
+              )}
             </>
           ) : isUnitAdminRoute ? (
             <>

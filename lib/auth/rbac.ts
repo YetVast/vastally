@@ -22,37 +22,26 @@ export {
 };
 
 /**
- * Returns the list of designated canonical Yet Vast user IDs that have VMV_ADMIN privileges.
- * Reads YETVAST_VMV_ADMIN_USER_IDS and backward-compatible YETVAST_APP_ADMIN_USER_IDS.
+ * Returns the single designated canonical Yet Vast user ID that holds VMV_ADMIN privileges.
+ * Strictly reads ONLY `YETVAST_VMV_ADMIN_USER_ID` and fails closed (returns null) if missing,
+ * blank, or formatted as a comma-separated list / array / multi-ID string.
  */
-export function getVmvAdminUserIds(): string[] {
-  const combined = [
-    process.env.YETVAST_VMV_ADMIN_USER_IDS || "",
-    process.env.YETVAST_APP_ADMIN_USER_IDS || "",
-  ]
-    .filter(Boolean)
-    .join(",");
-
-  return Array.from(
-    new Set(
-      combined
-        .split(",")
-        .map((id) => id.trim().toLowerCase())
-        .filter(Boolean)
-    )
-  );
-}
-
-/**
- * Backward-compatible alias for getVmvAdminUserIds().
- */
-export function getAdminUserIds(): string[] {
-  return getVmvAdminUserIds();
+export function getConfiguredVmvAdminUserId(): string | null {
+  const raw = process.env.YETVAST_VMV_ADMIN_USER_ID;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/[,[\]\s]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed.toLowerCase();
 }
 
 export function isVmvAdminUserId(yvUserId: string | null | undefined): boolean {
-  if (!yvUserId) return false;
-  return getVmvAdminUserIds().includes(yvUserId.trim().toLowerCase());
+  if (!yvUserId || typeof yvUserId !== "string") return false;
+  const configured = getConfiguredVmvAdminUserId();
+  if (!configured) return false;
+  return yvUserId.trim().toLowerCase() === configured;
 }
 
 /**

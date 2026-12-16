@@ -236,7 +236,9 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     delete process.env.YETVAST_APP_ID;
     delete process.env.YETVAST_APPLICATION_ID;
     process.env.YETVAST_AUTH_ORIGIN = "https://auth.example.test";
-    process.env.YETVAST_APP_ADMIN_USER_IDS = "yvnowyv";
+    delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+    delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "yvnowyv";
     clearApplicationDiscoveryCache();
     mockSessionHolder.user = null;
   });
@@ -282,7 +284,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       githubStoragePolicy: {
         enabled: true,
         tenancyMode: "app_delegated",
-        allowedRepoPatterns: ["YVSApps_Data_VastAlliance"],
+        allowedRepoPatterns: ["YVSApps_Data_VastMatchesVerse"],
         requiredCapabilities: {
           repositoryRead: true,
           repositoryWrite: true,
@@ -302,7 +304,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     const html = renderToStaticMarkup(element);
 
     expect(html).toContain("Units");
-    expect(html).toContain("YVSApps_Data_VastAlliance");
+    expect(html).toContain("YVSApps_Data_VastMatchesVerse");
     expect(html).toContain("GitHub Connection Required");
     expect(html).toContain("Connect Central GitHub");
     expect(html).not.toContain("Application origin is not configured");

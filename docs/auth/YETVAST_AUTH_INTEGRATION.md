@@ -43,8 +43,8 @@ sequenceDiagram
     App->>Auth: POST /api/token (server-to-server)<br/>app_id=<discovered> + code + codeVerifier
     Auth-->>App: Returns { assertion_token }
     App->>App: Verifies JWT via JWKS (expectedAudience = discovered applicationId)
-    App->>App: Resolves role (ADMIN if yvUserId in YETVAST_APP_ADMIN_USER_IDS, else MATCH_SEEKER)
-    App->>User: Set-Cookie: yv_alliance_session (HttpOnly, SameSite=Lax)<br/>Clear yv_alliance_oauth_flow<br/>302 Redirect to / or /adminDahsboard
+    App->>App: Resolves platform role (VMV_ADMIN if yvUserId === YETVAST_VMV_ADMIN_USER_ID, UNIT_ADMIN if assigned in vmv_unit_admins, else SEEKER)
+    App->>User: Set-Cookie: yv_alliance_session (HttpOnly, SameSite=Lax)<br/>Clear yv_alliance_oauth_flow<br/>302 Redirect to /, /vmv-admin, or /unitadmin
 ```
 
 ---
@@ -84,9 +84,9 @@ const { assertion, applicationId } = await authClient.exchangeCallback({
 });
 ```
 
-### 3.4 Admin Identification (`YETVAST_APP_ADMIN_USER_IDS`)
-Per Yet Vast standards:
-- The server inspects `process.env.YETVAST_APP_ADMIN_USER_IDS` (comma-separated list of canonical `yvUserId` strings).
-- If `assertion.yvUserId` is present in this allowlist, the VastAlliance role is set to `ADMIN`.
-- Otherwise, the user is assigned the role `MATCH_SEEKER`.
+### 3.4 VMVAdmin Identification (`YETVAST_VMV_ADMIN_USER_ID`)
+Per VastMatchesVerse platform rules:
+- The server inspects `process.env.YETVAST_VMV_ADMIN_USER_ID` (single canonical `yvUserId`; fail-closed if unset, blank, or multi-valued).
+- If `assertion.yvUserId` matches `YETVAST_VMV_ADMIN_USER_ID`, the platform role is set to `VMV_ADMIN`.
+- UnitAdmin access is resolved independently from active assignments in `vmv_unit_admins`; otherwise the user is `SEEKER`.
 - Never trust client-submitted role parameters.

@@ -25,7 +25,7 @@ interface UnitEditorFormProps {
   mode: "create" | "edit";
   actorRole: "VMV_ADMIN" | "UNIT_ADMIN";
   submitApiUrl: string;
-  backHref: string;
+  backHref?: string;
   backLabel?: string;
   initialUnit?: UnitRecord;
   createdSuccessBanner?: boolean;
@@ -459,10 +459,7 @@ export function UnitEditorForm({
   };
 
   const isPreview = step === "preview";
-  const pageTitle =
-    mode === "create"
-      ? "Add Unit"
-      : `Edit Unit${unit?.name ? `: ${unit.name}` : ""}`;
+  const pageTitle = mode === "create" ? "Add Unit" : "Edit Unit";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -476,10 +473,12 @@ export function UnitEditorForm({
           </p>
         </div>
 
-        <Link href={backHref} className={styles.secondaryBtn}>
-          <ArrowLeft size={15} />
-          {backLabel}
-        </Link>
+        {backHref && (
+          <Link href={backHref} className={styles.secondaryBtn}>
+            <ArrowLeft size={15} />
+            {backLabel}
+          </Link>
+        )}
       </header>
 
       {formSuccess && (
@@ -505,37 +504,6 @@ export function UnitEditorForm({
             choose <strong>Back to Edit</strong> or <strong>Proceed</strong>.
           </div>
         </div>
-      )}
-
-      {isPreview && (
-        <section className={styles.card} aria-label="Unit review summary">
-          <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>Review Unit Summary</h2>
-          </div>
-
-          <div className={styles.summaryGrid}>
-            <div className={styles.summaryItem}>
-              <span className={styles.summaryLabel}>Unit Name</span>
-              <span className={styles.summaryValue}>{name.trim()}</span>
-            </div>
-            <div className={styles.summaryItem}>
-              <span className={styles.summaryLabel}>Unit Slug</span>
-              <code className={styles.monoCode}>/{normalizeUnitSlug(slug)}</code>
-            </div>
-            <div className={styles.summaryItem}>
-              <span className={styles.summaryLabel}>UnitAdmin Phone Number</span>
-              <span className={styles.summaryValue}>{unitAdminPhone.trim() || "Not provided"}</span>
-            </div>
-            <div className={`${styles.summaryItem} ${styles.fullWidth}`}>
-              <span className={styles.summaryLabel}>
-                UnitAdmin Email Addresses ({unitAdminEmails.length})
-              </span>
-              <span className={styles.summaryValue}>
-                {unitAdminEmails.map((item) => item.trim().toLowerCase()).join(", ")}
-              </span>
-            </div>
-          </div>
-        </section>
       )}
 
       <form
@@ -811,9 +779,11 @@ export function UnitEditorForm({
         <div className={styles.actionBar}>
           {!isPreview ? (
             <>
-              <Link href={backHref} className={styles.secondaryBtn}>
-                Cancel
-              </Link>
+              {backHref && (
+                <Link href={backHref} className={styles.secondaryBtn}>
+                  Cancel
+                </Link>
+              )}
               <button
                 type="button"
                 className={styles.primaryBtn}

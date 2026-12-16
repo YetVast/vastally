@@ -49,13 +49,38 @@ describe("Session Management & RBAC Security", () => {
     expect(verifySessionToken(expiredToken)).toBeNull();
   });
 
-  it("correctly identifies VMV_ADMIN vs SEEKER from YETVAST_APP_ADMIN_USER_IDS", () => {
-    process.env.YETVAST_APP_ADMIN_USER_IDS = "yvnowyv,admin_user";
+  it("identifies single-ID VMV_ADMIN from YETVAST_VMV_ADMIN_USER_ID and fails closed when missing or multi-valued", () => {
+    const prevSingle = process.env.YETVAST_VMV_ADMIN_USER_ID;
+    const prevMulti = process.env.YETVAST_VMV_ADMIN_USER_IDS;
+    const prevLegacy = process.env.YETVAST_APP_ADMIN_USER_IDS;
 
-    expect(resolveUserRole("yvnowyv")).toBe("VMV_ADMIN");
-    expect(resolveUserRole("YVNOWYV")).toBe("VMV_ADMIN"); // Case-insensitive
-    expect(resolveUserRole("admin_user")).toBe("VMV_ADMIN");
-    expect(resolveUserRole("regular_seeker")).toBe("SEEKER");
-    expect(resolveUserRole("unknown")).toBe("SEEKER");
+    try {
+      delete process.env.YETVAST_VMV_ADMIN_USER_ID;
+      process.env.YETVAST_VMV_ADMIN_USER_IDS = "yvnowyv";
+      process.env.YETVAST_APP_ADMIN_USER_IDS = "yvnowyv";
+      // Legacy env vars alone must NEVER grant VMV_ADMIN
+      expect(resolveUserRole("yvnowyv")).toBe("SEEKER");
+
+      // Multi-value / comma-separated / array values must fail closed
+      process.env.YETVAST_VMV_ADMIN_USER_ID = "yvnowyv,admin_user";
+      expect(resolveUserRole("yvnowyv")).toBe("SEEKER");
+      process.env.YETVAST_VMV_ADMIN_USER_ID = '["yvnowyv"]';
+      expect(resolveUserRole("yvnowyv")).toBe("SEEKER");
+      process.env.YETVAST_VMV_ADMIN_USER_ID = "   ";
+      expect(resolveUserRole("yvnowyv")).toBe("SEEKER");
+
+      // Single canonical Yet Vast ID succeeds (case-insensitive)
+      process.env.YETVAST_VMV_ADMIN_USER_ID = "yvnowyv";
+      expect(resolveUserRole("yvnowyv")).toBe("VMV_ADMIN");
+      expect(resolveUserRole("YVNOWYV")).toBe("VMV_ADMIN");
+      expect(resolveUserRole("regular_seeker")).toBe("SEEKER");
+    } finally {
+      if (prevSingle === undefined) delete process.env.YETVAST_VMV_ADMIN_USER_ID;
+      else process.env.YETVAST_VMV_ADMIN_USER_ID = prevSingle;
+      if (prevMulti === undefined) delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
+      else process.env.YETVAST_VMV_ADMIN_USER_IDS = prevMulti;
+      if (prevLegacy === undefined) delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+      else process.env.YETVAST_APP_ADMIN_USER_IDS = prevLegacy;
+    }
   });
 });

@@ -25,8 +25,6 @@ export default async function VmvAdminCreateUnitPage() {
       mode="create"
       actorRole="VMV_ADMIN"
       submitApiUrl="/api/vmv-admin/units"
-      backHref="/vmv-admin"
-      backLabel="Back to Units"
     />
   );
 }

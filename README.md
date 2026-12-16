@@ -52,8 +52,7 @@ VastAlliance supports an isolated local/CI test database without touching produc
   - `npm run db:test:seed` — idempotently seed fixtures for all modules (or pass `-- --module=profiles|seekers|submissions|seeker-submissions|settings`).
   - `npm run db:test:cleanup` — remove only seeded fixture records while preserving custom/unrelated records.
 - **Admin `/test` UI workflows (dev/test environments only):**
-  - Dashboard modules (`profiles`, `seekers`, `submissions`, `seeker-submissions`): `/adminDahsboard/test?module=<module>` (linked from each tab on `/adminDahsboard`).
-  - Settings module: `/admin/settings/test` (linked from `/admin/settings`).
+  - Dashboard & unit config modules (`profiles`, `seekers`, `submissions`, `seeker-submissions`, `settings`): `/unitadmin/test?module=<module>` (linked from `/unitadmin`).
   - Both routes and `/api/admin/test-data` enforce admin RBAC, CSRF protections, environment checks, and fail closed if `NODE_ENV=production` or production database credentials are detected.
 
 ---

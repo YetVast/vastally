@@ -84,7 +84,7 @@ export async function resolveServerAuthContext(
 
   // In unit-test mocks only (NODE_ENV=test, no issued sessionId, and no DB assignment history),
   // allow legacy test fixtures that mock getSessionUser() with role="ADMIN"|"UNIT_ADMIN" on the default unit.
-  // In development and production, authorization ALWAYS comes strictly from env allowlist + live DB assignments.
+  // VMV_ADMIN NEVER grants via mock role fallback; it always requires YETVAST_VMV_ADMIN_USER_ID.
   if (
     process.env.NODE_ENV === "test" &&
     !rawUser.sessionId &&
@@ -93,7 +93,7 @@ export async function resolveServerAuthContext(
     isUnitAdminRole(rawUser.role) &&
     (!unit || unit.unitId === DEFAULT_LEGACY_UNIT_ID || unit.isLegacyDefaultUnit)
   ) {
-    if (rawUser.role === "VMV_ADMIN" || isVmvAdminUserId(rawUser.yvUserId)) {
+    if (isVmvAdminUserId(rawUser.yvUserId)) {
       platformRole = "VMV_ADMIN";
     } else if (rawUser.role === "ADMIN" || rawUser.role === "UNIT_ADMIN") {
       platformRole = "UNIT_ADMIN";

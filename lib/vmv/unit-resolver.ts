@@ -1,4 +1,5 @@
 import { getVmvControlPlaneStore } from "@/lib/db";
+import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import {
   DEFAULT_LEGACY_UNIT_ID,
   DEFAULT_LEGACY_UNIT_SLUG,
@@ -29,7 +30,7 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
     features: { ...DEFAULT_UNIT_FEATURES },
     dataStoreConfig: {
       mode: "unit_scoped_firestore",
-      githubRepoName: "YVSApps_Data_VastAlliance",
+      githubRepoName: DATA_REPO_NAME,
       provisioningStatus: "READY",
     },
     createdAt: now,

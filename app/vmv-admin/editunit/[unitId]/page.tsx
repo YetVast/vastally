@@ -63,8 +63,6 @@ export default async function VmvAdminEditUnitPage({
       mode="edit"
       actorRole="VMV_ADMIN"
       submitApiUrl={`/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}`}
-      backHref="/vmv-admin"
-      backLabel="Back to Units"
       initialUnit={unit}
       createdSuccessBanner={sp.created === "1"}
     />

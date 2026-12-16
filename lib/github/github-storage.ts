@@ -1,7 +1,7 @@
 /**
  * Central VMV GitHub Storage Adapter over `@yetvast/github-storage`.
  *
- * Uses VMVAdmin's single centrally connected private repository (`YVSApps_Data_VastAlliance`)
+ * Uses VMVAdmin's single centrally connected private repository (`YVSApps_Data_VastMatchesVerse`)
  * via Yet Vast Auth's delegated token broker while strictly isolating every Unit into:
  * - `appData/units/${unitId}/unitdata/` (unit JSON record + optional selection images)
  * - `appData/units/${unitId}/biodata/` (unit-scoped biodata submissions)
@@ -98,7 +98,7 @@ export class GitHubPartialUploadError extends GitHubBatchRollbackError {
 }
 
 /**
- * Resolve verified active central GitHub storage context (`YVSApps_Data_VastAlliance`).
+ * Resolve verified active central GitHub storage context (`YVSApps_Data_VastMatchesVerse`).
  */
 export async function getGitHubConfig(options?: {
   verifyPrivate?: boolean;

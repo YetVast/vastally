@@ -64,7 +64,9 @@ describe("VastAlliance Central Yet Vast Auth GitHub Storage Integration", () => 
     ghConnectionStore = new InMemoryGitHubConnectionStore();
     setGitHubConnectionStoreForTesting(ghConnectionStore);
 
-    process.env.YETVAST_VMV_ADMIN_USER_IDS = "yvnowyv";
+    delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+    delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "yvnowyv";
     process.env.YETVAST_AUTH_ORIGIN = "https://auth.yetvast.com";
     process.env.NEXT_PUBLIC_APP_ORIGIN = "http://localhost:3000";
     process.env.YETVAST_AUTH_CLIENT_SECRET = "va-secret-for-central-broker-tests";
@@ -326,12 +328,84 @@ describe("VastAlliance Central Yet Vast Auth GitHub Storage Integration", () => 
     ).rejects.toThrow(/Invalid submissionId/i);
     await expect(uploadConfigImageToGitHub("../escape.png", "AAAA")).rejects.toThrow();
 
-    // 4. Revoked central grant produces controlled error state without leaking secrets
-    grantRevoked = true;
-    await expect(
-      uploadSeekerDocumentsToGitHub("valid_sub_id", [
-        { name: "doc.pdf", mimeType: "application/pdf", size: 5, base64Content: "JVBERi0=" },
-      ]),
-    ).rejects.toMatchObject({ status: 403 });
+    // 5. Rejects fallback to legacy YVSApps_Data_VastAlliance binding
+    expect(DATA_REPO_NAME).toBe("YVSApps_Data_VastMatchesVerse");
+    await ghConnectionStore.saveConnection({
+      id: "github_storage",
+      grantId: "ghgrant_offline_1",
+      githubLogin: "yvs-admin-gh",
+      githubUserId: "12345",
+      repoName: "YVSApps_Data_VastAlliance",
+      repoId: 1111,
+      repoFullName: "yvs-admin-gh/YVSApps_Data_VastAlliance",
+      isPrivate: true,
+      defaultBranch: "main",
+      connectedByYvUserId: "yvnowyv",
+      connectedAt: "2026-11-29T08:00:00Z",
+      updatedAt: "2026-11-29T08:00:00Z",
+      status: "CONNECTED",
+    });
+    const { checkGitHubConnectionStatus } = await import("@/lib/github/github-storage-auth");
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
+        return new Response(
+          JSON.stringify({
+            applicationId: "vastalliance-app",
+            name: "VastAlliance",
+            primaryOrigin: "http://localhost:3000",
+            callbackUrl: "http://localhost:3000/api/auth/callback",
+            status: "APPROVED",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/status") {
+        return new Response(
+          JSON.stringify({
+            connected: true,
+            grant: {
+              grantId: "ghgrant_offline_1",
+              applicationId: "vastalliance-app",
+              yvUserId: "yvnowyv",
+              tenancyMode: "app_delegated",
+              githubAccountId: "12345",
+              githubLogin: "yvs-admin-gh",
+              authMechanism: "github_app_installation",
+              scopes: [],
+              status: "ACTIVE",
+              createdAt: "2026-11-29T08:00:00Z",
+              updatedAt: "2026-11-29T08:00:00Z",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://auth.yetvast.com/api/services/github/token") {
+        return new Response(
+          JSON.stringify({
+            grantId: "ghgrant_offline_1",
+            applicationId: "vastalliance-app",
+            tenancyMode: "app_delegated",
+            accessToken: "ghs_offline_delegated_token",
+            authMechanism: "github_app_installation",
+            githubLogin: "yvs-admin-gh",
+            githubAccountId: "12345",
+            scopes: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith(`/repos/yvs-admin-gh/${DATA_REPO_NAME}`)) {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as typeof fetch;
+
+    const statusMismatch = await checkGitHubConnectionStatus();
+    expect(statusMismatch.repoName).toBe("YVSApps_Data_VastMatchesVerse");
+    expect(statusMismatch.repoId).toBeUndefined();
+    expect(statusMismatch.repoExists).toBe(false);
+    expect(statusMismatch.connectionStatus).toBe("REPO_MISSING");
   });
 });

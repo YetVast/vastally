@@ -3,6 +3,7 @@ import { getUnitDataPlane, getVmvControlPlaneStore } from "@/lib/db";
 import { assertUnitAdminAccess, assertVmvAdmin } from "@/lib/auth/rbac";
 import { revokeAllUserSessionsBefore } from "@/lib/auth/revocation";
 import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/phoneNormalizer";
+import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import {
   getGitHubContentProxyUrl,
   getUnitGitHubFolderPaths,
@@ -459,7 +460,7 @@ export class VmvPlatformService {
       features: { ...DEFAULT_UNIT_FEATURES },
       dataStoreConfig: {
         mode: "unit_scoped_firestore",
-        githubRepoName: "YVSApps_Data_VastAlliance",
+        githubRepoName: DATA_REPO_NAME,
         provisioningStatus: "READY",
       },
       ...(idempotencyKey ? { idempotencyKey } : {}),

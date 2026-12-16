@@ -33,8 +33,8 @@ VastAlliance enforces security controls strictly at the server trust boundary. C
   - Permitted: Access `/adminDahsboard`, read overview statistics, read all profiles with filters/search, create unlimited profiles, edit any profile, delete any profile, change moderation status (`PENDING`, `VERIFIED`, `IGNORED`), apply tags, audit trail recording.
 
 ### 2.2 Server-Side Authorization Enforcement
-- All protected API routes (`/api/profiles/*`, `/api/admin/*`, `/api/moderation/*`) execute server-side session verification.
-- Roles are computed server-side during sign-in by comparing the verified canonical `yvUserId` with the server-only `YETVAST_APP_ADMIN_USER_IDS` environment variable.
+- All protected API routes (`/api/profiles/*`, `/api/admin/*`, `/api/moderation/*`, `/api/vmv-admin/*`, `/api/unitadmin/*`) execute server-side session verification.
+- VMVAdmin identity is computed server-side by comparing the verified canonical `yvUserId` against the single-value `YETVAST_VMV_ADMIN_USER_ID` environment variable (failing closed when unset or invalid). UnitAdmin roles are resolved independently from unit assignments.
 - A user cannot modify their own role via any API parameter.
 
 ---

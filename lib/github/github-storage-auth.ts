@@ -1,12 +1,12 @@
 /**
- * VastAlliance — Central Yet Vast Auth GitHub Storage Adapter & Repository Provisioning
+ * VastMatchesVerse — Central Yet Vast Auth GitHub Storage Adapter & Repository Provisioning
  *
  * All GitHub OAuth / GitHub App authorization, consent, encryption, and token custody
- * live strictly inside Yet Vast Auth (`auth.yetvast.com`). VastAlliance retains only
+ * live strictly inside Yet Vast Auth (`auth.yetvast.com`). VastMatchesVerse retains only
  * non-secret tenant binding metadata (`grantId`, `repoName`, `repoOwner`, `branch`)
  * and consumes `@yetvast/github-storage` with credentials brokered server-to-server.
  *
- * Target repository remains strictly: `YVSApps_Data_VastAlliance`.
+ * Target repository remains strictly: `YVSApps_Data_VastMatchesVerse`.
  */
 import {
   createVastAllianceAuthClient,
@@ -22,7 +22,7 @@ import {
   type GitHubStorageError,
 } from "@yetvast/github-storage";
 
-export const DATA_REPO_NAME = "YVSApps_Data_VastAlliance" as const;
+export const DATA_REPO_NAME = "YVSApps_Data_VastMatchesVerse" as const;
 
 export type GitHubUnitContext =
   | (UnitDataScope & { slug?: string })
@@ -174,6 +174,7 @@ export async function syncConnectedGitHubGrant(params: {
     repoInfo = null;
   }
 
+  const hasMatchingRepoBinding = existing?.repoName === repoName;
   const record: GitHubConnectionRecord = {
     id: "github_storage",
     grantId: grant.grantId,
@@ -187,7 +188,7 @@ export async function syncConnectedGitHubGrant(params: {
           isPrivate: repoInfo.private,
           defaultBranch: repoInfo.defaultBranch,
         }
-      : existing?.repoId !== undefined
+      : hasMatchingRepoBinding && existing?.repoId !== undefined
         ? {
             repoId: existing.repoId,
             repoFullName: existing.repoFullName,
@@ -308,12 +309,16 @@ export async function resolveActiveGitHubContext(
     throw err;
   }
 
+  const matchingBinding = conn.repoName === repoName;
   return {
     grantId: conn.grantId,
     owner: conn.githubLogin,
     repo: repoName,
-    repoId: conn.repoId,
-    branch: conn.defaultBranch || process.env.GITHUB_REPO_BRANCH || "main",
+    repoId: matchingBinding ? conn.repoId : undefined,
+    branch:
+      (matchingBinding ? conn.defaultBranch : undefined) ||
+      process.env.GITHUB_REPO_BRANCH ||
+      "main",
     client: createVastAllianceGitHubClient({ grantId: conn.grantId, requestOrigin, unit }),
   };
 }
@@ -332,6 +337,7 @@ export async function checkGitHubConnectionStatus(
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
   });
 
+  const matchingConn = conn?.repoName === repoName ? conn : null;
   let centralStatus;
   try {
     centralStatus = await authClient.getGitHubStorageStatus({
@@ -341,8 +347,8 @@ export async function checkGitHubConnectionStatus(
     return {
       connected: false,
       repoName,
-      repoExists: Boolean(conn?.repoId),
-      repoPrivate: Boolean(conn?.isPrivate),
+      repoExists: Boolean(matchingConn?.repoId),
+      repoPrivate: Boolean(matchingConn?.isPrivate),
       repoOwnerMatch: false,
       connectionStatus: "ERROR",
       error: err instanceof Error ? err.message : "Could not verify central GitHub grant status.",
@@ -377,12 +383,12 @@ export async function checkGitHubConnectionStatus(
       githubLogin: grant.githubLogin,
       githubUserId: grant.githubAccountId,
       repoName,
-      repoId: conn?.repoId,
-      repoFullName: conn?.repoFullName,
-      repoExists: Boolean(conn?.repoId),
-      repoPrivate: Boolean(conn?.isPrivate),
+      repoId: matchingConn?.repoId,
+      repoFullName: matchingConn?.repoFullName,
+      repoExists: Boolean(matchingConn?.repoId),
+      repoPrivate: Boolean(matchingConn?.isPrivate),
       repoOwnerMatch: false,
-      defaultBranch: conn?.defaultBranch,
+      defaultBranch: matchingConn?.defaultBranch,
       connectionStatus: grant.status,
       connectedAt: grant.createdAt,
       error: "GitHub storage authorization expired or was revoked. Please reconnect GitHub.",
@@ -492,7 +498,8 @@ export async function checkGitHubConnectionStatus(
       ...(ownerMatch ? {} : { error: "Repository owner mismatch." }),
     };
   } catch (err) {
-    const status = (err as { status?: number }).status;
+  const matchingConn = conn?.repoName === repoName ? conn : null;
+  const status = (err as { status?: number }).status;
     if (status === 401 || status === 403) {
       return {
         connected: false,
@@ -501,8 +508,8 @@ export async function checkGitHubConnectionStatus(
         githubLogin: grant.githubLogin,
         githubUserId: grant.githubAccountId,
         repoName,
-        repoExists: Boolean(conn?.repoId),
-        repoPrivate: Boolean(conn?.isPrivate),
+        repoExists: Boolean(matchingConn?.repoId),
+        repoPrivate: Boolean(matchingConn?.isPrivate),
         repoOwnerMatch: false,
         connectionStatus: status === 401 ? "EXPIRED" : "REVOKED",
         connectedAt: conn?.connectedAt || grant.createdAt,

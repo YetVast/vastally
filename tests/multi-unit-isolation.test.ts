@@ -214,7 +214,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     process.env = {
       ...savedEnv,
       NODE_ENV: "test",
-      YETVAST_VMV_ADMIN_USER_IDS: "vmv_super_1",
+      YETVAST_VMV_ADMIN_USER_ID: "vmv_super_1",
       SESSION_SECRET: "multi-unit-isolation-secret-2026",
       YETVAST_AUTH_ORIGIN: "https://auth.yetvast.com",
       NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",

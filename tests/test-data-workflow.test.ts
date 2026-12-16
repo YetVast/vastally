@@ -110,8 +110,10 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
       NODE_ENV: "test",
       NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",
       SESSION_SECRET: "test-session-secret-for-csrf-and-auth-2026",
-      YETVAST_APP_ADMIN_USER_IDS: "yvnowyv,yv_admin_2",
+      YETVAST_VMV_ADMIN_USER_ID: "yvnowyv",
     };
+    delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+    delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
     delete process.env.VERCEL_ENV;
     delete process.env.APP_ENV;
     delete process.env.VASTALLY_ENV;

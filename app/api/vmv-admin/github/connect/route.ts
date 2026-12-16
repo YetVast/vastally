@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/vmv-admin/github/connect
  * VMVAdmin-only: Initiates central Yet Vast Auth GitHub storage authorization (`app_delegated`)
- * so VMVAdmin configures the single shared YVSApps_Data_VastAlliance repository for all units.
+ * so VMVAdmin configures the single shared YVSApps_Data_VastMatchesVerse repository for all units.
  */
 export async function GET(request: NextRequest) {
   const auth = await requireVmvAdminApi();

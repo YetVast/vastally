@@ -31,13 +31,14 @@ import { revokeSessionById } from "@/lib/auth/revocation";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
-import { VmvAdminNav } from "@/components/vmv/VmvAdminNav";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
+import VmvAdminLayout from "@/app/vmv-admin/layout";
 import VmvAdminUnitsPage from "@/app/vmv-admin/page";
 import VmvAdminCreateUnitPage from "@/app/vmv-admin/editunit/page";
 import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
 import UnitAdminDashboardPage from "@/app/unitadmin/page";
 import EditAssignedUnitPage from "@/app/editunit/[unitId]/page";
+import HomePage from "@/app/page";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
@@ -53,6 +54,8 @@ vi.mock("@/lib/auth/session", async (importOriginal) => {
   };
 });
 
+const mockPathHolder = { pathname: "/vmv-admin" };
+
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -60,7 +63,7 @@ vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
-  usePathname: vi.fn(() => "/vmv-admin"),
+  usePathname: vi.fn(() => mockPathHolder.pathname),
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
@@ -225,7 +228,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     process.env = {
       ...savedEnv,
       NODE_ENV: "test",
-      YETVAST_VMV_ADMIN_USER_IDS: "vmv_boss_01",
+      YETVAST_VMV_ADMIN_USER_ID: "vmv_boss_01",
       SESSION_SECRET: "vmv-platform-test-secret-2026",
       YETVAST_AUTH_ORIGIN: "https://auth.yetvast.com",
       NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",
@@ -301,30 +304,65 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       "app/api/vmv-admin/unit-admins/route.ts",
       "app/api/vmv-admin/settings/route.ts",
       "app/api/units/[unitSlug]/github/connect/route.ts",
+      "components/vmv/VmvAdminNav.tsx",
     ];
     for (const rel of obsoletePaths) {
       await expect(fs.access(path.resolve(process.cwd(), rel))).rejects.toThrow();
     }
   });
 
-  it("renders minimal VMVAdmin UI (Units + Add Unit + Sign Out only) and removes obsolete fields from UnitEditorForm", () => {
-    const vmvNavHtml = renderToStaticMarkup(React.createElement(VmvAdminNav));
-    expect(vmvNavHtml).toContain("Units");
-    expect(vmvNavHtml).toContain('href="/vmv-admin/editunit"');
-    expect(vmvNavHtml).not.toContain("Unit Applications");
-    expect(vmvNavHtml).not.toContain("Overview");
-    expect(vmvNavHtml).not.toContain("Platform Settings");
+  it("renders minimal VMVAdmin layout/form without secondary nav, Back to Units, or Review Unit Summary, and renders minimal VastAlly HomePage", async () => {
+    expect(DATA_REPO_NAME).toBe("YVSApps_Data_VastMatchesVerse");
 
-    const topNavHtml = renderToStaticMarkup(
+    mockSessionHolder.user = vmvAdminUser;
+    mockPathHolder.pathname = "/vmv-admin";
+    const topNavUnitsHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
         user: vmvAdminUser,
         platformRole: "VMV_ADMIN",
       })
     );
-    expect(topNavHtml).toContain("Units");
-    expect(topNavHtml).toContain("Add Unit");
-    expect(topNavHtml).toContain("Sign Out");
-    expect(topNavHtml).not.toContain("Applications");
+    expect(topNavUnitsHtml).toContain("Units");
+    expect(topNavUnitsHtml).toContain("Add Unit");
+    expect(topNavUnitsHtml).toContain("Platform Admin");
+    expect(topNavUnitsHtml).toContain("Sign Out");
+    expect(topNavUnitsHtml).not.toContain("Applications");
+
+    // On /vmv-admin/editunit: top nav remains minimal & secondary VmvAdminNav is absent
+    mockPathHolder.pathname = "/vmv-admin/editunit";
+    const topNavCreateHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: vmvAdminUser,
+        platformRole: "VMV_ADMIN",
+      })
+    );
+    expect(topNavCreateHtml).toContain("Units");
+    expect(topNavCreateHtml).not.toContain(">Add Unit<");
+    expect(topNavCreateHtml).toContain("Sign Out");
+
+    const vmvLayoutHtml = renderToStaticMarkup(
+      await VmvAdminLayout({
+        children: await VmvAdminCreateUnitPage(),
+      })
+    );
+    expect(vmvLayoutHtml).not.toContain("VMVAdmin navigation");
+    expect(vmvLayoutHtml).not.toContain("Back to Units");
+    expect(vmvLayoutHtml).not.toContain("Cancel");
+    expect(vmvLayoutHtml).not.toContain("Review Unit Summary");
+    expect(vmvLayoutHtml).toContain("Add Unit");
+    expect(vmvLayoutHtml).toContain("Unit Name");
+    expect(vmvLayoutHtml).toContain("Unit Slug");
+    expect(vmvLayoutHtml).toContain("UnitAdmin Email Addresses");
+    expect(vmvLayoutHtml).toContain("UnitAdmin Phone Number");
+    expect(vmvLayoutHtml).toContain("Bride Selection Image");
+    expect(vmvLayoutHtml).toContain("Groom Selection Image");
+    expect(vmvLayoutHtml).toContain("Preview");
+    // Removed obsolete fields
+    expect(vmvLayoutHtml).not.toContain("Display Name");
+    expect(vmvLayoutHtml).not.toContain("Location / Community");
+    expect(vmvLayoutHtml).not.toContain("Initial UnitAdmin Yet Vast ID");
+    expect(vmvLayoutHtml).not.toContain("Data Store Isolation");
+    expect(vmvLayoutHtml).not.toContain("Activate unit immediately");
 
     const listHtml = renderToStaticMarkup(
       React.createElement(VmvUnitsListClient, {
@@ -340,32 +378,76 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       })
     );
     expect(listHtml).toContain('href="/vmv-admin/editunit"');
-    expect(listHtml).toContain(DATA_REPO_NAME);
+    expect(listHtml).toContain("YVSApps_Data_VastMatchesVerse");
+    expect(listHtml).not.toContain("YVSApps_Data_VastAlliance");
     expect(listHtml).not.toContain("Total Seekers");
     expect(listHtml).not.toContain("Pending Applications");
 
-    const editorHtml = renderToStaticMarkup(
-      React.createElement(UnitEditorForm, {
-        mode: "create",
-        actorRole: "VMV_ADMIN",
-        submitApiUrl: "/api/vmv-admin/units",
-        backHref: "/vmv-admin",
+    // Root VastAlly HomePage + Navbar on "/" must contain ONLY branding & description
+    mockPathHolder.pathname = "/";
+    expect(
+      renderToStaticMarkup(
+        React.createElement(Navbar, {
+          user: vmvAdminUser,
+          platformRole: "VMV_ADMIN",
+        })
+      )
+    ).toBe("");
+
+    const homeHtml = renderToStaticMarkup(React.createElement(HomePage));
+    expect(homeHtml).toContain("VastAlly");
+    expect(homeHtml).toContain("bio-data profile management");
+    expect(homeHtml).not.toContain("<nav");
+    expect(homeHtml).not.toContain("<a ");
+    expect(homeHtml).not.toContain("<button");
+    expect(homeHtml).not.toContain("Sign In");
+    expect(homeHtml).not.toContain("Sign Out");
+    expect(homeHtml).not.toContain("/vmv-admin");
+    expect(homeHtml).not.toContain("/unitadmin");
+  });
+
+  it("enforces fail-closed single-ID YETVAST_VMV_ADMIN_USER_ID while preserving independent UnitAdmin authorization", async () => {
+    installMockCentralGitHub();
+    const { GET: unitsGet, POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
+
+    // Create a unit while valid single VMVAdmin is configured
+    mockSessionHolder.user = vmvAdminUser;
+    const createdUnitRes = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Independent Unit",
+          slug: "independent-unit",
+          unitAdminEmails: ["bhagaswami@example.com"],
+        }),
       })
     );
-    expect(editorHtml).toContain("Unit Name");
-    expect(editorHtml).toContain("Unit Slug");
-    expect(editorHtml).toContain("UnitAdmin Email Addresses");
-    expect(editorHtml).toContain("Add Email");
-    expect(editorHtml).toContain("UnitAdmin Phone Number");
-    expect(editorHtml).toContain("Bride Selection Image");
-    expect(editorHtml).toContain("Groom Selection Image");
-    expect(editorHtml).toContain("Preview");
-    // Removed obsolete fields
-    expect(editorHtml).not.toContain("Display Name");
-    expect(editorHtml).not.toContain("Location / Community");
-    expect(editorHtml).not.toContain("Initial UnitAdmin Yet Vast ID");
-    expect(editorHtml).not.toContain("Data Store Isolation");
-    expect(editorHtml).not.toContain("Activate unit immediately");
+    expect(createdUnitRes.status).toBe(201);
+    const createdUnit = (await createdUnitRes.json()).unit as UnitRecord;
+    expect(createdUnit.dataStoreConfig.githubRepoName).toBe("YVSApps_Data_VastMatchesVerse");
+
+    // 1. Missing YETVAST_VMV_ADMIN_USER_ID + legacy YETVAST_APP_ADMIN_USER_IDS / ADMIN role MUST fail closed!
+    delete process.env.YETVAST_VMV_ADMIN_USER_ID;
+    process.env.YETVAST_APP_ADMIN_USER_IDS = "vmv_boss_01,legacy_admin";
+    process.env.YETVAST_VMV_ADMIN_USER_IDS = "vmv_boss_01";
+
+    mockSessionHolder.user = { ...vmvAdminUser, role: "ADMIN" };
+    expect((await unitsGet()).status).toBe(403);
+    mockSessionHolder.user = vmvAdminUser;
+    expect((await unitsGet()).status).toBe(403);
+
+    // 2. Comma-separated / invalid YETVAST_VMV_ADMIN_USER_ID MUST also fail closed!
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "vmv_boss_01,other_admin";
+    expect((await unitsGet()).status).toBe(403);
+
+    // 3. Even with YETVAST_VMV_ADMIN_USER_ID missing, assigned UnitAdmin still works independently!
+    delete process.env.YETVAST_VMV_ADMIN_USER_ID;
+    mockSessionHolder.user = unitAdminA;
+    const unitAdminHtml = renderToStaticMarkup(
+      await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
+    );
+    expect(unitAdminHtml).toContain("Independent Unit — UnitAdmin Dashboard");
   });
 
   it("enforces complete security & validation matrix (1..15)", async () => {

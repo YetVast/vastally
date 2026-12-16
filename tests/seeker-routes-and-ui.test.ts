@@ -429,7 +429,9 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status).toBe(403);
 
     // VMVAdmin -> allowed and never leaks token
-    process.env.YETVAST_VMV_ADMIN_USER_IDS = "admin_yv";
+    delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
+    delete process.env.YETVAST_APP_ADMIN_USER_IDS;
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "admin_yv";
     mockSessionHolder.user = { ...adminUser, role: "VMV_ADMIN" };
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input);
