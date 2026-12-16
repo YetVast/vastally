@@ -34,7 +34,7 @@ import { adminConfigService } from "@/services/admin-config.service";
 import { AddProfileForm } from "@/components/add-profile/AddProfileForm";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
-import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
+import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { VastSessionUser } from "@/types/user";
 
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -560,7 +560,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(seekerImg.headers.get("Content-Type")).toBe("image/png");
   });
 
-  it("renders AdminDashboard link to /addprofile (no modal), role-specific AddProfileForm, AdminSettingsForm phone input, and EditSeekerBiodataClient", async () => {
+  it("renders AdminDashboard link to /addprofile (no modal), role-specific AddProfileForm, UnitEditorForm phone input, and EditSeekerBiodataClient", async () => {
     const dashboardHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
         currentUser: adminUser,
@@ -665,19 +665,44 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(seekerSelectedHtml).not.toContain('name="email"');
     expect(seekerSelectedHtml).not.toMatch(/\b(seeker|candidate)\b/i);
 
-    // AdminSettingsForm includes Admin Contact Phone Number
-    const settingsHtml = renderToStaticMarkup(
-      React.createElement(AdminSettingsForm, {
-        initialConfig: {
-          id: "vastalliance_config",
-          adminContactPhone: "+91 9876543210",
+    // UnitEditorForm includes UnitAdmin Phone Number & UnitAdmin Email Addresses
+    const nowIso = "2026-12-11T10:00:00Z";
+    const unitEditorHtml = renderToStaticMarkup(
+      React.createElement(UnitEditorForm, {
+        mode: "edit",
+        actorRole: "UNIT_ADMIN",
+        submitApiUrl: "/api/unitadmin/units/vastalliance",
+        backHref: "/unitadmin",
+        initialUnit: {
+          unitId: "vastalliance",
+          slug: "vastalliance",
+          name: "VastAlliance",
           displayName: "VastAlliance",
-          updatedAt: "2026-12-11T10:00:00Z",
+          unitAdminEmails: ["unitadmin@yetvast.com"],
+          unitAdminPhone: "+91 9876543210",
+          status: "ACTIVE",
+          theme: {},
+          features: {
+            publicFeedEnabled: true,
+            seekerOnboardingEnabled: true,
+            addProfileEnabled: true,
+            documentSubmissionsEnabled: true,
+            githubStorageEnabled: true,
+          },
+          dataStoreConfig: {
+            mode: "unit_scoped_firestore",
+            provisioningStatus: "READY",
+          },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdByUserId: "vmv_admin",
+          isLegacyDefaultUnit: true,
         },
       })
     );
-    expect(settingsHtml).toContain("UnitAdmin Contact Phone Number");
-    expect(settingsHtml).toContain("+91 9876543210");
+    expect(unitEditorHtml).toContain("UnitAdmin Phone Number");
+    expect(unitEditorHtml).toContain("+91 9876543210");
+    expect(unitEditorHtml).toContain("unitadmin@yetvast.com");
 
     // EditSeekerBiodataClient renders the established 5-section BiodataReviewEditor
     const sampleSeeker = await seekerService.createSeeker(adminUser, {

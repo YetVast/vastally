@@ -10,7 +10,7 @@ import {
   GitHubStorageService,
   SessionAndApplicationService,
 } from "@yetvast/auth/server";
-import AdminSettingsPage from "@/app/admin/settings/page";
+import VmvAdminUnitsPage from "@/app/vmv-admin/page";
 import { GET as callbackGet } from "@/app/api/auth/callback/route";
 import { GET as signInGet } from "@/app/api/auth/signin/route";
 import {
@@ -50,7 +50,8 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
-  usePathname: vi.fn(() => "/admin/settings"),
+  usePathname: vi.fn(() => "/vmv-admin"),
+  useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
 describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NEXT_PUBLIC_APP_ORIGIN", () => {
@@ -247,7 +248,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     vi.restoreAllMocks();
   });
 
-  it("renders /admin/settings Server Component cleanly without NEXT_PUBLIC_APP_ORIGIN using centrally resolved configuration", async () => {
+  it("renders /vmv-admin Server Component cleanly without NEXT_PUBLIC_APP_ORIGIN using centrally resolved configuration", async () => {
     const { store, sessions, fetchMock } = setupCentralAuthority();
     const adminId = asYvUserId("yvnowyv");
     const appOrigin = "https://alliance-prod.example.test";
@@ -294,15 +295,16 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     globalThis.fetch = fetchMock;
     mockSessionHolder.user = adminUser;
 
-    // Render Server Component directly with NEXT_PUBLIC_APP_ORIGIN & APP_ORIGIN deleted
-    const element = await AdminSettingsPage({
+    // Render VMVAdmin units list Server Component directly with NEXT_PUBLIC_APP_ORIGIN & APP_ORIGIN deleted
+    const element = await VmvAdminUnitsPage({
       searchParams: Promise.resolve({}),
     });
     const html = renderToStaticMarkup(element);
 
-    expect(html).toContain("Edit VastAlliance");
-    expect(html).toContain("NOT_CONNECTED");
-    expect(html).toContain("Connect GitHub Account");
+    expect(html).toContain("Units");
+    expect(html).toContain("YVSApps_Data_VastAlliance");
+    expect(html).toContain("GitHub Connection Required");
+    expect(html).toContain("Connect Central GitHub");
     expect(html).not.toContain("Application origin is not configured");
     expect(html).not.toContain("Could not verify central GitHub grant status");
 

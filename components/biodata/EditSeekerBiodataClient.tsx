@@ -40,8 +40,7 @@ export function EditSeekerBiodataClient({
   const isAdmin = isUnitAdminRole(currentUser.role);
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
-  const resolvedDashboardHref =
-    dashboardHref ?? (unitSlug ? `/${unitSlug}/admin` : "/adminDahsboard");
+  const resolvedDashboardHref = dashboardHref ?? "/unitadmin";
   const resolvedHomeHref = homeHref ?? (unitSlug ? `/${unitSlug}` : "/");
 
   const handleSaveBiodata = async (reviewedBiodata: StructuredBiodata) => {

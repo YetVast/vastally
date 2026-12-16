@@ -18,7 +18,7 @@ import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import { VastSessionUser } from "@/types/user";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
-import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
+import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 
 // Vitest runs with tsconfig jsx:"preserve" -> classic runtime expects global React
@@ -36,6 +36,7 @@ vi.mock("next/navigation", () => ({
     throw err;
   }),
   usePathname: vi.fn(() => "/"),
+  useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
 describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", () => {
@@ -387,10 +388,10 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
       fs.access(path.resolve(process.cwd(), "app/testasseeker/page.tsx"))
     ).rejects.toThrow();
 
-    // Admin visiting /vastalliance is directed only to /adminDahsboard (no /testasseeker link)
+    // Admin visiting /vastalliance is directed only to /unitadmin (no /testasseeker link)
     mockSessionHolder.user = adminUser;
     const adminHtml = renderToStaticMarkup(await VastAlliancePage());
-    expect(adminHtml).toContain('href="/adminDahsboard"');
+    expect(adminHtml).toContain('href="/unitadmin"');
     expect(adminHtml).not.toContain("/testasseeker");
     expect(adminHtml).not.toContain("/testasadmin");
 
@@ -420,8 +421,16 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect((await ghRepoCreatePost()).status).toBe(403);
     expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status).toBe(403);
 
-    // Admin -> allowed and never leaks token
+    // Plain UnitAdmin (without VMV_ADMIN privilege) -> 403 on central GitHub connection controls
     mockSessionHolder.user = adminUser;
+    expect((await ghConnGet()).status).toBe(403);
+    expect((await ghConnDelete()).status).toBe(403);
+    expect((await ghRepoCreatePost()).status).toBe(403);
+    expect((await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status).toBe(403);
+
+    // VMVAdmin -> allowed and never leaks token
+    process.env.YETVAST_VMV_ADMIN_USER_IDS = "admin_yv";
+    mockSessionHolder.user = { ...adminUser, role: "VMV_ADMIN" };
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input);
       if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
@@ -606,7 +615,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(groomUploadHtml).not.toContain("Candidate Identity: Bride (Female)");
   });
 
-  it("renders SeekerOnboarding, AdminSettingsForm (disabled display name + repo connection), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
+  it("renders SeekerOnboarding, UnitEditorForm (6 streamlined fields + Preview), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {
     const seekerHtml = renderToStaticMarkup(
       React.createElement(SeekerOnboarding, {
         currentUser: seekerUser,
@@ -619,20 +628,45 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(seekerHtml).toContain("bride-selection.png");
     expect(seekerHtml).toContain("groom-selection.png");
 
-    const settingsHtml = renderToStaticMarkup(
-      React.createElement(AdminSettingsForm, {
-        initialConfig: {
-          id: "vastalliance_config",
+    const nowIso = "2026-11-27T08:00:00Z";
+    const unitEditorHtml = renderToStaticMarkup(
+      React.createElement(UnitEditorForm, {
+        mode: "edit",
+        actorRole: "UNIT_ADMIN",
+        submitApiUrl: "/api/unitadmin/units/vastalliance",
+        backHref: "/unitadmin",
+        initialUnit: {
+          unitId: "vastalliance",
+          slug: "vastalliance",
+          name: "VastAlliance",
           displayName: "VastAlliance",
-          updatedAt: "2026-11-27T08:00:00Z",
+          unitAdminEmails: ["admin@example.com"],
+          status: "ACTIVE",
+          theme: {},
+          features: {
+            publicFeedEnabled: true,
+            seekerOnboardingEnabled: true,
+            addProfileEnabled: true,
+            documentSubmissionsEnabled: true,
+            githubStorageEnabled: true,
+          },
+          dataStoreConfig: {
+            mode: "unit_scoped_firestore",
+            provisioningStatus: "READY",
+          },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdByUserId: "vmv_admin",
+          isLegacyDefaultUnit: true,
         },
       })
     );
-    expect(settingsHtml).toContain("Unit Display Name");
-    expect(settingsHtml).toContain('value="VastAlliance"');
-    expect(settingsHtml).toContain("disabled");
-    expect(settingsHtml).toContain("Managed by VMVAdmin");
-    expect(settingsHtml).toContain("YVSApps_Data_VastAlliance");
+    expect(unitEditorHtml).toContain("Unit Name");
+    expect(unitEditorHtml).toContain('value="VastAlliance"');
+    expect(unitEditorHtml).toContain("Unit Slug");
+    expect(unitEditorHtml).toContain("UnitAdmin Email Addresses");
+    expect(unitEditorHtml).toContain("Preview");
+    expect(unitEditorHtml).not.toContain("Data Store Isolation");
 
     const dashboardHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
@@ -647,7 +681,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
         },
       })
     );
-    expect(dashboardHtml).toContain('href="/admin/settings"');
+    expect(dashboardHtml).toContain('href="/editunit/vastalliance"');
     expect(dashboardHtml).toContain("Edit VastAlliance");
     expect(dashboardHtml).toContain("Seeker Biodata");
   });

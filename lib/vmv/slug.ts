@@ -24,6 +24,7 @@ export const RESERVED_UNIT_SLUGS = new Set([
   "unit",
   "unit-admin",
   "unitadmin",
+  "editunit",
   "seeker",
   "seekers",
   "assets",

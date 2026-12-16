@@ -716,7 +716,7 @@ function buildSubmissionFixtureBundle(pendingStoragePath: string): SubmissionFix
       submissionDate: "2026-12-02T12:00:00.000Z",
       isRead: false,
       createdAt: "2026-12-02T12:00:00.000Z",
-      navLink: "/adminDahsboard?tab=submissions&review=SUB_FIXTURE_DOC_PENDING_1",
+      navLink: "/unitadmin?tab=submissions&review=SUB_FIXTURE_DOC_PENDING_1",
     },
   ];
 
@@ -972,7 +972,7 @@ function buildSeekerSubmissionFixtureBundle(): SeekerSubmissionFixtureBundle {
       preference: "Looking for Bride",
       isRead: false,
       createdAt: "2026-12-03T13:00:05.000Z",
-      navLink: "/adminDahsboard?tab=seeker-submissions&review=skr_fixture_pending_bride_1",
+      navLink: "/unitadmin?tab=seeker-submissions&review=skr_fixture_pending_bride_1",
     },
     {
       id: "notif_admin_skr_pending_2",
@@ -984,7 +984,7 @@ function buildSeekerSubmissionFixtureBundle(): SeekerSubmissionFixtureBundle {
       preference: "Looking for Groom",
       isRead: false,
       createdAt: "2026-12-03T12:30:00.000Z",
-      navLink: "/adminDahsboard?tab=seeker-submissions&review=skr_fixture_pending_groom_1",
+      navLink: "/unitadmin?tab=seeker-submissions&review=skr_fixture_pending_groom_1",
     },
   ];
 

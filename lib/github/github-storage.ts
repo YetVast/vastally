@@ -1,11 +1,13 @@
 /**
- * Thin VastAlliance-specific domain adapter over `@yetvast/github-storage`.
+ * Central VMV GitHub Storage Adapter over `@yetvast/github-storage`.
  *
- * Preserves the dedicated repository `YVSApps_Data_VastAlliance`, the established
- * directory layout (`appData/config/*` and `appData/{submissionId}/*`), multi-file
- * upload rollback semantics, and authenticated content proxy URL conventions while
- * delegating all GitHub HTTP/SHA/retry/batch logic to `@yetvast/github-storage`
- * and all credential custody/brokerage to Yet Vast Auth.
+ * Uses VMVAdmin's single centrally connected private repository (`YVSApps_Data_VastAlliance`)
+ * via Yet Vast Auth's delegated token broker while strictly isolating every Unit into:
+ * - `appData/units/${unitId}/unitdata/` (unit JSON record + optional selection images)
+ * - `appData/units/${unitId}/biodata/` (unit-scoped biodata submissions)
+ *
+ * The foundational legacy default unit (`vastalliance`) continues reading/writing `appData/config/`
+ * and `appData/{submissionId}/` for 100% backward compatibility.
  */
 import {
   DATA_REPO_NAME,
@@ -27,6 +29,44 @@ export function getUnitAppDataPrefix(unit?: GitHubUnitContext): string {
     return `appData/units/${unit.unitId}`;
   }
   return "appData";
+}
+
+export interface UnitGitHubFolderPaths {
+  rootFolder: string;
+  unitDataFolder: string;
+  unitDataFilePath: string;
+  biodataFolder: string;
+  biodataKeepPath: string;
+}
+
+export function getUnitGitHubFolderPaths(unitId: string): UnitGitHubFolderPaths {
+  const rootFolder = `appData/units/${unitId}`;
+  return {
+    rootFolder,
+    unitDataFolder: `${rootFolder}/unitdata`,
+    unitDataFilePath: `${rootFolder}/unitdata/unit.json`,
+    biodataFolder: `${rootFolder}/biodata`,
+    biodataKeepPath: `${rootFolder}/biodata/.gitkeep`,
+  };
+}
+
+export function isUnitPublicSelectionImagePath(
+  filePath: string,
+  unit?: GitHubUnitContext
+): boolean {
+  const prefix = getUnitAppDataPrefix(unit);
+  if (prefix === "appData") {
+    return filePath.startsWith("appData/config/");
+  }
+  const unitDataDir = `${prefix}/unitdata/`;
+  if (!filePath.startsWith(unitDataDir)) {
+    return false;
+  }
+  const leaf = filePath.slice(unitDataDir.length);
+  return (
+    leaf.startsWith("bride-selection-image.") ||
+    leaf.startsWith("groom-selection-image.")
+  );
 }
 
 export interface GitHubUploadResult {
@@ -58,7 +98,7 @@ export class GitHubPartialUploadError extends GitHubBatchRollbackError {
 }
 
 /**
- * Resolve verified active GitHub storage context for `YVSApps_Data_VastAlliance`.
+ * Resolve verified active central GitHub storage context (`YVSApps_Data_VastAlliance`).
  */
 export async function getGitHubConfig(options?: {
   verifyPrivate?: boolean;
@@ -70,14 +110,14 @@ export async function getGitHubConfig(options?: {
     const repoInfo = await ctx.client.getRepository(ctx.owner, ctx.repo);
     if (!repoInfo) {
       const err = new Error(
-        `Private repository "${ctx.repo}" does not exist under @${ctx.owner}. Please provision it in Unit Settings.`,
+        `Private repository "${ctx.repo}" does not exist under @${ctx.owner}. Please verify/provision it in VMVAdmin (/vmv-admin).`,
       );
       (err as unknown as { status: number }).status = 503;
       throw err;
     }
     if (!repoInfo.private) {
       const err = new Error(
-        `Repository "${ctx.repo}" is not private. Biodata storage is blocked until the repository is private.`,
+        `Repository "${ctx.repo}" is not private. Storage operations are blocked until the repository is private.`,
       );
       (err as unknown as { status: number }).status = 403;
       throw err;
@@ -103,7 +143,175 @@ export async function getGitHubConfig(options?: {
 }
 
 /**
- * Upload multiple seeker biodata files into the unit's isolated appData directory.
+ * Persists a Unit's GitHub folder structure (`appData/units/${unitId}/unitdata/` and
+ * `appData/units/${unitId}/biodata/`), `unit.json`, and optional Bride/Groom selection images
+ * through the centrally authenticated VMVAdmin GitHub repository.
+ */
+export async function syncUnitFolderAndAssetsToGitHub(params: {
+  unitId: string;
+  isCreate: boolean;
+  isLegacyDefaultUnit?: boolean;
+  unitDataPayload: Record<string, unknown>;
+  brideImage?: { base64Content: string; mimeType: string };
+  groomImage?: { base64Content: string; mimeType: string };
+  deletePaths?: string[];
+  existingBridePath?: string;
+  existingGroomPath?: string;
+}): Promise<{
+  unitDataFilePath: string;
+  biodataKeepPath?: string;
+  brideSelectionImagePath?: string;
+  groomSelectionImagePath?: string;
+  uploadedPaths: string[];
+}> {
+  const config = await getGitHubConfig({ verifyPrivate: true });
+  const isLegacy = Boolean(
+    params.isLegacyDefaultUnit || params.unitId === DEFAULT_LEGACY_UNIT_ID
+  );
+  const paths = getUnitGitHubFolderPaths(params.unitId);
+  const unitDataFilePath = isLegacy ? "appData/config/unit.json" : paths.unitDataFilePath;
+
+  let nextBridePath = params.existingBridePath;
+  let nextGroomPath = params.existingGroomPath;
+
+  const filesToUpload: Array<{
+    path: string;
+    content: Buffer;
+    message: string;
+  }> = [];
+
+  if (params.isCreate && !isLegacy) {
+    filesToUpload.push({
+      path: assertRelativeGitHubPath(paths.biodataKeepPath),
+      content: Buffer.from(
+        `# Unit biodata storage root for ${params.unitId}\n`,
+        "utf-8"
+      ),
+      message: `chore(${params.unitId}): initialize unit biodata folder`,
+    });
+  }
+
+  if (params.brideImage) {
+    const ext = getFileExtension("bride-selection-image", params.brideImage.mimeType);
+    const dir = isLegacy ? "appData/config" : paths.unitDataFolder;
+    nextBridePath = assertRelativeGitHubPath(`${dir}/bride-selection-image${ext}`);
+    filesToUpload.push({
+      path: nextBridePath,
+      content: Buffer.from(params.brideImage.base64Content, "base64"),
+      message: `chore(${params.unitId}): upload bride selection image`,
+    });
+  }
+
+  if (params.groomImage) {
+    const ext = getFileExtension("groom-selection-image", params.groomImage.mimeType);
+    const dir = isLegacy ? "appData/config" : paths.unitDataFolder;
+    nextGroomPath = assertRelativeGitHubPath(`${dir}/groom-selection-image${ext}`);
+    filesToUpload.push({
+      path: nextGroomPath,
+      content: Buffer.from(params.groomImage.base64Content, "base64"),
+      message: `chore(${params.unitId}): upload groom selection image`,
+    });
+  }
+
+  const finalPayload = {
+    ...params.unitDataPayload,
+    ...(nextBridePath ? { brideSelectionImagePath: nextBridePath } : {}),
+    ...(nextGroomPath ? { groomSelectionImagePath: nextGroomPath } : {}),
+  };
+
+  filesToUpload.push({
+    path: assertRelativeGitHubPath(unitDataFilePath),
+    content: Buffer.from(`${JSON.stringify(finalPayload, null, 2)}\n`, "utf-8"),
+    message: params.isCreate
+      ? `chore(${params.unitId}): create unit metadata`
+      : `chore(${params.unitId}): update unit metadata`,
+  });
+
+  try {
+    await config.client.uploadBatchWithRollback({
+      owner: config.owner,
+      repo: config.repo,
+      branch: config.branch,
+      rollbackMessage: `chore(${params.unitId}): rollback partial unit save`,
+      files: filesToUpload,
+    });
+  } catch (err) {
+    if (err instanceof GitHubBatchRollbackError) {
+      throw new GitHubPartialUploadError(
+        err.message,
+        err.uploadedPaths,
+        err.cleanedUpPaths,
+        err.status,
+        err.cause,
+      );
+    }
+    throw err;
+  }
+
+  // Delete explicitly removed/replaced selection image paths ONLY after new batch succeeds
+  if (params.deletePaths?.length) {
+    for (const delPath of params.deletePaths) {
+      if (
+        delPath &&
+        delPath !== nextBridePath &&
+        delPath !== nextGroomPath &&
+        (delPath.startsWith(`${paths.unitDataFolder}/`) || delPath.startsWith("appData/config/"))
+      ) {
+        const sha = await config.client.getFileSha(
+          config.owner,
+          config.repo,
+          delPath,
+          config.branch,
+        );
+        if (sha) {
+          await config.client.deleteFile({
+            owner: config.owner,
+            repo: config.repo,
+            path: delPath,
+            branch: config.branch,
+            sha,
+            message: `chore(${params.unitId}): remove superseded selection image`,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    unitDataFilePath,
+    ...(params.isCreate && !isLegacy ? { biodataKeepPath: paths.biodataKeepPath } : {}),
+    ...(nextBridePath ? { brideSelectionImagePath: nextBridePath } : {}),
+    ...(nextGroomPath ? { groomSelectionImagePath: nextGroomPath } : {}),
+    uploadedPaths: filesToUpload.map((f) => f.path),
+  };
+}
+
+export async function rollbackUnitGitHubPaths(pathsToDelete: string[]): Promise<void> {
+  if (!pathsToDelete.length) return;
+  const config = await getGitHubConfig({ verifyPrivate: false });
+  for (const p of pathsToDelete) {
+    try {
+      const sha = await config.client.getFileSha(config.owner, config.repo, p, config.branch);
+      if (sha) {
+        await config.client.deleteFile({
+          owner: config.owner,
+          repo: config.repo,
+          path: p,
+          branch: config.branch,
+          sha,
+          message: "chore: rollback GitHub unit files after persistence failure",
+        });
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+}
+
+/**
+ * Upload multiple seeker biodata files into the unit's isolated GitHub directory:
+ * - Legacy default unit: `appData/${submissionId}/`
+ * - Registered VMV units: `appData/units/${unitId}/biodata/${submissionId}/`
  */
 export async function uploadSeekerDocumentsToGitHub(
   submissionId: string,
@@ -143,9 +351,10 @@ export async function uploadSeekerDocumentsToGitHub(
     unit: options?.unit,
   });
   const basePrefix = getUnitAppDataPrefix(options?.unit);
+  const biodataBase = basePrefix === "appData" ? "appData" : `${basePrefix}/biodata`;
   const folderPath = options?.isTest
-    ? `${basePrefix}/test/${submissionId}`
-    : `${basePrefix}/${submissionId}`;
+    ? `${biodataBase}/test/${submissionId}`
+    : `${biodataBase}/${submissionId}`;
 
   const prepared = files.map((file, i) => {
     const ext = getFileExtension(file.name, file.mimeType);
@@ -207,7 +416,7 @@ export async function uploadSeekerDocumentsToGitHub(
 }
 
 /**
- * Upload an admin configuration image (bride/groom selection image) to GitHub under `appData/config/`.
+ * Upload an admin configuration image (bride/groom selection image) to GitHub under the unit folder.
  */
 export async function uploadConfigImageToGitHub(
   fileName: string,
@@ -220,7 +429,8 @@ export async function uploadConfigImageToGitHub(
   }
   const config = await getGitHubConfig({ verifyPrivate: true, unit });
   const basePrefix = getUnitAppDataPrefix(unit);
-  const filePath = `${basePrefix}/config/${safeName}`;
+  const subDir = basePrefix === "appData" ? "config" : "unitdata";
+  const filePath = `${basePrefix}/${subDir}/${safeName}`;
   const existingSha = await config.client.getFileSha(
     config.owner,
     config.repo,
@@ -253,6 +463,11 @@ export async function fetchGitHubFileContent(
   const expectedPrefix = `${getUnitAppDataPrefix(unit)}/`;
   if (!safePath.startsWith(expectedPrefix)) {
     const err = new Error(`Storage access is restricted to ${expectedPrefix}`);
+    (err as unknown as { status: number }).status = 403;
+    throw err;
+  }
+  if (expectedPrefix === "appData/" && safePath.startsWith("appData/units/")) {
+    const err = new Error("Cross-unit storage access is forbidden.");
     (err as unknown as { status: number }).status = 403;
     throw err;
   }

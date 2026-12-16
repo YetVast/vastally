@@ -12,8 +12,7 @@ import {
   createVastAllianceAuthClient,
   resolveTrustedAppOrigin,
 } from "@/lib/auth/oauth";
-import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
-import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
+import { getGitHubConnectionStore, type UnitDataScope } from "@/lib/db";
 import type { GitHubConnectionRecord, GitHubConnectionStatusDto } from "@/types/seeker";
 import type { UnitRecord } from "@/types/vmv";
 import {
@@ -31,8 +30,8 @@ export type GitHubUnitContext =
   | null
   | undefined;
 
-export function resolveUnitRepoName(unit?: GitHubUnitContext): string {
-  return unit?.dataStoreConfig?.githubRepoName?.trim() || DATA_REPO_NAME;
+export function resolveUnitRepoName(_unit?: GitHubUnitContext): string {
+  return DATA_REPO_NAME;
 }
 
 export interface GitHubContextMetadata {
@@ -67,7 +66,7 @@ export function createVastAllianceGitHubClient(options?: {
     ...(options?.requestOrigin ? { requestOrigin: options.requestOrigin } : {}),
   });
 
-  const connStore = getUnitDataPlane(options?.unit).githubConnection;
+  const connStore = getGitHubConnectionStore();
 
   const credentialProvider = createYetVastCredentialProvider({
     authClient,
@@ -104,24 +103,20 @@ export function createVastAllianceGitHubClient(options?: {
 
 /**
  * Initiates central Yet Vast Auth GitHub storage consent (`app_delegated` mode)
- * for an authenticated UnitAdmin user.
+ * for the authenticated VMVAdmin user.
  */
 export async function initiateCentralGitHubStorageConnect(params: {
   adminYvUserId: string;
   requestOrigin?: string | undefined;
+  returnPath?: string | undefined;
   unit?: GitHubUnitContext;
 }): Promise<{ connectUrl: string; intentId: string; expiresAt: string }> {
   const { authClient } = createVastAllianceAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
   const origin = await resolveTrustedAppOrigin(params.requestOrigin);
-  const unitSlug =
-    params.unit && "slug" in params.unit && params.unit.slug && params.unit.unitId !== DEFAULT_LEGACY_UNIT_ID
-      ? params.unit.slug
-      : null;
-  const returnTo = unitSlug
-    ? `${origin}/${encodeURIComponent(unitSlug)}/admin/settings`
-    : `${origin}/admin/settings`;
+  const safePath = params.returnPath?.startsWith("/") ? params.returnPath : "/vmv-admin";
+  const returnTo = `${origin}${safePath}`;
   const targetRepoName = resolveUnitRepoName(params.unit);
   const intent = await authClient.createGitHubStorageConnectIntent({
     initiatorYvUserId: params.adminYvUserId,
@@ -162,7 +157,7 @@ export async function syncConnectedGitHubGrant(params: {
   }
 
   const grant = centralStatus.grant;
-  const store = getUnitDataPlane(params.unit).githubConnection;
+  const store = getGitHubConnectionStore();
   const existing = await store.getConnection();
   const repoName = resolveUnitRepoName(params.unit);
   const now = new Date().toISOString();
@@ -216,9 +211,9 @@ export async function syncConnectedGitHubGrant(params: {
  */
 export async function disconnectAdminGitHub(
   requestOrigin?: string,
-  unit?: GitHubUnitContext
+  _unit?: GitHubUnitContext
 ): Promise<void> {
-  const store = getUnitDataPlane(unit).githubConnection;
+  const store = getGitHubConnectionStore();
   const conn = await store.getConnection();
   const { authClient } = createVastAllianceAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
@@ -251,13 +246,13 @@ export async function resolveActiveGitHubContext(
   requestOrigin?: string,
   unit?: GitHubUnitContext,
 ): Promise<GitHubContextMetadata> {
-  const store = getUnitDataPlane(unit).githubConnection;
+  const store = getGitHubConnectionStore();
   const repoName = resolveUnitRepoName(unit);
   let conn = await store.getConnection();
 
   if (conn && (conn.status === "EXPIRED" || conn.status === "REVOKED")) {
     const err = new Error(
-      "GitHub storage authorization has expired or been revoked. A UnitAdmin must reconnect GitHub in Unit Settings.",
+      "Central GitHub storage authorization has expired or been revoked. A VMVAdmin must reconnect GitHub via /vmv-admin.",
     );
     (err as unknown as { status: number }).status = conn.status === "EXPIRED" ? 401 : 403;
     throw err;
@@ -289,7 +284,7 @@ export async function resolveActiveGitHubContext(
         (central.grant.status === "REVOKED" || central.grant.status === "EXPIRED")
       ) {
         const err = new Error(
-          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. A UnitAdmin must reconnect GitHub in Unit Settings.`,
+          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. A VMVAdmin must reconnect GitHub via /vmv-admin.`,
         );
         (err as unknown as { status: number }).status =
           central.grant.status === "EXPIRED" ? 401 : 403;
@@ -307,7 +302,7 @@ export async function resolveActiveGitHubContext(
 
   if (!conn || conn.status !== "CONNECTED" || !conn.grantId) {
     const err = new Error(
-      "GitHub storage is not connected. A UnitAdmin must authorize GitHub storage in Unit Settings.",
+      "Central GitHub storage is not connected. A VMVAdmin must authorize GitHub storage via Yet Vast Auth.",
     );
     (err as unknown as { status: number }).status = 503;
     throw err;
@@ -330,7 +325,7 @@ export async function checkGitHubConnectionStatus(
   requestOrigin?: string,
   unit?: GitHubUnitContext,
 ): Promise<GitHubConnectionStatusDto> {
-  const store = getUnitDataPlane(unit).githubConnection;
+  const store = getGitHubConnectionStore();
   const repoName = resolveUnitRepoName(unit);
   const conn = await store.getConnection();
   const { authClient } = createVastAllianceAuthClient({
@@ -549,7 +544,7 @@ export async function provisionVastAllianceRepository(
     description: "Private biodata & configuration storage managed by VastMatchesVerse (Yet Vast Solutions)",
   });
 
-  const store = getUnitDataPlane(unit).githubConnection;
+  const store = getGitHubConnectionStore();
   const conn = await store.getConnection();
   if (conn) {
     await store.saveConnection({

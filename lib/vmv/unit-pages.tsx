@@ -8,36 +8,17 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AddProfileForm } from "@/components/add-profile/AddProfileForm";
-import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
-import { ModuleTestDataWorkbench } from "@/components/admin/ModuleTestDataWorkbench";
-import { TestEnvironmentBlockedCard } from "@/components/admin/TestEnvironmentBlockedCard";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
-import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import { issueCsrfToken } from "@/lib/auth/csrf";
-import { assertUnitAdminAccess } from "@/lib/auth/rbac";
-import {
-  checkGitHubConnectionStatus,
-  syncConnectedGitHubGrant,
-} from "@/lib/github/github-storage-auth";
-import {
-  inspectTestDataEnvironment,
-  isTestDataEnvironmentAllowed,
-} from "@/lib/test-data/environment";
-import {
-  DASHBOARD_TEST_DATA_MODULES,
-  TestDataModuleId,
-} from "@/lib/test-data/modules";
 import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { seekerService } from "@/services/seeker.service";
 import { submissionService } from "@/services/submission.service";
-import { testSeedService } from "@/services/test-seed.service";
 import type { UnitRecord } from "@/types/vmv";
 
 interface UnitPaths {
@@ -49,8 +30,6 @@ interface UnitPaths {
   addProfileHref: string;
   adminDashboardHref: string;
   adminSettingsHref: string;
-  adminTestHrefBase: string;
-  settingsTestHref: string;
   editBioDataPrefix: string;
 }
 
@@ -62,10 +41,8 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
       apiBasePath: "/api",
       feedHref: "/feed",
       addProfileHref: "/addprofile",
-      adminDashboardHref: "/adminDahsboard",
-      adminSettingsHref: "/admin/settings",
-      adminTestHrefBase: "/adminDahsboard/test",
-      settingsTestHref: "/admin/settings/test",
+      adminDashboardHref: "/unitadmin",
+      adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
       editBioDataPrefix: "/editBioData",
     };
   }
@@ -77,10 +54,8 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
     apiBasePath: `/api/units/${encodeURIComponent(unit.slug)}`,
     feedHref: `${base}/feed`,
     addProfileHref: `${base}/addprofile`,
-    adminDashboardHref: `${base}/admin`,
-    adminSettingsHref: `${base}/admin/settings`,
-    adminTestHrefBase: `${base}/admin/test`,
-    settingsTestHref: `${base}/admin/settings/test`,
+    adminDashboardHref: `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`,
+    adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
     editBioDataPrefix: `${base}/editBioData`,
   };
 }
@@ -264,7 +239,7 @@ export async function renderUnitHomePage(options: {
         )}
         {renderSignInCard(
           `Welcome to ${unit.displayName}`,
-          unit.description ||
+          unit.theme.tagline ||
             `Connect with ${unit.displayName} on VastMatchesVerse using your verified Yet Vast identity.`,
           paths.basePath,
           unit.features.publicFeedEnabled !== false
@@ -678,216 +653,6 @@ export async function renderUnitEditBioDataPage(options: {
       />
     );
   }
-}
-
-export async function renderUnitAdminDashboardPage(options: { unitSlug: string | null }) {
-  const resolved = await resolveServerAuthContext(
-    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
-  );
-  if (resolved.unitNotFound || !resolved.unit) {
-    notFound();
-  }
-
-  const unit = resolved.unit;
-  const paths = buildUnitPaths(unit, options.unitSlug);
-  const ctx = resolved.context;
-
-  if (!ctx) {
-    const authRedirectBase = paths.isLegacyRoute ? "/" : paths.basePath;
-    redirect(`${authRedirectBase}?auth_error=Please+sign+in+to+access+the+UnitAdmin+dashboard.`);
-  }
-
-  try {
-    assertUnitAdminAccess(ctx, unit);
-  } catch {
-    return (
-      <AdminUnauthorizedCard
-        yvUserId={ctx.userId}
-        routeLabel={paths.adminDashboardHref}
-        requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
-        returnHref={paths.basePath}
-        returnLabel={paths.isLegacyRoute ? "← Return Home" : `← Return to ${unit.displayName}`}
-      />
-    );
-  }
-
-  const stats = await profileService.getAdminStats(ctx.user, false, unit);
-  const testDataEnabled = isTestDataEnvironmentAllowed();
-
-  return (
-    <AdminDashboard
-      currentUser={ctx.user}
-      initialStats={stats}
-      testDataEnabled={testDataEnabled}
-      unitSlug={paths.unitSlugProp}
-      unitDisplayName={unit.displayName}
-      apiBasePath={paths.apiBasePath}
-      unitBasePath={paths.isLegacyRoute ? "" : paths.basePath}
-      settingsHref={paths.adminSettingsHref}
-      addProfileHref={paths.addProfileHref}
-      testHrefBase={paths.adminTestHrefBase}
-    />
-  );
-}
-
-export async function renderUnitAdminSettingsPage(options: {
-  unitSlug: string | null;
-  github?: string;
-  grantId?: string;
-  githubError?: string;
-}) {
-  const resolved = await resolveServerAuthContext(
-    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
-  );
-  if (resolved.unitNotFound || !resolved.unit) {
-    notFound();
-  }
-
-  const unit = resolved.unit;
-  const paths = buildUnitPaths(unit, options.unitSlug);
-  const ctx = resolved.context;
-
-  if (!ctx) {
-    const authRedirectBase = paths.isLegacyRoute ? "/" : paths.basePath;
-    redirect(`${authRedirectBase}?auth_error=Please+sign+in+to+access+UnitAdmin+settings.`);
-  }
-
-  try {
-    assertUnitAdminAccess(ctx, unit);
-  } catch {
-    return (
-      <AdminUnauthorizedCard
-        yvUserId={ctx.userId}
-        routeLabel={paths.adminSettingsHref}
-        requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
-        returnHref={paths.basePath}
-        returnLabel={paths.isLegacyRoute ? "← Return Home" : `← Return to ${unit.displayName}`}
-      />
-    );
-  }
-
-  let syncError = options.githubError;
-  if (options.github === "connected") {
-    try {
-      await syncConnectedGitHubGrant({
-        grantId: options.grantId,
-        adminYvUserId: ctx.userId,
-        unit,
-      });
-    } catch (err) {
-      syncError = err instanceof Error ? err.message : "Failed to verify GitHub storage grant.";
-    }
-  }
-
-  const [config, githubStatus] = await Promise.all([
-    adminConfigService.getConfig(ctx.user, unit),
-    checkGitHubConnectionStatus(undefined, unit),
-  ]);
-  const testDataEnabled = isTestDataEnvironmentAllowed();
-
-  return (
-    <AdminSettingsForm
-      initialConfig={config}
-      initialGitHubStatus={githubStatus}
-      oauthSuccess={options.github === "connected" && !syncError}
-      oauthError={syncError}
-      testDataEnabled={testDataEnabled}
-      unitSlug={paths.unitSlugProp}
-      unitDisplayName={unit.displayName}
-      apiBasePath={paths.apiBasePath}
-      dashboardHref={paths.adminDashboardHref}
-      testHref={paths.settingsTestHref}
-    />
-  );
-}
-
-function isDeploymentProduction(): boolean {
-  return (
-    process.env.NODE_ENV === "production" ||
-    process.env.VERCEL_ENV === "production" ||
-    process.env.APP_ENV === "production" ||
-    process.env.VASTALLY_ENV === "production"
-  );
-}
-
-export async function renderUnitAdminTestPage(options: {
-  unitSlug: string | null;
-  moduleParam?: string;
-  fixedSettingsModule?: boolean;
-}) {
-  if (isDeploymentProduction()) {
-    notFound();
-  }
-
-  const resolved = await resolveServerAuthContext(
-    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
-  );
-  if (resolved.unitNotFound || !resolved.unit) {
-    notFound();
-  }
-
-  const unit = resolved.unit;
-  const paths = buildUnitPaths(unit, options.unitSlug);
-  const ctx = resolved.context;
-
-  if (!ctx) {
-    const authRedirectBase = paths.isLegacyRoute ? "/" : paths.basePath;
-    redirect(`${authRedirectBase}?auth_error=Please+sign+in+to+access+UnitAdmin+test+data+tools.`);
-  }
-
-  const routeLabel = options.fixedSettingsModule ? paths.settingsTestHref : paths.adminTestHrefBase;
-  try {
-    assertUnitAdminAccess(ctx, unit);
-  } catch {
-    return (
-      <AdminUnauthorizedCard
-        yvUserId={ctx.userId}
-        routeLabel={routeLabel}
-        requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
-        returnHref={paths.basePath}
-        returnLabel="← Return Home"
-      />
-    );
-  }
-
-  const envStatus = inspectTestDataEnvironment();
-  if (!envStatus.allowed) {
-    return (
-      <TestEnvironmentBlockedCard
-        reason={
-          envStatus.reason ||
-          "Test-data actions are blocked because the configured database does not appear to be an isolated test database."
-        }
-        databaseLabel={envStatus.databaseLabel}
-        backHref={options.fixedSettingsModule ? paths.adminSettingsHref : paths.adminDashboardHref}
-      />
-    );
-  }
-
-  if (!options.fixedSettingsModule && options.moduleParam === "settings") {
-    redirect(paths.settingsTestHref);
-  }
-
-  const moduleId: TestDataModuleId = options.fixedSettingsModule
-    ? "settings"
-    : DASHBOARD_TEST_DATA_MODULES.includes(options.moduleParam as TestDataModuleId)
-      ? (options.moduleParam as TestDataModuleId)
-      : "profiles";
-
-  const initialStatus = await testSeedService.getModuleStatus(moduleId, ctx.user, unit);
-  const csrfToken = issueCsrfToken(ctx.user, "admin-test-data");
-
-  return (
-    <ModuleTestDataWorkbench
-      moduleId={moduleId}
-      initialStatus={initialStatus}
-      csrfToken={csrfToken}
-      showDashboardModuleTabs={!options.fixedSettingsModule}
-      unitSlug={paths.unitSlugProp}
-      unitDisplayName={unit.displayName}
-      apiBasePath={paths.apiBasePath}
-    />
-  );
 }
 
 export async function loadActiveUnitLayoutData(unitSlug: string): Promise<{

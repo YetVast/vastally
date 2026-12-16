@@ -23,8 +23,8 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     shortLabel: "Candidate Profiles",
     description:
       "Populates the profiles collection across all valid moderation statuses (PENDING, VERIFIED, IGNORED), creation sources (ADMIN, MATCH_SEEKER), sparse and full 5-section details, and audit history.",
-    moduleRoute: "/adminDahsboard?tab=profiles",
-    testRoute: "/adminDahsboard/test?module=profiles",
+    moduleRoute: "/unitadmin?tab=profiles",
+    testRoute: "/unitadmin/test?module=profiles",
     collections: ["profiles"],
     scenarios: [
       "VERIFIED seeker-created populated profile with contact details (stripped on Public Feed)",
@@ -40,8 +40,8 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     shortLabel: "Seeker Profiles",
     description:
       "Populates the seekers and seeker_name_index collections via atomic creation for Bride & Groom records across sparse initial biodata and populated 5-section biodata ready for /editBioData.",
-    moduleRoute: "/adminDahsboard?tab=seekers",
-    testRoute: "/adminDahsboard/test?module=seekers",
+    moduleRoute: "/unitadmin?tab=seekers",
+    testRoute: "/unitadmin/test?module=seekers",
     collections: ["seekers", "seeker_name_index"],
     scenarios: [
       "VERIFIED admin-created Bride profile with populated 5-section biodata and unlinked ownerEmail",
@@ -56,8 +56,8 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     shortLabel: "Document Submissions",
     description:
       "Populates document_submissions across all valid statuses (PENDING_REVIEW, APPROVED, REJECTED, DRAFT) along with linked admin notifications, user notifications, synthetic private PDF stub, and approved profile.",
-    moduleRoute: "/adminDahsboard?tab=submissions",
-    testRoute: "/adminDahsboard/test?module=submissions",
+    moduleRoute: "/unitadmin?tab=submissions",
+    testRoute: "/unitadmin/test?module=submissions",
     collections: ["document_submissions", "profiles", "admin_notifications", "user_notifications"],
     scenarios: [
       "PENDING_REVIEW populated submission with private local PDF stub and unread admin notification",
@@ -72,8 +72,8 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     shortLabel: "Seeker Biodata",
     description:
       "Populates seeker_submissions for both Looking for Bride and Looking for Groom across PENDING_REVIEW, APPROVED, REJECTED, and DRAFT statuses with linked notifications and approved profile.",
-    moduleRoute: "/adminDahsboard?tab=seeker-submissions",
-    testRoute: "/adminDahsboard/test?module=seeker-submissions",
+    moduleRoute: "/unitadmin?tab=seeker-submissions",
+    testRoute: "/unitadmin/test?module=seeker-submissions",
     collections: ["seeker_submissions", "profiles", "admin_notifications", "user_notifications"],
     scenarios: [
       "PENDING_REVIEW Looking for Bride submission (2 documents) with unread admin notification",
@@ -89,8 +89,8 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     shortLabel: "UnitAdmin Settings",
     description:
       "Seeds unit configuration in app_config/vastalliance_config with a synthetic UnitAdmin contact phone number and valid Bride/Groom selection preview PNG assets while preserving any user-customized settings and displayName.",
-    moduleRoute: "/admin/settings",
-    testRoute: "/admin/settings/test",
+    moduleRoute: "/editunit",
+    testRoute: "/unitadmin/test?module=settings",
     collections: ["app_config"],
     scenarios: [
       "Synthetic UnitAdmin Contact Phone Number (+91 90000 12345) when unset",

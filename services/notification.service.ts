@@ -26,10 +26,7 @@ export class NotificationService {
       return null;
     }
 
-    const baseAdminPath =
-      unit && "slug" in unit && unit.slug && unit.unitId !== DEFAULT_LEGACY_UNIT_ID
-        ? `/${unit.slug}/admin`
-        : "/adminDahsboard";
+    const baseAdminPath = "/unitadmin";
 
     const notification: AdminNotification = {
       id: generateUUID(),
@@ -136,10 +133,7 @@ export class NotificationService {
     const alreadyNotified = await store.hasNotificationForSubmission(submission.submissionId);
     if (alreadyNotified) return null;
 
-    const baseAdminPath =
-      unit && "slug" in unit && unit.slug && unit.unitId !== DEFAULT_LEGACY_UNIT_ID
-        ? `/${unit.slug}/admin`
-        : "/adminDahsboard";
+    const baseAdminPath = "/unitadmin";
 
     const notification: AdminNotification = {
       id: generateUUID(),

@@ -10,7 +10,7 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   try {
-    const units = await vmvPlatformService.listUnitsWithMetrics(auth.ctx);
+    const units = await vmvPlatformService.listUnitsForVmvAdmin(auth.ctx);
     return NextResponse.json({ units }, { status: 200 });
   } catch (error) {
     const status = (error as { status?: number }).status || 500;
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await vmvPlatformService.createUnit(auth.ctx, body);
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result, { status: result.deduplicated ? 200 : 201 });
   } catch (error) {
     const status = (error as { status?: number }).status || 500;
     return NextResponse.json({ error: (error as Error).message }, { status });

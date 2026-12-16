@@ -60,11 +60,10 @@ export function AdminDashboard({
   const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
   const resolvedDisplayName = unitDisplayName || "VastAlliance";
   const resolvedSettingsHref =
-    settingsHref ?? (unitSlug ? `/${unitSlug}/admin/settings` : "/admin/settings");
+    settingsHref ?? `/editunit/${encodeURIComponent(unitSlug || "vastalliance")}`;
   const resolvedAddProfileHref =
     addProfileHref ?? (unitSlug ? `/${unitSlug}/addprofile` : "/addprofile");
-  const resolvedTestHrefBase =
-    testHrefBase ?? (unitSlug ? `/${unitSlug}/admin/test` : "/adminDahsboard/test");
+  const resolvedTestHrefBase = testHrefBase ?? "/unitadmin/test";
   const [stats, setStats] = useState<AdminStats | null>(initialStats || null);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -410,7 +409,7 @@ export function AdminDashboard({
     if (!testDataEnabled) return null;
     return (
       <Link
-        href={`${resolvedTestHrefBase}?module=${moduleId}`}
+        href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=${moduleId}`}
         className={styles.secondaryBtn}
         style={{
           padding: "0.42rem 0.78rem",

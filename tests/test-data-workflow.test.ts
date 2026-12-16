@@ -42,7 +42,6 @@ import { profileService } from "@/services/profile.service";
 import { seekerService } from "@/services/seeker.service";
 import { testSeedService } from "@/services/test-seed.service";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
-import { AdminSettingsForm } from "@/app/admin/settings/AdminSettingsForm";
 import { VastSessionUser } from "@/types/user";
 import { runCli } from "@/scripts/test-db-cli";
 
@@ -169,7 +168,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
         testDataEnabled: true,
       })
     );
-    expect(dashboardEnabledHtml).toContain('href="/adminDahsboard/test?module=profiles"');
+    expect(dashboardEnabledHtml).toContain('href="/unitadmin/test?module=profiles"');
     expect(dashboardEnabledHtml).not.toContain("/testasadmin");
     expect(dashboardEnabledHtml).not.toContain("/testasseeker");
 
@@ -187,42 +186,18 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
         testDataEnabled: false,
       })
     );
-    expect(dashboardDisabledHtml).not.toContain("/adminDahsboard/test");
-
-    const settingsEnabledHtml = renderToStaticMarkup(
-      React.createElement(AdminSettingsForm, {
-        initialConfig: {
-          id: "vastalliance_config",
-          displayName: "VastAlliance",
-          updatedAt: "2026-12-11T10:00:00Z",
-        },
-        testDataEnabled: true,
-      })
-    );
-    expect(settingsEnabledHtml).toContain('href="/admin/settings/test"');
-
-    const settingsDisabledHtml = renderToStaticMarkup(
-      React.createElement(AdminSettingsForm, {
-        initialConfig: {
-          id: "vastalliance_config",
-          displayName: "VastAlliance",
-          updatedAt: "2026-12-11T10:00:00Z",
-        },
-        testDataEnabled: false,
-      })
-    );
-    expect(settingsDisabledHtml).not.toContain("/admin/settings/test");
+    expect(dashboardDisabledHtml).not.toContain("/unitadmin/test");
   });
 
-  it("enforces admin authorization on /adminDahsboard/test, /admin/settings/test, and /api/admin/test-data without writing on GET", async () => {
-    const DashboardTestPage = (await import("@/app/adminDahsboard/test/page")).default;
-    const SettingsTestPage = (await import("@/app/admin/settings/test/page")).default;
+  it("enforces admin authorization on /unitadmin/test and /api/admin/test-data without writing on GET", async () => {
+    const UnitAdminTestDataPage = (await import("@/app/unitadmin/test/page")).default;
     const { GET: testDataGet, POST: testDataPost } = await import("@/app/api/admin/test-data/route");
 
-    // 1. Unauthenticated -> redirect on pages, 401 on API
+    // 1. Unauthenticated -> redirect on page, 401 on API
     mockSessionHolder.user = null;
-    await expect(DashboardTestPage({})).rejects.toThrow(/NEXT_REDIRECT/);
-    await expect(SettingsTestPage()).rejects.toThrow(/NEXT_REDIRECT/);
+    await expect(
+      UnitAdminTestDataPage({ searchParams: Promise.resolve({}) })
+    ).rejects.toThrow(/NEXT_REDIRECT/);
 
     const unauthGet = await testDataGet(
       new NextRequest("http://localhost:3000/api/admin/test-data?module=profiles")
@@ -238,15 +213,13 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     );
     expect(unauthPost.status).toBe(401);
 
-    // 2. Match Seeker -> 403 on pages and API, zero DB writes
+    // 2. Match Seeker -> 403 on page and API, zero DB writes
     mockSessionHolder.user = seekerUser;
-    const seekerDashHtml = renderToStaticMarkup(await DashboardTestPage({}));
+    const seekerDashHtml = renderToStaticMarkup(
+      await UnitAdminTestDataPage({ searchParams: Promise.resolve({}) })
+    );
     expect(seekerDashHtml).toContain("403");
     expect(seekerDashHtml).toContain("Unauthorized Access");
-
-    const seekerSettingsHtml = renderToStaticMarkup(await SettingsTestPage());
-    expect(seekerSettingsHtml).toContain("403");
-    expect(seekerSettingsHtml).toContain("Unauthorized Access");
 
     const seekerApiGet = await testDataGet(
       new NextRequest("http://localhost:3000/api/admin/test-data?module=profiles")
@@ -272,17 +245,13 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
 
     // 3. Admin GET loads page identifying module and explicit "Add test data" action with ZERO DB writes
     mockSessionHolder.user = adminUser;
-    for (const mod of ["profiles", "seekers", "submissions", "seeker-submissions"] as const) {
+    for (const mod of ["profiles", "seekers", "submissions", "seeker-submissions", "settings"] as const) {
       const html = renderToStaticMarkup(
-        await DashboardTestPage({ searchParams: Promise.resolve({ module: mod }) })
+        await UnitAdminTestDataPage({ searchParams: Promise.resolve({ module: mod }) })
       );
       expect(html).toContain("Add test data");
       expect(html).toContain("Module Test Data Workflow");
     }
-
-    const settingsHtml = renderToStaticMarkup(await SettingsTestPage());
-    expect(settingsHtml).toContain("UnitAdmin Settings (Unit Config) — Test Data");
-    expect(settingsHtml).toContain("Add test data");
 
     // Verify GET wrote nothing to any store
     expect((await profileStore.listProfiles({ includeTest: true })).total).toBe(0);
@@ -373,8 +342,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
   });
 
   it("blocks test routes and seeding in production environments or when database appears to be production", async () => {
-    const DashboardTestPage = (await import("@/app/adminDahsboard/test/page")).default;
-    const SettingsTestPage = (await import("@/app/admin/settings/test/page")).default;
+    const UnitAdminTestDataPage = (await import("@/app/unitadmin/test/page")).default;
     const { GET: testDataGet, POST: testDataPost } = await import("@/app/api/admin/test-data/route");
 
     mockSessionHolder.user = adminUser;
@@ -382,8 +350,9 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
 
     // 1. NODE_ENV=production -> 404 / notFound() / service refusal
     (process.env as Record<string, string | undefined>).NODE_ENV = "production";
-    await expect(DashboardTestPage({})).rejects.toThrow("NEXT_NOT_FOUND");
-    await expect(SettingsTestPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(
+      UnitAdminTestDataPage({ searchParams: Promise.resolve({}) })
+    ).rejects.toThrow("NEXT_NOT_FOUND");
     expect(
       (
         await testDataGet(
@@ -417,7 +386,9 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     process.env.FIREBASE_CLIENT_EMAIL = "firebase-adminsdk@vastalliance-prod.iam.gserviceaccount.com";
 
     expect(() => assertSafeTestDataEnvironment()).toThrow(TestDataEnvironmentError);
-    const blockedPageHtml = renderToStaticMarkup(await DashboardTestPage({}));
+    const blockedPageHtml = renderToStaticMarkup(
+      await UnitAdminTestDataPage({ searchParams: Promise.resolve({}) })
+    );
     expect(blockedPageHtml).toContain("Test Data Workflow Disabled (Safety Guard)");
     expect(blockedPageHtml).not.toContain("Add test data");
 

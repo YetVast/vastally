@@ -360,7 +360,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     });
     expect(retainedProfile?.profileId).toBe(createdProfile.profileId);
 
-    // 7. Admin canonical user routes to /adminDahsboard after callback
+    // 7. VMVAdmin canonical user routes to /vmv-admin after callback
     const adminSigninRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
     const adminAuthUrl = new URL(adminSigninRes.headers.get("location")!);
     const adminFlowCookie = getCookieHeaderValue(adminSigninRes, OAUTH_COOKIE_NAME)!;

@@ -30,7 +30,7 @@ describe("VastAlliance Central Yet Vast Auth GitHub Storage Integration", () => 
 
   const adminUser: VastSessionUser = {
     yvUserId: "yvnowyv",
-    role: "ADMIN",
+    role: "VMV_ADMIN",
     displayName: "Admin",
     email: "admin@yetvast.com",
     provider: "google",
@@ -64,6 +64,7 @@ describe("VastAlliance Central Yet Vast Auth GitHub Storage Integration", () => 
     ghConnectionStore = new InMemoryGitHubConnectionStore();
     setGitHubConnectionStoreForTesting(ghConnectionStore);
 
+    process.env.YETVAST_VMV_ADMIN_USER_IDS = "yvnowyv";
     process.env.YETVAST_AUTH_ORIGIN = "https://auth.yetvast.com";
     process.env.NEXT_PUBLIC_APP_ORIGIN = "http://localhost:3000";
     process.env.YETVAST_AUTH_CLIENT_SECRET = "va-secret-for-central-broker-tests";

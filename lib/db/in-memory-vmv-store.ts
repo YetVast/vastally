@@ -2,32 +2,24 @@ import type {
   SessionRevocationRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
-  UnitApplicationRecord,
-  UnitApplicationStatus,
   UnitRecord,
-  VmvAuditLogRecord,
-  VmvPlatformSettingsRecord,
 } from "@/types/vmv";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 
 export interface VmvControlPlaneSnapshot {
   units: Record<string, UnitRecord>;
   unitSlugIndex: Record<string, string>;
-  applications: Record<string, UnitApplicationRecord>;
   unitAdmins: Record<string, UnitAdminAssignmentRecord>;
-  platformSettings: VmvPlatformSettingsRecord | null;
-  auditLogs: Record<string, VmvAuditLogRecord>;
   sessionRevocations: Record<string, SessionRevocationRecord>;
+  idempotencyKeys?: Record<string, string>;
 }
 
 export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   private units = new Map<string, UnitRecord>();
   private unitSlugIndex = new Map<string, string>(); // slug -> unitId
-  private applications = new Map<string, UnitApplicationRecord>();
   private unitAdmins = new Map<string, UnitAdminAssignmentRecord>();
-  private platformSettings: VmvPlatformSettingsRecord | null = null;
-  private auditLogs = new Map<string, VmvAuditLogRecord>();
   private sessionRevocations = new Map<string, SessionRevocationRecord>();
+  private idempotencyKeys = new Map<string, string>(); // key -> unitId
   private mutexChain: Promise<void> = Promise.resolve();
 
   private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -45,17 +37,8 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
         Array.from(this.units.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
       ),
       unitSlugIndex: Object.fromEntries(this.unitSlugIndex.entries()),
-      applications: Object.fromEntries(
-        Array.from(this.applications.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
-      ),
       unitAdmins: Object.fromEntries(
         Array.from(this.unitAdmins.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
-      ),
-      platformSettings: this.platformSettings
-        ? JSON.parse(JSON.stringify(this.platformSettings))
-        : null,
-      auditLogs: Object.fromEntries(
-        Array.from(this.auditLogs.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
       ),
       sessionRevocations: Object.fromEntries(
         Array.from(this.sessionRevocations.entries()).map(([k, v]) => [
@@ -63,19 +46,16 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
           JSON.parse(JSON.stringify(v)),
         ])
       ),
+      idempotencyKeys: Object.fromEntries(this.idempotencyKeys.entries()),
     };
   }
 
   importSnapshot(data?: Partial<VmvControlPlaneSnapshot> | null): void {
     this.units.clear();
     this.unitSlugIndex.clear();
-    this.applications.clear();
     this.unitAdmins.clear();
-    this.auditLogs.clear();
     this.sessionRevocations.clear();
-    this.platformSettings = data?.platformSettings
-      ? JSON.parse(JSON.stringify(data.platformSettings))
-      : null;
+    this.idempotencyKeys.clear();
 
     for (const [k, v] of Object.entries(data?.units || {})) {
       this.units.set(k, JSON.parse(JSON.stringify(v)));
@@ -83,17 +63,14 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     for (const [k, v] of Object.entries(data?.unitSlugIndex || {})) {
       this.unitSlugIndex.set(k, v);
     }
-    for (const [k, v] of Object.entries(data?.applications || {})) {
-      this.applications.set(k, JSON.parse(JSON.stringify(v)));
-    }
     for (const [k, v] of Object.entries(data?.unitAdmins || {})) {
       this.unitAdmins.set(k, JSON.parse(JSON.stringify(v)));
     }
-    for (const [k, v] of Object.entries(data?.auditLogs || {})) {
-      this.auditLogs.set(k, JSON.parse(JSON.stringify(v)));
-    }
     for (const [k, v] of Object.entries(data?.sessionRevocations || {})) {
       this.sessionRevocations.set(k, JSON.parse(JSON.stringify(v)));
+    }
+    for (const [k, v] of Object.entries(data?.idempotencyKeys || {})) {
+      this.idempotencyKeys.set(k, v);
     }
   }
 
@@ -113,6 +90,9 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
       const cloned: UnitRecord = JSON.parse(JSON.stringify(unit));
       this.units.set(unit.unitId, cloned);
       this.unitSlugIndex.set(unit.slug, unit.unitId);
+      if (cloned.idempotencyKey) {
+        this.idempotencyKeys.set(cloned.idempotencyKey, cloned.unitId);
+      }
       return { created: true, unit: JSON.parse(JSON.stringify(cloned)) };
     });
   }
@@ -141,7 +121,6 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
         }
         this.unitSlugIndex.delete(existing.slug);
         this.unitSlugIndex.set(updated.slug, unitId);
-        // Keep denormalized unitSlug updated on assignments
         for (const [assignId, assign] of this.unitAdmins.entries()) {
           if (assign.unitId === unitId) {
             this.unitAdmins.set(assignId, { ...assign, unitSlug: updated.slug });
@@ -167,36 +146,22 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.getUnitById(unitId);
   }
 
+  async getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null> {
+    if (!idempotencyKey) return null;
+    const unitId = this.idempotencyKeys.get(idempotencyKey);
+    if (!unitId) return null;
+    return this.getUnitById(unitId);
+  }
+
+  async saveIdempotencyKey(idempotencyKey: string, unitId: string): Promise<void> {
+    if (!idempotencyKey) return;
+    this.idempotencyKeys.set(idempotencyKey, unitId);
+  }
+
   async listUnits(): Promise<UnitRecord[]> {
     return Array.from(this.units.values())
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .map((u) => JSON.parse(JSON.stringify(u)));
-  }
-
-  async saveApplication(application: UnitApplicationRecord): Promise<void> {
-    this.applications.set(application.applicationId, JSON.parse(JSON.stringify(application)));
-  }
-
-  async getApplicationById(applicationId: string): Promise<UnitApplicationRecord | null> {
-    const app = this.applications.get(applicationId);
-    return app ? JSON.parse(JSON.stringify(app)) : null;
-  }
-
-  async listApplications(status?: UnitApplicationStatus): Promise<UnitApplicationRecord[]> {
-    let list = Array.from(this.applications.values());
-    if (status) {
-      list = list.filter((a) => a.status === status);
-    }
-    return list
-      .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime())
-      .map((a) => JSON.parse(JSON.stringify(a)));
-  }
-
-  async listApplicationsByApplicant(userId: string): Promise<UnitApplicationRecord[]> {
-    return Array.from(this.applications.values())
-      .filter((a) => a.applicantUserId === userId)
-      .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime())
-      .map((a) => JSON.parse(JSON.stringify(a)));
   }
 
   async saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void> {
@@ -265,25 +230,6 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     });
   }
 
-  async getPlatformSettings(): Promise<VmvPlatformSettingsRecord | null> {
-    return this.platformSettings ? JSON.parse(JSON.stringify(this.platformSettings)) : null;
-  }
-
-  async savePlatformSettings(settings: VmvPlatformSettingsRecord): Promise<void> {
-    this.platformSettings = JSON.parse(JSON.stringify(settings));
-  }
-
-  async appendAuditLog(log: VmvAuditLogRecord): Promise<void> {
-    this.auditLogs.set(log.id, JSON.parse(JSON.stringify(log)));
-  }
-
-  async listAuditLogs(limit = 30): Promise<VmvAuditLogRecord[]> {
-    return Array.from(this.auditLogs.values())
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, limit)
-      .map((l) => JSON.parse(JSON.stringify(l)));
-  }
-
   async saveSessionRevocation(record: SessionRevocationRecord): Promise<void> {
     this.sessionRevocations.set(record.key, JSON.parse(JSON.stringify(record)));
   }
@@ -296,10 +242,8 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   async clearAll(): Promise<void> {
     this.units.clear();
     this.unitSlugIndex.clear();
-    this.applications.clear();
     this.unitAdmins.clear();
-    this.platformSettings = null;
-    this.auditLogs.clear();
     this.sessionRevocations.clear();
+    this.idempotencyKeys.clear();
   }
 }

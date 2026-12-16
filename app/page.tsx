@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowRight,
   Building2,
-  PlusCircle,
   ShieldCheck,
   Sparkles,
   UserCheck,
@@ -42,7 +41,6 @@ export default async function HomePage({
           slug: legacy.slug,
           name: legacy.name,
           displayName: legacy.displayName,
-          description: legacy.description,
           status: legacy.status,
           theme: legacy.theme,
           features: legacy.features,
@@ -75,7 +73,6 @@ export default async function HomePage({
         </div>
       )}
 
-      {/* Hero Section */}
       <section
         style={{
           backgroundColor: "var(--card)",
@@ -160,26 +157,6 @@ export default async function HomePage({
           )}
 
           <Link
-            href="/apply"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              padding: "0.75rem 1.35rem",
-              backgroundColor: "var(--secondary)",
-              color: "var(--primary)",
-              border: "1px solid var(--brand-border)",
-              borderRadius: "var(--radius-md)",
-              fontSize: "0.92rem",
-              fontWeight: 600,
-              textDecoration: "none",
-            }}
-          >
-            <PlusCircle size={16} />
-            Apply to Launch a Unit
-          </Link>
-
-          <Link
             href="/feed"
             style={{
               display: "inline-flex",
@@ -199,7 +176,6 @@ export default async function HomePage({
         </div>
       </section>
 
-      {/* Role Context Cards */}
       {ctx?.platformRole === "VMV_ADMIN" && (
         <section
           style={{
@@ -221,8 +197,7 @@ export default async function HomePage({
                 VMVAdmin Platform Session ({ctx.userId})
               </div>
               <div style={{ fontSize: "0.85rem", color: "var(--muted-foreground)" }}>
-                Review pending unit applications, allocate slugs, configure units, and manage
-                UnitAdmins.
+                Create and manage matrimony units, authorized UnitAdmin emails, and selection assets.
               </div>
             </div>
           </div>
@@ -238,12 +213,12 @@ export default async function HomePage({
               textDecoration: "none",
             }}
           >
-            Open VMVAdmin Console →
+            Open VMVAdmin Units →
           </Link>
         </section>
       )}
 
-      {assignedUnits.length > 0 && (
+      {assignedUnits.length > 0 && ctx?.platformRole !== "VMV_ADMIN" && (
         <section
           style={{
             backgroundColor: "var(--card)",
@@ -257,13 +232,30 @@ export default async function HomePage({
         >
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
             <UserCheck size={18} color="var(--primary)" />
-            <span>Your Assigned UnitAdmin Workspaces</span>
+            <span>Your Assigned UnitAdmin Workspace</span>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
+            <Link
+              href="/unitadmin"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                padding: "0.55rem 1rem",
+                backgroundColor: "var(--primary)",
+                color: "var(--primary-foreground)",
+                borderRadius: "var(--radius-md)",
+                fontWeight: 600,
+                fontSize: "0.875rem",
+                textDecoration: "none",
+              }}
+            >
+              Open UnitAdmin Workspace →
+            </Link>
             {assignedUnits.map((u) => (
               <Link
                 key={u.unitId}
-                href={`/${encodeURIComponent(u.slug)}/admin`}
+                href={`/editunit/${encodeURIComponent(u.unitId)}`}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -278,24 +270,18 @@ export default async function HomePage({
                   textDecoration: "none",
                 }}
               >
-                {u.displayName} (/{u.slug}/admin) →
+                Edit {u.displayName} →
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      {/* Active Registered Matrimony Units */}
       <section style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
-          <h2 style={{ fontSize: "1.25rem", fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <Building2 size={20} color="var(--primary)" />
-            Active Matrimony Units ({activeUnits.length})
-          </h2>
-          <Link href="/apply" style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--primary)", textDecoration: "underline" }}>
-            Submit a Unit Application →
-          </Link>
-        </div>
+        <h2 style={{ fontSize: "1.25rem", fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <Building2 size={20} color="var(--primary)" />
+          Active Matrimony Units ({activeUnits.length})
+        </h2>
 
         {activeUnits.length === 0 ? (
           <div
@@ -308,12 +294,8 @@ export default async function HomePage({
               color: "var(--muted-foreground)",
             }}
           >
-            No additional active units are registered yet. VMVAdmin can create or approve units in{" "}
-            <code>/vmv-admin</code>, or applicants can submit a new unit request via{" "}
-            <Link href="/apply" style={{ color: "var(--primary)", fontWeight: 600 }}>
-              /apply
-            </Link>
-            .
+            No units are currently published. Authorized VMVAdmin operators can create units from{" "}
+            <code>/vmv-admin</code>.
           </div>
         ) : (
           <div
@@ -347,16 +329,6 @@ export default async function HomePage({
                       /{unit.slug}
                     </code>
                   </div>
-                  {unit.location && (
-                    <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", marginTop: "0.25rem" }}>
-                      {unit.location}
-                    </div>
-                  )}
-                  {unit.description && (
-                    <p style={{ fontSize: "0.875rem", color: "var(--muted-foreground)", margin: "0.6rem 0 0 0", lineHeight: 1.5 }}>
-                      {unit.description}
-                    </p>
-                  )}
                 </div>
 
                 <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>

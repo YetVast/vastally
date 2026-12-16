@@ -1,10 +1,14 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import fs from "fs/promises";
+import path from "path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import {
   resetAllStoresForTesting,
   setConfigStoreForTesting,
+  setGitHubConnectionStoreForTesting,
   setNotificationStoreForTesting,
   setProfileStoreForTesting,
   setSeekerStoreForTesting,
@@ -13,17 +17,29 @@ import {
   setVmvControlPlaneStoreForTesting,
 } from "@/lib/db";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
+import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
+import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
+import { resolveServerAuthContext } from "@/lib/auth/context";
 import { formatRoleLabel, resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { revokeSessionById } from "@/lib/auth/revocation";
-import { resolveServerAuthContext } from "@/lib/auth/context";
-import { validateUnitSlug } from "@/lib/vmv/slug";
-import { VastSessionUser } from "@/types/user";
+import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
+import { Navbar } from "@/components/layout/Navbar";
+import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
+import { VmvAdminNav } from "@/components/vmv/VmvAdminNav";
+import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
+import VmvAdminUnitsPage from "@/app/vmv-admin/page";
+import VmvAdminCreateUnitPage from "@/app/vmv-admin/editunit/page";
+import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
+import UnitAdminDashboardPage from "@/app/unitadmin/page";
+import EditAssignedUnitPage from "@/app/editunit/[unitId]/page";
+import type { VastSessionUser } from "@/types/user";
+import type { UnitRecord } from "@/types/vmv";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
@@ -45,12 +61,125 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   usePathname: vi.fn(() => "/vmv-admin"),
-  useRouter: vi.fn(() => ({ push: vi.fn() })),
+  useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
-describe("Unified VastMatchesVerse (VMVAdmin Control Plane, RBAC & Session Revocation)", () => {
+const VALID_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function installMockCentralGitHub(options?: { failOnPathSubstring?: string }) {
+  const repoFiles = new Map<string, { sha: string; contentBase64: string }>();
+  const deletedPaths: string[] = [];
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || "GET").toUpperCase();
+
+    if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
+      return new Response(
+        JSON.stringify({
+          applicationId: "vastalliance-test-app",
+          name: "VastAlliance",
+          primaryOrigin: "http://localhost:3000",
+          callbackUrl: "http://localhost:3000/api/auth/callback",
+          status: "APPROVED",
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url === "https://auth.yetvast.com/api/services/github/token") {
+      return new Response(
+        JSON.stringify({
+          grantId: "ghgrant_vmv_1",
+          applicationId: "vastalliance-test-app",
+          tenancyMode: "app_delegated",
+          accessToken: "ghs_vmv_mock_token",
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          authMechanism: "github_app_installation",
+          githubLogin: "yvs-admin-gh",
+          githubAccountId: "999",
+          scopes: [],
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (method === "GET" && url.endsWith(`/repos/yvs-admin-gh/${DATA_REPO_NAME}`)) {
+      return new Response(
+        JSON.stringify({
+          id: 9001,
+          name: DATA_REPO_NAME,
+          full_name: `yvs-admin-gh/${DATA_REPO_NAME}`,
+          private: true,
+          default_branch: "main",
+          owner: { login: "yvs-admin-gh" },
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes("/contents/")) {
+      const encodedPath = url.split("/contents/")[1]!.split("?")[0]!;
+      const repoPath = decodeURIComponent(encodedPath);
+
+      if (method === "GET") {
+        const existing = repoFiles.get(repoPath);
+        if (!existing) {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            type: "file",
+            name: repoPath.split("/").pop() || "file",
+            path: repoPath,
+            sha: existing.sha,
+            content: existing.contentBase64,
+            encoding: "base64",
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (method === "PUT") {
+        if (options?.failOnPathSubstring && repoPath.includes(options.failOnPathSubstring)) {
+          return new Response(JSON.stringify({ message: "Simulated GitHub upload error" }), {
+            status: 500,
+          });
+        }
+        const parsed = JSON.parse(String(init?.body || "{}")) as { content?: string };
+        const sha = `sha_${repoFiles.size + 1}`;
+        repoFiles.set(repoPath, {
+          sha,
+          contentBase64: parsed.content || "",
+        });
+        return new Response(
+          JSON.stringify({
+            content: { path: repoPath, sha, html_url: `https://github.com/${repoPath}` },
+          }),
+          { status: 201 }
+        );
+      }
+
+      if (method === "DELETE") {
+        repoFiles.delete(repoPath);
+        deletedPaths.push(repoPath);
+        return new Response(JSON.stringify({ commit: { sha: "del_sha" } }), { status: 200 });
+      }
+    }
+
+    return new Response("Unexpected upstream call", { status: 500 });
+  });
+
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return { repoFiles, deletedPaths };
+}
+
+describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security Boundaries", () => {
+  const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
   let vmvStore: InMemoryVmvControlPlaneStore;
+  let ghConnectionStore: InMemoryGitHubConnectionStore;
 
   const vmvAdminUser: VastSessionUser = {
     yvUserId: "vmv_boss_01",
@@ -62,14 +191,24 @@ describe("Unified VastMatchesVerse (VMVAdmin Control Plane, RBAC & Session Revoc
     sessionId: "sess_vmv_01",
   };
 
-  const applicantUser: VastSessionUser = {
-    yvUserId: "applicant_01",
+  const unitAdminA: VastSessionUser = {
+    yvUserId: "yv_bhagaswami_admin",
     role: "SEEKER",
-    displayName: "Bhagaswami Operator",
-    email: "operator@bhagaswami.org",
+    displayName: "Bhagaswami Admin",
+    email: "bhagaswami@example.com",
     provider: "google",
     authenticatedAt: new Date().toISOString(),
-    sessionId: "sess_op_01",
+    sessionId: "sess_bhag_01",
+  };
+
+  const unitAdminB: VastSessionUser = {
+    yvUserId: "yv_royal_admin",
+    role: "SEEKER",
+    displayName: "Royal Admin",
+    email: "royal@example.com",
+    provider: "google",
+    authenticatedAt: new Date().toISOString(),
+    sessionId: "sess_royal_01",
   };
 
   const plainSeeker: VastSessionUser = {
@@ -82,294 +221,555 @@ describe("Unified VastMatchesVerse (VMVAdmin Control Plane, RBAC & Session Revoc
     sessionId: "sess_seeker_99",
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env = {
       ...savedEnv,
       NODE_ENV: "test",
       YETVAST_VMV_ADMIN_USER_IDS: "vmv_boss_01",
       SESSION_SECRET: "vmv-platform-test-secret-2026",
+      YETVAST_AUTH_ORIGIN: "https://auth.yetvast.com",
+      NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",
+      YETVAST_AUTH_CLIENT_SECRET: "vmv-platform-client-secret",
+      GITHUB_REPO_BRANCH: "main",
     };
+    clearApplicationDiscoveryCache();
 
     vmvStore = new InMemoryVmvControlPlaneStore();
+    ghConnectionStore = new InMemoryGitHubConnectionStore();
     setVmvControlPlaneStoreForTesting(vmvStore);
+    setGitHubConnectionStoreForTesting(ghConnectionStore);
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSeekerStoreForTesting(new InMemorySeekerStore());
     setSubmissionStoreForTesting(new InMemorySubmissionStore());
     setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
+
+    await ghConnectionStore.saveConnection({
+      id: "github_storage",
+      grantId: "ghgrant_vmv_1",
+      githubLogin: "yvs-admin-gh",
+      githubUserId: "999",
+      repoName: DATA_REPO_NAME,
+      repoId: 9001,
+      repoFullName: `yvs-admin-gh/${DATA_REPO_NAME}`,
+      isPrivate: true,
+      defaultBranch: "main",
+      connectedByYvUserId: "vmv_boss_01",
+      connectedAt: "2026-12-01T08:00:00Z",
+      updatedAt: "2026-12-01T08:00:00Z",
+      status: "CONNECTED",
+    });
+
     mockSessionHolder.user = null;
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     process.env = { ...savedEnv };
     resetAllStoresForTesting();
     vi.clearAllMocks();
   });
 
-  it("enforces standardized VMVAdmin / UnitAdmin / Seeker terminology and slug validation", () => {
+  it("enforces standardized VMVAdmin / UnitAdmin / Seeker labels, slug auto-normalization, and removed obsolete routes", async () => {
     expect(formatRoleLabel("VMV_ADMIN")).toBe("VMVAdmin");
     expect(formatRoleLabel("UNIT_ADMIN")).toBe("UnitAdmin");
     expect(formatRoleLabel("ADMIN")).toBe("UnitAdmin");
     expect(formatRoleLabel("SEEKER")).toBe("Seeker");
     expect(formatRoleLabel("MATCH_SEEKER")).toBe("Seeker");
 
-    expect(validateUnitSlug("bhagaswami").valid).toBe(true);
-    expect(validateUnitSlug("ktb-matrimony").valid).toBe(true);
+    expect(normalizeUnitSlug("Bhagaswami Matrimony")).toBe("bhagaswami-matrimony");
+    expect(validateUnitSlug("bhagaswami-matrimony").valid).toBe(true);
     expect(validateUnitSlug("vmv-admin").valid).toBe(false);
-    expect(validateUnitSlug("api").valid).toBe(false);
-    expect(validateUnitSlug("ab").valid).toBe(false);
-    expect(validateUnitSlug("!!!").valid).toBe(false);
+    expect(validateUnitSlug("unitadmin").valid).toBe(false);
+    expect(validateUnitSlug("editunit").valid).toBe(false);
+    expect(validateUnitSlug("admin").valid).toBe(false);
+
+    // Obsolete routes & modules MUST NOT exist
+    const obsoletePaths = [
+      "app/admin/route.ts",
+      "app/admin/settings/page.tsx",
+      "app/adminDahsboard/page.tsx",
+      "app/apply/page.tsx",
+      "app/vmv-admin/applications/page.tsx",
+      "app/vmv-admin/unit-admins/page.tsx",
+      "app/vmv-admin/settings/page.tsx",
+      "app/vmv-admin/units/page.tsx",
+      "app/api/unit-applications/route.ts",
+      "app/api/vmv-admin/overview/route.ts",
+      "app/api/vmv-admin/applications/route.ts",
+      "app/api/vmv-admin/unit-admins/route.ts",
+      "app/api/vmv-admin/settings/route.ts",
+      "app/api/units/[unitSlug]/github/connect/route.ts",
+    ];
+    for (const rel of obsoletePaths) {
+      await expect(fs.access(path.resolve(process.cwd(), rel))).rejects.toThrow();
+    }
   });
 
-  it("runs complete unit application lifecycle (SUBMITTED -> UNDER_REVIEW -> APPROVED -> ACTIVE) and REJECTED path", async () => {
-    const { POST: applyPost, GET: applyListOwn } = await import(
-      "@/app/api/unit-applications/route"
-    );
-    const { GET: vmvAppsGet } = await import("@/app/api/vmv-admin/applications/route");
-    const { POST: reviewPost } = await import(
-      "@/app/api/vmv-admin/applications/[applicationId]/review/route"
-    );
-    const { GET: publicUnitsGet } = await import("@/app/api/units/route");
-    const { GET: overviewGet } = await import("@/app/api/vmv-admin/overview/route");
+  it("renders minimal VMVAdmin UI (Units + Add Unit + Sign Out only) and removes obsolete fields from UnitEditorForm", () => {
+    const vmvNavHtml = renderToStaticMarkup(React.createElement(VmvAdminNav));
+    expect(vmvNavHtml).toContain("Units");
+    expect(vmvNavHtml).toContain('href="/vmv-admin/editunit"');
+    expect(vmvNavHtml).not.toContain("Unit Applications");
+    expect(vmvNavHtml).not.toContain("Overview");
+    expect(vmvNavHtml).not.toContain("Platform Settings");
 
-    // Initial overview reports authentic zeros
-    mockSessionHolder.user = vmvAdminUser;
-    const initOverview = await (await overviewGet()).json();
-    expect(initOverview.overview.totalUnits).toBe(0);
-    expect(initOverview.overview.pendingApplications).toBe(0);
-
-    // Applicant submits unit application
-    mockSessionHolder.user = applicantUser;
-    const applyRes = await applyPost(
-      new NextRequest("http://localhost:3000/api/unit-applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          proposedName: "Bhagaswami Matrimony",
-          proposedDisplayName: "Bhagaswami Matrimony Unit",
-          proposedSlug: "bhagaswami",
-          contactPhone: "+91 9876543210",
-          communityOrRegion: "Maharashtra",
-          notes: "Community matrimony unit request",
-        }),
+    const topNavHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: vmvAdminUser,
+        platformRole: "VMV_ADMIN",
       })
     );
-    expect(applyRes.status).toBe(201);
-    const createdApp = (await applyRes.json()).application;
-    expect(createdApp.status).toBe("SUBMITTED");
-    expect(createdApp.proposedSlug).toBe("bhagaswami");
+    expect(topNavHtml).toContain("Units");
+    expect(topNavHtml).toContain("Add Unit");
+    expect(topNavHtml).toContain("Sign Out");
+    expect(topNavHtml).not.toContain("Applications");
 
-    // Applicant can list own submitted applications
-    const ownList = await (await applyListOwn()).json();
-    expect(ownList.applications).toHaveLength(1);
-
-    // Non-VMVAdmin cannot review applications
-    const badReviewRes = await reviewPost(
-      new NextRequest(
-        `http://localhost:3000/api/vmv-admin/applications/${createdApp.applicationId}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "APPROVE", slug: "bhagaswami" }),
-        }
-      ),
-      { params: Promise.resolve({ applicationId: createdApp.applicationId }) }
-    );
-    expect(badReviewRes.status).toBe(403);
-
-    // VMVAdmin moves to UNDER_REVIEW -> APPROVED (creating unit in PENDING_SETUP) -> ACTIVATE
-    mockSessionHolder.user = vmvAdminUser;
-    const appsBefore = await (await vmvAppsGet(new NextRequest("http://localhost:3000/api/vmv-admin/applications"))).json();
-    expect(appsBefore.applications).toHaveLength(1);
-
-    const underReviewRes = await reviewPost(
-      new NextRequest(
-        `http://localhost:3000/api/vmv-admin/applications/${createdApp.applicationId}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "MARK_UNDER_REVIEW" }),
-        }
-      ),
-      { params: Promise.resolve({ applicationId: createdApp.applicationId }) }
-    );
-    expect(underReviewRes.status).toBe(200);
-    expect((await underReviewRes.json()).application.status).toBe("UNDER_REVIEW");
-
-    const approveRes = await reviewPost(
-      new NextRequest(
-        `http://localhost:3000/api/vmv-admin/applications/${createdApp.applicationId}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "APPROVE",
-            slug: "bhagaswami",
-            displayName: "Bhagaswami Matrimony Unit",
-            unitAdminEmail: "operator@bhagaswami.org",
-            activateUnit: false,
-          }),
-        }
-      ),
-      { params: Promise.resolve({ applicationId: createdApp.applicationId }) }
-    );
-    expect(approveRes.status).toBe(200);
-    const approveJson = await approveRes.json();
-    expect(approveJson.application.status).toBe("APPROVED");
-    expect(approveJson.unit.status).toBe("PENDING_SETUP");
-
-    // Before activation, unit is NOT listed in public /api/units
-    const pubBefore = await (await publicUnitsGet()).json();
-    expect(pubBefore.units).toHaveLength(0);
-
-    // Activate unit
-    const activateRes = await reviewPost(
-      new NextRequest(
-        `http://localhost:3000/api/vmv-admin/applications/${createdApp.applicationId}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "ACTIVATE" }),
-        }
-      ),
-      { params: Promise.resolve({ applicationId: createdApp.applicationId }) }
-    );
-    expect(activateRes.status).toBe(200);
-    const activateJson = await activateRes.json();
-    expect(activateJson.application.status).toBe("ACTIVE");
-    expect(activateJson.unit.status).toBe("ACTIVE");
-
-    // Now listed in public units
-    const pubAfter = await (await publicUnitsGet()).json();
-    expect(pubAfter.units.map((u: { slug: string }) => u.slug)).toEqual(["bhagaswami"]);
-
-    // Rejection workflow on second application
-    mockSessionHolder.user = plainSeeker;
-    const secondAppRes = await applyPost(
-      new NextRequest("http://localhost:3000/api/unit-applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          proposedName: "Duplicate Slug Test",
-          proposedSlug: "rejectedunit",
-          contactPhone: "+91 9123456789",
-        }),
+    const listHtml = renderToStaticMarkup(
+      React.createElement(VmvUnitsListClient, {
+        initialUnits: [],
+        initialGitHubStatus: {
+          connected: true,
+          repoName: DATA_REPO_NAME,
+          repoExists: true,
+          repoPrivate: true,
+          repoOwnerMatch: true,
+          connectionStatus: "READY",
+        },
       })
     );
-    const secondApp = (await secondAppRes.json()).application;
+    expect(listHtml).toContain('href="/vmv-admin/editunit"');
+    expect(listHtml).toContain(DATA_REPO_NAME);
+    expect(listHtml).not.toContain("Total Seekers");
+    expect(listHtml).not.toContain("Pending Applications");
 
-    mockSessionHolder.user = vmvAdminUser;
-    const rejectRes = await reviewPost(
-      new NextRequest(
-        `http://localhost:3000/api/vmv-admin/applications/${secondApp.applicationId}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "REJECT",
-            rejectionReason: "Incomplete organization verification.",
-          }),
-        }
-      ),
-      { params: Promise.resolve({ applicationId: secondApp.applicationId }) }
+    const editorHtml = renderToStaticMarkup(
+      React.createElement(UnitEditorForm, {
+        mode: "create",
+        actorRole: "VMV_ADMIN",
+        submitApiUrl: "/api/vmv-admin/units",
+        backHref: "/vmv-admin",
+      })
     );
-    expect(rejectRes.status).toBe(200);
-    expect((await rejectRes.json()).application.status).toBe("REJECTED");
+    expect(editorHtml).toContain("Unit Name");
+    expect(editorHtml).toContain("Unit Slug");
+    expect(editorHtml).toContain("UnitAdmin Email Addresses");
+    expect(editorHtml).toContain("Add Email");
+    expect(editorHtml).toContain("UnitAdmin Phone Number");
+    expect(editorHtml).toContain("Bride Selection Image");
+    expect(editorHtml).toContain("Groom Selection Image");
+    expect(editorHtml).toContain("Preview");
+    // Removed obsolete fields
+    expect(editorHtml).not.toContain("Display Name");
+    expect(editorHtml).not.toContain("Location / Community");
+    expect(editorHtml).not.toContain("Initial UnitAdmin Yet Vast ID");
+    expect(editorHtml).not.toContain("Data Store Isolation");
+    expect(editorHtml).not.toContain("Activate unit immediately");
   });
 
-  it("blocks Seekers and UnitAdmins from VMVAdmin APIs and /vmv-admin SSR layout", async () => {
-    const { GET: overviewGet } = await import("@/app/api/vmv-admin/overview/route");
-    const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
-    const { PATCH: settingsPatch } = await import("@/app/api/vmv-admin/settings/route");
-    const VmvAdminLayout = (await import("@/app/vmv-admin/layout")).default;
+  it("enforces complete security & validation matrix (1..15)", async () => {
+    const { repoFiles } = installMockCentralGitHub();
+    const { GET: unitsGet, POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
+    const { GET: unitGet, PATCH: unitPatch } = await import(
+      "@/app/api/vmv-admin/units/[unitId]/route"
+    );
+    const { PATCH: unitAdminPatch } = await import("@/app/api/unitadmin/units/[unitId]/route");
+    const { GET: validateSlugGet } = await import("@/app/api/units/validate-slug/route");
+    const { GET: ghConnectGet } = await import("@/app/api/github/connect/route");
+    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
 
-    // 1. Unauthenticated -> 401 on API, redirect on layout
+    // 1. Unauthenticated user accessing /vmv-admin, /vmv-admin/editunit, and APIs
     mockSessionHolder.user = null;
-    expect((await overviewGet()).status).toBe(401);
+    await expect(
+      VmvAdminUnitsPage({ searchParams: Promise.resolve({}) })
+    ).rejects.toThrow("NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin");
+    await expect(VmvAdminCreateUnitPage()).rejects.toThrow(
+      "NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin/editunit"
+    );
+    expect((await unitsGet()).status).toBe(401);
+
+    // 2. Seeker accessing VMVAdmin APIs -> 403
+    mockSessionHolder.user = plainSeeker;
+    expect((await unitsGet()).status).toBe(403);
     expect(
       (
         await unitsPost(
           new NextRequest("http://localhost:3000/api/vmv-admin/units", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: "X", slug: "xunit" }),
+            body: JSON.stringify({
+              name: "Forbidden Unit",
+              slug: "forbidden",
+              unitAdminEmails: ["x@example.com"],
+            }),
           })
         )
       ).status
-    ).toBe(401);
-    await expect(VmvAdminLayout({ children: React.createElement("div", null, "ok") })).rejects.toThrow(
-      /NEXT_REDIRECT/
+    ).toBe(403);
+    expect(
+      (await vmvGhConnectGet(new NextRequest("http://localhost:3000/api/vmv-admin/github/connect")))
+        .status
+    ).toBe(403);
+
+    // 3. VMVAdmin creates two units with multiple UnitAdmin emails, phone, and selection images
+    mockSessionHolder.user = vmvAdminUser;
+    const createPayloadA = {
+      name: "Bhagaswami Matrimony",
+      slug: "bhagaswami-matrimony",
+      unitAdminEmails: ["Bhagaswami@Example.com", "co-admin@example.com"],
+      unitAdminPhone: "+91 98765 43210",
+      brideImageAction: "UPLOAD",
+      brideSelectionImageBase64: VALID_PNG_BASE64,
+      brideSelectionImageMimeType: "image/png",
+      idempotencyKey: "idem_proceed_create_bhagaswami_1",
+    };
+
+    const createResA = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(createPayloadA),
+      })
+    );
+    expect(createResA.status).toBe(201);
+    const createdA = await createResA.json();
+    const unitA = createdA.unit as UnitRecord;
+    expect(unitA.name).toBe("Bhagaswami Matrimony");
+    expect(unitA.slug).toBe("bhagaswami-matrimony");
+    expect(unitA.unitAdminEmails).toEqual(["bhagaswami@example.com", "co-admin@example.com"]);
+    expect(unitA.unitAdminPhone).toBe("+91 98765 43210");
+    expect(unitA.brideSelectionImagePath).toBe(
+      `appData/units/${unitA.unitId}/unitdata/bride-selection-image.png`
+    );
+    expect(repoFiles.has(`appData/units/${unitA.unitId}/unitdata/unit.json`)).toBe(true);
+    expect(repoFiles.has(`appData/units/${unitA.unitId}/biodata/.gitkeep`)).toBe(true);
+    expect(repoFiles.has(`appData/units/${unitA.unitId}/unitdata/bride-selection-image.png`)).toBe(
+      true
     );
 
-    // 2. Provision a UnitAdmin
-    mockSessionHolder.user = vmvAdminUser;
-    const createRes = await unitsPost(
+    // 15. Repeated Proceed requests with same idempotencyKey MUST NOT create duplicates!
+    const duplicateProceedRes = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(createPayloadA),
+      })
+    );
+    expect(duplicateProceedRes.status).toBe(200);
+    const dedupData = await duplicateProceedRes.json();
+    expect(dedupData.deduplicated).toBe(true);
+    expect(dedupData.unit.unitId).toBe(unitA.unitId);
+    expect(await vmvStore.listUnits()).toHaveLength(1);
+
+    // 12. Duplicate slug creation -> 409 & validate-slug returns available: false
+    const slugCheckRes = await validateSlugGet(
+      new NextRequest("http://localhost:3000/api/units/validate-slug?slug=bhagaswami-matrimony")
+    );
+    expect((await slugCheckRes.json()).available).toBe(false);
+
+    const dupSlugRes = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Another Bhagaswami",
+          slug: "bhagaswami-matrimony",
+          unitAdminEmails: ["other@example.com"],
+        }),
+      })
+    );
+    expect(dupSlugRes.status).toBe(409);
+
+    // 13. Duplicate or invalid emails -> 400
+    const dupEmailRes = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Duplicate Email Unit",
+          slug: "dup-email-unit",
+          unitAdminEmails: ["same@example.com", "SAME@example.com"],
+        }),
+      })
+    );
+    expect(dupEmailRes.status).toBe(400);
+
+    // Create second unit for UnitAdmin B
+    const createResB = await unitsPost(
       new NextRequest("http://localhost:3000/api/vmv-admin/units", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: "Royal Matrimony",
-          slug: "royalmatrimony",
-          activateImmediately: true,
-          initialUnitAdminUserId: "unit_admin_royal",
-          initialUnitAdminEmail: "royaladmin@example.com",
+          slug: "royal-matrimony",
+          unitAdminEmails: ["royal@example.com"],
         }),
       })
     );
-    expect(createRes.status).toBe(201);
+    expect(createResB.status).toBe(201);
+    const unitB = (await createResB.json()).unit as UnitRecord;
 
-    // 3. UnitAdmin trying VMVAdmin endpoints or layout -> strictly 403
-    mockSessionHolder.user = {
-      yvUserId: "unit_admin_royal",
-      role: "UNIT_ADMIN",
-      displayName: "Royal Operator",
-      email: "royaladmin@example.com",
-      provider: "google",
-      authenticatedAt: new Date().toISOString(),
-      sessionId: "sess_royal_admin",
-    };
+    // Seed an existing biodata file in unit A to prove edits preserve biodata files
+    repoFiles.set(`appData/units/${unitA.unitId}/biodata/SUB_TEST/bio.pdf`, {
+      sha: "sha_bio",
+      contentBase64: "JVBERi0=",
+    });
 
-    expect((await overviewGet()).status).toBe(403);
+    // VMVAdmin edits unit A via /vmv-admin/editunit/[unitId] & PATCH
+    const vmvEditPageHtml = renderToStaticMarkup(
+      await VmvAdminEditUnitPage({
+        params: Promise.resolve({ unitId: unitA.unitId }),
+        searchParams: Promise.resolve({ created: "1" }),
+      })
+    );
+    expect(vmvEditPageHtml).toContain("Bhagaswami Matrimony");
+    expect(vmvEditPageHtml).toContain("Unit created and saved");
+
+    const vmvPatchRes = await unitPatch(
+      new NextRequest(`http://localhost:3000/api/vmv-admin/units/${unitA.unitId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Bhagaswami Matrimony Updated",
+          slug: "bhagaswami-matrimony",
+          unitAdminEmails: ["bhagaswami@example.com", "extra@example.com"],
+          unitAdminPhone: "+91 98765 00000",
+          groomImageAction: "UPLOAD",
+          groomSelectionImageBase64: VALID_PNG_BASE64,
+          groomSelectionImageMimeType: "image/png",
+        }),
+      }),
+      { params: Promise.resolve({ unitId: unitA.unitId }) }
+    );
+    expect(vmvPatchRes.status).toBe(200);
+    expect(repoFiles.has(`appData/units/${unitA.unitId}/biodata/SUB_TEST/bio.pdf`)).toBe(true);
+    expect(repoFiles.has(`appData/units/${unitA.unitId}/unitdata/groom-selection-image.png`)).toBe(
+      true
+    );
+
+    // 4. UnitAdmin email resolution through Yet Vast Auth & accessing /unitadmin + /editunit/[ownUnitId]
+    mockSessionHolder.user = unitAdminA;
+    const ownResolved = await resolveServerAuthContext();
+    expect(ownResolved.context?.platformRole).toBe("UNIT_ADMIN");
+    expect(ownResolved.context?.assignedUnitIds).toEqual([unitA.unitId]);
+
+    const ownUnitAdminHtml = renderToStaticMarkup(
+      await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
+    );
+    expect(ownUnitAdminHtml).toContain("Bhagaswami Matrimony Updated — UnitAdmin Dashboard");
+
+    const ownEditHtml = renderToStaticMarkup(
+      await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitA.unitId }) })
+    );
+    expect(ownEditHtml).toContain("Bhagaswami Matrimony Updated");
+
+    // UnitAdmin updates own unit leaving 1 remaining email (valid!)
+    const selfUpdateRes = await unitAdminPatch(
+      new NextRequest(`http://localhost:3000/api/unitadmin/units/${unitA.unitId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          unitId: unitA.unitId,
+          name: "Bhagaswami Matrimony Updated",
+          slug: "bhagaswami-matrimony",
+          unitAdminEmails: ["bhagaswami@example.com"],
+          unitAdminPhone: "+91 98765 11111",
+        }),
+      }),
+      { params: Promise.resolve({ unitId: unitA.unitId }) }
+    );
+    expect(selfUpdateRes.status).toBe(200);
+    // Removed email ("extra@example.com") should no longer be ACTIVE in vmv_unit_admins
+    const claimedExtra = await resolvePlatformRoleAndUnits("yv_extra", "extra@example.com");
+    expect(claimedExtra.platformRole).toBe("SEEKER");
+
+    // 7. UnitAdmin attempting to remove last remaining email address -> 400
+    for (const badEmails of [[], [""], ["invalid-email"]]) {
+      const removeLastRes = await unitAdminPatch(
+        new NextRequest(`http://localhost:3000/api/unitadmin/units/${unitA.unitId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            unitId: unitA.unitId,
+            name: "Bhagaswami Matrimony Updated",
+            slug: "bhagaswami-matrimony",
+            unitAdminEmails: badEmails,
+          }),
+        }),
+        { params: Promise.resolve({ unitId: unitA.unitId }) }
+      );
+      expect(removeLastRes.status).toBe(400);
+    }
+
+    // 5. UnitAdmin A attempting to edit Unit B via page or API -> 403
+    const crossEditPageHtml = renderToStaticMarkup(
+      await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitB.unitId }) })
+    );
+    expect(crossEditPageHtml).toContain("403");
     expect(
       (
-        await settingsPatch(
-          new NextRequest("http://localhost:3000/api/vmv-admin/settings", {
+        await unitAdminPatch(
+          new NextRequest(`http://localhost:3000/api/unitadmin/units/${unitB.unitId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ platformName: "Hacked" }),
-          })
+            body: JSON.stringify({
+              name: "Hijack B",
+              slug: "royal-matrimony",
+              unitAdminEmails: ["bhagaswami@example.com"],
+            }),
+          }),
+          { params: Promise.resolve({ unitId: unitB.unitId }) }
         )
       ).status
     ).toBe(403);
 
-    const layoutDeniedHtml = renderToStaticMarkup(
-      await VmvAdminLayout({ children: React.createElement("div", null, "SECRET_VMV") })
-    );
-    expect(layoutDeniedHtml).toContain("403");
-    expect(layoutDeniedHtml).not.toContain("SECRET_VMV");
+    // 6. UnitAdmin tampering unitId in request payload -> 403
+    expect(
+      (
+        await unitAdminPatch(
+          new NextRequest(`http://localhost:3000/api/unitadmin/units/${unitA.unitId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              unitId: unitB.unitId,
+              name: "Tampered ID",
+              slug: "bhagaswami-matrimony",
+              unitAdminEmails: ["bhagaswami@example.com"],
+            }),
+          }),
+          { params: Promise.resolve({ unitId: unitA.unitId }) }
+        )
+      ).status
+    ).toBe(403);
 
-    // 4. Seeker trying VMVAdmin -> strictly 403
-    mockSessionHolder.user = plainSeeker;
-    expect((await overviewGet()).status).toBe(403);
-    const seekerDeniedHtml = renderToStaticMarkup(
-      await VmvAdminLayout({ children: React.createElement("div", null, "SECRET_VMV") })
+    // 8. UnitAdmin attempting to add themselves to another unit or elevate to VMV_ADMIN -> 403
+    for (const tampered of [
+      { assignedUnitIds: [unitA.unitId, unitB.unitId] },
+      { targetUnitId: unitB.unitId },
+      { platformRole: "VMV_ADMIN" },
+      { role: "VMV_ADMIN" },
+    ]) {
+      expect(
+        (
+          await unitAdminPatch(
+            new NextRequest(`http://localhost:3000/api/unitadmin/units/${unitA.unitId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: "Bhagaswami",
+                slug: "bhagaswami-matrimony",
+                unitAdminEmails: ["bhagaswami@example.com"],
+                ...tampered,
+              }),
+            }),
+            { params: Promise.resolve({ unitId: unitA.unitId }) }
+          )
+        ).status
+      ).toBe(403);
+    }
+
+    // 10. UnitAdmin attempting to access VMVAdmin routes, APIs, and central GitHub connect -> 403
+    const unitAdminAtVmvHtml = renderToStaticMarkup(
+      await VmvAdminUnitsPage({ searchParams: Promise.resolve({}) })
     );
-    expect(seekerDeniedHtml).toContain("403");
-    expect(seekerDeniedHtml).not.toContain("SECRET_VMV");
+    expect(unitAdminAtVmvHtml).toContain("403");
+    expect(
+      (
+        await unitGet(new NextRequest(`http://localhost:3000/api/vmv-admin/units/${unitA.unitId}`), {
+          params: Promise.resolve({ unitId: unitA.unitId }),
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status
+    ).toBe(403);
+
+    // 9. Seeker attempting UnitAdmin routes & APIs -> 403
+    mockSessionHolder.user = plainSeeker;
+    const seekerUnitAdminHtml = renderToStaticMarkup(
+      await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
+    );
+    expect(seekerUnitAdminHtml).toContain("403");
+    const seekerEditUnitHtml = renderToStaticMarkup(
+      await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitA.unitId }) })
+    );
+    expect(seekerEditUnitHtml).toContain("403");
+
+    // 11. UnitAdmin B & Seeker reading Unit A's private GitHub unitdata/unit.json or biodata -> 403
+    const { GET: ghProxyGet } = await import("@/app/api/units/[unitSlug]/github-content/route");
+    mockSessionHolder.user = unitAdminB;
+    const crossReadUnitData = await ghProxyGet(
+      new NextRequest(
+        `http://localhost:3000/api/units/bhagaswami-matrimony/github-content?path=${encodeURIComponent(
+          `appData/units/${unitA.unitId}/unitdata/unit.json`
+        )}`
+      ),
+      { params: Promise.resolve({ unitSlug: "bhagaswami-matrimony" }) }
+    );
+    expect(crossReadUnitData.status).toBe(403);
+
+    mockSessionHolder.user = plainSeeker;
+    const seekerReadUnitJson = await ghProxyGet(
+      new NextRequest(
+        `http://localhost:3000/api/units/bhagaswami-matrimony/github-content?path=${encodeURIComponent(
+          `appData/units/${unitA.unitId}/unitdata/unit.json`
+        )}`
+      ),
+      { params: Promise.resolve({ unitSlug: "bhagaswami-matrimony" }) }
+    );
+    expect(seekerReadUnitJson.status).toBe(403);
+
+    // Seeker CAN view unit's public selection image!
+    const seekerReadBrideImg = await ghProxyGet(
+      new NextRequest(
+        `http://localhost:3000/api/units/bhagaswami-matrimony/github-content?path=${encodeURIComponent(
+          `appData/units/${unitA.unitId}/unitdata/bride-selection-image.png`
+        )}`
+      ),
+      { params: Promise.resolve({ unitSlug: "bhagaswami-matrimony" }) }
+    );
+    expect(seekerReadBrideImg.status).toBe(200);
   });
 
-  it("supports email claim, assignment suspension/revocation with immediate session invalidation, and signout revocation", async () => {
+  it("handles GitHub upload failure cleanly with rollback & no partial unit persistence (requirement 14)", async () => {
+    const { repoFiles, deletedPaths } = installMockCentralGitHub({
+      failOnPathSubstring: "bride-selection-image.png",
+    });
     const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
-    const { POST: unitAdminsPost } = await import("@/app/api/vmv-admin/unit-admins/route");
-    const { PATCH: patchAssignment } = await import(
-      "@/app/api/vmv-admin/unit-admins/[assignmentId]/route"
-    );
-    const { GET: overviewGet } = await import("@/app/api/vmv-admin/overview/route");
 
-    // VMVAdmin creates two units
     mockSessionHolder.user = vmvAdminUser;
-    const u1 = (
+    const failRes = await unitsPost(
+      new NextRequest("http://localhost:3000/api/vmv-admin/units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Partial Fail Matrimony",
+          slug: "partial-fail-matrimony",
+          unitAdminEmails: ["fail@example.com"],
+          brideImageAction: "UPLOAD",
+          brideSelectionImageBase64: VALID_PNG_BASE64,
+          brideSelectionImageMimeType: "image/png",
+        }),
+      })
+    );
+
+    expect(failRes.status).toBeGreaterThanOrEqual(400);
+    // ZERO partial unit stored in DB!
+    expect(await vmvStore.getUnitBySlug("partial-fail-matrimony")).toBeNull();
+    expect(await vmvStore.listUnitAdminAssignments()).toHaveLength(0);
+    // Previously uploaded files (e.g., .gitkeep / unit.json before bride image failed) were rolled back
+    expect(deletedPaths.length).toBeGreaterThan(0);
+    expect(Array.from(repoFiles.keys())).toHaveLength(0);
+  });
+
+  it("invalidates removed UnitAdmin sessions immediately and supports signout session revocation", async () => {
+    installMockCentralGitHub();
+    const { POST: unitsPost, } = await import("@/app/api/vmv-admin/units/route");
+    const { PATCH: vmvPatchUnit } = await import("@/app/api/vmv-admin/units/[unitId]/route");
+
+    mockSessionHolder.user = vmvAdminUser;
+    const createdUnit = (
       await (
         await unitsPost(
           new NextRequest("http://localhost:3000/api/vmv-admin/units", {
@@ -377,141 +777,56 @@ describe("Unified VastMatchesVerse (VMVAdmin Control Plane, RBAC & Session Revoc
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               name: "KTB Matrimony",
-              slug: "ktbmatrimony",
-              activateImmediately: true,
+              slug: "ktb-matrimony",
+              unitAdminEmails: ["ktb-admin@example.com", "backup@example.com"],
             }),
           })
         )
       ).json()
-    ).unit;
-    const u2 = (
-      await (
-        await unitsPost(
-          new NextRequest("http://localhost:3000/api/vmv-admin/units", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: "Bhagaswami",
-              slug: "bhagaswami",
-              activateImmediately: true,
-            }),
-          })
-        )
-      ).json()
-    ).unit;
+    ).unit as UnitRecord;
 
-    // Assign UnitAdmin by email BEFORE first login (pending email invite)
-    const assignRes = await unitAdminsPost(
-      new NextRequest("http://localhost:3000/api/vmv-admin/unit-admins", {
-        method: "POST",
+    const issuedPast = new Date(Date.now() - 60_000).toISOString();
+    const ktbAdminSession: VastSessionUser = {
+      yvUserId: "yv_ktb_user_01",
+      role: "UNIT_ADMIN",
+      displayName: "KTB Admin",
+      email: "ktb-admin@example.com",
+      provider: "google",
+      authenticatedAt: issuedPast,
+      sessionId: "sess_ktb_old",
+    };
+
+    // Active before removal
+    mockSessionHolder.user = ktbAdminSession;
+    const beforeRemoval = await resolveServerAuthContext({ unitSlug: "ktb-matrimony" });
+    expect(beforeRemoval.context?.unitRole).toBe("UNIT_ADMIN");
+
+    // VMVAdmin removes ktb-admin@example.com from unit
+    mockSessionHolder.user = vmvAdminUser;
+    const removeRes = await vmvPatchUnit(
+      new NextRequest(`http://localhost:3000/api/vmv-admin/units/${createdUnit.unitId}`, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          unitId: u1.unitId,
-          email: "ktb-admin@example.com",
-          displayName: "KTB Operator",
+          name: "KTB Matrimony",
+          slug: "ktb-matrimony",
+          unitAdminEmails: ["backup@example.com"],
         }),
-      })
-    );
-    expect(assignRes.status).toBe(201);
-    const assignment = (await assignRes.json()).assignment;
-
-    // Email user signs in for the first time -> atomically claimed and resolved as UNIT_ADMIN for u1
-    const claimed = await resolvePlatformRoleAndUnits("yv_ktb_user_01", "ktb-admin@example.com");
-    expect(claimed.platformRole).toBe("UNIT_ADMIN");
-    expect(claimed.assignedUnitIds).toEqual([u1.unitId]);
-
-    // VMVAdmin reassigns them to u2
-    const reassignRes = await patchAssignment(
-      new NextRequest(`http://localhost:3000/api/vmv-admin/unit-admins/${assignment.assignmentId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "REASSIGN", targetUnitId: u2.unitId }),
       }),
-      { params: Promise.resolve({ assignmentId: assignment.assignmentId }) }
+      { params: Promise.resolve({ unitId: createdUnit.unitId }) }
     );
-    expect(reassignRes.status).toBe(200);
-    const afterReassign = await resolvePlatformRoleAndUnits(
-      "yv_ktb_user_01",
-      "ktb-admin@example.com"
-    );
-    expect(afterReassign.assignedUnitIds).toEqual([u2.unitId]);
+    expect(removeRes.status).toBe(200);
 
-    // VMVAdmin suspends assignment -> sessions issued before suspension are immediately invalidated!
-    const issuedPastTime = new Date(Date.now() - 60_000).toISOString();
-    mockSessionHolder.user = {
-      yvUserId: "yv_ktb_user_01",
-      role: "UNIT_ADMIN",
-      displayName: "KTB Operator",
-      email: "ktb-admin@example.com",
-      provider: "google",
-      authenticatedAt: issuedPastTime,
-      sessionId: "sess_ktb_old",
-    };
-
-    const { GET: unitStatsGet } = await import(
-      "@/app/api/units/[unitSlug]/admin/stats/route"
-    );
-    expect(
-      (
-        await unitStatsGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/admin/stats"), {
-          params: Promise.resolve({ unitSlug: "bhagaswami" }),
-        })
-      ).status
-    ).toBe(200);
-
-    // Suspend as VMVAdmin
-    mockSessionHolder.user = vmvAdminUser;
-    const suspendRes = await patchAssignment(
-      new NextRequest(`http://localhost:3000/api/vmv-admin/unit-admins/${assignment.assignmentId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SUSPEND", reason: "Policy audit" }),
-      }),
-      { params: Promise.resolve({ assignmentId: assignment.assignmentId }) }
-    );
-    expect(suspendRes.status).toBe(200);
-
-    // Presenting old UNIT_ADMIN session cookie now fails with sessionRevoked -> 401!
-    mockSessionHolder.user = {
-      yvUserId: "yv_ktb_user_01",
-      role: "UNIT_ADMIN",
-      displayName: "KTB Operator",
-      email: "ktb-admin@example.com",
-      provider: "google",
-      authenticatedAt: issuedPastTime,
-      sessionId: "sess_ktb_old",
-    };
-    const resolvedRevoked = await resolveServerAuthContext({ unitSlug: "bhagaswami" });
-    expect(resolvedRevoked.sessionRevoked).toBe(true);
-    expect(resolvedRevoked.context).toBeNull();
-    expect(
-      (
-        await unitStatsGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/admin/stats"), {
-          params: Promise.resolve({ unitSlug: "bhagaswami" }),
-        })
-      ).status
-    ).toBe(401);
+    // Old session is immediately revoked
+    mockSessionHolder.user = ktbAdminSession;
+    const afterRemoval = await resolveServerAuthContext({ unitSlug: "ktb-matrimony" });
+    expect(afterRemoval.sessionRevoked).toBe(true);
+    expect(afterRemoval.context).toBeNull();
 
     // Signout session-ID revocation also invalidates VMVAdmin session immediately
     await revokeSessionById("sess_vmv_01", "vmv_boss_01", "signout");
     mockSessionHolder.user = vmvAdminUser;
-    expect((await overviewGet()).status).toBe(401);
-  });
-
-  it("renders unified platform HomePage with zero fake units and zero Broker references", async () => {
-    const HomePage = (await import("@/app/page")).default;
-    const emptyHtml = renderToStaticMarkup(
-      await HomePage({ searchParams: Promise.resolve({}) })
-    );
-    expect(emptyHtml).toContain("VastMatchesVerse");
-    expect(emptyHtml).toContain("Active Matrimony Units (0)");
-    expect(emptyHtml).not.toMatch(/\bbroker\b/i);
-
-    mockSessionHolder.user = vmvAdminUser;
-    const adminHomeHtml = renderToStaticMarkup(
-      await HomePage({ searchParams: Promise.resolve({}) })
-    );
-    expect(adminHomeHtml).toContain("Open VMVAdmin Console");
-    expect(adminHomeHtml).not.toMatch(/\bbroker\b/i);
+    const { GET: unitsGet } = await import("@/app/api/vmv-admin/units/route");
+    expect((await unitsGet()).status).toBe(401);
   });
 });

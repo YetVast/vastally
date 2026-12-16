@@ -26,6 +26,7 @@ interface ModuleTestDataWorkbenchProps {
   initialStatus: ModuleTestStatusSnapshot;
   csrfToken: string;
   showDashboardModuleTabs?: boolean;
+  unitId?: string;
   unitSlug?: string;
   unitDisplayName?: string;
   apiBasePath?: string;
@@ -36,20 +37,18 @@ export function ModuleTestDataWorkbench({
   initialStatus,
   csrfToken,
   showDashboardModuleTabs = false,
-  unitSlug,
+  unitId,
   unitDisplayName,
   apiBasePath = "/api",
 }: ModuleTestDataWorkbenchProps) {
   const descriptor = TEST_DATA_MODULES[moduleId];
   const resolveModuleHref = (route: string) => {
-    if (!unitSlug) return route;
-    if (route === "/admin/settings") return `/${unitSlug}/admin/settings`;
-    if (route === "/admin/settings/test") return `/${unitSlug}/admin/settings/test`;
-    if (route.startsWith("/adminDahsboard/test")) {
-      return `/${unitSlug}/admin/test${route.slice("/adminDahsboard/test".length)}`;
+    if (route === "/editunit" && unitId) {
+      return `/editunit/${encodeURIComponent(unitId)}`;
     }
-    if (route.startsWith("/adminDahsboard")) {
-      return `/${unitSlug}/admin${route.slice("/adminDahsboard".length)}`;
+    if (unitId) {
+      const sep = route.includes("?") ? "&" : "?";
+      return `${route}${sep}unit=${encodeURIComponent(unitId)}`;
     }
     return route;
   };
@@ -125,7 +124,7 @@ export function ModuleTestDataWorkbench({
             );
           })}
           <Link href={resolveModuleHref(TEST_DATA_MODULES.settings.testRoute)} className={styles.moduleTab}>
-            UnitAdmin Settings →
+            Unit Settings →
           </Link>
         </nav>
       )}

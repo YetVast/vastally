@@ -6,6 +6,7 @@ import { detectDocumentType } from "@/lib/document-processing/extraction/documen
 import {
   fetchGitHubFileContent,
   getUnitAppDataPrefix,
+  isUnitPublicSelectionImagePath,
   uploadSeekerDocumentsToGitHub,
 } from "@/lib/github/github-storage";
 import {
@@ -31,6 +32,7 @@ import { testSeedService } from "@/services/test-seed.service";
 import { CreationSource, ProfileStatus } from "@/types/profile";
 import { SeekerDocumentFile, SeekerSubmissionStatus } from "@/types/seeker";
 import { SubmissionStatus } from "@/types/submission";
+import { requireVmvAdminApi } from "./vmv-auth";
 import {
   resolveUnitAdminApi,
   resolveUnitForPublicApi,
@@ -863,7 +865,7 @@ export async function handleGitHubContentGet(request: NextRequest, unitSlug: str
     );
   }
 
-  const isConfigAsset = filePath.startsWith(`${unitPrefix}/config/`);
+  const isConfigAsset = isUnitPublicSelectionImagePath(filePath, resolved.unit);
   const canReadPrivateDocs =
     resolved.ctx.platformRole === "VMV_ADMIN" ||
     (resolved.ctx.platformRole === "UNIT_ADMIN" &&
@@ -898,18 +900,18 @@ export async function handleGitHubContentGet(request: NextRequest, unitSlug: str
   }
 }
 
-// ---------- UnitAdmin Administration & GitHub Storage ----------
+// ---------- VMVAdmin Central GitHub Storage ----------
 
-export async function handleGitHubConnectGet(request: NextRequest, unitSlug: string | null) {
-  const resolved = await resolveUnitAdminApi(unitSlug);
-  if (!resolved.ok) return resolved.response;
+export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: string | null) {
+  const auth = await requireVmvAdminApi();
+  if (!auth.ok) return auth.response;
 
   try {
     const requestOrigin = new URL(request.url).origin;
     const { connectUrl } = await initiateCentralGitHubStorageConnect({
-      adminYvUserId: resolved.ctx.userId,
+      adminYvUserId: auth.ctx.userId,
       requestOrigin,
-      unit: resolved.unit,
+      returnPath: "/vmv-admin",
     });
     return NextResponse.redirect(connectUrl);
   } catch (error) {
@@ -920,12 +922,12 @@ export async function handleGitHubConnectGet(request: NextRequest, unitSlug: str
   }
 }
 
-export async function handleGitHubConnectionGet(unitSlug: string | null) {
-  const resolved = await resolveUnitAdminApi(unitSlug);
-  if (!resolved.ok) return resolved.response;
+export async function handleGitHubConnectionGet(_unitSlug: string | null) {
+  const auth = await requireVmvAdminApi();
+  if (!auth.ok) return auth.response;
 
   try {
-    const status = await checkGitHubConnectionStatus(undefined, resolved.unit);
+    const status = await checkGitHubConnectionStatus();
     return NextResponse.json(status, { status: 200 });
   } catch (error) {
     return NextResponse.json(
@@ -935,12 +937,12 @@ export async function handleGitHubConnectionGet(unitSlug: string | null) {
   }
 }
 
-export async function handleGitHubConnectionDelete(unitSlug: string | null) {
-  const resolved = await resolveUnitAdminApi(unitSlug);
-  if (!resolved.ok) return resolved.response;
+export async function handleGitHubConnectionDelete(_unitSlug: string | null) {
+  const auth = await requireVmvAdminApi();
+  if (!auth.ok) return auth.response;
 
   try {
-    await disconnectAdminGitHub(undefined, resolved.unit);
+    await disconnectAdminGitHub();
     return NextResponse.json({ disconnected: true }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
@@ -950,12 +952,12 @@ export async function handleGitHubConnectionDelete(unitSlug: string | null) {
   }
 }
 
-export async function handleGitHubRepoCreatePost(unitSlug: string | null) {
-  const resolved = await resolveUnitAdminApi(unitSlug);
-  if (!resolved.ok) return resolved.response;
+export async function handleGitHubRepoCreatePost(_unitSlug: string | null) {
+  const auth = await requireVmvAdminApi();
+  if (!auth.ok) return auth.response;
 
   try {
-    const result = await provisionVastAllianceRepository(undefined, resolved.unit);
+    const result = await provisionVastAllianceRepository();
     return NextResponse.json(
       {
         success: true,

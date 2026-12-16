@@ -35,11 +35,7 @@ import type {
   SessionRevocationRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
-  UnitApplicationRecord,
-  UnitApplicationStatus,
   UnitRecord,
-  VmvAuditLogRecord,
-  VmvPlatformSettingsRecord,
 } from "@/types/vmv";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
@@ -685,24 +681,16 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withReadStore((s) => s.getUnitBySlug(slug));
   }
 
+  getUnitByIdempotencyKey(idempotencyKey: string) {
+    return this.withReadStore((s) => s.getUnitByIdempotencyKey(idempotencyKey));
+  }
+
+  saveIdempotencyKey(idempotencyKey: string, unitId: string) {
+    return this.withMutateStore((s) => s.saveIdempotencyKey(idempotencyKey, unitId));
+  }
+
   listUnits() {
     return this.withReadStore((s) => s.listUnits());
-  }
-
-  saveApplication(application: UnitApplicationRecord) {
-    return this.withMutateStore((s) => s.saveApplication(application));
-  }
-
-  getApplicationById(applicationId: string) {
-    return this.withReadStore((s) => s.getApplicationById(applicationId));
-  }
-
-  listApplications(status?: UnitApplicationStatus) {
-    return this.withReadStore((s) => s.listApplications(status));
-  }
-
-  listApplicationsByApplicant(userId: string) {
-    return this.withReadStore((s) => s.listApplicationsByApplicant(userId));
   }
 
   saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord) {
@@ -726,22 +714,6 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
 
   claimUnitAdminAssignment(assignmentId: string, yvUserId: string, expectedEmail: string) {
     return this.withMutateStore((s) => s.claimUnitAdminAssignment(assignmentId, yvUserId, expectedEmail));
-  }
-
-  getPlatformSettings() {
-    return this.withReadStore((s) => s.getPlatformSettings());
-  }
-
-  savePlatformSettings(settings: VmvPlatformSettingsRecord) {
-    return this.withMutateStore((s) => s.savePlatformSettings(settings));
-  }
-
-  appendAuditLog(log: VmvAuditLogRecord) {
-    return this.withMutateStore((s) => s.appendAuditLog(log));
-  }
-
-  listAuditLogs(limit?: number) {
-    return this.withReadStore((s) => s.listAuditLogs(limit));
   }
 
   saveSessionRevocation(record: SessionRevocationRecord) {

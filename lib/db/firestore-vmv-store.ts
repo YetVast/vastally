@@ -2,11 +2,7 @@ import type {
   SessionRevocationRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
-  UnitApplicationRecord,
-  UnitApplicationStatus,
   UnitRecord,
-  VmvAuditLogRecord,
-  VmvPlatformSettingsRecord,
 } from "@/types/vmv";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 import { getDefaultFirestore } from "./firebase-registry";
@@ -31,11 +27,9 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
   private db: FirebaseFirestore.Firestore;
   private readonly unitsCol = "vmv_units";
   private readonly slugIndexCol = "vmv_unit_slug_index";
-  private readonly appsCol = "vmv_unit_applications";
   private readonly unitAdminsCol = "vmv_unit_admins";
-  private readonly platformSettingsCol = "vmv_platform_settings";
-  private readonly auditCol = "vmv_audit_logs";
   private readonly revocationsCol = "vmv_revoked_sessions";
+  private readonly idempotencyCol = "vmv_unit_idempotency";
 
   constructor() {
     this.db = getDefaultFirestore();
@@ -65,6 +59,12 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
         slug: unit.slug,
         updatedAt: unit.updatedAt,
       });
+      if (cleanUnit.idempotencyKey) {
+        tx.set(this.db.collection(this.idempotencyCol).doc(encodeURIComponent(cleanUnit.idempotencyKey)), {
+          unitId: cleanUnit.unitId,
+          createdAt: cleanUnit.createdAt,
+        });
+      }
       return { created: true, unit: cleanUnit };
     });
   }
@@ -133,45 +133,31 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
     return qSnap.docs[0].data() as UnitRecord;
   }
 
+  async getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null> {
+    if (!idempotencyKey) return null;
+    const snap = await this.db
+      .collection(this.idempotencyCol)
+      .doc(encodeURIComponent(idempotencyKey))
+      .get();
+    if (!snap.exists) return null;
+    const unitId = snap.data()?.unitId as string | undefined;
+    return unitId ? this.getUnitById(unitId) : null;
+  }
+
+  async saveIdempotencyKey(idempotencyKey: string, unitId: string): Promise<void> {
+    if (!idempotencyKey) return;
+    await this.db
+      .collection(this.idempotencyCol)
+      .doc(encodeURIComponent(idempotencyKey))
+      .set({ unitId, createdAt: new Date().toISOString() });
+  }
+
   async listUnits(): Promise<UnitRecord[]> {
     const snap = await this.db
       .collection(this.unitsCol)
       .orderBy("createdAt", "desc")
       .get();
     return snap.docs.map((d) => d.data() as UnitRecord);
-  }
-
-  async saveApplication(application: UnitApplicationRecord): Promise<void> {
-    await this.db
-      .collection(this.appsCol)
-      .doc(application.applicationId)
-      .set(stripUndefinedDeep(application));
-  }
-
-  async getApplicationById(applicationId: string): Promise<UnitApplicationRecord | null> {
-    const snap = await this.db.collection(this.appsCol).doc(applicationId).get();
-    return snap.exists ? (snap.data() as UnitApplicationRecord) : null;
-  }
-
-  async listApplications(status?: UnitApplicationStatus): Promise<UnitApplicationRecord[]> {
-    let q: FirebaseFirestore.Query = this.db.collection(this.appsCol);
-    if (status) {
-      q = q.where("status", "==", status);
-    }
-    const snap = await q.get();
-    return snap.docs
-      .map((d) => d.data() as UnitApplicationRecord)
-      .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
-  }
-
-  async listApplicationsByApplicant(userId: string): Promise<UnitApplicationRecord[]> {
-    const snap = await this.db
-      .collection(this.appsCol)
-      .where("applicantUserId", "==", userId)
-      .get();
-    return snap.docs
-      .map((d) => d.data() as UnitApplicationRecord)
-      .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
   }
 
   async saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void> {
@@ -261,34 +247,6 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
       }
       return rec;
     });
-  }
-
-  async getPlatformSettings(): Promise<VmvPlatformSettingsRecord | null> {
-    const snap = await this.db
-      .collection(this.platformSettingsCol)
-      .doc("vmv_platform_settings")
-      .get();
-    return snap.exists ? (snap.data() as VmvPlatformSettingsRecord) : null;
-  }
-
-  async savePlatformSettings(settings: VmvPlatformSettingsRecord): Promise<void> {
-    await this.db
-      .collection(this.platformSettingsCol)
-      .doc("vmv_platform_settings")
-      .set(stripUndefinedDeep(settings));
-  }
-
-  async appendAuditLog(log: VmvAuditLogRecord): Promise<void> {
-    await this.db.collection(this.auditCol).doc(log.id).set(stripUndefinedDeep(log));
-  }
-
-  async listAuditLogs(limit = 30): Promise<VmvAuditLogRecord[]> {
-    const snap = await this.db
-      .collection(this.auditCol)
-      .orderBy("createdAt", "desc")
-      .limit(limit)
-      .get();
-    return snap.docs.map((d) => d.data() as VmvAuditLogRecord);
   }
 
   async saveSessionRevocation(record: SessionRevocationRecord): Promise<void> {

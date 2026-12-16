@@ -130,8 +130,8 @@ export async function GET(request: NextRequest) {
     if (!safeReturnTo) {
       if (platformRole === "VMV_ADMIN") {
         targetUrl = "/vmv-admin";
-      } else if (platformRole === "UNIT_ADMIN" && activeAssignments[0]?.unitSlug) {
-        targetUrl = `/${activeAssignments[0].unitSlug}/admin`;
+      } else if (platformRole === "UNIT_ADMIN" && activeAssignments[0]?.unitId) {
+        targetUrl = "/unitadmin";
       }
     }
     const response = NextResponse.redirect(new URL(targetUrl, origin));

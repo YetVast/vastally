@@ -21,7 +21,7 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
     slug: DEFAULT_LEGACY_UNIT_SLUG,
     name: "VastAlliance",
     displayName: "VastAlliance",
-    description: "Foundational matrimony unit on VastMatchesVerse",
+    unitAdminEmails: [],
     status: "ACTIVE",
     theme: {
       tagline: "Verified family & bio-data matchmaking unit",
@@ -87,9 +87,6 @@ export function toPublicUnitSummary(unit: UnitRecord): PublicUnitSummary {
     slug: unit.slug,
     name: unit.name,
     displayName: unit.displayName,
-    ...(unit.logoUrl ? { logoUrl: unit.logoUrl } : {}),
-    ...(unit.location ? { location: unit.location } : {}),
-    ...(unit.description ? { description: unit.description } : {}),
     status: unit.status,
     theme: { ...unit.theme },
     features: { ...unit.features },
