@@ -283,7 +283,19 @@ export interface GitHubConnectionStatusDto {
   repoPrivate: boolean;
   repoOwnerMatch: boolean;
   defaultBranch?: string;
-  connectionStatus: "READY" | "NOT_CONNECTED" | "REPO_MISSING" | "REPO_PUBLIC" | "EXPIRED" | "REVOKED" | "ERROR";
+  connectionStatus:
+    | "READY"
+    | "NOT_CONNECTED"
+    | "APP_NOT_AUTHORIZED"
+    | "CONFIG_ERROR"
+    | "REPO_MISSING"
+    | "REPO_PUBLIC"
+    | "EXPIRED"
+    | "REVOKED"
+    | "ERROR";
   connectedAt?: string;
   error?: string;
+  errorCode?: string;
+  applicationId?: string;
+  reauthorizationRequired?: boolean;
 }

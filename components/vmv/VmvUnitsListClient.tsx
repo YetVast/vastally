@@ -41,9 +41,20 @@ export function VmvUnitsListClient({
   const [repoActionSuccess, setRepoActionSuccess] = useState("");
 
   const isGitHubReady = githubStatus.connectionStatus === "READY";
+  const isAppNotAuthorized = githubStatus.connectionStatus === "APP_NOT_AUTHORIZED";
+  const isConfigOrServiceError =
+    githubStatus.connectionStatus === "CONFIG_ERROR" ||
+    githubStatus.connectionStatus === "ERROR";
+  const isExpiredOrRevoked =
+    githubStatus.connectionStatus === "EXPIRED" ||
+    githubStatus.connectionStatus === "REVOKED";
   const needsRepoProvisioning =
     githubStatus.connected &&
-    (githubStatus.connectionStatus === "REPO_MISSING" || !githubStatus.repoExists);
+    (githubStatus.connectionStatus === "REPO_MISSING" ||
+      githubStatus.connectionStatus === "REPO_PUBLIC" ||
+      !githubStatus.repoExists);
+  const needsUserLinkOrReauth =
+    !isGitHubReady && !isAppNotAuthorized && !isConfigOrServiceError && !needsRepoProvisioning;
 
   const handleProvisionRepository = async () => {
     if (isProvisioningRepo) return;
@@ -105,7 +116,16 @@ export function VmvUnitsListClient({
 
       <div className={styles.githubStatusBar} role="status" aria-live="polite">
         <div className={styles.githubStatusMeta}>
-          <GitBranch size={16} color={isGitHubReady ? "var(--success)" : "var(--warning)"} />
+          <GitBranch
+            size={16}
+            color={
+              isGitHubReady
+                ? "var(--success)"
+                : isAppNotAuthorized || isConfigOrServiceError || githubStatus.connectionStatus === "REVOKED"
+                  ? "var(--danger)"
+                  : "var(--warning)"
+            }
+          />
           <span>
             Central Unit &amp; Biodata Storage:{" "}
             <strong className={styles.monoCode}>{githubStatus.repoName}</strong>
@@ -115,18 +135,45 @@ export function VmvUnitsListClient({
               <CheckCircle2 size={12} style={{ marginRight: "0.25rem" }} />
               Connected{githubStatus.githubLogin ? ` (${githubStatus.githubLogin})` : ""}
             </span>
+          ) : isAppNotAuthorized ? (
+            <span className={`${styles.badge} ${styles.badgeDanger}`}>
+              <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
+              Application Not Authorized
+            </span>
+          ) : isConfigOrServiceError ? (
+            <span className={`${styles.badge} ${styles.badgeDanger}`}>
+              <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
+              {githubStatus.connectionStatus === "CONFIG_ERROR"
+                ? "Yet Vast Auth Configuration Error"
+                : "Central Storage Verification Error"}
+            </span>
+          ) : githubStatus.connectionStatus === "EXPIRED" ? (
+            <span className={`${styles.badge} ${styles.badgeWarning}`}>
+              <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
+              Authorization Expired
+            </span>
+          ) : githubStatus.connectionStatus === "REVOKED" ? (
+            <span className={`${styles.badge} ${styles.badgeDanger}`}>
+              <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
+              Authorization Revoked
+            </span>
+          ) : githubStatus.connectionStatus === "REPO_PUBLIC" ? (
+            <span className={`${styles.badge} ${styles.badgeDanger}`}>
+              <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
+              Repository Must Be Private
+            </span>
           ) : (
             <span className={`${styles.badge} ${styles.badgeWarning}`}>
               <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
               {githubStatus.connectionStatus === "REPO_MISSING"
-                ? "Repository Not Initialized"
+                ? `Repository Not Initialized${githubStatus.githubLogin ? ` (${githubStatus.githubLogin})` : ""}`
                 : "GitHub Connection Required"}
             </span>
           )}
         </div>
 
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          {needsRepoProvisioning && (
+          {needsRepoProvisioning && githubStatus.connectionStatus !== "REPO_PUBLIC" && (
             <button
               type="button"
               className={styles.secondaryBtn}
@@ -137,14 +184,49 @@ export function VmvUnitsListClient({
               Initialize Central Repository
             </button>
           )}
-          {!isGitHubReady && (
+          {needsUserLinkOrReauth && (
             /* eslint-disable-next-line @next/next/no-html-link-for-pages */
-            <a href="/api/vmv-admin/github/connect" className={styles.primaryBtn}>
-              Connect Central GitHub
+            <a
+              href={
+                isExpiredOrRevoked
+                  ? "/api/vmv-admin/github/connect?reconnect=1"
+                  : "/api/vmv-admin/github/connect"
+              }
+              className={styles.primaryBtn}
+            >
+              {isExpiredOrRevoked ? "Reauthorize via Yet Vast Auth" : "Connect Central GitHub"}
             </a>
           )}
         </div>
       </div>
+
+      {!isGitHubReady && githubStatus.error && (
+        <div className={styles.alertError} role="alert">
+          <strong>
+            {isAppNotAuthorized
+              ? "Application Configuration Error: "
+              : isConfigOrServiceError
+                ? "Yet Vast Auth Error: "
+                : isExpiredOrRevoked
+                  ? "GitHub Authorization Renewal Required: "
+                  : "GitHub Storage Notice: "}
+          </strong>
+          {githubStatus.error}
+          {isAppNotAuthorized && (
+            <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
+              An Auth Administrator must authorize{" "}
+              {githubStatus.applicationId ? (
+                <code className={styles.monoCode}>{githubStatus.applicationId}</code>
+              ) : (
+                "this application"
+              )}{" "}
+              in Yet Vast Auth for <code className={styles.monoCode}>app_delegated</code> GitHub
+              storage on <code className={styles.monoCode}>{githubStatus.repoName}</code>. This is an
+              application-level permission in Yet Vast Auth, not an unlinked user GitHub account.
+            </div>
+          )}
+        </div>
+      )}
 
       {initialUnits.length === 0 ? (
         <section className={styles.card}>

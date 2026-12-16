@@ -144,7 +144,9 @@ export function UnitEditorForm({
   const [formError, setFormError] = useState("");
   const [formSuccess, setFormSuccess] = useState(
     createdSuccessBanner
-      ? "Unit created and saved to Firestore and central GitHub storage."
+      ? actorRole === "VMV_ADMIN"
+        ? "Unit created and saved to Firestore and central GitHub storage."
+        : "Unit created and saved."
       : ""
   );
 
@@ -447,7 +449,9 @@ export function UnitEditorForm({
 
       setStep("edit");
       setFormSuccess(
-        "Unit updated and persisted to Firestore and central GitHub storage."
+        actorRole === "VMV_ADMIN"
+          ? "Unit updated and persisted to Firestore and central GitHub storage."
+          : "Unit updated and saved."
       );
       router.refresh();
     } catch (err) {
@@ -771,7 +775,9 @@ export function UnitEditorForm({
               </div>
             </div>
             <span className={styles.fieldHint}>
-              Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit&apos;s central GitHub folder.
+              {actorRole === "VMV_ADMIN"
+                ? "Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit's central GitHub folder."
+                : "Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit's secure central storage."}
             </span>
           </div>
         </div>

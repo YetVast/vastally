@@ -43,6 +43,133 @@ export interface GitHubContextMetadata {
   client: GitHubStorageClient;
 }
 
+export type GitHubStorageErrorCategory =
+  | "APPLICATION_NOT_AUTHORIZED"
+  | "CONFIGURATION_ERROR"
+  | "AUTHORIZATION_EXPIRED"
+  | "AUTHORIZATION_REVOKED"
+  | "SERVICE_ERROR";
+
+export interface ClassifiedGitHubStorageError {
+  connectionStatus: GitHubConnectionStatusDto["connectionStatus"];
+  category: GitHubStorageErrorCategory;
+  errorCode: string;
+  httpStatus: number;
+  message: string;
+  reauthorizationRequired: boolean;
+}
+
+export function getAuthOrStorageErrorStatus(err: unknown, fallback = 500): number {
+  const e = err as { httpStatus?: number; status?: number; cause?: { httpStatus?: number; status?: number } } | null;
+  return e?.httpStatus || e?.status || e?.cause?.httpStatus || e?.cause?.status || fallback;
+}
+
+export function classifyGitHubStorageError(err: unknown): ClassifiedGitHubStorageError {
+  const e = err as {
+    code?: string;
+    message?: string;
+    httpStatus?: number;
+    status?: number;
+    cause?: { code?: string; message?: string; httpStatus?: number; status?: number };
+  } | null;
+
+  const rawCode = e?.cause?.code || e?.code || "UNKNOWN_ERROR";
+  const httpStatus = getAuthOrStorageErrorStatus(err, 502);
+  const message =
+    e?.message || e?.cause?.message || "Could not verify central Yet Vast Auth GitHub storage.";
+
+  if (
+    rawCode === "SERVICE_NOT_ENABLED" ||
+    rawCode === "SERVICE_PERMISSION_INSUFFICIENT" ||
+    rawCode === "FORBIDDEN"
+  ) {
+    return {
+      connectionStatus: "APP_NOT_AUTHORIZED",
+      category: "APPLICATION_NOT_AUTHORIZED",
+      errorCode: rawCode,
+      httpStatus: 403,
+      message,
+      reauthorizationRequired: false,
+    };
+  }
+
+  if (
+    rawCode === "PROVIDER_DISABLED" ||
+    rawCode === "CONFIGURATION_INVALID" ||
+    rawCode === "INVALID_CLIENT_CREDENTIALS" ||
+    rawCode === "APPLICATION_NOT_REGISTERED" ||
+    rawCode === "APPLICATION_PENDING_APPROVAL" ||
+    rawCode === "APPLICATION_REJECTED" ||
+    rawCode === "APPLICATION_SUSPENDED" ||
+    rawCode === "APPLICATION_DELETED" ||
+    rawCode === "APPLICATION_DELETION_REQUESTED" ||
+    rawCode === "INVALID_REDIRECT_URI"
+  ) {
+    return {
+      connectionStatus: "CONFIG_ERROR",
+      category: "CONFIGURATION_ERROR",
+      errorCode: rawCode,
+      httpStatus,
+      message,
+      reauthorizationRequired: false,
+    };
+  }
+
+  if (rawCode === "SERVICE_GRANT_EXPIRED" || rawCode === "UNAUTHORIZED" || httpStatus === 401) {
+    return {
+      connectionStatus: "EXPIRED",
+      category: "AUTHORIZATION_EXPIRED",
+      errorCode: rawCode,
+      httpStatus: 401,
+      message,
+      reauthorizationRequired: true,
+    };
+  }
+
+  if (
+    rawCode === "SERVICE_GRANT_REVOKED" ||
+    rawCode === "FORBIDDEN_OR_SCOPE_MISSING" ||
+    httpStatus === 403
+  ) {
+    return {
+      connectionStatus: "REVOKED",
+      category: "AUTHORIZATION_REVOKED",
+      errorCode: rawCode,
+      httpStatus: 403,
+      message,
+      reauthorizationRequired: true,
+    };
+  }
+
+  return {
+    connectionStatus: "ERROR",
+    category: "SERVICE_ERROR",
+    errorCode: rawCode,
+    httpStatus,
+    message,
+    reauthorizationRequired: false,
+  };
+}
+
+async function fetchActiveOrLatestCentralStatus(
+  authClient: ReturnType<typeof createVastAllianceAuthClient>["authClient"],
+  conn: GitHubConnectionRecord | null,
+) {
+  if (conn?.status === "CONNECTED" && conn.grantId) {
+    const pinned = await authClient.getGitHubStorageStatus({ grantId: conn.grantId });
+    if (pinned.connected && pinned.grant?.status === "ACTIVE") {
+      return pinned;
+    }
+    const latest = await authClient.getGitHubStorageStatus();
+    if (latest.connected && latest.grant?.status === "ACTIVE") {
+      return latest;
+    }
+    return latest.grant ? latest : pinned;
+  }
+
+  return authClient.getGitHubStorageStatus();
+}
+
 function mapAuthMechanismToDtoSource(
   authMechanism?: string,
 ): GitHubConnectionStatusDto["authSource"] {
@@ -101,16 +228,45 @@ export function createVastAllianceGitHubClient(options?: {
   });
 }
 
+export type CentralGitHubConnectResult =
+  | {
+      alreadyConnected: false;
+      connectUrl: string;
+      intentId: string;
+      expiresAt: string;
+    }
+  | {
+      alreadyConnected: true;
+      grantId: string;
+      returnTo: string;
+    };
+
 /**
  * Initiates central Yet Vast Auth GitHub storage consent (`app_delegated` mode)
- * for the authenticated VMVAdmin user.
+ * for the authenticated VMVAdmin user, or reuses an already-active central grant
+ * when `reuseExistingIfActive` is enabled.
  */
 export async function initiateCentralGitHubStorageConnect(params: {
   adminYvUserId: string;
   requestOrigin?: string | undefined;
   returnPath?: string | undefined;
   unit?: GitHubUnitContext;
-}): Promise<{ connectUrl: string; intentId: string; expiresAt: string }> {
+  reuseExistingIfActive?: false | undefined;
+}): Promise<{ alreadyConnected: false; connectUrl: string; intentId: string; expiresAt: string }>;
+export async function initiateCentralGitHubStorageConnect(params: {
+  adminYvUserId: string;
+  requestOrigin?: string | undefined;
+  returnPath?: string | undefined;
+  unit?: GitHubUnitContext;
+  reuseExistingIfActive?: boolean | undefined;
+}): Promise<CentralGitHubConnectResult>;
+export async function initiateCentralGitHubStorageConnect(params: {
+  adminYvUserId: string;
+  requestOrigin?: string | undefined;
+  returnPath?: string | undefined;
+  unit?: GitHubUnitContext;
+  reuseExistingIfActive?: boolean | undefined;
+}): Promise<CentralGitHubConnectResult> {
   const { authClient } = createVastAllianceAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
@@ -118,12 +274,36 @@ export async function initiateCentralGitHubStorageConnect(params: {
   const safePath = params.returnPath?.startsWith("/") ? params.returnPath : "/vmv-admin";
   const returnTo = `${origin}${safePath}`;
   const targetRepoName = resolveUnitRepoName(params.unit);
+
+  if (params.reuseExistingIfActive) {
+    const centralStatus = await authClient.getGitHubStorageStatus({
+      yvUserId: params.adminYvUserId,
+    });
+    if (centralStatus.connected && centralStatus.grant?.status === "ACTIVE") {
+      await syncConnectedGitHubGrant({
+        grantId: centralStatus.grant.grantId,
+        adminYvUserId: params.adminYvUserId,
+        requestOrigin: params.requestOrigin,
+        unit: params.unit,
+      });
+      const returnUrl = new URL(returnTo);
+      returnUrl.searchParams.set("github", "connected");
+      returnUrl.searchParams.set("grant_id", centralStatus.grant.grantId);
+      return {
+        alreadyConnected: true,
+        grantId: centralStatus.grant.grantId,
+        returnTo: returnUrl.toString(),
+      };
+    }
+  }
+
   const intent = await authClient.createGitHubStorageConnectIntent({
     initiatorYvUserId: params.adminYvUserId,
     returnTo,
     targetRepoName,
   });
   return {
+    alreadyConnected: false,
     connectUrl: intent.connectUrl,
     intentId: intent.intentId,
     expiresAt: intent.expiresAt,
@@ -233,7 +413,7 @@ export async function disconnectAdminGitHub(
   if (grantIdToRevoke) {
     await authClient.revokeGitHubStorageGrant({
       grantId: grantIdToRevoke,
-      reason: "disconnected_by_unit_admin",
+      reason: "disconnected_by_vmv_admin",
     });
   }
 
@@ -251,20 +431,12 @@ export async function resolveActiveGitHubContext(
   const repoName = resolveUnitRepoName(unit);
   let conn = await store.getConnection();
 
-  if (conn && (conn.status === "EXPIRED" || conn.status === "REVOKED")) {
-    const err = new Error(
-      "Central GitHub storage authorization has expired or been revoked. A VMVAdmin must reconnect GitHub via /vmv-admin.",
-    );
-    (err as unknown as { status: number }).status = conn.status === "EXPIRED" ? 401 : 403;
-    throw err;
-  }
-
   if (!conn || conn.status !== "CONNECTED" || !conn.grantId) {
     try {
       const { authClient } = createVastAllianceAuthClient({
         ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
       });
-      const central = await authClient.getGitHubStorageStatus();
+      const central = await fetchActiveOrLatestCentralStatus(authClient, conn);
       if (central.connected && central.grant && central.grant.status === "ACTIVE") {
         const now = new Date().toISOString();
         const synced: GitHubConnectionRecord = {
@@ -273,8 +445,16 @@ export async function resolveActiveGitHubContext(
           githubLogin: central.grant.githubLogin,
           githubUserId: central.grant.githubAccountId,
           repoName,
+          ...(conn?.repoName === repoName && conn.repoId !== undefined
+            ? {
+                repoId: conn.repoId,
+                repoFullName: conn.repoFullName,
+                isPrivate: conn.isPrivate,
+                defaultBranch: conn.defaultBranch,
+              }
+            : {}),
           connectedByYvUserId: central.grant.yvUserId,
-          connectedAt: central.grant.createdAt || now,
+          connectedAt: conn?.connectedAt || central.grant.createdAt || now,
           updatedAt: now,
           status: "CONNECTED",
         };
@@ -282,20 +462,28 @@ export async function resolveActiveGitHubContext(
         conn = synced;
       } else if (
         central.grant &&
-        (central.grant.status === "REVOKED" || central.grant.status === "EXPIRED")
+        (central.grant.status === "REVOKED" ||
+          central.grant.status === "EXPIRED" ||
+          central.grant.status === "INSUFFICIENT_SCOPE")
       ) {
+        if (conn) {
+          await store.saveConnection({
+            ...conn,
+            status: central.grant.status === "EXPIRED" ? "EXPIRED" : "REVOKED",
+            statusReason: central.grant.statusReason,
+            updatedAt: new Date().toISOString(),
+          });
+        }
         const err = new Error(
-          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. A VMVAdmin must reconnect GitHub via /vmv-admin.`,
+          `Central GitHub storage grant is ${central.grant.status.toLowerCase()}. A VMVAdmin must reauthorize GitHub via /vmv-admin.`,
         );
         (err as unknown as { status: number }).status =
           central.grant.status === "EXPIRED" ? 401 : 403;
         throw err;
       }
     } catch (err) {
-      if (
-        (err as { status?: number })?.status === 401 ||
-        (err as { status?: number })?.status === 403
-      ) {
+      const status = getAuthOrStorageErrorStatus(err, 0);
+      if (status === 401 || status === 403) {
         throw err;
       }
     }
@@ -340,18 +528,21 @@ export async function checkGitHubConnectionStatus(
   const matchingConn = conn?.repoName === repoName ? conn : null;
   let centralStatus;
   try {
-    centralStatus = await authClient.getGitHubStorageStatus({
-      ...(conn?.grantId ? { grantId: conn.grantId } : {}),
-    });
+    centralStatus = await fetchActiveOrLatestCentralStatus(authClient, conn);
   } catch (err) {
+    const classified = classifyGitHubStorageError(err);
+    const identity = await authClient.discoverIdentity().catch(() => null);
     return {
       connected: false,
       repoName,
       repoExists: Boolean(matchingConn?.repoId),
       repoPrivate: Boolean(matchingConn?.isPrivate),
       repoOwnerMatch: false,
-      connectionStatus: "ERROR",
-      error: err instanceof Error ? err.message : "Could not verify central GitHub grant status.",
+      connectionStatus: classified.connectionStatus,
+      error: classified.message,
+      errorCode: classified.errorCode,
+      ...(identity?.applicationId ? { applicationId: identity.applicationId } : {}),
+      reauthorizationRequired: classified.reauthorizationRequired,
     };
   }
 
@@ -367,12 +558,17 @@ export async function checkGitHubConnectionStatus(
   }
 
   const grant = centralStatus.grant;
-  if (grant.status === "EXPIRED" || grant.status === "REVOKED") {
+  if (
+    grant.status === "EXPIRED" ||
+    grant.status === "REVOKED" ||
+    grant.status === "INSUFFICIENT_SCOPE"
+  ) {
+    const mappedStatus = grant.status === "EXPIRED" ? "EXPIRED" : "REVOKED";
     if (conn) {
       await store.saveConnection({
         ...conn,
-        status: grant.status,
-        statusReason: grant.statusReason,
+        status: mappedStatus,
+        statusReason: grant.statusReason || grant.status,
         updatedAt: new Date().toISOString(),
       });
     }
@@ -389,9 +585,14 @@ export async function checkGitHubConnectionStatus(
       repoPrivate: Boolean(matchingConn?.isPrivate),
       repoOwnerMatch: false,
       defaultBranch: matchingConn?.defaultBranch,
-      connectionStatus: grant.status,
+      connectionStatus: grant.status === "INSUFFICIENT_SCOPE" ? "APP_NOT_AUTHORIZED" : grant.status,
       connectedAt: grant.createdAt,
-      error: "GitHub storage authorization expired or was revoked. Please reconnect GitHub.",
+      reauthorizationRequired: true,
+      errorCode: grant.status === "EXPIRED" ? "SERVICE_GRANT_EXPIRED" : grant.status,
+      error:
+        grant.status === "INSUFFICIENT_SCOPE"
+          ? "GitHub storage authorization lacks required repository permissions. Reauthorize via Yet Vast Auth."
+          : "GitHub storage authorization expired or was revoked. Please reauthorize via Yet Vast Auth.",
     };
   }
 
@@ -498,9 +699,25 @@ export async function checkGitHubConnectionStatus(
       ...(ownerMatch ? {} : { error: "Repository owner mismatch." }),
     };
   } catch (err) {
-  const matchingConn = conn?.repoName === repoName ? conn : null;
-  const status = (err as { status?: number }).status;
-    if (status === 401 || status === 403) {
+    const classified = classifyGitHubStorageError(err);
+    const matchingConn = conn?.repoName === repoName ? conn : null;
+    if (
+      classified.connectionStatus === "EXPIRED" ||
+      classified.connectionStatus === "REVOKED" ||
+      classified.connectionStatus === "APP_NOT_AUTHORIZED" ||
+      classified.connectionStatus === "CONFIG_ERROR"
+    ) {
+      if (
+        conn &&
+        (classified.connectionStatus === "EXPIRED" || classified.connectionStatus === "REVOKED")
+      ) {
+        await store.saveConnection({
+          ...conn,
+          status: classified.connectionStatus,
+          statusReason: classified.errorCode,
+          updatedAt: new Date().toISOString(),
+        });
+      }
       return {
         connected: false,
         grantId: grant.grantId,
@@ -511,9 +728,11 @@ export async function checkGitHubConnectionStatus(
         repoExists: Boolean(matchingConn?.repoId),
         repoPrivate: Boolean(matchingConn?.isPrivate),
         repoOwnerMatch: false,
-        connectionStatus: status === 401 ? "EXPIRED" : "REVOKED",
+        connectionStatus: classified.connectionStatus,
         connectedAt: conn?.connectedAt || grant.createdAt,
-        error: err instanceof Error ? err.message : "GitHub authorization error.",
+        error: classified.message,
+        errorCode: classified.errorCode,
+        reauthorizationRequired: classified.reauthorizationRequired,
       };
     }
     return {
@@ -528,6 +747,7 @@ export async function checkGitHubConnectionStatus(
       repoOwnerMatch: false,
       connectionStatus: "ERROR",
       error: err instanceof Error ? err.message : "Failed to inspect GitHub repository.",
+      errorCode: classified.errorCode,
     };
   }
 }
