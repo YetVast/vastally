@@ -269,6 +269,18 @@ export interface GitHubConnectionRecord {
   statusReason?: string;
 }
 
+export interface GitHubStoragePolicySummaryDto {
+  enabled: boolean;
+  tenancyMode: "user" | "app_delegated";
+  repoPatternAllowed: boolean;
+  allowedRepoPatterns?: string[];
+  requiredCapabilities: {
+    repositoryRead: boolean;
+    repositoryWrite: boolean;
+    repositoryCreate: boolean;
+  };
+}
+
 /** Safe client-facing GitHub repository connection status (never exposes token) */
 export interface GitHubConnectionStatusDto {
   connected: boolean;
@@ -287,6 +299,7 @@ export interface GitHubConnectionStatusDto {
     | "READY"
     | "NOT_CONNECTED"
     | "APP_NOT_AUTHORIZED"
+    | "ADMIN_NOT_AUTHORIZED"
     | "CONFIG_ERROR"
     | "REPO_MISSING"
     | "REPO_PUBLIC"
@@ -297,5 +310,8 @@ export interface GitHubConnectionStatusDto {
   error?: string;
   errorCode?: string;
   applicationId?: string;
+  authenticatedYvUserId?: string;
+  adminAuthorized?: boolean;
+  policy?: GitHubStoragePolicySummaryDto;
   reauthorizationRequired?: boolean;
 }

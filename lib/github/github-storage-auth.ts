@@ -8,12 +8,17 @@
  *
  * Target repository remains strictly: `YVSApps_Data_VastMatchesVerse`.
  */
+import { AuthError } from "@yetvast/auth";
 import {
   createVastAllianceAuthClient,
   resolveTrustedAppOrigin,
 } from "@/lib/auth/oauth";
 import { getGitHubConnectionStore, type UnitDataScope } from "@/lib/db";
-import type { GitHubConnectionRecord, GitHubConnectionStatusDto } from "@/types/seeker";
+import type {
+  GitHubConnectionRecord,
+  GitHubConnectionStatusDto,
+  GitHubStoragePolicySummaryDto,
+} from "@/types/seeker";
 import type { UnitRecord } from "@/types/vmv";
 import {
   createYetVastCredentialProvider,
@@ -45,10 +50,141 @@ export interface GitHubContextMetadata {
 
 export type GitHubStorageErrorCategory =
   | "APPLICATION_NOT_AUTHORIZED"
+  | "ADMIN_AUTHORIZATION_REQUIRED"
+  | "POLICY_CAPABILITY_OR_REPO_DENIED"
   | "CONFIGURATION_ERROR"
   | "AUTHORIZATION_EXPIRED"
   | "AUTHORIZATION_REVOKED"
   | "SERVICE_ERROR";
+
+export interface CentralPolicyInput {
+  enabled: boolean;
+  tenancyMode: "user" | "app_delegated";
+  allowedRepoPatterns?: readonly string[] | undefined;
+  requiredCapabilities: {
+    repositoryRead: boolean;
+    repositoryWrite: boolean;
+    repositoryCreate: boolean;
+  };
+}
+
+export function repoMatchesAllowedPatterns(
+  repoName: string,
+  allowedPatterns?: readonly string[] | undefined,
+): boolean {
+  if (!allowedPatterns || allowedPatterns.length === 0) {
+    return true;
+  }
+  return allowedPatterns.some((pattern) => {
+    const normalized = pattern.trim();
+    if (!normalized) return false;
+    if (normalized.endsWith("*")) {
+      return repoName.startsWith(normalized.slice(0, -1));
+    }
+    return repoName === normalized;
+  });
+}
+
+export function buildGitHubPolicySummary(
+  policy: CentralPolicyInput,
+  repoName: string,
+): GitHubStoragePolicySummaryDto {
+  return {
+    enabled: Boolean(policy.enabled),
+    tenancyMode: policy.tenancyMode,
+    repoPatternAllowed: repoMatchesAllowedPatterns(repoName, policy.allowedRepoPatterns),
+    ...(policy.allowedRepoPatterns ? { allowedRepoPatterns: [...policy.allowedRepoPatterns] } : {}),
+    requiredCapabilities: {
+      repositoryRead: Boolean(policy.requiredCapabilities?.repositoryRead),
+      repositoryWrite: Boolean(policy.requiredCapabilities?.repositoryWrite),
+      repositoryCreate: Boolean(policy.requiredCapabilities?.repositoryCreate),
+    },
+  };
+}
+
+export function validateCentralPolicyForVmv(
+  policy: CentralPolicyInput | undefined,
+  repoName: string,
+  options?: { requireCreate?: boolean },
+): void {
+  if (!policy) return;
+
+  if (!policy.enabled) {
+    throw new AuthError({
+      code: "SERVICE_NOT_ENABLED",
+      message: "This application is not authorized for GitHub storage access.",
+      safeMessage: "This application is not authorized for GitHub storage access.",
+      httpStatus: 403,
+    });
+  }
+
+  if (policy.tenancyMode !== "app_delegated") {
+    throw new AuthError({
+      code: "SERVICE_PERMISSION_INSUFFICIENT",
+      message: `Central GitHub storage policy must use "app_delegated" tenancy mode (received "${policy.tenancyMode}").`,
+      safeMessage: "Application GitHub storage tenancy mode must be app_delegated.",
+      httpStatus: 403,
+    });
+  }
+
+  if (!repoMatchesAllowedPatterns(repoName, policy.allowedRepoPatterns)) {
+    throw new AuthError({
+      code: "SERVICE_PERMISSION_INSUFFICIENT",
+      message: `Repository "${repoName}" is not permitted by central allowedRepoPatterns (${(policy.allowedRepoPatterns ?? []).join(", ") || "none"}).`,
+      safeMessage: `Target repository "${repoName}" is not permitted by application policy.`,
+      httpStatus: 403,
+    });
+  }
+
+  const missingCaps: string[] = [];
+  if (!policy.requiredCapabilities?.repositoryRead) missingCaps.push("repositoryRead");
+  if (!policy.requiredCapabilities?.repositoryWrite) missingCaps.push("repositoryWrite");
+  if (options?.requireCreate && !policy.requiredCapabilities?.repositoryCreate) {
+    missingCaps.push("repositoryCreate");
+  }
+
+  if (missingCaps.length > 0) {
+    throw new AuthError({
+      code: "SERVICE_PERMISSION_INSUFFICIENT",
+      message: `Central GitHub storage policy is missing required capabilities: ${missingCaps.join(", ")}.`,
+      safeMessage: `Application GitHub storage policy lacks required capabilities (${missingCaps.join(", ")}).`,
+      httpStatus: 403,
+    });
+  }
+}
+
+export function buildCentralGitHubConnectErrorPayload(
+  classified: ClassifiedGitHubStorageError,
+  context: { applicationId?: string | undefined; yvUserId?: string | undefined; repoName?: string | undefined },
+): {
+  error: string;
+  code: string;
+  category: GitHubStorageErrorCategory;
+  applicationId?: string;
+  authenticatedYvUserId?: string;
+  details?: string;
+} {
+  const appLabel = context.applicationId ? `"${context.applicationId}"` : "this application";
+  const repoLabel = context.repoName || DATA_REPO_NAME;
+  let details: string | undefined;
+
+  if (classified.category === "ADMIN_AUTHORIZATION_REQUIRED") {
+    details = `Authenticated VMVAdmin "${context.yvUserId ?? "unknown"}" is not in Yet Vast Auth's registered adminUserIds for ${appLabel}. Reconcile YETVAST_VMV_ADMIN_USER_ID with the designated Admin User IDs on ${appLabel} in Yet Vast Auth.`;
+  } else if (classified.category === "APPLICATION_NOT_AUTHORIZED") {
+    details = `Yet Vast Auth must enable GitHub Storage Service Authorization for ${appLabel} (enabled = true, tenancyMode = "app_delegated", allowedRepoPatterns = ["${repoLabel}"]).`;
+  } else if (classified.category === "POLICY_CAPABILITY_OR_REPO_DENIED") {
+    details = `Yet Vast Auth central GitHub storage policy for ${appLabel} must use tenancyMode = "app_delegated", allow "${repoLabel}", and grant repositoryRead, repositoryWrite, and repositoryCreate capabilities.`;
+  }
+
+  return {
+    error: classified.message,
+    code: classified.errorCode,
+    category: classified.category,
+    ...(context.applicationId ? { applicationId: context.applicationId } : {}),
+    ...(context.yvUserId ? { authenticatedYvUserId: context.yvUserId } : {}),
+    ...(details ? { details } : {}),
+  };
+}
 
 export interface ClassifiedGitHubStorageError {
   connectionStatus: GitHubConnectionStatusDto["connectionStatus"];
@@ -78,14 +214,32 @@ export function classifyGitHubStorageError(err: unknown): ClassifiedGitHubStorag
   const message =
     e?.message || e?.cause?.message || "Could not verify central Yet Vast Auth GitHub storage.";
 
-  if (
-    rawCode === "SERVICE_NOT_ENABLED" ||
-    rawCode === "SERVICE_PERMISSION_INSUFFICIENT" ||
-    rawCode === "FORBIDDEN"
-  ) {
+  if (rawCode === "FORBIDDEN") {
+    return {
+      connectionStatus: "ADMIN_NOT_AUTHORIZED",
+      category: "ADMIN_AUTHORIZATION_REQUIRED",
+      errorCode: rawCode,
+      httpStatus: 403,
+      message,
+      reauthorizationRequired: false,
+    };
+  }
+
+  if (rawCode === "SERVICE_NOT_ENABLED") {
     return {
       connectionStatus: "APP_NOT_AUTHORIZED",
       category: "APPLICATION_NOT_AUTHORIZED",
+      errorCode: rawCode,
+      httpStatus: 403,
+      message,
+      reauthorizationRequired: false,
+    };
+  }
+
+  if (rawCode === "SERVICE_PERMISSION_INSUFFICIENT") {
+    return {
+      connectionStatus: "APP_NOT_AUTHORIZED",
+      category: "POLICY_CAPABILITY_OR_REPO_DENIED",
       errorCode: rawCode,
       httpStatus: 403,
       message,
@@ -279,6 +433,7 @@ export async function initiateCentralGitHubStorageConnect(params: {
     const centralStatus = await authClient.getGitHubStorageStatus({
       yvUserId: params.adminYvUserId,
     });
+    validateCentralPolicyForVmv(centralStatus.policy, targetRepoName, { requireCreate: true });
     if (centralStatus.connected && centralStatus.grant?.status === "ACTIVE") {
       await syncConnectedGitHubGrant({
         grantId: centralStatus.grant.grantId,
@@ -302,6 +457,7 @@ export async function initiateCentralGitHubStorageConnect(params: {
     returnTo,
     targetRepoName,
   });
+  validateCentralPolicyForVmv(intent.policy, targetRepoName, { requireCreate: true });
   return {
     alreadyConnected: false,
     connectUrl: intent.connectUrl,
@@ -437,6 +593,7 @@ export async function resolveActiveGitHubContext(
         ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
       });
       const central = await fetchActiveOrLatestCentralStatus(authClient, conn);
+      validateCentralPolicyForVmv(central.policy, repoName);
       if (central.connected && central.grant && central.grant.status === "ACTIVE") {
         const now = new Date().toISOString();
         const synced: GitHubConnectionRecord = {
@@ -517,6 +674,7 @@ export async function resolveActiveGitHubContext(
 export async function checkGitHubConnectionStatus(
   requestOrigin?: string,
   unit?: GitHubUnitContext,
+  adminYvUserId?: string,
 ): Promise<GitHubConnectionStatusDto> {
   const store = getGitHubConnectionStore();
   const repoName = resolveUnitRepoName(unit);
@@ -526,12 +684,14 @@ export async function checkGitHubConnectionStatus(
   });
 
   const matchingConn = conn?.repoName === repoName ? conn : null;
+  const discoveredIdentity = await authClient.discoverIdentity().catch(() => null);
+  const applicationId = discoveredIdentity?.applicationId;
+
   let centralStatus;
   try {
     centralStatus = await fetchActiveOrLatestCentralStatus(authClient, conn);
   } catch (err) {
     const classified = classifyGitHubStorageError(err);
-    const identity = await authClient.discoverIdentity().catch(() => null);
     return {
       connected: false,
       repoName,
@@ -541,9 +701,37 @@ export async function checkGitHubConnectionStatus(
       connectionStatus: classified.connectionStatus,
       error: classified.message,
       errorCode: classified.errorCode,
-      ...(identity?.applicationId ? { applicationId: identity.applicationId } : {}),
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      ...(classified.connectionStatus === "ADMIN_NOT_AUTHORIZED" ? { adminAuthorized: false } : {}),
       reauthorizationRequired: classified.reauthorizationRequired,
     };
+  }
+
+  const policySummary = centralStatus.policy
+    ? buildGitHubPolicySummary(centralStatus.policy, repoName)
+    : undefined;
+
+  if (centralStatus.policy) {
+    try {
+      validateCentralPolicyForVmv(centralStatus.policy, repoName, { requireCreate: true });
+    } catch (policyErr) {
+      const classified = classifyGitHubStorageError(policyErr);
+      return {
+        connected: false,
+        repoName,
+        repoExists: Boolean(matchingConn?.repoId),
+        repoPrivate: Boolean(matchingConn?.isPrivate),
+        repoOwnerMatch: false,
+        connectionStatus: classified.connectionStatus,
+        error: classified.message,
+        errorCode: classified.errorCode,
+        ...(applicationId ? { applicationId } : {}),
+        ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+        ...(policySummary ? { policy: policySummary } : {}),
+        reauthorizationRequired: false,
+      };
+    }
   }
 
   if (!centralStatus.grant) {
@@ -554,6 +742,9 @@ export async function checkGitHubConnectionStatus(
       repoPrivate: false,
       repoOwnerMatch: false,
       connectionStatus: "NOT_CONNECTED",
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      ...(policySummary ? { policy: policySummary } : {}),
     };
   }
 
@@ -587,6 +778,9 @@ export async function checkGitHubConnectionStatus(
       defaultBranch: matchingConn?.defaultBranch,
       connectionStatus: grant.status === "INSUFFICIENT_SCOPE" ? "APP_NOT_AUTHORIZED" : grant.status,
       connectedAt: grant.createdAt,
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      ...(policySummary ? { policy: policySummary } : {}),
       reauthorizationRequired: true,
       errorCode: grant.status === "EXPIRED" ? "SERVICE_GRANT_EXPIRED" : grant.status,
       error:
@@ -608,6 +802,9 @@ export async function checkGitHubConnectionStatus(
       repoPrivate: false,
       repoOwnerMatch: false,
       connectionStatus: "ERROR",
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      ...(policySummary ? { policy: policySummary } : {}),
       error: grant.statusReason || "GitHub storage grant is not active.",
     };
   }
@@ -640,6 +837,10 @@ export async function checkGitHubConnectionStatus(
         repoOwnerMatch: true,
         connectionStatus: "REPO_MISSING",
         connectedAt: conn?.connectedAt || grant.createdAt,
+        ...(applicationId ? { applicationId } : {}),
+        ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+        adminAuthorized: true,
+        ...(policySummary ? { policy: policySummary } : {}),
       };
     }
 
@@ -677,6 +878,10 @@ export async function checkGitHubConnectionStatus(
         defaultBranch: repo.defaultBranch,
         connectionStatus: "REPO_PUBLIC",
         connectedAt: conn?.connectedAt || grant.createdAt,
+        ...(applicationId ? { applicationId } : {}),
+        ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+        adminAuthorized: true,
+        ...(policySummary ? { policy: policySummary } : {}),
         error: `Repository ${repoName} exists but is public. It must be private.`,
       };
     }
@@ -696,6 +901,10 @@ export async function checkGitHubConnectionStatus(
       defaultBranch: repo.defaultBranch,
       connectionStatus: ownerMatch ? "READY" : "ERROR",
       connectedAt: conn?.connectedAt || grant.createdAt,
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      adminAuthorized: true,
+      ...(policySummary ? { policy: policySummary } : {}),
       ...(ownerMatch ? {} : { error: "Repository owner mismatch." }),
     };
   } catch (err) {
@@ -705,6 +914,7 @@ export async function checkGitHubConnectionStatus(
       classified.connectionStatus === "EXPIRED" ||
       classified.connectionStatus === "REVOKED" ||
       classified.connectionStatus === "APP_NOT_AUTHORIZED" ||
+      classified.connectionStatus === "ADMIN_NOT_AUTHORIZED" ||
       classified.connectionStatus === "CONFIG_ERROR"
     ) {
       if (
@@ -730,6 +940,10 @@ export async function checkGitHubConnectionStatus(
         repoOwnerMatch: false,
         connectionStatus: classified.connectionStatus,
         connectedAt: conn?.connectedAt || grant.createdAt,
+        ...(applicationId ? { applicationId } : {}),
+        ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+        ...(classified.connectionStatus === "ADMIN_NOT_AUTHORIZED" ? { adminAuthorized: false } : {}),
+        ...(policySummary ? { policy: policySummary } : {}),
         error: classified.message,
         errorCode: classified.errorCode,
         reauthorizationRequired: classified.reauthorizationRequired,
@@ -746,6 +960,9 @@ export async function checkGitHubConnectionStatus(
       repoPrivate: false,
       repoOwnerMatch: false,
       connectionStatus: "ERROR",
+      ...(applicationId ? { applicationId } : {}),
+      ...(adminYvUserId ? { authenticatedYvUserId: adminYvUserId } : {}),
+      ...(policySummary ? { policy: policySummary } : {}),
       error: err instanceof Error ? err.message : "Failed to inspect GitHub repository.",
       errorCode: classified.errorCode,
     };
@@ -764,6 +981,18 @@ export async function provisionVastAllianceRepository(
 }> {
   const repoName = resolveUnitRepoName(unit);
   const ctx = await resolveActiveGitHubContext(requestOrigin, unit);
+  const { authClient } = createVastAllianceAuthClient({
+    ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
+  });
+  try {
+    const centralStatus = await authClient.getGitHubStorageStatus({ grantId: ctx.grantId });
+    validateCentralPolicyForVmv(centralStatus.policy, repoName, { requireCreate: true });
+  } catch (err) {
+    const status = getAuthOrStorageErrorStatus(err, 0);
+    if (status === 401 || status === 403) {
+      throw err;
+    }
+  }
   const result = await ctx.client.ensurePrivateRepository({
     name: repoName,
     expectedOwner: ctx.owner,

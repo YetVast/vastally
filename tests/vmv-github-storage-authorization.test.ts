@@ -100,7 +100,17 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     });
   }
 
-  async function authorizeVastMatchesVerseStorage() {
+  async function authorizeVastMatchesVerseStorage(overrides?: {
+    adminUserIds?: string[];
+    allowedRepoPatterns?: string[];
+    tenancyMode?: "app_delegated" | "user";
+    requiredCapabilities?: {
+      repositoryRead: boolean;
+      repositoryWrite: boolean;
+      repositoryCreate: boolean;
+    };
+    enabled?: boolean;
+  }) {
     await authority.sessions.registerApplication({
       applicationId: APP_ID,
       name: "VastAlliance",
@@ -111,12 +121,12 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
       enabledProviders: ["google"],
       allowEphemeralGithub: false,
       requirePersistentIdentity: true,
-      adminUserIds: [asYvUserId(VMV_ADMIN_ID)],
+      adminUserIds: (overrides?.adminUserIds ?? [VMV_ADMIN_ID]).map((id) => asYvUserId(id)),
       githubStoragePolicy: {
-        enabled: true,
-        tenancyMode: "app_delegated",
-        allowedRepoPatterns: [DATA_REPO_NAME],
-        requiredCapabilities: {
+        enabled: overrides?.enabled ?? true,
+        tenancyMode: overrides?.tenancyMode ?? "app_delegated",
+        allowedRepoPatterns: overrides?.allowedRepoPatterns ?? [DATA_REPO_NAME],
+        requiredCapabilities: overrides?.requiredCapabilities ?? {
           repositoryRead: true,
           repositoryWrite: true,
           repositoryCreate: true,
@@ -433,8 +443,8 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
         initialGitHubStatus: statusDto,
       }),
     );
-    expect(html).toContain("Application Not Authorized");
-    expect(html).toContain("Application Configuration Error:");
+    expect(html).toContain("Application Policy Not Authorized");
+    expect(html).toContain("Application Policy Configuration Error:");
     expect(html).toContain(APP_ID);
     expect(html).not.toContain("Connect Central GitHub");
 
@@ -448,15 +458,78 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     expect(json.category).toBe("APPLICATION_NOT_AUTHORIZED");
   });
 
-  it("Scenario 3: directs VMVAdmin to central Yet Vast Auth linking flow when app is authorized and no grant exists", async () => {
+  it("Scenario 1b: rejects FORBIDDEN with ADMIN_AUTHORIZATION_REQUIRED when VMVAdmin is not in Yet Vast Auth adminUserIds", async () => {
+    await authorizeVastMatchesVerseStorage({ adminUserIds: ["different-yetvast-admin"] });
+
+    mockSessionHolder.user = vmvAdminUser;
+    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
+
+    const res = await vmvGhConnectGet(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
+    );
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json.error).toBe("Only authorized application administrators may connect delegated storage.");
+    expect(json.code).toBe("FORBIDDEN");
+    expect(json.category).toBe("ADMIN_AUTHORIZATION_REQUIRED");
+    expect(json.applicationId).toBe(APP_ID);
+    expect(json.authenticatedYvUserId).toBe(VMV_ADMIN_ID);
+    expect(json.details).toContain("adminUserIds");
+    expect(json.details).not.toContain("githubStoragePolicy.enabled = true");
+  });
+
+  it("Scenario 4 & 5b: rejects disallowed repository patterns and missing repository capabilities in central policy", async () => {
+    mockSessionHolder.user = vmvAdminUser;
+    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
+
+    // Disallowed repository pattern
+    await authorizeVastMatchesVerseStorage({ allowedRepoPatterns: ["YVSApps_Data_Other"] });
+    const badPatternStatus = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
+    expect(badPatternStatus.connectionStatus).toBe("APP_NOT_AUTHORIZED");
+    expect(badPatternStatus.errorCode).toBe("SERVICE_PERMISSION_INSUFFICIENT");
+    expect(badPatternStatus.policy?.repoPatternAllowed).toBe(false);
+
+    const badPatternConnect = await vmvGhConnectGet(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
+    );
+    expect(badPatternConnect.status).toBe(403);
+    const badPatternJson = await badPatternConnect.json();
+    expect(badPatternJson.code).toBe("SERVICE_PERMISSION_INSUFFICIENT");
+    expect(badPatternJson.category).toBe("POLICY_CAPABILITY_OR_REPO_DENIED");
+
+    // Missing repositoryCreate capability
+    await authorizeVastMatchesVerseStorage({
+      requiredCapabilities: {
+        repositoryRead: true,
+        repositoryWrite: true,
+        repositoryCreate: false,
+      },
+    });
+    const missingCapStatus = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
+    expect(missingCapStatus.connectionStatus).toBe("APP_NOT_AUTHORIZED");
+    expect(missingCapStatus.errorCode).toBe("SERVICE_PERMISSION_INSUFFICIENT");
+    expect(missingCapStatus.error).toContain("repositoryCreate");
+
+    const missingCapConnect = await vmvGhConnectGet(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
+    );
+    expect(missingCapConnect.status).toBe(403);
+    const missingCapJson = await missingCapConnect.json();
+    expect(missingCapJson.code).toBe("SERVICE_PERMISSION_INSUFFICIENT");
+    expect(missingCapJson.category).toBe("POLICY_CAPABILITY_OR_REPO_DENIED");
+  });
+
+  it("Scenario 3: directs VMVAdmin to central Yet Vast Auth linking flow when app is authorized and no grant exists, without conflating policy enabled with connected status", async () => {
     await authorizeVastMatchesVerseStorage();
 
     mockSessionHolder.user = vmvAdminUser;
     const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
 
-    const statusDto = await checkGitHubConnectionStatus();
+    const statusDto = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
     expect(statusDto.connected).toBe(false);
     expect(statusDto.connectionStatus).toBe("NOT_CONNECTED");
+    expect(statusDto.policy?.enabled).toBe(true);
+    expect(statusDto.policy?.tenancyMode).toBe("app_delegated");
 
     const html = renderToStaticMarkup(
       React.createElement(VmvUnitsListClient, {
@@ -464,8 +537,18 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
         initialGitHubStatus: statusDto,
       }),
     );
+    expect(html).toContain("Policy Enabled (app_delegated)");
     expect(html).toContain("GitHub Connection Required");
+    expect(html).toContain("<strong>Storage Connection:</strong> Not Connected");
     expect(html).toContain("Connect Central GitHub");
+
+    const jsonPreflight = await vmvGhConnectGet(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect?format=json`),
+    );
+    expect(jsonPreflight.status).toBe(200);
+    const preflightBody = await jsonPreflight.json();
+    expect(preflightBody.ok).toBe(true);
+    expect(preflightBody.redirectUrl).toContain(`${AUTH_ORIGIN}/api/services/github/connect?intent=`);
 
     const res = await vmvGhConnectGet(
       new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
@@ -547,7 +630,20 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     expect(createUnitRes.status).toBe(201);
     const { unit } = await createUnitRes.json();
 
-    // UnitAdmin (no GitHub account!) is denied on /api/vmv-admin/github/connect
+    // UnitAdmin & ordinary Seeker (no GitHub account!) are denied on /api/vmv-admin/github/connect
+    mockSessionHolder.user = {
+      yvUserId: "yv_plain_seeker",
+      role: "MATCH_SEEKER",
+      displayName: "Plain Seeker",
+      email: "seeker@example.com",
+      provider: "google",
+      authenticatedAt: "2026-12-16T10:00:00Z",
+    };
+    const deniedSeekerConnect = await vmvGhConnectGet(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
+    );
+    expect(deniedSeekerConnect.status).toBe(403);
+
     mockSessionHolder.user = unitAdminUser;
     const deniedConnect = await vmvGhConnectGet(
       new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
@@ -623,7 +719,6 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     );
     expect(html).toContain("Authorization Expired");
     expect(html).toContain("Reauthorize via Yet Vast Auth");
-    expect(html).toContain("/api/vmv-admin/github/connect?reconnect=1");
 
     // Clicking reauthorize routes through Yet Vast Auth connect-intent
     const reauthRes = await vmvGhConnectGet(

@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireVmvAdminApi } from "@/lib/api/vmv-auth";
+import { createVastAllianceAuthClient } from "@/lib/auth/oauth";
 import {
+  buildCentralGitHubConnectErrorPayload,
   classifyGitHubStorageError,
+  DATA_REPO_NAME,
   initiateCentralGitHubStorageConnect,
 } from "@/lib/github/github-storage-auth";
 
@@ -17,35 +20,41 @@ export async function GET(request: NextRequest) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
+  const url = new URL(request.url);
+  const requestOrigin = url.origin;
+  const forceReconnect = url.searchParams.get("reconnect") === "1";
+  const wantsJson = url.searchParams.get("format") === "json";
+
   try {
-    const url = new URL(request.url);
-    const requestOrigin = url.origin;
-    const forceReconnect = url.searchParams.get("reconnect") === "1";
     const result = await initiateCentralGitHubStorageConnect({
       adminYvUserId: auth.ctx.userId,
       requestOrigin,
       returnPath: "/vmv-admin",
       reuseExistingIfActive: !forceReconnect,
     });
-    if (result.alreadyConnected) {
-      return NextResponse.redirect(result.returnTo);
+    const redirectUrl = result.alreadyConnected ? result.returnTo : result.connectUrl;
+    if (wantsJson) {
+      return NextResponse.json({
+        ok: true,
+        alreadyConnected: result.alreadyConnected,
+        redirectUrl,
+      });
     }
-    return NextResponse.redirect(result.connectUrl);
+    return NextResponse.redirect(redirectUrl);
   } catch (error) {
     const classified = classifyGitHubStorageError(error);
-    return NextResponse.json(
-      {
-        error: classified.message,
-        code: classified.errorCode,
-        category: classified.category,
-        ...(classified.category === "APPLICATION_NOT_AUTHORIZED"
-          ? {
-              details:
-                "Yet Vast Auth must authorize this application for app_delegated GitHub storage access (githubStoragePolicy.enabled = true, allowedRepoPatterns = [\"YVSApps_Data_VastMatchesVerse\"]). This is an application-level configuration in Yet Vast Auth, not an unlinked user GitHub account.",
-            }
-          : {}),
-      },
-      { status: classified.httpStatus },
-    );
+    let applicationId: string | undefined;
+    try {
+      const { authClient } = createVastAllianceAuthClient({ requestOrigin });
+      applicationId = (await authClient.discoverIdentity())?.applicationId;
+    } catch {
+      applicationId = undefined;
+    }
+    const payload = buildCentralGitHubConnectErrorPayload(classified, {
+      applicationId,
+      yvUserId: auth.ctx.userId,
+      repoName: DATA_REPO_NAME,
+    });
+    return NextResponse.json(payload, { status: classified.httpStatus });
   }
 }

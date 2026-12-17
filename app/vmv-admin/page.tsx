@@ -56,7 +56,7 @@ export default async function VmvAdminUnitsPage({
 
   const [units, githubStatus] = await Promise.all([
     vmvPlatformService.listUnitsForVmvAdmin(resolved.context),
-    checkGitHubConnectionStatus(),
+    checkGitHubConnectionStatus(undefined, undefined, resolved.context.userId),
   ]);
 
   return (

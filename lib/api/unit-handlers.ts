@@ -10,12 +10,15 @@ import {
   uploadSeekerDocumentsToGitHub,
 } from "@/lib/github/github-storage";
 import {
+  buildCentralGitHubConnectErrorPayload,
   checkGitHubConnectionStatus,
   classifyGitHubStorageError,
+  DATA_REPO_NAME,
   disconnectAdminGitHub,
   initiateCentralGitHubStorageConnect,
   provisionVastAllianceRepository,
 } from "@/lib/github/github-storage-auth";
+import { createVastAllianceAuthClient } from "@/lib/auth/oauth";
 import { getDocumentStorage } from "@/lib/storage";
 import {
   assertSafeTestDataEnvironment,
@@ -907,8 +910,8 @@ export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: st
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
+  const requestOrigin = new URL(request.url).origin;
   try {
-    const requestOrigin = new URL(request.url).origin;
     const { connectUrl } = await initiateCentralGitHubStorageConnect({
       adminYvUserId: auth.ctx.userId,
       requestOrigin,
@@ -917,20 +920,19 @@ export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: st
     return NextResponse.redirect(connectUrl);
   } catch (error) {
     const classified = classifyGitHubStorageError(error);
-    return NextResponse.json(
-      {
-        error: classified.message,
-        code: classified.errorCode,
-        category: classified.category,
-        ...(classified.category === "APPLICATION_NOT_AUTHORIZED"
-          ? {
-              details:
-                "Yet Vast Auth must authorize this application for app_delegated GitHub storage access (githubStoragePolicy.enabled = true, allowedRepoPatterns = [\"YVSApps_Data_VastMatchesVerse\"]). This is an application-level configuration in Yet Vast Auth, not an unlinked user GitHub account.",
-            }
-          : {}),
-      },
-      { status: classified.httpStatus }
-    );
+    let applicationId: string | undefined;
+    try {
+      const { authClient } = createVastAllianceAuthClient({ requestOrigin });
+      applicationId = (await authClient.discoverIdentity())?.applicationId;
+    } catch {
+      applicationId = undefined;
+    }
+    const payload = buildCentralGitHubConnectErrorPayload(classified, {
+      applicationId,
+      yvUserId: auth.ctx.userId,
+      repoName: DATA_REPO_NAME,
+    });
+    return NextResponse.json(payload, { status: classified.httpStatus });
   }
 }
 
