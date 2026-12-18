@@ -11,7 +11,8 @@
 import { AuthError } from "@yetvast/auth";
 import {
   createVmvAuthClient,
-  resolveTrustedAppOrigin,
+  discoverVmvIdentity,
+  resolveServiceAppOrigin,
 } from "@/lib/auth/oauth";
 import { getGitHubConnectionStore, type UnitDataScope } from "@/lib/db";
 import type {
@@ -424,7 +425,7 @@ export async function initiateCentralGitHubStorageConnect(params: {
   const { authClient } = createVmvAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
-  const origin = await resolveTrustedAppOrigin(params.requestOrigin);
+  const origin = await resolveServiceAppOrigin(params.requestOrigin);
   const safePath = params.returnPath?.startsWith("/") ? params.returnPath : "/vmv-admin";
   const returnTo = `${origin}${safePath}`;
   const targetRepoName = resolveUnitRepoName(params.unit);
@@ -679,18 +680,28 @@ export async function checkGitHubConnectionStatus(
   const store = getGitHubConnectionStore();
   const repoName = resolveUnitRepoName(unit);
   const conn = await store.getConnection();
-  const { authClient } = createVmvAuthClient({
-    ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
-  });
-
   const matchingConn = conn?.repoName === repoName ? conn : null;
-  const discoveredIdentity = await authClient.discoverIdentity().catch(() => null);
-  const applicationId = discoveredIdentity?.applicationId;
+  let applicationId: string | undefined;
 
   let centralStatus;
   try {
+    const { authClient } = createVmvAuthClient({
+      ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
+    });
+    const discoveredIdentity = await authClient
+      .discoverIdentity()
+      .catch(async () =>
+        requestOrigin || process.env.NEXT_PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN
+          ? (await discoverVmvIdentity({ requestOrigin }).catch(() => null))?.identity ?? null
+          : null,
+      );
+    applicationId = discoveredIdentity?.applicationId;
     centralStatus = await fetchActiveOrLatestCentralStatus(authClient, conn);
   } catch (err) {
+    if (!applicationId && (requestOrigin || process.env.NEXT_PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN)) {
+      applicationId = (await discoverVmvIdentity({ requestOrigin }).catch(() => null))?.identity
+        .applicationId;
+    }
     const classified = classifyGitHubStorageError(err);
     return {
       connected: false,

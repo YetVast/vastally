@@ -16,7 +16,6 @@ import { GET as signInGet } from "@/app/api/auth/signin/route";
 import {
   exchangeYetVastCode,
   initiateYetVastGoogleLogin,
-  resolveTrustedAppOrigin,
 } from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 import {
@@ -317,50 +316,79 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     expect(connectIntent.connectUrl).toContain("https://auth.example.test/api/services/github/connect");
   });
 
-  it("blocks untrusted request origins from overriding trusted clientSecret identity in OAuth flows", async () => {
+  it("enforces Public Client (PKCE Only) identity OAuth even when YETVAST_AUTH_CLIENT_SECRET is set and rejects untrusted origins", async () => {
     const { sessions, fetchMock } = setupCentralAuthority();
     const adminId = asYvUserId("yvnowyv");
-    const trustedOrigin = "https://alliance-trusted.example.test";
-    const otherAppOrigin = "https://other-registered-app.example.test";
-    const trustedSecret = "va-trusted-secret-00000000000000001";
+    const trustedOrigin = "https://vmv-public.example.test";
+    const untrustedOrigin = "https://unregistered-spoof.example.test";
 
     const reg1 = await sessions.requestApplicationRegistration(
-      { applicationName: "Alliance Trusted", primaryUrl: trustedOrigin },
+      { applicationName: "VMV Public PKCE", primaryUrl: trustedOrigin },
       adminId,
     );
     await sessions.verifyDomainOwnership(reg1.applicationId);
     const app1 = await sessions.approveApplication(reg1.applicationId, adminId, "Approved");
-    await sessions.registerApplication({ ...app1, clientSecret: trustedSecret });
 
-    const reg2 = await sessions.requestApplicationRegistration(
-      { applicationName: "Other App", primaryUrl: otherAppOrigin },
-      adminId,
-    );
-    await sessions.verifyDomainOwnership(reg2.applicationId);
-    const app2 = await sessions.approveApplication(reg2.applicationId, adminId, "Approved");
-    await sessions.registerApplication({
-      ...app2,
-      clientSecret: "other-secret-0000000000000000000002",
-    });
+    // Simulate a stale/unrelated YETVAST_AUTH_CLIENT_SECRET in runtime env while the
+    // application is registered as a Public Client (PKCE Only) with no client secret.
+    process.env.YETVAST_AUTH_CLIENT_SECRET = "stale-or-service-secret-not-for-identity-oauth";
 
-    process.env.YETVAST_AUTH_CLIENT_SECRET = trustedSecret;
-    globalThis.fetch = fetchMock;
+    const publicFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/applications/discover") {
+        expect(init?.method).toBe("GET");
+        const originParam = url.searchParams.get("origin") ?? "";
+        try {
+          const resolved = await sessions.resolveApplicationConfigurationWithDiagnostics({
+            expectedOrigin: originParam,
+          });
+          return new Response(
+            JSON.stringify({
+              applicationId: resolved.application.applicationId,
+              name: resolved.application.name,
+              primaryOrigin: resolved.primaryOrigin,
+              primaryUrl: resolved.application.primaryUrl,
+              callbackUrl: resolved.callbackUrl,
+              allowedRedirectUris: resolved.application.allowedRedirectUris,
+              enabledProviders: resolved.application.enabledProviders,
+              status: resolved.application.status,
+              ownershipVerificationStatus: resolved.diagnostics.ownershipVerificationStatus,
+              diagnostics: resolved.diagnostics,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        } catch (err) {
+          const e = err as { code?: string; message?: string; safeMessage?: string; httpStatus?: number };
+          return new Response(
+            JSON.stringify({
+              error: e.code ?? "APPLICATION_NOT_REGISTERED",
+              message: e.message ?? "Not registered",
+              safeMessage: e.safeMessage ?? "Application is not registered.",
+            }),
+            { status: e.httpStatus ?? 404, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+      if (url.pathname === "/api/token") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        expect(body.client_secret).toBeUndefined();
+      }
+      return fetchMock(input, init);
+    };
+    globalThis.fetch = publicFetch;
 
-    // Spoofed Host / requestOrigin targeting another registered app MUST be rejected
+    // Unregistered / spoofed requestOrigin MUST be rejected cleanly
     await expect(
-      initiateYetVastGoogleLogin({ requestOrigin: otherAppOrigin }),
-    ).rejects.toMatchObject({ code: "CONFIGURATION_INVALID" });
+      initiateYetVastGoogleLogin({ requestOrigin: untrustedOrigin }),
+    ).rejects.toMatchObject({ code: "APPLICATION_NOT_REGISTERED" });
 
-    await expect(resolveTrustedAppOrigin(otherAppOrigin)).rejects.toMatchObject({
-      code: "CONFIGURATION_INVALID",
-    });
-
-    // Valid OAuth sign-in & callback work seamlessly without NEXT_PUBLIC_APP_ORIGIN
+    // Valid Public Client PKCE sign-in & callback succeed even with stale YETVAST_AUTH_CLIENT_SECRET
     const signinRes = await signInGet(new NextRequest(`${trustedOrigin}/api/auth/signin`));
     expect(signinRes.status).toBe(302);
     const authUrl = new URL(signinRes.headers.get("location")!);
     expect(authUrl.searchParams.get("app_id")).toBe(app1.applicationId);
     expect(authUrl.searchParams.get("redirect_uri")).toBe(`${trustedOrigin}/api/auth/callback`);
+    expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
 
     const setCookieHeader = signinRes.headers.get("set-cookie") ?? "";
     const match = setCookieHeader.match(new RegExp(`${OAUTH_COOKIE_NAME}=([^;]+)`));
@@ -404,7 +432,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     expect(verified?.yvUserId).toBe("yvnowyv");
     expect(verified?.role).toBe("VMV_ADMIN");
 
-    // Direct exchangeYetVastCode also works without appOrigin when clientSecret is configured
+    const flowParsed = JSON.parse(flowCookieRaw) as { codeVerifier: string };
     const { rawCode: rawCode2 } = await sessions.issueAuthorizationCode({
       applicationId: app1.applicationId,
       redirectUri: `${trustedOrigin}/api/auth/callback`,
@@ -419,10 +447,10 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       emailVerified: true,
       authenticatedAt: new Date().toISOString(),
     });
-    const flowParsed = JSON.parse(flowCookieRaw) as { codeVerifier: string };
     const directExchange = await exchangeYetVastCode({
       code: rawCode2,
       codeVerifier: flowParsed.codeVerifier,
+      appOrigin: trustedOrigin,
     });
     expect(directExchange.applicationId).toBe(app1.applicationId);
     expect(directExchange.appOrigin).toBe(trustedOrigin);

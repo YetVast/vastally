@@ -14,8 +14,16 @@ interface StoredOAuthFlowData {
   state?: unknown;
   codeVerifier?: unknown;
   applicationId?: unknown;
+  redirectUri?: unknown;
   appOrigin?: unknown;
   returnTo?: unknown;
+}
+
+function timingSafeMatches(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 export async function GET(request: NextRequest) {
@@ -68,11 +76,11 @@ export async function GET(request: NextRequest) {
     return redirectWithError("Corrupt OAuth state.");
   }
 
-  if (typeof flowData.state !== "string" || flowData.state !== state) {
+  if (typeof flowData.state !== "string" || !timingSafeMatches(flowData.state, state)) {
     return redirectWithError("Invalid OAuth state parameter.");
   }
 
-  if (typeof flowData.codeVerifier !== "string" || !flowData.codeVerifier) {
+  if (typeof flowData.codeVerifier !== "string" || !flowData.codeVerifier.trim()) {
     return redirectWithError("Missing PKCE verification state. Please sign in again.");
   }
 
@@ -84,6 +92,7 @@ export async function GET(request: NextRequest) {
     const { assertion, applicationId } = await exchangeYetVastCode({
       code,
       codeVerifier: flowData.codeVerifier,
+      ...(typeof flowData.redirectUri === "string" ? { redirectUri: flowData.redirectUri } : {}),
       appOrigin: origin,
     });
 

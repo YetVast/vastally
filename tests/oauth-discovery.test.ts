@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { asApplicationId, asProviderSubjectId, asYvUserId } from "@yetvast/auth";
@@ -23,11 +24,17 @@ import { GET as callbackGet } from "@/app/api/auth/callback/route";
 import { GET as signOutGet, POST as signOutPost } from "@/app/api/auth/signout/route";
 import { profileService } from "@/services/profile.service";
 
-function makeRealTimeAuthorityHarness() {
-  const keyPair = generateAssertionSigningKeyPair({ kid: "vastally-test-key-1", alg: "EdDSA" });
+let harnessCounter = 0;
+
+function makeRealTimeAuthorityHarness(authOrigin = "https://auth.example.test") {
+  harnessCounter += 1;
+  const keyPair = generateAssertionSigningKeyPair({
+    kid: `vastally-test-key-${harnessCounter}`,
+    alg: "EdDSA",
+  });
   const store = new NonProductionInMemoryAuthStore();
   const service = new SessionAndApplicationService(store, {
-    issuer: "https://auth.example.test",
+    issuer: authOrigin,
     assertionSigningSecret: "0123456789abcdef0123456789abcdef",
     assertionSigningKey: keyPair,
     dnsResolver: async () => [["yetvast-verified"]],
@@ -36,7 +43,7 @@ function makeRealTimeAuthorityHarness() {
   const mockFetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
 
-    if (url.origin !== "https://auth.example.test") {
+    if (url.origin !== authOrigin) {
       return new Response("Unexpected host", { status: 500 });
     }
 
@@ -546,5 +553,223 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     ).rejects.toMatchObject({ code: "AUTHORIZATION_CODE_INVALID" });
 
     expect(flowData.applicationId).toBe(approved.applicationId);
+  });
+
+  it("authenticates as a Public Client (PKCE Only) for vmv-yetvast-com even when a stale YETVAST_AUTH_CLIENT_SECRET is set", async () => {
+    const authOrigin = "https://auth-public-pkce.example.test";
+    const { service, mockFetch } = makeRealTimeAuthorityHarness(authOrigin);
+    const vmvOrigin = "https://vmv.yetvast.com";
+    const devUser = asYvUserId("dev-registrant");
+    const authAdmin = asYvUserId("central-auth-admin");
+
+    const reg = await service.requestApplicationRegistration(
+      {
+        applicationId: "vmv-yetvast-com",
+        applicationName: "vmv.yetvast.com",
+        primaryUrl: vmvOrigin,
+        allowedRedirectUris: [`${vmvOrigin}/api/auth/callback`],
+        enabledProviders: ["google"],
+        allowEphemeralGithub: false,
+        requirePersistentIdentity: true,
+      },
+      devUser,
+    );
+    await service.verifyDomainOwnership(reg.applicationId, devUser);
+    const approved = await service.approveApplication(reg.applicationId, authAdmin, "Approved");
+    expect(approved.applicationId).toBe("vmv-yetvast-com");
+    expect(approved.clientSecretHash).toBeUndefined();
+
+    // Simulate production deployment having a stale YETVAST_AUTH_CLIENT_SECRET while
+    // YetVastAuth has vmv-yetvast-com registered as Public Client (PKCE Only).
+    process.env.YETVAST_AUTH_ORIGIN = authOrigin;
+    process.env.NEXT_PUBLIC_APP_ORIGIN = vmvOrigin;
+    process.env.YETVAST_AUTH_CLIENT_SECRET = "stale-secret-from-prior-app-do-not-send";
+    process.env.YETVAST_VMV_ADMIN_USER_ID = "vmv_admin_user";
+
+    const recordedCalls: Array<{ path: string; method: string; body?: Record<string, unknown> }> = [];
+    const strictPublicClientFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const parsedBody =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      recordedCalls.push({ path: url.pathname, method, body: parsedBody });
+
+      if (url.pathname === "/api/applications/discover") {
+        // Public PKCE clients MUST use GET origin discovery without client_secret
+        expect(method).toBe("GET");
+        expect(url.searchParams.get("origin")).toBe(vmvOrigin);
+      }
+      if (url.pathname === "/api/token") {
+        // Public PKCE clients MUST NOT send client_secret (empty, placeholder, or stale)
+        expect(parsedBody).toBeDefined();
+        expect(parsedBody).not.toHaveProperty("client_secret");
+        expect(typeof parsedBody?.code_verifier).toBe("string");
+      }
+      return mockFetch(input, init);
+    };
+    globalThis.fetch = strictPublicClientFetch;
+
+    const signinRes = await signInGet(new NextRequest(`${vmvOrigin}/api/auth/signin`));
+    expect(signinRes.status).toBe(302);
+    const authorizeUrl = new URL(signinRes.headers.get("location")!);
+    expect(authorizeUrl.origin).toBe(authOrigin);
+    expect(authorizeUrl.pathname).toBe("/authorize");
+    expect(authorizeUrl.searchParams.get("app_id")).toBe("vmv-yetvast-com");
+    expect(authorizeUrl.searchParams.get("redirect_uri")).toBe(`${vmvOrigin}/api/auth/callback`);
+    expect(authorizeUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorizeUrl.searchParams.get("provider")).toBe("google");
+
+    const flowCookieRaw = getCookieHeaderValue(signinRes, OAUTH_COOKIE_NAME)!;
+    const flowData = JSON.parse(flowCookieRaw) as {
+      state: string;
+      codeVerifier: string;
+      applicationId: string;
+      redirectUri: string;
+      appOrigin: string;
+    };
+    expect(flowData.applicationId).toBe("vmv-yetvast-com");
+    expect(flowData.redirectUri).toBe(`${vmvOrigin}/api/auth/callback`);
+    expect(flowData.codeVerifier.length).toBeGreaterThanOrEqual(43);
+
+    // Verify S256 challenge matches codeVerifier cryptographically (RFC 7636)
+    const expectedChallenge = crypto
+      .createHash("sha256")
+      .update(flowData.codeVerifier, "utf8")
+      .digest("base64url");
+    expect(authorizeUrl.searchParams.get("code_challenge")).toBe(expectedChallenge);
+
+    const { rawCode } = await service.issueAuthorizationCode({
+      applicationId: asApplicationId("vmv-yetvast-com"),
+      redirectUri: `${vmvOrigin}/api/auth/callback`,
+      appState: flowData.state,
+      appCodeChallenge: expectedChallenge,
+      authKind: "persistent",
+      yvUserId: asYvUserId("vmv_admin_user"),
+      provider: "google",
+      providerSubjectId: asProviderSubjectId("google-sub-vmv-1"),
+      displayName: "VMV Admin",
+      email: "admin@vmv.yetvast.com",
+      emailVerified: true,
+      authenticatedAt: new Date().toISOString(),
+    });
+
+    const callbackRes = await callbackGet(
+      new NextRequest(
+        `${vmvOrigin}/api/auth/callback?code=${encodeURIComponent(rawCode)}&state=${encodeURIComponent(
+          flowData.state,
+        )}`,
+        {
+          headers: {
+            cookie: `${OAUTH_COOKIE_NAME}=${encodeURIComponent(flowCookieRaw)}`,
+          },
+        },
+      ),
+    );
+    expect(callbackRes.status).toBe(307);
+    expect(callbackRes.headers.get("location")).toBe(`${vmvOrigin}/vmv-admin`);
+
+    const sessionCookie = getCookieHeaderValue(callbackRes, SESSION_COOKIE_NAME);
+    expect(sessionCookie).toBeTruthy();
+    const session = verifySessionToken(sessionCookie!);
+    expect(session?.yvUserId).toBe("vmv_admin_user");
+    expect(session?.role).toBe("VMV_ADMIN");
+
+    expect(recordedCalls.some((c) => c.path === "/api/applications/discover" && c.method === "GET")).toBe(
+      true,
+    );
+    expect(recordedCalls.some((c) => c.path === "/api/token" && c.method === "POST")).toBe(true);
+  });
+
+  it("rejects missing/mismatched PKCE verifiers, tampered redirect URIs, and invalid client configurations", async () => {
+    const { service, mockFetch } = makeRealTimeAuthorityHarness();
+    const consumerOrigin = "https://pkce-invalid.example.test";
+    const approved = await registerApprovedApp(service, "PKCE Validation App", consumerOrigin);
+
+    process.env.YETVAST_AUTH_ORIGIN = "https://auth.example.test";
+    process.env.NEXT_PUBLIC_APP_ORIGIN = consumerOrigin;
+    globalThis.fetch = mockFetch;
+
+    // 1. Missing codeVerifier fails before hitting /api/token
+    await expect(
+      exchangeYetVastCode({
+        code: "some-code",
+        codeVerifier: "   ",
+        appOrigin: consumerOrigin,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toMatchObject({ code: "AUTHORIZATION_CODE_INVALID" });
+
+    // 2. Callback cookie missing codeVerifier redirects with error and sets no session
+    const missingVerifierRes = await callbackGet(
+      new NextRequest(`${consumerOrigin}/api/auth/callback?code=abc&state=state-1`, {
+        headers: {
+          cookie: `${OAUTH_COOKIE_NAME}=${encodeURIComponent(
+            JSON.stringify({
+              state: "state-1",
+              applicationId: approved.applicationId,
+              appOrigin: consumerOrigin,
+            }),
+          )}`,
+        },
+      }),
+    );
+    expect(missingVerifierRes.status).toBe(307);
+    expect(new URL(missingVerifierRes.headers.get("location")!).searchParams.get("auth_error")).toContain(
+      "Missing PKCE verification state",
+    );
+    expect(getCookieHeaderValue(missingVerifierRes, SESSION_COOKIE_NAME)).toBeUndefined();
+
+    // 3. Tampered redirectUri is rejected
+    await expect(
+      exchangeYetVastCode({
+        code: "some-code",
+        codeVerifier: "valid-verifier-value-with-sufficient-entropy-0001",
+        redirectUri: "https://evil.example.test/api/auth/callback",
+        appOrigin: consumerOrigin,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_REDIRECT_URI" });
+
+    // 4. Mismatched PKCE codeVerifier is rejected by YetVastAuth /api/token
+    const signinRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
+    const authUrl = new URL(signinRes.headers.get("location")!);
+    const { rawCode } = await service.issueAuthorizationCode({
+      applicationId: approved.applicationId,
+      redirectUri: `${consumerOrigin}/api/auth/callback`,
+      appState: authUrl.searchParams.get("state")!,
+      appCodeChallenge: authUrl.searchParams.get("code_challenge")!,
+      authKind: "persistent",
+      yvUserId: asYvUserId("seeker_pkce_fail"),
+      provider: "google",
+      providerSubjectId: asProviderSubjectId("google-sub-pkce-fail"),
+      displayName: "Seeker",
+      email: "seeker@example.test",
+      emailVerified: true,
+      authenticatedAt: new Date().toISOString(),
+    });
+    await expect(
+      exchangeYetVastCode({
+        code: rawCode,
+        codeVerifier: "wrong-verifier-does-not-match-challenge-1234567890",
+        appOrigin: consumerOrigin,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toMatchObject({ code: "AUTHORIZATION_CODE_INVALID" });
+
+    // 5. Missing origin configuration fails closed
+    delete process.env.NEXT_PUBLIC_APP_ORIGIN;
+    delete process.env.APP_ORIGIN;
+    expect(() => resolveAppOrigin(undefined)).toThrow(/Application origin is not configured/);
+
+    // 6. Suspended client application fails closed
+    await service.suspendApplication(approved.applicationId, asYvUserId("central-auth-admin"), "Suspended");
+    clearApplicationDiscoveryCache();
+    process.env.NEXT_PUBLIC_APP_ORIGIN = consumerOrigin;
+    const suspendedRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
+    expect(suspendedRes.status).toBe(403);
+    const suspendedBody = (await suspendedRes.json()) as { code: string };
+    expect(suspendedBody.code).toBe("APPLICATION_SUSPENDED");
   });
 });

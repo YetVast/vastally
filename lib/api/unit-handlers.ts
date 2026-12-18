@@ -18,7 +18,7 @@ import {
   initiateCentralGitHubStorageConnect,
   provisionVmvRepository,
 } from "@/lib/github/github-storage-auth";
-import { createVmvAuthClient } from "@/lib/auth/oauth";
+import { discoverVmvIdentity } from "@/lib/auth/oauth";
 import { getDocumentStorage } from "@/lib/storage";
 import {
   assertSafeTestDataEnvironment,
@@ -922,8 +922,7 @@ export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: st
     const classified = classifyGitHubStorageError(error);
     let applicationId: string | undefined;
     try {
-      const { authClient } = createVmvAuthClient({ requestOrigin });
-      applicationId = (await authClient.discoverIdentity())?.applicationId;
+      applicationId = (await discoverVmvIdentity({ requestOrigin })).identity.applicationId;
     } catch {
       applicationId = undefined;
     }

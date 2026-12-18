@@ -122,7 +122,7 @@ export function resolveAppOrigin(requestOrigin?: string): string {
   throw new AuthError({
     code: "CONFIGURATION_INVALID",
     message:
-      "Application origin is not configured. Configure YETVAST_AUTH_CLIENT_SECRET (for dynamic registry resolution) or set NEXT_PUBLIC_APP_ORIGIN / provide a valid request origin.",
+      "Application origin is not configured. Set NEXT_PUBLIC_APP_ORIGIN or provide a valid request origin.",
     safeMessage: "Application authentication configuration is incomplete.",
     httpStatus: 500,
   });
@@ -135,24 +135,16 @@ export function getCallbackUri(origin: string): string {
   return deriveCanonicalCallbackUrl(normalizeHttpOrigin(origin, "Application origin"));
 }
 
-/**
- * Instantiates the official `@yetvast/auth/server` client.
- *
- * - When `YETVAST_AUTH_CLIENT_SECRET` is configured and no static `appOrigin` is pinned,
- *   the client resolves canonical `applicationId`, `primaryOrigin`, and `callbackUrl`
- *   dynamically from Yet Vast Auth without requiring `NEXT_PUBLIC_APP_ORIGIN` or trusting
- *   arbitrary request origins.
- * - When `NEXT_PUBLIC_APP_ORIGIN` / `APP_ORIGIN` is configured, it is validated against
- *   any incoming `requestOrigin` and forwarded to the SDK.
- * - For public clients without `YETVAST_AUTH_CLIENT_SECRET`, falls back to `resolveAppOrigin`.
- */
-export function createVmvAuthClient(options?: VmvOAuthFlowOptions): {
-  authClient: YetVastAuthConsumerClient;
+function resolveValidatedStaticOrigin(
+  options?: VmvOAuthFlowOptions,
+  allowDynamicClientSecret = false,
+): {
   authServerOrigin: string;
-  appOrigin?: string | undefined;
+  staticAppOrigin: string | undefined;
+  clientSecret: string | undefined;
 } {
   const authServerOrigin = getAuthServerOrigin(options?.authServerOrigin);
-  const clientSecret = getConfiguredClientSecret();
+  const clientSecret = allowDynamicClientSecret ? getConfiguredClientSecret() : undefined;
   const normalizedRequest = options?.requestOrigin
     ? normalizeHttpOrigin(options.requestOrigin, "Request origin")
     : undefined;
@@ -182,6 +174,56 @@ export function createVmvAuthClient(options?: VmvOAuthFlowOptions): {
   } else if (!clientSecret) {
     staticAppOrigin = resolveAppOrigin(normalizedRequest);
   }
+
+  return { authServerOrigin, staticAppOrigin, clientSecret };
+}
+
+/**
+ * Instantiates the `@yetvast/auth/server` client strictly for Public Client (PKCE Only)
+ * identity authentication. Never reads or forwards `YETVAST_AUTH_CLIENT_SECRET`, so stale
+ * or service-only client secrets cannot break public PKCE discovery or token exchange.
+ */
+export function createVmvPublicAuthClient(options?: VmvOAuthFlowOptions): {
+  authClient: YetVastAuthConsumerClient;
+  authServerOrigin: string;
+  appOrigin: string;
+} {
+  const { authServerOrigin, staticAppOrigin } = resolveValidatedStaticOrigin(options, false);
+  if (!staticAppOrigin) {
+    throw new AuthError({
+      code: "CONFIGURATION_INVALID",
+      message:
+        "Application origin is not configured. Set NEXT_PUBLIC_APP_ORIGIN or provide a valid request origin.",
+      safeMessage: "Application authentication configuration is incomplete.",
+      httpStatus: 500,
+    });
+  }
+
+  const authClient = createYetVastAuthClient({
+    authServerOrigin,
+    appOrigin: staticAppOrigin,
+    ...(options?.customJwksUrl ? { jwksUrl: options.customJwksUrl } : {}),
+    ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  });
+
+  return { authClient, authServerOrigin, appOrigin: staticAppOrigin };
+}
+
+/**
+ * Instantiates the `@yetvast/auth/server` client for server-to-server service brokerage
+ * (such as delegated GitHub Storage), using `YETVAST_AUTH_CLIENT_SECRET` when configured.
+ * Identity OAuth flows (`discoverVmvIdentity`, `initiateYetVastGoogleLogin`,
+ * `exchangeYetVastCode`) use `createVmvPublicAuthClient` instead.
+ */
+export function createVmvAuthClient(options?: VmvOAuthFlowOptions): {
+  authClient: YetVastAuthConsumerClient;
+  authServerOrigin: string;
+  appOrigin?: string | undefined;
+} {
+  const { authServerOrigin, staticAppOrigin, clientSecret } = resolveValidatedStaticOrigin(
+    options,
+    true,
+  );
 
   const authClient = createYetVastAuthClient({
     authServerOrigin,
@@ -217,31 +259,41 @@ function isRequestOriginPermittedByIdentity(
 }
 
 /**
- * Resolves and validates the trusted consumer origin asynchronously, using static env config
- * if present, or central Yet Vast Auth registry configuration via `clientSecret`, or `requestOrigin`
- * for public clients.
+ * Resolves and validates the trusted consumer origin for Public Client (PKCE Only)
+ * authentication flows using `NEXT_PUBLIC_APP_ORIGIN` / `APP_ORIGIN` and/or `requestOrigin`.
  */
 export async function resolveTrustedAppOrigin(
+  requestOrigin?: string,
+  _options?: VmvOAuthFlowOptions,
+): Promise<string> {
+  return resolveAppOrigin(requestOrigin);
+}
+
+/**
+ * Resolves and validates the trusted application origin for server-to-server service brokerage
+ * (falling back to dynamic registry discovery via `YETVAST_AUTH_CLIENT_SECRET` when no static
+ * origin or `requestOrigin` is supplied, e.g. inside Server Components).
+ */
+export async function resolveServiceAppOrigin(
   requestOrigin?: string,
   options?: VmvOAuthFlowOptions,
 ): Promise<string> {
   const configured = getConfiguredAppOrigin();
-  if (configured) {
+  if (configured || requestOrigin) {
     return resolveAppOrigin(requestOrigin);
   }
   if (getConfiguredClientSecret()) {
-    const { appOrigin } = await discoverVmvIdentity({
-      ...options,
-      ...(requestOrigin ? { requestOrigin } : {}),
-    });
-    return appOrigin;
+    const { authClient } = createVmvAuthClient(options);
+    const identity = await authClient.discoverIdentity();
+    return normalizeHttpOrigin(identity.primaryOrigin, "Discovered primaryOrigin");
   }
   return resolveAppOrigin(requestOrigin);
 }
 
 /**
- * Discovers the canonical registered identity from Yet Vast Auth and validates
- * primaryOrigin, canonical callback path, request origin (if provided), and approval status.
+ * Discovers the canonical registered identity from Yet Vast Auth using the Public Client
+ * (PKCE Only) origin-discovery contract (`GET /api/applications/discover?origin=...`) and
+ * validates primaryOrigin, canonical callback path, request origin, and approval status.
  */
 export async function discoverVmvIdentity(
   options?: VmvOAuthFlowOptions,
@@ -253,7 +305,7 @@ export async function discoverVmvIdentity(
   matchedCallbackUrl: string;
 }> {
   const { authClient, authServerOrigin, appOrigin: staticAppOrigin } =
-    createVmvAuthClient(options);
+    createVmvPublicAuthClient(options);
 
   let identity: DiscoveredApplicationIdentity;
   try {
@@ -397,18 +449,30 @@ export async function initiateYetVastGoogleLogin(
 }
 
 /**
- * Exchanges the single-use authorization code for a JWKS-verified identity assertion
- * using the dynamically discovered canonical application identity and callback URL.
+ * Exchanges the single-use authorization code and PKCE `codeVerifier` for a JWKS-verified
+ * identity assertion using the dynamically discovered canonical public client identity and
+ * callback URL (without sending any `client_secret`).
  */
 export async function exchangeYetVastCode(params: {
   code: string;
   codeVerifier?: string | undefined;
+  redirectUri?: string | undefined;
   appOrigin?: string | undefined;
   requestOrigin?: string | undefined;
   authServerOrigin?: string | undefined;
   customJwksUrl?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
 }): Promise<VmvCodeExchangeResult> {
+  const codeVerifier = params.codeVerifier?.trim();
+  if (!codeVerifier) {
+    throw new AuthError({
+      code: "AUTHORIZATION_CODE_INVALID",
+      message: "PKCE code_verifier is required for public-client token exchange.",
+      safeMessage: "Missing PKCE verification state. Please sign in again.",
+      httpStatus: 400,
+    });
+  }
+
   const { identity, authClient, appOrigin, matchedCallbackUrl } =
     await discoverVmvIdentity({
       appOrigin: params.appOrigin,
@@ -418,9 +482,18 @@ export async function exchangeYetVastCode(params: {
       fetchImpl: params.fetchImpl,
     });
 
+  if (params.redirectUri && params.redirectUri !== matchedCallbackUrl) {
+    throw new AuthError({
+      code: "INVALID_REDIRECT_URI",
+      message: `Callback redirectUri "${params.redirectUri}" does not match registered callback "${matchedCallbackUrl}".`,
+      safeMessage: "Callback redirect URI mismatch during token exchange.",
+      httpStatus: 400,
+    });
+  }
+
   const exchangeResult = await authClient.exchangeCallback({
     code: params.code,
-    codeVerifier: params.codeVerifier,
+    codeVerifier,
     redirectUri: matchedCallbackUrl,
   });
 
