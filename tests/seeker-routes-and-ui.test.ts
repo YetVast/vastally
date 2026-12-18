@@ -684,7 +684,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
       })
     );
     expect(dashboardHtml).toContain('href="/editunit/vastalliance"');
-    expect(dashboardHtml).toContain("Edit VastAlliance");
+    expect(dashboardHtml).toContain("Edit VMV Unit");
     expect(dashboardHtml).toContain("Seeker Biodata");
   });
 });

@@ -17,7 +17,7 @@ import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connect
 import {
   DATA_REPO_NAME,
   checkGitHubConnectionStatus,
-  provisionVastAllianceRepository,
+  provisionVmvRepository,
 } from "@/lib/github/github-storage-auth";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import {
@@ -848,7 +848,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
     expect(statusMissing.repoExists).toBe(false);
     expect(statusMissing.connectionStatus).toBe("REPO_MISSING");
 
-    const provisioned = await provisionVastAllianceRepository();
+    const provisioned = await provisionVmvRepository();
     expect(provisioned.alreadyExists).toBe(false);
     expect(provisioned.repository.id).toBe(888002);
     expect(provisioned.repository.private).toBe(true);
@@ -905,7 +905,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       );
     }) as typeof fetch;
 
-    await expect(provisionVastAllianceRepository()).rejects.toThrow(/NOT private/i);
+    await expect(provisionVmvRepository()).rejects.toThrow(/NOT private/i);
 
     // 3. Detects revoked central grant and transitions status cleanly to REVOKED
     grantStatus = "REVOKED";

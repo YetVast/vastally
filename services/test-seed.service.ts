@@ -27,7 +27,7 @@ import {
   SeekerProfileType,
   SeekerRecord,
   SeekerSubmissionRecord,
-  VastAllianceConfig,
+  UnitConfig,
 } from "@/types/seeker";
 import { DocumentSubmissionRecord } from "@/types/submission";
 import { VastSessionUser } from "@/types/user";
@@ -1423,7 +1423,7 @@ export class TestSeedService {
           ? unit.displayName
           : undefined;
       const resolvedDisplayName = current?.displayName || unitDisplay || "VastAlliance";
-      const nextConfig: VastAllianceConfig = {
+      const nextConfig: UnitConfig = {
         ...(current ?? {
           id: "vastalliance_config" as const,
           displayName: resolvedDisplayName,
@@ -1714,7 +1714,7 @@ export class TestSeedService {
         return result;
       }
 
-      const nextConfig: VastAllianceConfig = {
+      const nextConfig: UnitConfig = {
         ...current,
         displayName: current.displayName || "VastAlliance",
         updatedAt: new Date().toISOString(),

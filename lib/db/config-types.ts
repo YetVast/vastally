@@ -1,6 +1,6 @@
-import { VastAllianceConfig } from "@/types/seeker";
+import { UnitConfig } from "@/types/seeker";
 
 export interface IConfigStore {
-  getConfig(): Promise<VastAllianceConfig | null>;
-  saveConfig(config: VastAllianceConfig): Promise<void>;
+  getConfig(): Promise<UnitConfig | null>;
+  saveConfig(config: UnitConfig): Promise<void>;
 }

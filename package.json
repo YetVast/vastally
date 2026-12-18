@@ -1,8 +1,8 @@
 {
-  "name": "vastalliance",
+  "name": "vmv",
   "version": "0.1.0",
   "private": true,
-  "description": "VastAlliance V0 — Personal bio-data profile management and administration platform for Yet Vast Solutions",
+  "description": "VMV – Vast Matches Verse (Vivaha Maha Vedhika) — Multi-unit matrimony coordination and bio-data profile management platform for Yet Vast Solutions",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

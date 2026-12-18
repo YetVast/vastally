@@ -1,6 +1,6 @@
 /**
  * Seeker Onboarding & Biodata Submission Types
- * Phase 2 – VastAlliance Seeker Onboarding
+ * Phase 2 – VMV Seeker Onboarding
  */
 
 /** The seeker's selection on the onboarding screen */
@@ -145,9 +145,9 @@ export interface SeekerSubmissionListItem extends SeekerSubmissionRecord {
   pendingDocumentView?: boolean;
 }
 
-/** VastAlliance admin configuration */
-export interface VastAllianceConfig {
-  id: "vastalliance_config"; // singleton document ID
+/** Unit admin configuration */
+export interface UnitConfig {
+  id: "vastalliance_config"; // legacy singleton document ID preserved for DB compatibility
   brideSelectionImagePath?: string; // GitHub path
   groomSelectionImagePath?: string; // GitHub path
   brideSelectionImageStoragePath?: string; // Firebase/local storage key fallback
@@ -155,13 +155,13 @@ export interface VastAllianceConfig {
   brideSelectionImageUrl?: string; // Served URL
   groomSelectionImageUrl?: string; // Served URL
   adminContactPhone?: string; // Admin contact phone displayed on duplicate seeker notice
-  displayName: string; // "VastAlliance" (read-only for now)
+  displayName: string; // Unit display name
   updatedAt: string;
   updatedBy?: string;
 }
 
 /** Input for updating admin configuration */
-export interface UpdateVastAllianceConfigInput {
+export interface UpdateUnitConfigInput {
   brideSelectionImageBase64?: string;
   brideSelectionImageMimeType?: string;
   groomSelectionImageBase64?: string;
@@ -173,8 +173,8 @@ export interface UpdateVastAllianceConfigInput {
   displayName?: string;
 }
 
-/** Public-safe VastAlliance configuration */
-export interface PublicVastAllianceConfig {
+/** Public-safe unit configuration */
+export interface PublicUnitConfig {
   brideSelectionImageUrl: string | null;
   groomSelectionImageUrl: string | null;
   adminContactPhone: string | null;
@@ -257,7 +257,7 @@ export interface GitHubConnectionRecord {
   githubLogin: string;
   githubUserId: string | number;
   githubName?: string;
-  repoName: string; // Always "YVSApps_Data_VastAlliance"
+  repoName: string; // Always "YVSApps_Data_VastMatchesVerse"
   repoId?: number;
   repoFullName?: string;
   isPrivate?: boolean;

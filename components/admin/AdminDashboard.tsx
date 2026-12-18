@@ -58,7 +58,7 @@ export function AdminDashboard({
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
   const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
-  const resolvedDisplayName = unitDisplayName || "VastAlliance";
+  const resolvedDisplayName = unitDisplayName || "VMV Unit";
   const resolvedSettingsHref =
     settingsHref ?? `/editunit/${encodeURIComponent(unitSlug || "vastalliance")}`;
   const resolvedAddProfileHref =

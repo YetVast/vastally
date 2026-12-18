@@ -383,27 +383,75 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(listHtml).not.toContain("Total Seekers");
     expect(listHtml).not.toContain("Pending Applications");
 
-    // Root VastAlly HomePage + Navbar on "/" must contain ONLY branding & description
+    // Root VMV HomePage + role-aware Navbar on "/"
     mockPathHolder.pathname = "/";
-    expect(
-      renderToStaticMarkup(
-        React.createElement(Navbar, {
-          user: vmvAdminUser,
-          platformRole: "VMV_ADMIN",
-        })
-      )
-    ).toBe("");
 
+    // 1. Unauthenticated visitor on "/" sees VMV branding and Sign in with YetVastAuth, no role links
+    const unauthNavHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: null,
+        platformRole: null,
+      })
+    );
+    expect(unauthNavHtml).toContain("VMV – Vast Matches Verse");
+    expect(unauthNavHtml).toContain("Vivaha Maha Vedhika");
+    expect(unauthNavHtml).toContain("Sign in with YetVastAuth");
+    expect(unauthNavHtml).toContain('href="/api/auth/signin"');
+    expect(unauthNavHtml).not.toContain("VMV-Admin-Portal");
+    expect(unauthNavHtml).not.toContain("Unit-Admin-Portal");
+    expect(unauthNavHtml).not.toContain("Matches</a>");
+
+    // 2. VMV_ADMIN on "/" sees VMV-Admin-Portal and identity
+    const vmvAdminNavHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: vmvAdminUser,
+        platformRole: "VMV_ADMIN",
+      })
+    );
+    expect(vmvAdminNavHtml).toContain("VMV-Admin-Portal");
+    expect(vmvAdminNavHtml).toContain('href="/vmv-admin"');
+    expect(vmvAdminNavHtml).toContain("Platform Admin");
+    expect(vmvAdminNavHtml).not.toContain("Unit-Admin-Portal");
+    expect(vmvAdminNavHtml).not.toContain("Sign in with YetVastAuth");
+
+    // 3. UNIT_ADMIN on "/" sees Unit-Admin-Portal and identity
+    const unitAdminNavHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: unitAdminA,
+        platformRole: "UNIT_ADMIN",
+      })
+    );
+    expect(unitAdminNavHtml).toContain("Unit-Admin-Portal");
+    expect(unitAdminNavHtml).toContain('href="/unitadmin"');
+    expect(unitAdminNavHtml).toContain("Bhagaswami Admin");
+    expect(unitAdminNavHtml).not.toContain("VMV-Admin-Portal");
+
+    // 4. SEEKER on "/" sees Matches and identity
+    const seekerNavHtml = renderToStaticMarkup(
+      React.createElement(Navbar, {
+        user: plainSeeker,
+        platformRole: "SEEKER",
+      })
+    );
+    expect(seekerNavHtml).toContain("Matches");
+    expect(seekerNavHtml).toContain('href="/feed"');
+    expect(seekerNavHtml).toContain("Plain Seeker");
+    expect(seekerNavHtml).not.toContain("VMV-Admin-Portal");
+    expect(seekerNavHtml).not.toContain("Unit-Admin-Portal");
+
+    // 5. HomePage renders two centered three-word headings and expanded VMV description without extra links/buttons
     const homeHtml = renderToStaticMarkup(React.createElement(HomePage));
-    expect(homeHtml).toContain("VastAlly");
-    expect(homeHtml).toContain("bio-data profile management");
+    expect(homeHtml).toContain("Vast");
+    expect(homeHtml).toContain("Matches");
+    expect(homeHtml).toContain("Verse");
+    expect(homeHtml).toContain("Vivaha");
+    expect(homeHtml).toContain("Maha");
+    expect(homeHtml).toContain("Vedhika");
+    expect(homeHtml).toContain("community-based matrimonial coordination");
+    expect(homeHtml).toContain("unit administrators");
     expect(homeHtml).not.toContain("<nav");
     expect(homeHtml).not.toContain("<a ");
     expect(homeHtml).not.toContain("<button");
-    expect(homeHtml).not.toContain("Sign In");
-    expect(homeHtml).not.toContain("Sign Out");
-    expect(homeHtml).not.toContain("/vmv-admin");
-    expect(homeHtml).not.toContain("/unitadmin");
   });
 
   it("enforces fail-closed single-ID YETVAST_VMV_ADMIN_USER_ID while preserving independent UnitAdmin authorization", async () => {

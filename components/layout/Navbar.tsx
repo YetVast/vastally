@@ -36,9 +36,7 @@ export function Navbar({
   activeUnits = [],
 }: NavbarProps) {
   const pathname = usePathname() || "/";
-  if (pathname === "/") {
-    return null;
-  }
+  const isHomeRoute = pathname === "/";
   const segments = pathname.split("/").filter(Boolean);
   const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
 
@@ -72,34 +70,42 @@ export function Navbar({
 
   const activeDisplayUnit = matchedActiveUnit || (isUnitAdminRoute ? primaryAssignedUnit : undefined);
 
-  const brandHref = isVmvRoute
-    ? "/vmv-admin"
-    : isUnitAdminRoute
-      ? "/unitadmin"
-      : isUnitScopedRoute
-        ? `/${firstSegment}`
-        : "/";
-  const brandTitle = isVmvRoute
-    ? "VastMatchesVerse"
-    : activeDisplayUnit
-      ? activeDisplayUnit.displayName
-      : isUnitScopedRoute
-        ? firstSegment
-        : "VastMatchesVerse";
-  const brandSub = isVmvRoute
-    ? "VMVAdmin Console"
-    : isUnitAdminRoute
-      ? "UnitAdmin Workspace"
-      : isUnitScopedRoute
-        ? "VastMatchesVerse Unit"
-        : "Yet Vast Solutions";
-  const brandInitials = isVmvRoute
-    ? "VM"
-    : activeDisplayUnit
-      ? initialsFromTitle(activeDisplayUnit.displayName)
-      : isUnitScopedRoute
-        ? initialsFromTitle(firstSegment)
-        : "VM";
+  const brandHref = isHomeRoute
+    ? "/"
+    : isVmvRoute
+      ? "/vmv-admin"
+      : isUnitAdminRoute
+        ? "/unitadmin"
+        : isUnitScopedRoute
+          ? `/${firstSegment}`
+          : "/";
+  const brandTitle = isHomeRoute
+    ? "VMV – Vast Matches Verse"
+    : isVmvRoute
+      ? "Vast Matches Verse"
+      : activeDisplayUnit
+        ? activeDisplayUnit.displayName
+        : isUnitScopedRoute
+          ? firstSegment
+          : "VMV – Vast Matches Verse";
+  const brandSub = isHomeRoute
+    ? "Vivaha Maha Vedhika"
+    : isVmvRoute
+      ? "VMVAdmin Console"
+      : isUnitAdminRoute
+        ? "UnitAdmin Workspace"
+        : isUnitScopedRoute
+          ? "VMV Unit"
+          : "Yet Vast Solutions";
+  const brandInitials = isHomeRoute
+    ? "VMV"
+    : isVmvRoute
+      ? "VMV"
+      : activeDisplayUnit
+        ? initialsFromTitle(activeDisplayUnit.displayName)
+        : isUnitScopedRoute
+          ? initialsFromTitle(firstSegment)
+          : "VMV";
 
   let displayRoleBadge = user ? formatRoleLabel(user.role) : "Seeker";
   let showAdminStyle = Boolean(user && isUnitAdminRole(user.role));
@@ -126,17 +132,35 @@ export function Navbar({
 
   return (
     <header className={styles.header}>
-      <div className={styles.container}>
+      <div className={`${styles.container} ${isHomeRoute ? styles.homeContainer : ""}`}>
         <Link href={brandHref} className={styles.brandLink}>
-          <div className={styles.brandLogo}>{brandInitials}</div>
+          <div className={styles.brandLogo} aria-hidden="true">
+            {brandInitials}
+          </div>
           <div className={styles.brandText}>
             <span className={styles.brandTitle}>{brandTitle}</span>
             <span className={styles.brandSub}>{brandSub}</span>
           </div>
         </Link>
 
-        <nav className={styles.navLinks}>
-          {isVmvRoute && isVmvAdmin ? (
+        <nav className={styles.navLinks} aria-label="Primary navigation">
+          {isHomeRoute ? (
+            user ? (
+              effectivePlatformRole === "VMV_ADMIN" ? (
+                <Link href="/vmv-admin" className={styles.navLink}>
+                  VMV-Admin-Portal
+                </Link>
+              ) : effectivePlatformRole === "UNIT_ADMIN" ? (
+                <Link href="/unitadmin" className={styles.navLink}>
+                  Unit-Admin-Portal
+                </Link>
+              ) : (
+                <Link href="/feed" className={styles.navLink}>
+                  Matches
+                </Link>
+              )
+            ) : null
+          ) : isVmvRoute && isVmvAdmin ? (
             <>
               <Link
                 href="/vmv-admin"
@@ -294,25 +318,8 @@ export function Navbar({
             </>
           ) : (
             <a href={signInHref} className={styles.signInButton}>
-              <svg width="18" height="18" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              Sign In with Google
+              <ShieldCheck size={16} aria-hidden="true" />
+              Sign in with YetVastAuth
             </a>
           )}
         </div>

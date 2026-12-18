@@ -10,7 +10,7 @@
  */
 import { AuthError } from "@yetvast/auth";
 import {
-  createVastAllianceAuthClient,
+  createVmvAuthClient,
   resolveTrustedAppOrigin,
 } from "@/lib/auth/oauth";
 import { getGitHubConnectionStore, type UnitDataScope } from "@/lib/db";
@@ -306,7 +306,7 @@ export function classifyGitHubStorageError(err: unknown): ClassifiedGitHubStorag
 }
 
 async function fetchActiveOrLatestCentralStatus(
-  authClient: ReturnType<typeof createVastAllianceAuthClient>["authClient"],
+  authClient: ReturnType<typeof createVmvAuthClient>["authClient"],
   conn: GitHubConnectionRecord | null,
 ) {
   if (conn?.status === "CONNECTED" && conn.grantId) {
@@ -337,13 +337,13 @@ function mapAuthMechanismToDtoSource(
  * Creates a `@yetvast/github-storage` client backed by Yet Vast Auth's
  * server-to-server delegated token broker. No raw tokens are stored locally.
  */
-export function createVastAllianceGitHubClient(options?: {
+export function createVmvGitHubClient(options?: {
   grantId?: string | undefined;
   requestOrigin?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
   unit?: GitHubUnitContext;
 }): GitHubStorageClient {
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(options?.requestOrigin ? { requestOrigin: options.requestOrigin } : {}),
   });
 
@@ -377,7 +377,7 @@ export function createVastAllianceGitHubClient(options?: {
 
   return new GitHubStorageClient({
     credentialProvider,
-    userAgent: "VastAlliance/0.1.0",
+    userAgent: "VMV/0.1.0",
     ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
 }
@@ -421,7 +421,7 @@ export async function initiateCentralGitHubStorageConnect(params: {
   unit?: GitHubUnitContext;
   reuseExistingIfActive?: boolean | undefined;
 }): Promise<CentralGitHubConnectResult> {
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
   const origin = await resolveTrustedAppOrigin(params.requestOrigin);
@@ -476,7 +476,7 @@ export async function syncConnectedGitHubGrant(params: {
   requestOrigin?: string | undefined;
   unit?: GitHubUnitContext;
 }): Promise<GitHubConnectionRecord> {
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(params.requestOrigin ? { requestOrigin: params.requestOrigin } : {}),
   });
 
@@ -500,7 +500,7 @@ export async function syncConnectedGitHubGrant(params: {
 
   let repoInfo: GitHubRepositoryInfo | null = null;
   try {
-    const client = createVastAllianceGitHubClient({
+    const client = createVmvGitHubClient({
       grantId: grant.grantId,
       requestOrigin: params.requestOrigin,
       unit: params.unit,
@@ -552,7 +552,7 @@ export async function disconnectAdminGitHub(
 ): Promise<void> {
   const store = getGitHubConnectionStore();
   const conn = await store.getConnection();
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
   });
 
@@ -589,7 +589,7 @@ export async function resolveActiveGitHubContext(
 
   if (!conn || conn.status !== "CONNECTED" || !conn.grantId) {
     try {
-      const { authClient } = createVastAllianceAuthClient({
+      const { authClient } = createVmvAuthClient({
         ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
       });
       const central = await fetchActiveOrLatestCentralStatus(authClient, conn);
@@ -664,7 +664,7 @@ export async function resolveActiveGitHubContext(
       (matchingBinding ? conn.defaultBranch : undefined) ||
       process.env.GITHUB_REPO_BRANCH ||
       "main",
-    client: createVastAllianceGitHubClient({ grantId: conn.grantId, requestOrigin, unit }),
+    client: createVmvGitHubClient({ grantId: conn.grantId, requestOrigin, unit }),
   };
 }
 
@@ -679,7 +679,7 @@ export async function checkGitHubConnectionStatus(
   const store = getGitHubConnectionStore();
   const repoName = resolveUnitRepoName(unit);
   const conn = await store.getConnection();
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
   });
 
@@ -810,7 +810,7 @@ export async function checkGitHubConnectionStatus(
   }
 
   try {
-    const client = createVastAllianceGitHubClient({ grantId: grant.grantId, requestOrigin, unit });
+    const client = createVmvGitHubClient({ grantId: grant.grantId, requestOrigin, unit });
     const repo = await client.getRepository(grant.githubLogin, repoName);
 
     if (!repo) {
@@ -972,7 +972,7 @@ export async function checkGitHubConnectionStatus(
 /**
  * Provision (verify existing or create private) data repository for the unit.
  */
-export async function provisionVastAllianceRepository(
+export async function provisionVmvRepository(
   requestOrigin?: string,
   unit?: GitHubUnitContext
 ): Promise<{
@@ -981,7 +981,7 @@ export async function provisionVastAllianceRepository(
 }> {
   const repoName = resolveUnitRepoName(unit);
   const ctx = await resolveActiveGitHubContext(requestOrigin, unit);
-  const { authClient } = createVastAllianceAuthClient({
+  const { authClient } = createVmvAuthClient({
     ...(requestOrigin ? { requestOrigin: requestOrigin } : {}),
   });
   try {

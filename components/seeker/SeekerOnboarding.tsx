@@ -60,7 +60,7 @@ export function SeekerOnboarding({
   existingSubmission,
   brideImageUrl,
   groomImageUrl,
-  unitDisplayName = "VastAlliance",
+  unitDisplayName = "VMV",
   apiBasePath = "/api",
 }: SeekerOnboardingProps) {
   const [step, setStep] = useState<Step>(() => {

@@ -338,7 +338,7 @@ export function VmvUnitsListClient({
           {githubStatus.error}
           {isAdminNotAuthorized && (
             <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
-              Your VastAlliance VMVAdmin account (
+              Your VMVAdmin account (
               <code className={styles.monoCode}>
                 {githubStatus.authenticatedYvUserId || "current user"}
               </code>

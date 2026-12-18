@@ -17,7 +17,7 @@ export function getSessionSecret(): string {
     if (process.env.NODE_ENV === "production") {
       throw new Error("SESSION_SECRET must be defined in production");
     }
-    return "dev-insecure-session-secret-change-in-production-vastalliance-2026";
+    return "dev-insecure-session-secret-change-in-production-vmv-2026";
   }
   return secret;
 }

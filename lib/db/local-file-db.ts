@@ -8,7 +8,7 @@ import {
   SeekerRecord,
   SeekerSubmissionRecord,
   SeekerSubmissionStatus,
-  VastAllianceConfig,
+  UnitConfig,
 } from "@/types/seeker";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { resolveConfiguredTestDbPath, TestDataEnvironmentError } from "@/lib/test-data/environment";
@@ -47,7 +47,7 @@ export interface UnitLocalPartitionSnapshot {
   seekerSubmissions: Record<string, SeekerSubmissionRecord>;
   adminNotifications: Record<string, AdminNotification>;
   userNotifications: Record<string, UserNotification>;
-  config: VastAllianceConfig | null;
+  config: UnitConfig | null;
   githubConnection: GitHubConnectionRecord | null;
 }
 
@@ -588,7 +588,7 @@ export class LocalFileConfigStore implements IConfigStore {
     private readonly unitId?: string
   ) {}
 
-  getConfig(): Promise<VastAllianceConfig | null> {
+  getConfig(): Promise<UnitConfig | null> {
     return this.dbFile.read((snap) => {
       const part = readPartition(snap, this.unitId);
       const mem = new InMemoryConfigStore();
@@ -597,7 +597,7 @@ export class LocalFileConfigStore implements IConfigStore {
     });
   }
 
-  saveConfig(config: VastAllianceConfig): Promise<void> {
+  saveConfig(config: UnitConfig): Promise<void> {
     return this.dbFile.mutate(async (snap) => {
       const part = getOrCreatePartition(snap, this.unitId);
       const mem = new InMemoryConfigStore();

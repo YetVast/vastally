@@ -13,7 +13,7 @@ interface PublicFeedClientProps {
 }
 
 export function PublicFeedClient({
-  unitDisplayName = "VastAlliance",
+  unitDisplayName = "VMV",
   apiBasePath = "/api",
 }: PublicFeedClientProps) {
   const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);

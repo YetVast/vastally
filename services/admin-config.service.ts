@@ -4,9 +4,9 @@ import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/p
 import { getDocumentStorage } from "@/lib/storage";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import {
-  PublicVastAllianceConfig,
-  VastAllianceConfig,
-  UpdateVastAllianceConfigInput,
+  PublicUnitConfig,
+  UnitConfig,
+  UpdateUnitConfigInput,
 } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { UnitRecord } from "@/types/vmv";
@@ -40,7 +40,7 @@ export class AdminConfigService {
   async getConfig(
     user: VastSessionUser,
     unit?: ConfigUnitContext
-  ): Promise<VastAllianceConfig> {
+  ): Promise<UnitConfig> {
     assertAdmin(user);
     const existing = await this.getStore(unit).getConfig();
     return existing ?? this.defaultConfig(unit);
@@ -49,7 +49,7 @@ export class AdminConfigService {
   /**
    * Returns configuration for seeker onboarding consumption within the unit.
    */
-  async getPublicConfig(unit?: ConfigUnitContext): Promise<PublicVastAllianceConfig> {
+  async getPublicConfig(unit?: ConfigUnitContext): Promise<PublicUnitConfig> {
     const cfg = await this.getStore(unit).getConfig();
     const fallbackDisplay =
       (unit && "displayName" in unit && unit.displayName) || "VastAlliance";
@@ -66,9 +66,9 @@ export class AdminConfigService {
    */
   async updateConfig(
     user: VastSessionUser,
-    input: UpdateVastAllianceConfigInput,
+    input: UpdateUnitConfigInput,
     unit?: ConfigUnitContext
-  ): Promise<VastAllianceConfig> {
+  ): Promise<UnitConfig> {
     assertAdmin(user);
 
     if (input.displayName !== undefined) {
@@ -83,7 +83,7 @@ export class AdminConfigService {
     const lockedDisplayName =
       (unit && "displayName" in unit && unit.displayName) || existing.displayName || "VastAlliance";
 
-    let updated: VastAllianceConfig = {
+    let updated: UnitConfig = {
       ...existing,
       displayName: lockedDisplayName,
       updatedAt: now,
@@ -177,7 +177,7 @@ export class AdminConfigService {
     return updated;
   }
 
-  private defaultConfig(unit?: ConfigUnitContext): VastAllianceConfig {
+  private defaultConfig(unit?: ConfigUnitContext): UnitConfig {
     return {
       id: "vastalliance_config",
       displayName: (unit && "displayName" in unit && unit.displayName) || "VastAlliance",

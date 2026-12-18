@@ -16,9 +16,9 @@ import {
   DATA_REPO_NAME,
   disconnectAdminGitHub,
   initiateCentralGitHubStorageConnect,
-  provisionVastAllianceRepository,
+  provisionVmvRepository,
 } from "@/lib/github/github-storage-auth";
-import { createVastAllianceAuthClient } from "@/lib/auth/oauth";
+import { createVmvAuthClient } from "@/lib/auth/oauth";
 import { getDocumentStorage } from "@/lib/storage";
 import {
   assertSafeTestDataEnvironment,
@@ -922,7 +922,7 @@ export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: st
     const classified = classifyGitHubStorageError(error);
     let applicationId: string | undefined;
     try {
-      const { authClient } = createVastAllianceAuthClient({ requestOrigin });
+      const { authClient } = createVmvAuthClient({ requestOrigin });
       applicationId = (await authClient.discoverIdentity())?.applicationId;
     } catch {
       applicationId = undefined;
@@ -971,7 +971,7 @@ export async function handleGitHubRepoCreatePost(_unitSlug: string | null) {
   if (!auth.ok) return auth.response;
 
   try {
-    const result = await provisionVastAllianceRepository();
+    const result = await provisionVmvRepository();
     return NextResponse.json(
       {
         success: true,

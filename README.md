@@ -1,10 +1,10 @@
-# VastAlliance
+# VMV – Vast Matches Verse (Vivaha Maha Vedhika)
 
-**Development Shorthand:** `vastally`  
+**Platform:** VMV – Vast Matches Verse (`Vivaha Maha Vedhika`)  
 **Parent Umbrella:** Yet Vast Solutions (YVS)  
 **Milestone:** V0 Foundation  
 
-VastAlliance is a personal bio-data profile management and administration platform under Yet Vast Solutions, providing flexible structured bio-data collection, central Yet Vast Auth Google sign-in, profile ownership enforcement, and administrative moderation.
+VMV – Vast Matches Verse (Vivaha Maha Vedhika) is a multi-unit matrimonial coordination and personal bio-data profile management platform under Yet Vast Solutions, supporting independent community units (such as VastAlly and VastAlliance), flexible structured bio-data collection, central Yet Vast Auth sign-in, profile ownership enforcement, and administrative moderation.
 
 ---
 

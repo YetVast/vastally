@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireVmvAdminApi } from "@/lib/api/vmv-auth";
-import { createVastAllianceAuthClient } from "@/lib/auth/oauth";
+import { createVmvAuthClient } from "@/lib/auth/oauth";
 import {
   buildCentralGitHubConnectErrorPayload,
   classifyGitHubStorageError,
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
     const classified = classifyGitHubStorageError(error);
     let applicationId: string | undefined;
     try {
-      const { authClient } = createVastAllianceAuthClient({ requestOrigin });
+      const { authClient } = createVmvAuthClient({ requestOrigin });
       applicationId = (await authClient.discoverIdentity())?.applicationId;
     } catch {
       applicationId = undefined;

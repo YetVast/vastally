@@ -3,7 +3,7 @@ import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard"
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import {
   checkGitHubConnectionStatus,
-  provisionVastAllianceRepository,
+  provisionVmvRepository,
   syncConnectedGitHubGrant,
 } from "@/lib/github/github-storage-auth";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
@@ -46,7 +46,7 @@ export default async function VmvAdminUnitsPage({
         grantId: sp.grant_id,
         adminYvUserId: resolved.context.userId,
       });
-      await provisionVastAllianceRepository();
+      await provisionVmvRepository();
       githubOauthSuccess = true;
     } catch (err) {
       githubOauthError =

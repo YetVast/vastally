@@ -45,7 +45,7 @@ export interface UnitRecord {
   /** Optional unit-folder GitHub asset path & authenticated proxy URL for Groom image */
   groomSelectionImagePath?: string;
   groomSelectionImageUrl?: string;
-  /** Stable GitHub repository folder paths under central YVSApps_Data_VastAlliance */
+  /** Stable GitHub repository folder paths under central YVSApps_Data_VastMatchesVerse */
   githubFolderPath?: string;
   githubUnitDataPath?: string;
   githubBiodataFolderPath?: string;

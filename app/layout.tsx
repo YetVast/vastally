@@ -7,9 +7,9 @@ import { resolveDefaultLegacyUnit } from "@/lib/vmv/unit-resolver";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const metadata: Metadata = {
-  title: "VastMatchesVerse — Yet Vast Solutions",
+  title: "VMV – Vast Matches Verse — Yet Vast Solutions",
   description:
-    "Unified multi-unit matrimony platform and bio-data administration suite by Yet Vast Solutions",
+    "VMV – Vast Matches Verse (Vivaha Maha Vedhika) — Unified multi-unit matrimony coordination and bio-data administration platform by Yet Vast Solutions",
 };
 
 export default async function RootLayout({

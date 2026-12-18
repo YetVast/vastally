@@ -10,7 +10,7 @@ import {
   type YetVastAuthConsumerClient,
 } from "@yetvast/auth/server";
 
-export interface VastAllianceOAuthFlowOptions {
+export interface VmvOAuthFlowOptions {
   appOrigin?: string | undefined;
   requestOrigin?: string | undefined;
   authServerOrigin?: string | undefined;
@@ -18,13 +18,13 @@ export interface VastAllianceOAuthFlowOptions {
   fetchImpl?: typeof fetch | undefined;
 }
 
-export interface VastAllianceLoginInitiationResult extends AppAuthorizeRedirectResult {
+export interface VmvLoginInitiationResult extends AppAuthorizeRedirectResult {
   appOrigin: string;
   authServerOrigin: string;
   discoveredIdentity: DiscoveredApplicationIdentity;
 }
 
-export interface VastAllianceCodeExchangeResult extends ExchangeCodeForAssertionResult {
+export interface VmvCodeExchangeResult extends ExchangeCodeForAssertionResult {
   appOrigin: string;
   discoveredIdentity: DiscoveredApplicationIdentity;
 }
@@ -146,7 +146,7 @@ export function getCallbackUri(origin: string): string {
  *   any incoming `requestOrigin` and forwarded to the SDK.
  * - For public clients without `YETVAST_AUTH_CLIENT_SECRET`, falls back to `resolveAppOrigin`.
  */
-export function createVastAllianceAuthClient(options?: VastAllianceOAuthFlowOptions): {
+export function createVmvAuthClient(options?: VmvOAuthFlowOptions): {
   authClient: YetVastAuthConsumerClient;
   authServerOrigin: string;
   appOrigin?: string | undefined;
@@ -223,14 +223,14 @@ function isRequestOriginPermittedByIdentity(
  */
 export async function resolveTrustedAppOrigin(
   requestOrigin?: string,
-  options?: VastAllianceOAuthFlowOptions,
+  options?: VmvOAuthFlowOptions,
 ): Promise<string> {
   const configured = getConfiguredAppOrigin();
   if (configured) {
     return resolveAppOrigin(requestOrigin);
   }
   if (getConfiguredClientSecret()) {
-    const { appOrigin } = await discoverVastAllianceIdentity({
+    const { appOrigin } = await discoverVmvIdentity({
       ...options,
       ...(requestOrigin ? { requestOrigin } : {}),
     });
@@ -243,8 +243,8 @@ export async function resolveTrustedAppOrigin(
  * Discovers the canonical registered identity from Yet Vast Auth and validates
  * primaryOrigin, canonical callback path, request origin (if provided), and approval status.
  */
-export async function discoverVastAllianceIdentity(
-  options?: VastAllianceOAuthFlowOptions,
+export async function discoverVmvIdentity(
+  options?: VmvOAuthFlowOptions,
 ): Promise<{
   identity: DiscoveredApplicationIdentity;
   authClient: YetVastAuthConsumerClient;
@@ -253,7 +253,7 @@ export async function discoverVastAllianceIdentity(
   matchedCallbackUrl: string;
 }> {
   const { authClient, authServerOrigin, appOrigin: staticAppOrigin } =
-    createVastAllianceAuthClient(options);
+    createVmvAuthClient(options);
 
   let identity: DiscoveredApplicationIdentity;
   try {
@@ -364,15 +364,15 @@ export async function discoverVastAllianceIdentity(
  * discovered canonical applicationId and verified callback URL.
  */
 export async function initiateYetVastGoogleLogin(
-  originOrOptions: string | VastAllianceOAuthFlowOptions,
-): Promise<VastAllianceLoginInitiationResult> {
-  const options: VastAllianceOAuthFlowOptions =
+  originOrOptions: string | VmvOAuthFlowOptions,
+): Promise<VmvLoginInitiationResult> {
+  const options: VmvOAuthFlowOptions =
     typeof originOrOptions === "string"
       ? { requestOrigin: originOrOptions }
       : originOrOptions;
 
   const { identity, authClient, authServerOrigin, appOrigin, matchedCallbackUrl } =
-    await discoverVastAllianceIdentity(options);
+    await discoverVmvIdentity(options);
 
   const redirectResult = await authClient.createAuthorizeRedirect({
     provider: "google",
@@ -408,9 +408,9 @@ export async function exchangeYetVastCode(params: {
   authServerOrigin?: string | undefined;
   customJwksUrl?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
-}): Promise<VastAllianceCodeExchangeResult> {
+}): Promise<VmvCodeExchangeResult> {
   const { identity, authClient, appOrigin, matchedCallbackUrl } =
-    await discoverVastAllianceIdentity({
+    await discoverVmvIdentity({
       appOrigin: params.appOrigin,
       requestOrigin: params.requestOrigin,
       authServerOrigin: params.authServerOrigin,

@@ -1,5 +1,5 @@
 import { IConfigStore } from "./config-types";
-import { VastAllianceConfig } from "@/types/seeker";
+import { UnitConfig } from "@/types/seeker";
 import { getDefaultFirestore } from "./firebase-registry";
 import type { FirestoreStoreScopeOptions } from "./firestore-store";
 
@@ -13,13 +13,13 @@ export class FirestoreConfigStore implements IConfigStore {
     this.collectionName = `${scope?.collectionPrefix ?? ""}app_config`;
   }
 
-  async getConfig(): Promise<VastAllianceConfig | null> {
+  async getConfig(): Promise<UnitConfig | null> {
     const snap = await this.db.collection(this.collectionName).doc(this.docId).get();
     if (!snap.exists) return null;
-    return snap.data() as VastAllianceConfig;
+    return snap.data() as UnitConfig;
   }
 
-  async saveConfig(config: VastAllianceConfig): Promise<void> {
+  async saveConfig(config: UnitConfig): Promise<void> {
     await this.db.collection(this.collectionName).doc(this.docId).set(config);
   }
 }

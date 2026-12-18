@@ -8,7 +8,7 @@ import {
 } from "@yetvast/auth/server";
 import {
   clearApplicationDiscoveryCache,
-  discoverVastAllianceIdentity,
+  discoverVmvIdentity,
   exchangeYetVastCode,
   initiateYetVastGoogleLogin,
   resolveAppOrigin,
@@ -450,7 +450,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     process.env.YETVAST_AUTH_ORIGIN = "https://auth.example.test";
 
     await expect(
-      discoverVastAllianceIdentity({
+      discoverVmvIdentity({
         appOrigin: "https://consumer-a.example.test",
         fetchImpl: async () =>
           new Response(
@@ -469,7 +469,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     clearApplicationDiscoveryCache();
 
     await expect(
-      discoverVastAllianceIdentity({
+      discoverVmvIdentity({
         appOrigin: "https://consumer-b.example.test",
         fetchImpl: async () =>
           new Response(
@@ -488,7 +488,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     clearApplicationDiscoveryCache();
 
     await expect(
-      discoverVastAllianceIdentity({
+      discoverVmvIdentity({
         appOrigin: "https://consumer-c.example.test",
         fetchImpl: async () =>
           new Response(

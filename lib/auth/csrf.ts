@@ -96,7 +96,7 @@ function normalizeOrigin(raw: string): string | null {
 }
 
 /**
- * Enforces same-origin protections per VastAlliance's security standard
+ * Enforces same-origin protections per VMV's security standard
  * (`docs/security/AUTHORIZATION_AND_SECURITY.md`): validates `Sec-Fetch-Site`,
  * `Origin`, and `Referer` against the approved application origin.
  */
