@@ -1,8 +1,9 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldCheck, User } from "lucide-react";
+import { ChevronDown, LogOut, ShieldCheck, User } from "lucide-react";
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
 import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
@@ -36,7 +37,37 @@ export function Navbar({
   activeUnits = [],
 }: NavbarProps) {
   const pathname = usePathname() || "/";
+  const profileMenuRef = useRef<HTMLDetailsElement>(null);
   const isHomeRoute = pathname === "/";
+
+  useEffect(() => {
+    const closeMenu = () => {
+      if (profileMenuRef.current) {
+        profileMenuRef.current.open = false;
+      }
+    };
+    closeMenu();
+  }, [pathname]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      const menu = profileMenuRef.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
+        menu.open = false;
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && profileMenuRef.current?.open) {
+        profileMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
   const segments = pathname.split("/").filter(Boolean);
   const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
 
@@ -295,12 +326,12 @@ export function Navbar({
 
         <div className={styles.authControls}>
           {user ? (
-            <>
-              <div className={styles.userBadge}>
+            <details ref={profileMenuRef} className={styles.profileMenu}>
+              <summary className={styles.userBadge} aria-label="Account menu">
                 {showAdminStyle ? (
-                  <ShieldCheck size={16} color="var(--primary)" />
+                  <ShieldCheck size={16} color="var(--primary)" aria-hidden="true" />
                 ) : (
-                  <User size={16} />
+                  <User size={16} aria-hidden="true" />
                 )}
                 <span>{user.displayName || user.email || user.yvUserId}</span>
                 <span
@@ -310,12 +341,45 @@ export function Navbar({
                 >
                   {displayRoleBadge}
                 </span>
+                <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
+              </summary>
+              <div className={styles.profileDropdown} role="menu" aria-label="User profile menu">
+                <div className={styles.profileHeader}>
+                  <span className={styles.profileName}>
+                    {user.displayName || user.email || user.yvUserId}
+                  </span>
+                  {user.email ? (
+                    <span className={styles.profileEmail}>{user.email}</span>
+                  ) : null}
+                </div>
+                <div className={styles.profileDivider} role="separator" />
+                <Link
+                  href="/yetvastauth"
+                  role="menuitem"
+                  aria-current={pathname === "/yetvastauth" ? "page" : undefined}
+                  className={`${styles.profileMenuItem} ${
+                    pathname === "/yetvastauth" ? styles.profileMenuItemActive : ""
+                  }`}
+                  onClick={() => {
+                    if (profileMenuRef.current) {
+                      profileMenuRef.current.open = false;
+                    }
+                  }}
+                >
+                  <ShieldCheck size={15} aria-hidden="true" />
+                  <span>Yet Vast Auth</span>
+                </Link>
+                {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                <a
+                  href="/api/auth/signout"
+                  role="menuitem"
+                  className={`${styles.profileMenuItem} ${styles.profileSignOutItem}`}
+                >
+                  <LogOut size={15} aria-hidden="true" />
+                  <span>Sign Out</span>
+                </a>
               </div>
-              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href="/api/auth/signout" className={styles.signOutButton}>
-                Sign Out
-              </a>
-            </>
+            </details>
           ) : (
             <a href={signInHref} className={styles.signInButton}>
               <ShieldCheck size={16} aria-hidden="true" />

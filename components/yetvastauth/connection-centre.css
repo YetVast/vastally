@@ -1,0 +1,187 @@
+/*
+ * Scoped stylesheet for @yetvast/auth-ui ConnectionCentreView.
+ * VastAlliance does not use Tailwind CSS; this file maps the utility classes
+ * emitted by ConnectionCentreView and its primitives onto VastAlliance's
+ * existing Yet Vast Visual Language CSS tokens (supporting both light and
+ * dark color schemes via lib/tokens/tokens.css).
+ */
+
+.yvConnectionCentreScope {
+  --radius: var(--radius-md);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+
+.yvConnectionCentreScope *,
+.yvConnectionCentreScope *::before,
+.yvConnectionCentreScope *::after {
+  box-sizing: border-box;
+}
+
+.yvConnectionCentreScope h1,
+.yvConnectionCentreScope h2,
+.yvConnectionCentreScope p,
+.yvConnectionCentreScope dl,
+.yvConnectionCentreScope dt,
+.yvConnectionCentreScope dd,
+.yvConnectionCentreScope ul {
+  margin: 0;
+}
+
+.yvConnectionCentreScope ul {
+  list-style: none;
+  padding: 0;
+}
+
+.yvConnectionCentreScope button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Layout */
+.yvConnectionCentreScope .mx-auto { margin-left: auto; margin-right: auto; }
+.yvConnectionCentreScope .w-full { width: 100%; }
+.yvConnectionCentreScope .max-w-4xl { max-width: 56rem; }
+.yvConnectionCentreScope .min-w-0 { min-width: 0; }
+.yvConnectionCentreScope .flex { display: flex; }
+.yvConnectionCentreScope .inline-flex { display: inline-flex; }
+.yvConnectionCentreScope .inline { display: inline; }
+.yvConnectionCentreScope .grid { display: grid; }
+.yvConnectionCentreScope .flex-1 { flex: 1 1 0%; }
+.yvConnectionCentreScope .flex-col { flex-direction: column; }
+.yvConnectionCentreScope .flex-wrap { flex-wrap: wrap; }
+.yvConnectionCentreScope .shrink-0 { flex-shrink: 0; }
+.yvConnectionCentreScope .items-center { align-items: center; }
+.yvConnectionCentreScope .items-start { align-items: flex-start; }
+.yvConnectionCentreScope .justify-between { justify-content: space-between; }
+.yvConnectionCentreScope .justify-center { justify-content: center; }
+
+@media (min-width: 640px) {
+  .yvConnectionCentreScope .sm\:grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Gaps & vertical spacing */
+.yvConnectionCentreScope .gap-1 { gap: 0.25rem; }
+.yvConnectionCentreScope .gap-1\.5 { gap: 0.375rem; }
+.yvConnectionCentreScope .gap-2 { gap: 0.5rem; }
+.yvConnectionCentreScope .gap-2\.5 { gap: 0.625rem; }
+.yvConnectionCentreScope .gap-3 { gap: 0.75rem; }
+.yvConnectionCentreScope .gap-4 { gap: 1rem; }
+
+.yvConnectionCentreScope .space-y-0\.5 > * + * { margin-top: 0.125rem; }
+.yvConnectionCentreScope .space-y-1 > * + * { margin-top: 0.25rem; }
+.yvConnectionCentreScope .space-y-1\.5 > * + * { margin-top: 0.375rem; }
+.yvConnectionCentreScope .space-y-2 > * + * { margin-top: 0.5rem; }
+.yvConnectionCentreScope .space-y-2\.5 > * + * { margin-top: 0.625rem; }
+.yvConnectionCentreScope .space-y-4 > * + * { margin-top: 1rem; }
+.yvConnectionCentreScope .space-y-6 > * + * { margin-top: 1.5rem; }
+
+/* Sizing */
+.yvConnectionCentreScope .h-px { height: 1px; }
+.yvConnectionCentreScope .w-px { width: 1px; }
+.yvConnectionCentreScope .h-3 { height: 0.75rem; }
+.yvConnectionCentreScope .w-3 { width: 0.75rem; }
+.yvConnectionCentreScope .h-3\.5 { height: 0.875rem; }
+.yvConnectionCentreScope .w-3\.5 { width: 0.875rem; }
+.yvConnectionCentreScope .h-4 { height: 1rem; }
+.yvConnectionCentreScope .w-4 { width: 1rem; }
+.yvConnectionCentreScope .h-8 { height: 2rem; }
+.yvConnectionCentreScope .h-10 { height: 2.5rem; }
+.yvConnectionCentreScope .h-11 { height: 2.75rem; }
+.yvConnectionCentreScope .h-full { height: 100%; }
+
+/* Margins & Padding */
+.yvConnectionCentreScope .mr-1 { margin-right: 0.25rem; }
+.yvConnectionCentreScope .mt-0\.5 { margin-top: 0.125rem; }
+.yvConnectionCentreScope .mt-1 { margin-top: 0.25rem; }
+.yvConnectionCentreScope .p-3 { padding: 0.75rem; }
+.yvConnectionCentreScope .p-6 { padding: 1.5rem; }
+.yvConnectionCentreScope .pb-4 { padding-bottom: 1rem; }
+.yvConnectionCentreScope .pt-0 { padding-top: 0; }
+.yvConnectionCentreScope .px-1\.5 { padding-left: 0.375rem; padding-right: 0.375rem; }
+.yvConnectionCentreScope .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+.yvConnectionCentreScope .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+.yvConnectionCentreScope .px-4 { padding-left: 1rem; padding-right: 1rem; }
+.yvConnectionCentreScope .px-5 { padding-left: 1.25rem; padding-right: 1.25rem; }
+.yvConnectionCentreScope .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.yvConnectionCentreScope .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.yvConnectionCentreScope .py-8 { padding-top: 2rem; padding-bottom: 2rem; }
+.yvConnectionCentreScope .py-10 { padding-top: 2.5rem; padding-bottom: 2.5rem; }
+
+/* Borders & Radii */
+.yvConnectionCentreScope .border { border-width: 1px; border-style: solid; border-color: var(--border); }
+.yvConnectionCentreScope .border-b { border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--border); }
+.yvConnectionCentreScope .border-t { border-top-width: 1px; border-top-style: solid; border-top-color: var(--border); }
+.yvConnectionCentreScope .border-transparent { border-color: transparent; }
+.yvConnectionCentreScope .border-\[var\(--border\)\] { border-color: var(--border); }
+.yvConnectionCentreScope .border-\[var\(--brand-border\)\] { border-color: var(--brand-border); }
+.yvConnectionCentreScope .border-\[var\(--destructive\)\] { border-color: var(--destructive); }
+.yvConnectionCentreScope .border-\[var\(--success\)\] { border-color: var(--success); }
+.yvConnectionCentreScope .rounded { border-radius: var(--radius-sm); }
+.yvConnectionCentreScope .rounded-\[var\(--radius\)\] { border-radius: var(--radius); }
+
+/* Colors */
+.yvConnectionCentreScope .bg-transparent { background-color: transparent; }
+.yvConnectionCentreScope .bg-\[var\(--card\)\] { background-color: var(--card); }
+.yvConnectionCentreScope .bg-\[var\(--muted\)\] { background-color: var(--muted); }
+.yvConnectionCentreScope .bg-\[var\(--primary\)\] { background-color: var(--primary); }
+.yvConnectionCentreScope .bg-\[var\(--secondary\)\] { background-color: var(--secondary); }
+.yvConnectionCentreScope .bg-\[var\(--success\)\] { background-color: var(--success); }
+.yvConnectionCentreScope .bg-\[var\(--warning\)\] { background-color: var(--warning); }
+.yvConnectionCentreScope .bg-\[var\(--destructive\)\] { background-color: var(--destructive); }
+.yvConnectionCentreScope .bg-\[var\(--border\)\] { background-color: var(--border); }
+
+.yvConnectionCentreScope .text-\[var\(--foreground\)\] { color: var(--foreground); }
+.yvConnectionCentreScope .text-\[var\(--card-foreground\)\] { color: var(--card-foreground); }
+.yvConnectionCentreScope .text-\[var\(--muted-foreground\)\] { color: var(--muted-foreground); }
+.yvConnectionCentreScope .text-\[var\(--primary\)\] { color: var(--primary); }
+.yvConnectionCentreScope .text-\[var\(--primary-foreground\)\] { color: var(--primary-foreground); }
+.yvConnectionCentreScope .text-\[var\(--secondary-foreground\)\] { color: var(--secondary-foreground); }
+.yvConnectionCentreScope .text-\[var\(--success\)\] { color: var(--success); }
+.yvConnectionCentreScope .text-\[var\(--success-foreground\)\] { color: var(--success-foreground); }
+.yvConnectionCentreScope .text-\[var\(--warning-foreground\)\] { color: var(--warning-foreground); }
+.yvConnectionCentreScope .text-\[var\(--destructive\)\] { color: var(--destructive); }
+.yvConnectionCentreScope .text-\[var\(--destructive-foreground\)\] { color: var(--destructive-foreground); }
+
+/* Typography */
+.yvConnectionCentreScope .font-mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.yvConnectionCentreScope .font-medium { font-weight: 500; }
+.yvConnectionCentreScope .font-semibold { font-weight: 600; }
+.yvConnectionCentreScope .text-\[11px\] { font-size: 0.6875rem; line-height: 1rem; }
+.yvConnectionCentreScope .text-xs { font-size: 0.75rem; line-height: 1rem; }
+.yvConnectionCentreScope .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+.yvConnectionCentreScope .text-base { font-size: 1rem; line-height: 1.5rem; }
+.yvConnectionCentreScope .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+.yvConnectionCentreScope .text-2xl { font-size: 1.5rem; line-height: 2rem; }
+.yvConnectionCentreScope .text-center { text-align: center; }
+.yvConnectionCentreScope .leading-tight { line-height: 1.25; }
+.yvConnectionCentreScope .tracking-tight { letter-spacing: -0.025em; }
+.yvConnectionCentreScope .tracking-wide { letter-spacing: 0.05em; }
+.yvConnectionCentreScope .uppercase { text-transform: uppercase; }
+
+/* States & Transitions */
+.yvConnectionCentreScope .transition-colors {
+  transition-property: color, background-color, border-color, opacity;
+  transition-timing-function: ease;
+}
+.yvConnectionCentreScope .duration-200 { transition-duration: 200ms; }
+.yvConnectionCentreScope .hover\:bg-\[var\(--muted\)\]:hover { background-color: var(--muted); }
+.yvConnectionCentreScope .hover\:opacity-90:hover { opacity: 0.9; }
+.yvConnectionCentreScope .focus-visible\:outline-2:focus-visible { outline-width: 2px; outline-style: solid; }
+.yvConnectionCentreScope .focus-visible\:outline-offset-2:focus-visible { outline-offset: 2px; }
+.yvConnectionCentreScope .focus-visible\:outline-\[var\(--ring\)\]:focus-visible { outline-color: var(--ring); }
+.yvConnectionCentreScope .disabled\:pointer-events-none:disabled { pointer-events: none; }
+.yvConnectionCentreScope .disabled\:opacity-50:disabled { opacity: 0.5; cursor: not-allowed; }
+
+@keyframes yv-cc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.yvConnectionCentreScope .animate-spin {
+  animation: yv-cc-spin 1s linear infinite;
+}

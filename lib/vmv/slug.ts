@@ -25,6 +25,7 @@ export const RESERVED_UNIT_SLUGS = new Set([
   "unit-admin",
   "unitadmin",
   "editunit",
+  "yetvastauth",
   "seeker",
   "seekers",
   "assets",

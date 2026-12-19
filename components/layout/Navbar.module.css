@@ -113,15 +113,124 @@
   gap: 0.75rem;
 }
 
+.profileMenu {
+  position: relative;
+}
+
 .userBadge {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.85rem;
-  padding: 0.25rem 0.6rem;
+  padding: 0.35rem 0.65rem;
   background-color: var(--muted);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--foreground);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.userBadge::-webkit-details-marker {
+  display: none;
+}
+
+.userBadge:hover {
+  background-color: var(--secondary);
+}
+
+.userBadge:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.profileChevron {
+  color: var(--muted-foreground);
+  transition: transform 0.15s ease;
+  flex-shrink: 0;
+}
+
+.profileMenu[open] .profileChevron {
+  transform: rotate(180deg);
+}
+
+.profileDropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.4rem);
+  min-width: 220px;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.35rem;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.profileHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+}
+
+.profileName {
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.profileEmail {
+  font-size: 0.725rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.profileDivider {
+  height: 1px;
+  background-color: var(--border);
+  margin: 0.2rem 0.35rem;
+}
+
+.profileMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.825rem;
+  font-weight: 500;
+  color: var(--foreground);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.profileMenuItem:hover {
+  background-color: var(--secondary);
+}
+
+.profileMenuItem:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.profileMenuItemActive {
+  color: var(--primary);
+  font-weight: 600;
+  background-color: var(--secondary);
+}
+
+.profileSignOutItem {
+  color: var(--muted-foreground);
+}
+
+.profileSignOutItem:hover {
+  color: var(--destructive);
 }
 
 .roleTag {
