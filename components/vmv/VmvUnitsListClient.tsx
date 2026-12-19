@@ -336,6 +336,19 @@ export function VmvUnitsListClient({
                     : "GitHub Storage Notice: "}
           </strong>
           {githubStatus.error}
+          {isConfigOrServiceError &&
+            (githubStatus.errorCode === "INVALID_CLIENT_CREDENTIALS" ||
+              githubStatus.errorCode === "CONFIGURATION_INVALID") && (
+              <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
+                Generate or rotate the Client Secret for{" "}
+                <code className={styles.monoCode}>
+                  {githubStatus.applicationId || "this application"}
+                </code>{" "}
+                in Yet Vast Auth and update{" "}
+                <code className={styles.monoCode}>YETVAST_AUTH_CLIENT_SECRET</code> in your
+                deployment environment variables.
+              </div>
+            )}
           {isAdminNotAuthorized && (
             <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
               Your VMVAdmin account (

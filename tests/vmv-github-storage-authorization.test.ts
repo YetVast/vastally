@@ -745,4 +745,118 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     expect(recoveredStatus.connectionStatus).toBe("READY");
     expect(recoveredStatus.grantId).toBe(renewedGrantId);
   });
+
+  it("diagnoses stale deleted-app YETVAST_AUTH_CLIENT_SECRET against vmv-yetvast-com and ignores deleted-app grantIds after secret update", async () => {
+    const newAppId = asApplicationId("vmv-yetvast-com");
+    const newOrigin = "https://vmv.yetvast.com";
+    const newSecret = "yva_live_new_vmv_yetvast_com_secret_0001";
+    const oldDeletedAppSecret = "yva_live_deleted_vastalliance_secret_0001";
+
+    // Register recreated vmv-yetvast-com in Yet Vast Auth with designated admin `yetvast`
+    // and verified domain ownership.
+    const registeredVmv = await authority.sessions.registerApplication({
+      applicationId: newAppId,
+      name: "vmv.yetvast.com",
+      primaryUrl: newOrigin,
+      primaryOrigin: newOrigin,
+      allowedRedirectUris: [`${newOrigin}/api/auth/callback`],
+      clientSecret: newSecret,
+      enabledProviders: ["google"],
+      allowEphemeralGithub: false,
+      requirePersistentIdentity: true,
+      adminUserIds: [asYvUserId("yetvast")],
+      githubStoragePolicy: {
+        enabled: true,
+        tenancyMode: "app_delegated",
+        allowedRepoPatterns: [DATA_REPO_NAME],
+        requiredCapabilities: {
+          repositoryRead: true,
+          repositoryWrite: true,
+          repositoryCreate: true,
+        },
+      },
+      status: "APPROVED",
+    });
+    await authStore.runInTransaction(async (tx) => {
+      await tx.upsertApplicationRegistration({
+        ...registeredVmv,
+        domainVerification: {
+          status: "VERIFIED",
+          ownershipVerificationStatus: "VERIFIED",
+          recordName: "_yetvast-auth-challenge.vmv.yetvast.com",
+          recordType: "TXT",
+          recordValue: "verified-vmv-token",
+          token: "verified-vmv-token",
+          createdAt: "2026-12-18T00:00:00Z",
+          expiresAt: "2027-12-18T00:00:00Z",
+          verifiedAt: "2026-12-18T00:01:00Z",
+        },
+      });
+    });
+
+    // Seed an active grant belonging to the OLD deleted application registration
+    const oldGrantId = await seedCentralGitHubStorageGrant({
+      grantId: "ghgrant_old_deleted_app",
+      status: "ACTIVE",
+    });
+    await ghConnectionStore.saveConnection({
+      id: "github_storage",
+      grantId: oldGrantId,
+      applicationId: APP_ID,
+      githubLogin: "yvs-central-admin",
+      githubUserId: "998877",
+      repoName: DATA_REPO_NAME,
+      connectedByYvUserId: VMV_ADMIN_ID,
+      connectedAt: "2026-12-16T10:00:00Z",
+      updatedAt: "2026-12-16T10:00:00Z",
+      status: "CONNECTED",
+    });
+
+    // 1. With stale YETVAST_AUTH_CLIENT_SECRET from the deleted app, /vmv-admin reports
+    //    INVALID_CLIENT_CREDENTIALS ("Invalid application client credentials.") and identifies vmv-yetvast-com.
+    process.env.NEXT_PUBLIC_APP_ORIGIN = newOrigin;
+    process.env.YETVAST_AUTH_CLIENT_SECRET = oldDeletedAppSecret;
+    clearApplicationDiscoveryCache();
+
+    const staleStatus = await checkGitHubConnectionStatus(newOrigin, undefined, "yetvast");
+    expect(staleStatus.connected).toBe(false);
+    expect(staleStatus.connectionStatus).toBe("CONFIG_ERROR");
+    expect(staleStatus.errorCode).toBe("INVALID_CLIENT_CREDENTIALS");
+    expect(staleStatus.error).toBe("Invalid application client credentials.");
+    expect(staleStatus.applicationId).toBe("vmv-yetvast-com");
+
+    const staleHtml = renderToStaticMarkup(
+      React.createElement(VmvUnitsListClient, {
+        initialUnits: [],
+        initialGitHubStatus: staleStatus,
+        githubOauthSuccess: false,
+        githubOauthError: "",
+      }),
+    );
+    expect(staleHtml).toContain("Yet Vast Auth Error:");
+    expect(staleHtml).toContain("Invalid application client credentials.");
+    expect(staleHtml).toContain("vmv-yetvast-com");
+    expect(staleHtml).toContain("YETVAST_AUTH_CLIENT_SECRET");
+
+    // 2. Once YETVAST_AUTH_CLIENT_SECRET is updated to match vmv-yetvast-com, the stale grantId
+    //    from the deleted app is ignored and central GitHub storage policy for vmv-yetvast-com loads cleanly.
+    process.env.YETVAST_AUTH_CLIENT_SECRET = newSecret;
+    clearApplicationDiscoveryCache();
+
+    const updatedStatus = await checkGitHubConnectionStatus(newOrigin, undefined, "yetvast");
+    expect(updatedStatus.connected).toBe(false);
+    expect(updatedStatus.connectionStatus).toBe("NOT_CONNECTED");
+    expect(updatedStatus.applicationId).toBe("vmv-yetvast-com");
+    expect(updatedStatus.policy).toEqual({
+      enabled: true,
+      tenancyMode: "app_delegated",
+      repoPatternAllowed: true,
+      allowedRepoPatterns: [DATA_REPO_NAME],
+      requiredCapabilities: {
+        repositoryRead: true,
+        repositoryWrite: true,
+        repositoryCreate: true,
+      },
+    });
+  });
 });

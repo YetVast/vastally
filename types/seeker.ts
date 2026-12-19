@@ -254,6 +254,7 @@ export interface SeekerDuplicateConflict {
 export interface GitHubConnectionRecord {
   id: "github_storage";
   grantId: string;
+  applicationId?: string;
   githubLogin: string;
   githubUserId: string | number;
   githubName?: string;

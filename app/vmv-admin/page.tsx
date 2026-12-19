@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
@@ -36,6 +37,18 @@ export default async function VmvAdminUnitsPage({
     );
   }
 
+  let requestOrigin: string | undefined;
+  try {
+    const hdrs = await headers();
+    const host = hdrs.get("x-forwarded-host")?.split(",")[0]?.trim() || hdrs.get("host")?.trim();
+    const proto = hdrs.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    if (host) {
+      requestOrigin = `${proto}://${host}`;
+    }
+  } catch {
+    requestOrigin = undefined;
+  }
+
   const sp = await searchParams;
   let githubOauthSuccess = false;
   let githubOauthError = sp.github_error || "";
@@ -45,8 +58,9 @@ export default async function VmvAdminUnitsPage({
       await syncConnectedGitHubGrant({
         grantId: sp.grant_id,
         adminYvUserId: resolved.context.userId,
+        ...(requestOrigin ? { requestOrigin } : {}),
       });
-      await provisionVmvRepository();
+      await provisionVmvRepository(requestOrigin);
       githubOauthSuccess = true;
     } catch (err) {
       githubOauthError =
@@ -56,7 +70,7 @@ export default async function VmvAdminUnitsPage({
 
   const [units, githubStatus] = await Promise.all([
     vmvPlatformService.listUnitsForVmvAdmin(resolved.context),
-    checkGitHubConnectionStatus(undefined, undefined, resolved.context.userId),
+    checkGitHubConnectionStatus(requestOrigin, undefined, resolved.context.userId),
   ]);
 
   return (

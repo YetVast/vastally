@@ -309,14 +309,22 @@ export function classifyGitHubStorageError(err: unknown): ClassifiedGitHubStorag
 async function fetchActiveOrLatestCentralStatus(
   authClient: ReturnType<typeof createVmvAuthClient>["authClient"],
   conn: GitHubConnectionRecord | null,
+  expectedApplicationId?: string,
 ) {
   if (conn?.status === "CONNECTED" && conn.grantId) {
     const pinned = await authClient.getGitHubStorageStatus({ grantId: conn.grantId });
-    if (pinned.connected && pinned.grant?.status === "ACTIVE") {
+    const pinnedMatchesApp =
+      !expectedApplicationId ||
+      !pinned.grant?.applicationId ||
+      pinned.grant.applicationId === expectedApplicationId;
+    if (pinned.connected && pinned.grant?.status === "ACTIVE" && pinnedMatchesApp) {
       return pinned;
     }
     const latest = await authClient.getGitHubStorageStatus();
     if (latest.connected && latest.grant?.status === "ACTIVE") {
+      return latest;
+    }
+    if (!pinnedMatchesApp) {
       return latest;
     }
     return latest.grant ? latest : pinned;
@@ -515,6 +523,7 @@ export async function syncConnectedGitHubGrant(params: {
   const record: GitHubConnectionRecord = {
     id: "github_storage",
     grantId: grant.grantId,
+    applicationId: grant.applicationId,
     githubLogin: grant.githubLogin,
     githubUserId: grant.githubAccountId,
     repoName,
@@ -600,6 +609,7 @@ export async function resolveActiveGitHubContext(
         const synced: GitHubConnectionRecord = {
           id: "github_storage",
           grantId: central.grant.grantId,
+          applicationId: central.grant.applicationId,
           githubLogin: central.grant.githubLogin,
           githubUserId: central.grant.githubAccountId,
           repoName,
@@ -696,7 +706,7 @@ export async function checkGitHubConnectionStatus(
           : null,
       );
     applicationId = discoveredIdentity?.applicationId;
-    centralStatus = await fetchActiveOrLatestCentralStatus(authClient, conn);
+    centralStatus = await fetchActiveOrLatestCentralStatus(authClient, conn, applicationId);
   } catch (err) {
     if (!applicationId && (requestOrigin || process.env.NEXT_PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN)) {
       applicationId = (await discoverVmvIdentity({ requestOrigin }).catch(() => null))?.identity
