@@ -70,112 +70,16 @@ vi.mock("next/navigation", () => ({
 const VALID_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
+import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+
 function installMockCentralGitHub(options?: { failOnPathSubstring?: string }) {
-  const repoFiles = new Map<string, { sha: string; contentBase64: string }>();
-  const deletedPaths: string[] = [];
-
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = (init?.method || "GET").toUpperCase();
-
-    if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
-      return new Response(
-        JSON.stringify({
-          applicationId: "vastalliance-test-app",
-          name: "VastAlliance",
-          primaryOrigin: "http://localhost:3000",
-          callbackUrl: "http://localhost:3000/api/auth/callback",
-          status: "APPROVED",
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (url === "https://auth.yetvast.com/api/services/github/token") {
-      return new Response(
-        JSON.stringify({
-          grantId: "ghgrant_vmv_1",
-          applicationId: "vastalliance-test-app",
-          tenancyMode: "app_delegated",
-          accessToken: "ghs_vmv_mock_token",
-          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-          authMechanism: "github_app_installation",
-          githubLogin: "yvs-admin-gh",
-          githubAccountId: "999",
-          scopes: [],
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (method === "GET" && url.endsWith(`/repos/yvs-admin-gh/${DATA_REPO_NAME}`)) {
-      return new Response(
-        JSON.stringify({
-          id: 9001,
-          name: DATA_REPO_NAME,
-          full_name: `yvs-admin-gh/${DATA_REPO_NAME}`,
-          private: true,
-          default_branch: "main",
-          owner: { login: "yvs-admin-gh" },
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (url.includes("/contents/")) {
-      const encodedPath = url.split("/contents/")[1]!.split("?")[0]!;
-      const repoPath = decodeURIComponent(encodedPath);
-
-      if (method === "GET") {
-        const existing = repoFiles.get(repoPath);
-        if (!existing) {
-          return new Response("Not Found", { status: 404 });
-        }
-        return new Response(
-          JSON.stringify({
-            type: "file",
-            name: repoPath.split("/").pop() || "file",
-            path: repoPath,
-            sha: existing.sha,
-            content: existing.contentBase64,
-            encoding: "base64",
-          }),
-          { status: 200 }
-        );
-      }
-
-      if (method === "PUT") {
-        if (options?.failOnPathSubstring && repoPath.includes(options.failOnPathSubstring)) {
-          return new Response(JSON.stringify({ message: "Simulated GitHub upload error" }), {
-            status: 500,
-          });
-        }
-        const parsed = JSON.parse(String(init?.body || "{}")) as { content?: string };
-        const sha = `sha_${repoFiles.size + 1}`;
-        repoFiles.set(repoPath, {
-          sha,
-          contentBase64: parsed.content || "",
-        });
-        return new Response(
-          JSON.stringify({
-            content: { path: repoPath, sha, html_url: `https://github.com/${repoPath}` },
-          }),
-          { status: 201 }
-        );
-      }
-
-      if (method === "DELETE") {
-        repoFiles.delete(repoPath);
-        deletedPaths.push(repoPath);
-        return new Response(JSON.stringify({ commit: { sha: "del_sha" } }), { status: 200 });
-      }
-    }
-
-    return new Response("Unexpected upstream call", { status: 500 });
+  const mock = createMockYetVastCentralStorage({
+    expectedClientSecret: "vmv-platform-client-secret",
+    assignedOwner: "yvs-central-owner",
+    failOnPathSubstring: options?.failOnPathSubstring,
   });
-
-  globalThis.fetch = fetchMock as unknown as typeof fetch;
-  return { repoFiles, deletedPaths };
+  globalThis.fetch = mock.fetchImpl;
+  return { repoFiles: mock.repoFiles, deletedPaths: mock.deletedPaths };
 }
 
 describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security Boundaries", () => {
@@ -369,6 +273,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
         initialUnits: [],
         initialGitHubStatus: {
           connected: true,
+          storageMode: "yetvast_owned",
+          centralStatusLabel: "Central Storage: Connected",
           repoName: DATA_REPO_NAME,
           repoExists: true,
           repoPrivate: true,
@@ -378,7 +284,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       })
     );
     expect(listHtml).toContain('href="/vmv-admin/editunit"');
-    expect(listHtml).toContain("YVSApps_Data_VastMatchesVerse");
+    expect(listHtml).toContain("Central Storage: Connected");
+    expect(listHtml).not.toContain("Connect Central GitHub");
     expect(listHtml).not.toContain("YVSApps_Data_VastAlliance");
     expect(listHtml).not.toContain("Total Seekers");
     expect(listHtml).not.toContain("Pending Applications");
@@ -511,9 +418,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
 
     // 1. Unauthenticated user accessing /vmv-admin, /vmv-admin/editunit, and APIs
     mockSessionHolder.user = null;
-    await expect(
-      VmvAdminUnitsPage({ searchParams: Promise.resolve({}) })
-    ).rejects.toThrow("NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin");
+    await expect(VmvAdminUnitsPage()).rejects.toThrow("NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin");
     await expect(VmvAdminCreateUnitPage()).rejects.toThrow(
       "NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin/editunit"
     );
@@ -800,9 +705,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     }
 
     // 10. UnitAdmin attempting to access VMVAdmin routes, APIs, and central GitHub connect -> 403
-    const unitAdminAtVmvHtml = renderToStaticMarkup(
-      await VmvAdminUnitsPage({ searchParams: Promise.resolve({}) })
-    );
+    const unitAdminAtVmvHtml = renderToStaticMarkup(await VmvAdminUnitsPage());
     expect(unitAdminAtVmvHtml).toContain("403");
     expect(
       (

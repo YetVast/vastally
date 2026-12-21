@@ -272,21 +272,29 @@ export interface GitHubConnectionRecord {
 
 export interface GitHubStoragePolicySummaryDto {
   enabled: boolean;
-  tenancyMode: "user" | "app_delegated";
+  tenancyMode: "user" | "app_delegated" | "yetvast_owned";
   repoPatternAllowed: boolean;
   allowedRepoPatterns?: string[];
   requiredCapabilities: {
     repositoryRead: boolean;
     repositoryWrite: boolean;
     repositoryCreate: boolean;
+    repositoryUpdate?: boolean;
+    repositoryDelete?: boolean;
   };
 }
 
-/** Safe client-facing GitHub repository connection status (never exposes token) */
+/** Safe client-facing central storage status (never exposes tokens, PATs, GitHub logins, or repo URLs) */
 export interface GitHubConnectionStatusDto {
   connected: boolean;
+  storageMode?: "yetvast_owned" | "user_owned";
+  centralStatusLabel?: "Central Storage: Connected" | "Central Storage: Configuration Required";
   grantId?: string;
-  authSource?: "yetvast_central_github_app" | "yetvast_central_oauth" | "oauth";
+  authSource?:
+    | "yetvast_central_pat"
+    | "yetvast_central_github_app"
+    | "yetvast_central_oauth"
+    | "oauth";
   githubLogin?: string;
   githubUserId?: string | number;
   repoName: string;
@@ -310,6 +318,8 @@ export interface GitHubConnectionStatusDto {
   connectedAt?: string;
   error?: string;
   errorCode?: string;
+  errorCategory?: string;
+  remediation?: string;
   applicationId?: string;
   authenticatedYvUserId?: string;
   adminAuthorized?: boolean;

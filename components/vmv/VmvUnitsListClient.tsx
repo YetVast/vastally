@@ -7,7 +7,7 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  GitBranch,
+  Database,
   Loader2,
   Plus,
 } from "lucide-react";
@@ -29,111 +29,67 @@ function badgeClassForStatus(status: UnitRecord["status"]): string {
   return styles.badgeNeutral;
 }
 
+function getAdminErrorHeading(status: GitHubConnectionStatusDto): string {
+  const category = status.errorCategory || "";
+  if (
+    category === "APPLICATION_AUTH_ERROR" ||
+    category === "APPLICATION_NOT_APPROVED" ||
+    category === "ORIGIN_MISMATCH" ||
+    status.errorCode === "MISSING_CLIENT_SECRET" ||
+    status.errorCode === "INVALID_CLIENT_CREDENTIALS"
+  ) {
+    return "Application Configuration Error: ";
+  }
+  if (
+    category === "STORAGE_POLICY_DISABLED" ||
+    category === "REPOSITORY_NOT_ASSIGNED" ||
+    category === "CAPABILITY_DENIED"
+  ) {
+    return "Central Storage Policy Error: ";
+  }
+  if (category === "CENTRAL_PAT_UNAVAILABLE") {
+    return "Central Storage Credential Error: ";
+  }
+  if (status.connectionStatus === "REPO_PUBLIC") {
+    return "Central Storage Privacy Error: ";
+  }
+  return "Central Storage Notice: ";
+}
+
 export function VmvUnitsListClient({
   initialUnits,
   initialGitHubStatus,
-  githubOauthSuccess = false,
-  githubOauthError = "",
 }: VmvUnitsListClientProps) {
-  const [githubStatus, setGitHubStatus] = useState<GitHubConnectionStatusDto>(initialGitHubStatus);
-  const [isConnectingGitHub, setIsConnectingGitHub] = useState(false);
-  const [isProvisioningRepo, setIsProvisioningRepo] = useState(false);
-  const [repoActionError, setRepoActionError] = useState("");
-  const [repoActionSuccess, setRepoActionSuccess] = useState("");
+  const [storageStatus, setStorageStatus] =
+    useState<GitHubConnectionStatusDto>(initialGitHubStatus);
+  const [isProvisioning, setIsProvisioning] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [actionSuccess, setActionSuccess] = useState("");
 
-  const isGitHubReady = githubStatus.connectionStatus === "READY";
-  const isAppNotAuthorized = githubStatus.connectionStatus === "APP_NOT_AUTHORIZED";
-  const isAdminNotAuthorized = githubStatus.connectionStatus === "ADMIN_NOT_AUTHORIZED";
-  const isConfigOrServiceError =
-    githubStatus.connectionStatus === "CONFIG_ERROR" ||
-    githubStatus.connectionStatus === "ERROR";
-  const isExpiredOrRevoked =
-    githubStatus.connectionStatus === "EXPIRED" ||
-    githubStatus.connectionStatus === "REVOKED";
-  const needsRepoProvisioning =
-    githubStatus.connected &&
-    (githubStatus.connectionStatus === "REPO_MISSING" ||
-      githubStatus.connectionStatus === "REPO_PUBLIC" ||
-      !githubStatus.repoExists);
-  const needsUserLinkOrReauth =
-    !isGitHubReady &&
-    !isAppNotAuthorized &&
-    !isAdminNotAuthorized &&
-    !isConfigOrServiceError &&
-    !needsRepoProvisioning;
+  const isConnected = storageStatus.connectionStatus === "READY";
+  const canInitializeStorage =
+    storageStatus.connectionStatus === "REPO_MISSING" &&
+    Boolean(storageStatus.policy?.requiredCapabilities.repositoryCreate);
 
-  const handleConnectGitHub = async (reconnect = false) => {
-    if (isConnectingGitHub) return;
-    setIsConnectingGitHub(true);
-    setRepoActionError("");
-    setRepoActionSuccess("");
-    try {
-      const qs = reconnect ? "?reconnect=1&format=json" : "?format=json";
-      const res = await fetch(`/api/vmv-admin/github/connect${qs}`, { method: "GET" });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        redirectUrl?: string;
-        error?: string;
-        code?: string;
-        category?: string;
-        details?: string;
-      };
-      if (!res.ok || !data.redirectUrl) {
-        if (data.code === "FORBIDDEN" || data.category === "ADMIN_AUTHORIZATION_REQUIRED") {
-          setGitHubStatus((prev) => ({
-            ...prev,
-            connected: false,
-            connectionStatus: "ADMIN_NOT_AUTHORIZED",
-            adminAuthorized: false,
-            errorCode: data.code || "FORBIDDEN",
-            error: data.error || "Only authorized application administrators may connect delegated storage.",
-          }));
-        } else if (
-          data.code === "SERVICE_NOT_ENABLED" ||
-          data.code === "SERVICE_PERMISSION_INSUFFICIENT"
-        ) {
-          setGitHubStatus((prev) => ({
-            ...prev,
-            connected: false,
-            connectionStatus: "APP_NOT_AUTHORIZED",
-            errorCode: data.code,
-            error: data.error || "This application is not authorized for GitHub storage access.",
-          }));
-        }
-        throw new Error(
-          [data.error || "Central GitHub storage authorization failed.", data.details]
-            .filter(Boolean)
-            .join(" "),
-        );
-      }
-      window.location.assign(data.redirectUrl);
-    } catch (err) {
-      setRepoActionError(err instanceof Error ? err.message : "Failed to initiate GitHub connection.");
-      setIsConnectingGitHub(false);
-    }
-  };
-
-  const handleProvisionRepository = async () => {
-    if (isProvisioningRepo) return;
-    setIsProvisioningRepo(true);
-    setRepoActionError("");
-    setRepoActionSuccess("");
+  const handleInitializeStorage = async () => {
+    if (isProvisioning) return;
+    setIsProvisioning(true);
+    setActionError("");
+    setActionSuccess("");
     try {
       const res = await fetch("/api/github/repository/create", { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to initialize central GitHub storage repository.");
+        throw new Error(data.error || "Failed to initialize central storage.");
       }
       if (data.status) {
-        setGitHubStatus(data.status);
+        setStorageStatus(data.status);
       }
-      setRepoActionSuccess(
-        `Central repository ${githubStatus.repoName} is connected and ready for all units.`
-      );
+      setActionSuccess("Central storage is connected and ready for all units.");
     } catch (err) {
-      setRepoActionError(err instanceof Error ? err.message : "Failed to initialize repository.");
+      setActionError(err instanceof Error ? err.message : "Failed to initialize central storage.");
     } finally {
-      setIsProvisioningRepo(false);
+      setIsProvisioning(false);
     }
   };
 
@@ -153,230 +109,68 @@ export function VmvUnitsListClient({
         </Link>
       </header>
 
-      {githubOauthSuccess && (
-        <div className={styles.alertSuccess} role="status">
-          Central Yet Vast Auth GitHub storage connection verified for all units.
-        </div>
-      )}
-
-      {(githubOauthError || repoActionError) && (
+      {actionError && (
         <div className={styles.alertError} role="alert">
-          {githubOauthError || repoActionError}
+          {actionError}
         </div>
       )}
 
-      {repoActionSuccess && (
+      {actionSuccess && (
         <div className={styles.alertSuccess} role="status">
-          {repoActionSuccess}
+          {actionSuccess}
         </div>
       )}
 
       <div className={styles.githubStatusBar} role="status" aria-live="polite">
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", flex: 1 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem", flex: 1 }}>
           <div className={styles.githubStatusMeta}>
-            <GitBranch
+            <Database
               size={16}
-              color={
-                isGitHubReady
-                  ? "var(--success)"
-                  : isAppNotAuthorized ||
-                      isAdminNotAuthorized ||
-                      isConfigOrServiceError ||
-                      githubStatus.connectionStatus === "REVOKED"
-                    ? "var(--danger)"
-                    : "var(--warning)"
-              }
+              color={isConnected ? "var(--success)" : "var(--warning)"}
             />
-            <span>
-              Central Delegated Storage:{" "}
-              <strong className={styles.monoCode}>{githubStatus.repoName}</strong>
-            </span>
-            {isGitHubReady ? (
+            {isConnected ? (
               <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                 <CheckCircle2 size={12} style={{ marginRight: "0.25rem" }} />
-                Connected{githubStatus.githubLogin ? ` (${githubStatus.githubLogin})` : ""}
-              </span>
-            ) : isAdminNotAuthorized ? (
-              <span className={`${styles.badge} ${styles.badgeDanger}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                App Admin Authorization Required
-              </span>
-            ) : isAppNotAuthorized ? (
-              <span className={`${styles.badge} ${styles.badgeDanger}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                Application Policy Not Authorized
-              </span>
-            ) : isConfigOrServiceError ? (
-              <span className={`${styles.badge} ${styles.badgeDanger}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                {githubStatus.connectionStatus === "CONFIG_ERROR"
-                  ? "Yet Vast Auth Configuration Error"
-                  : "Central Storage Verification Error"}
-              </span>
-            ) : githubStatus.connectionStatus === "EXPIRED" ? (
-              <span className={`${styles.badge} ${styles.badgeWarning}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                Authorization Expired
-              </span>
-            ) : githubStatus.connectionStatus === "REVOKED" ? (
-              <span className={`${styles.badge} ${styles.badgeDanger}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                Authorization Revoked
-              </span>
-            ) : githubStatus.connectionStatus === "REPO_PUBLIC" ? (
-              <span className={`${styles.badge} ${styles.badgeDanger}`}>
-                <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                Repository Must Be Private
+                Central Storage: Connected
               </span>
             ) : (
               <span className={`${styles.badge} ${styles.badgeWarning}`}>
                 <AlertCircle size={12} style={{ marginRight: "0.25rem" }} />
-                {githubStatus.connectionStatus === "REPO_MISSING"
-                  ? `Repository Not Initialized${githubStatus.githubLogin ? ` (${githubStatus.githubLogin})` : ""}`
-                  : "GitHub Connection Required"}
+                Central Storage: Configuration Required
               </span>
             )}
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "0.75rem",
-              fontSize: "0.8rem",
-              color: "var(--muted-foreground)",
-            }}
-          >
-            <span>
-              <strong>Central Policy:</strong>{" "}
-              {githubStatus.policy
-                ? githubStatus.policy.enabled
-                  ? `Policy Enabled (${githubStatus.policy.tenancyMode})`
-                  : "Policy Disabled"
-                : isAppNotAuthorized
-                  ? "Not Authorized"
-                  : "Checked via Yet Vast Auth"}
-            </span>
-            {githubStatus.policy && (
-              <span>
-                <strong>Capabilities:</strong>{" "}
-                {[
-                  githubStatus.policy.requiredCapabilities.repositoryRead ? "Read" : null,
-                  githubStatus.policy.requiredCapabilities.repositoryWrite ? "Write" : null,
-                  githubStatus.policy.requiredCapabilities.repositoryCreate ? "Create" : null,
-                ]
-                  .filter(Boolean)
-                  .join(", ") || "None"}
-                {" · "}
-                {githubStatus.policy.repoPatternAllowed ? "Repo Permitted" : "Repo Not Permitted"}
-              </span>
-            )}
-            <span>
-              <strong>Admin Auth:</strong>{" "}
-              {isAdminNotAuthorized
-                ? "Rejected (Not in Yet Vast Auth adminUserIds)"
-                : githubStatus.adminAuthorized
-                  ? "Authorized"
-                  : "Verified on Connect"}
-            </span>
-            <span>
-              <strong>Storage Connection:</strong>{" "}
-              {isGitHubReady
-                ? "Connected & Verified"
-                : githubStatus.connectionStatus === "REPO_MISSING"
-                  ? "Grant Active, Repo Missing"
-                  : "Not Connected"}
-            </span>
-            {githubStatus.applicationId && (
-              <span>
-                <strong>App ID:</strong>{" "}
-                <code className={styles.monoCode}>{githubStatus.applicationId}</code>
-              </span>
-            )}
-          </div>
+          {!isConnected && storageStatus.applicationId && (
+            <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+              Application ID:{" "}
+              <code className={styles.monoCode}>{storageStatus.applicationId}</code>
+            </div>
+          )}
         </div>
 
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          {needsRepoProvisioning && githubStatus.connectionStatus !== "REPO_PUBLIC" && (
+        {canInitializeStorage && (
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <button
               type="button"
               className={styles.secondaryBtn}
-              onClick={handleProvisionRepository}
-              disabled={isProvisioningRepo}
+              onClick={handleInitializeStorage}
+              disabled={isProvisioning}
             >
-              {isProvisioningRepo && <Loader2 size={14} />}
-              Initialize Central Repository
+              {isProvisioning && <Loader2 size={14} />}
+              Initialize Central Storage
             </button>
-          )}
-          {needsUserLinkOrReauth && (
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              onClick={() => void handleConnectGitHub(isExpiredOrRevoked)}
-              disabled={isConnectingGitHub}
-            >
-              {isConnectingGitHub && <Loader2 size={14} />}
-              {isExpiredOrRevoked ? "Reauthorize via Yet Vast Auth" : "Connect Central GitHub"}
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {!isGitHubReady && githubStatus.error && (
+      {!isConnected && storageStatus.error && (
         <div className={styles.alertError} role="alert">
-          <strong>
-            {isAdminNotAuthorized
-              ? "Application Administrator Authorization Error: "
-              : isAppNotAuthorized
-                ? "Application Policy Configuration Error: "
-                : isConfigOrServiceError
-                  ? "Yet Vast Auth Error: "
-                  : isExpiredOrRevoked
-                    ? "GitHub Authorization Renewal Required: "
-                    : "GitHub Storage Notice: "}
-          </strong>
-          {githubStatus.error}
-          {isConfigOrServiceError &&
-            (githubStatus.errorCode === "INVALID_CLIENT_CREDENTIALS" ||
-              githubStatus.errorCode === "CONFIGURATION_INVALID") && (
-              <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
-                Generate or rotate the Client Secret for{" "}
-                <code className={styles.monoCode}>
-                  {githubStatus.applicationId || "this application"}
-                </code>{" "}
-                in Yet Vast Auth and update{" "}
-                <code className={styles.monoCode}>YETVAST_AUTH_CLIENT_SECRET</code> in your
-                deployment environment variables.
-              </div>
-            )}
-          {isAdminNotAuthorized && (
+          <strong>{getAdminErrorHeading(storageStatus)}</strong>
+          {storageStatus.error}
+          {storageStatus.remediation && (
             <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
-              Your VMVAdmin account (
-              <code className={styles.monoCode}>
-                {githubStatus.authenticatedYvUserId || "current user"}
-              </code>
-              ) is not listed in Yet Vast Auth&apos;s <code className={styles.monoCode}>adminUserIds</code>{" "}
-              for{" "}
-              <code className={styles.monoCode}>
-                {githubStatus.applicationId || "this application"}
-              </code>
-              . Add this user ID to the application&apos;s Admin User IDs in Yet Vast Auth or align{" "}
-              <code className={styles.monoCode}>YETVAST_VMV_ADMIN_USER_ID</code>.
-            </div>
-          )}
-          {isAppNotAuthorized && (
-            <div style={{ marginTop: "0.35rem", fontSize: "0.85em" }}>
-              An Auth Administrator must authorize{" "}
-              {githubStatus.applicationId ? (
-                <code className={styles.monoCode}>{githubStatus.applicationId}</code>
-              ) : (
-                "this application"
-              )}{" "}
-              in Yet Vast Auth for <code className={styles.monoCode}>app_delegated</code> GitHub
-              storage on <code className={styles.monoCode}>{githubStatus.repoName}</code> with{" "}
-              <code className={styles.monoCode}>repositoryRead</code>,{" "}
-              <code className={styles.monoCode}>repositoryWrite</code>, and{" "}
-              <code className={styles.monoCode}>repositoryCreate</code> capabilities.
+              {storageStatus.remediation}
             </div>
           )}
         </div>

@@ -14,6 +14,7 @@ import {
   uploadConfigImageToGitHub,
   getGitHubContentProxyUrl,
 } from "@/lib/github/github-storage";
+import { isCentralStorageConfigured } from "@/lib/github/github-storage-auth";
 
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/jpeg",
@@ -124,7 +125,7 @@ export class AdminConfigService {
     }
 
     const ghConn = await getUnitDataPlane(unit).githubConnection.getConnection();
-    const useGitHub = ghConn?.status === "CONNECTED";
+    const useGitHub = isCentralStorageConfigured() || ghConn?.status === "CONNECTED";
 
     const slots: Array<{
       slot: "bride" | "groom";

@@ -4,8 +4,11 @@ import { isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane } from "@/lib/db";
 import { detectDocumentType } from "@/lib/document-processing/extraction/documentExtractor";
 import {
+  deleteSeekerDocumentFromGitHub,
   fetchGitHubFileContent,
   getUnitAppDataPrefix,
+  isPathWithinSeekerFolder,
+  isPathWithinUnitBoundary,
   isUnitPublicSelectionImagePath,
   uploadSeekerDocumentsToGitHub,
 } from "@/lib/github/github-storage";
@@ -15,7 +18,6 @@ import {
   classifyGitHubStorageError,
   DATA_REPO_NAME,
   disconnectAdminGitHub,
-  initiateCentralGitHubStorageConnect,
   provisionVmvRepository,
 } from "@/lib/github/github-storage-auth";
 import { discoverVmvIdentity } from "@/lib/auth/oauth";
@@ -870,12 +872,31 @@ export async function handleGitHubContentGet(request: NextRequest, unitSlug: str
   }
 
   const isConfigAsset = isUnitPublicSelectionImagePath(filePath, resolved.unit);
-  const canReadPrivateDocs =
+  const isVmvOrAssignedUnitAdmin =
     resolved.ctx.platformRole === "VMV_ADMIN" ||
     (resolved.ctx.platformRole === "UNIT_ADMIN" &&
       resolved.ctx.assignedUnitIds.includes(resolved.unit.unitId));
 
-  if (!isConfigAsset && !canReadPrivateDocs) {
+  let isSeekerOwner = false;
+  if (!isConfigAsset && !isVmvOrAssignedUnitAdmin) {
+    // Allow a seeker to read strictly their own seeker folder or their own submitted document.
+    if (isPathWithinSeekerFolder(filePath, resolved.ctx.userId, resolved.unit)) {
+      isSeekerOwner = true;
+    } else if (isPathWithinUnitBoundary(filePath, resolved.unit)) {
+      const ownSubmission = await seekerSubmissionService
+        .getOwnSubmission(resolved.ctx.user, resolved.unit)
+        .catch(() => null);
+      if (
+        ownSubmission &&
+        ownSubmission.uid === resolved.ctx.userId &&
+        ownSubmission.documentPaths.some((doc) => doc.githubPath === filePath)
+      ) {
+        isSeekerOwner = true;
+      }
+    }
+  }
+
+  if (!isConfigAsset && !isVmvOrAssignedUnitAdmin && !isSeekerOwner) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -904,48 +925,115 @@ export async function handleGitHubContentGet(request: NextRequest, unitSlug: str
   }
 }
 
-// ---------- VMVAdmin Central GitHub Storage ----------
+/**
+ * Deletes a single permitted document belonging to a seeker's own submission
+ * (or performed by VMV_ADMIN / assigned UNIT_ADMIN). Never trusts client paths outside
+ * the verified submission's recorded `documentPaths`.
+ */
+export async function handleSeekerSubmissionDelete(
+  request: NextRequest,
+  unitSlug: string | null,
+  submissionId: string,
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const submission = await seekerSubmissionService.getSubmissionById(
+      submissionId,
+      resolved.ctx.user,
+      resolved.unit,
+    );
+    const targetPath = request.nextUrl.searchParams.get("path");
+    if (!targetPath) {
+      return NextResponse.json(
+        { error: "path query parameter is required to delete a document." },
+        { status: 400 },
+      );
+    }
+
+    const match = submission.documentPaths.find((doc) => doc.githubPath === targetPath);
+    if (!match) {
+      return NextResponse.json(
+        { error: "Forbidden: document does not belong to this submission." },
+        { status: 403 },
+      );
+    }
+
+    if (!isPathWithinUnitBoundary(match.githubPath, resolved.unit)) {
+      return NextResponse.json(
+        { error: "Forbidden: cross-unit document deletion denied." },
+        { status: 403 },
+      );
+    }
+
+    await deleteSeekerDocumentFromGitHub(match.githubPath, resolved.unit);
+
+    const remainingDocs = submission.documentPaths.filter(
+      (doc) => doc.githubPath !== match.githubPath,
+    );
+    const store = getUnitDataPlane(resolved.unit).seekerSubmissions;
+    const updated = {
+      ...submission,
+      documentPaths: remainingDocs,
+      documentCount: remainingDocs.length,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSubmission(updated);
+
+    return NextResponse.json({ deleted: true, submission: updated }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) },
+    );
+  }
+}
+
+// ---------- VMVAdmin Central Storage Status & Provisioning ----------
 
 export async function handleGitHubConnectGet(request: NextRequest, _unitSlug: string | null) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
   const requestOrigin = new URL(request.url).origin;
+  let applicationId: string | undefined;
   try {
-    const { connectUrl } = await initiateCentralGitHubStorageConnect({
-      adminYvUserId: auth.ctx.userId,
-      requestOrigin,
-      returnPath: "/vmv-admin",
-    });
-    return NextResponse.redirect(connectUrl);
-  } catch (error) {
-    const classified = classifyGitHubStorageError(error);
-    let applicationId: string | undefined;
-    try {
-      applicationId = (await discoverVmvIdentity({ requestOrigin })).identity.applicationId;
-    } catch {
-      applicationId = undefined;
-    }
-    const payload = buildCentralGitHubConnectErrorPayload(classified, {
-      applicationId,
-      yvUserId: auth.ctx.userId,
-      repoName: DATA_REPO_NAME,
-    });
-    return NextResponse.json(payload, { status: classified.httpStatus });
+    applicationId = (await discoverVmvIdentity({ requestOrigin })).identity.applicationId;
+  } catch {
+    applicationId = undefined;
   }
+
+  return NextResponse.json(
+    {
+      error:
+        "VMV uses Yet Vast-Owned central storage managed by Yet Vast Auth. Individual GitHub account connections are not required.",
+      code: "CENTRAL_PAT_MODE_ACTIVE",
+      category: "CONFIGURATION_ERROR",
+      ...(applicationId ? { applicationId } : {}),
+      remediation:
+        "Ensure YETVAST_AUTH_CLIENT_SECRET is set on VMV and YVSApps_Data_VastMatchesVerse is assigned to this application in Yet Vast Auth Admin.",
+    },
+    { status: 409 },
+  );
 }
 
-export async function handleGitHubConnectionGet(_unitSlug: string | null) {
+export async function handleGitHubConnectionGet(_unitSlug: string | null, request?: NextRequest) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
   try {
-    const status = await checkGitHubConnectionStatus();
+    const requestOrigin = request ? new URL(request.url).origin : undefined;
+    const status = await checkGitHubConnectionStatus(requestOrigin, undefined, auth.ctx.userId);
     return NextResponse.json(status, { status: 200 });
   } catch (error) {
+    const classified = classifyGitHubStorageError(error);
     return NextResponse.json(
-      { error: (error as Error).message },
-      { status: getErrorStatus(error) }
+      buildCentralGitHubConnectErrorPayload(classified, {
+        yvUserId: auth.ctx.userId,
+        repoName: DATA_REPO_NAME,
+      }),
+      { status: classified.httpStatus },
     );
   }
 }
@@ -965,31 +1053,36 @@ export async function handleGitHubConnectionDelete(_unitSlug: string | null) {
   }
 }
 
-export async function handleGitHubRepoCreatePost(_unitSlug: string | null) {
+export async function handleGitHubRepoCreatePost(_unitSlug: string | null, request?: NextRequest) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
   try {
-    const result = await provisionVmvRepository();
+    const requestOrigin = request ? new URL(request.url).origin : undefined;
+    const result = await provisionVmvRepository(requestOrigin);
+    const status = await checkGitHubConnectionStatus(requestOrigin, undefined, auth.ctx.userId);
     return NextResponse.json(
       {
         success: true,
         alreadyExists: result.alreadyExists,
+        status,
         repository: {
           id: result.repository.id,
           name: result.repository.name,
-          fullName: result.repository.fullName,
           private: result.repository.private,
           defaultBranch: result.repository.defaultBranch,
-          owner: result.repository.ownerLogin,
         },
       },
       { status: 200 }
     );
   } catch (error) {
+    const classified = classifyGitHubStorageError(error);
     return NextResponse.json(
-      { error: (error as Error).message },
-      { status: getErrorStatus(error) }
+      buildCentralGitHubConnectErrorPayload(classified, {
+        yvUserId: auth.ctx.userId,
+        repoName: DATA_REPO_NAME,
+      }),
+      { status: classified.httpStatus },
     );
   }
 }

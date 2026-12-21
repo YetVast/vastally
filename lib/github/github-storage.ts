@@ -1,32 +1,84 @@
 /**
- * Central VMV GitHub Storage Adapter over `@yetvast/github-storage`.
+ * Central VMV Storage Adapter over Yet Vast Auth's Yet Vast-Owned Central Storage API
+ * (`POST /api/services/github/storage`, `storage_mode: "yetvast_owned"`).
  *
- * Uses VMVAdmin's single centrally connected private repository (`YVSApps_Data_VastMatchesVerse`)
- * via Yet Vast Auth's delegated token broker while strictly isolating every Unit into:
- * - `appData/units/${unitId}/unitdata/` (unit JSON record + optional selection images)
- * - `appData/units/${unitId}/biodata/` (unit-scoped biodata submissions)
+ * All operations execute server-side through Yet Vast Auth using the central PAT and
+ * the dynamically assigned private repository (`YVSApps_Data_VastMatchesVerse`).
+ * VMV never holds GitHub credentials and never exposes GitHub endpoints or URLs to browsers.
  *
- * The foundational legacy default unit (`vastalliance`) continues reading/writing `appData/config/`
- * and `appData/{submissionId}/` for 100% backward compatibility.
+ * Folder layout (preserving existing paths for backward compatibility):
+ * - Registered VMV units:
+ *   - `appData/units/${unitId}/unitdata/` (unit metadata + selection images)
+ *   - `appData/units/${unitId}/biodata/` (unit-scoped biodata submissions)
+ *   - `appData/units/${unitId}/seekers/${seekerId}/` (seeker-scoped uploads)
+ * - Legacy default unit (`vastalliance`):
+ *   - `appData/config/` (legacy unit config & selection images)
+ *   - `appData/${submissionId}/` (legacy biodata submissions)
+ *   - `appData/seekers/${seekerId}/` (seeker-scoped uploads)
  */
 import {
   DATA_REPO_NAME,
-  resolveActiveGitHubContext,
+  resolveActiveCentralStorageContext,
+  type CentralStorageContext,
   type GitHubUnitContext,
 } from "./github-storage-auth";
-import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import {
-  assertRelativeGitHubPath,
-  GitHubBatchRollbackError,
-  GitHubStorageError,
-  type GitHubStorageClient,
-} from "@yetvast/github-storage";
+  CentralStorageError,
+  invokeCentralStorageOperation,
+  type CentralFileContentData,
+  type CentralRepoMetadata,
+  type CentralTreeEntry,
+} from "./yetvast-central-storage-client";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
 export { DATA_REPO_NAME };
 
+const SAFE_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+export function assertSafeRelativeStoragePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    throw new CentralStorageError({
+      code: "CONFIGURATION_INVALID",
+      category: "STORAGE_OPERATION_ERROR",
+      httpStatus: 400,
+      message: "Storage path cannot be empty.",
+    });
+  }
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("\0") ||
+    /[\r\n]/.test(trimmed) ||
+    trimmed.split("/").some((seg) => !seg || seg === "." || seg === "..")
+  ) {
+    throw new CentralStorageError({
+      code: "CONFIGURATION_INVALID",
+      category: "STORAGE_OPERATION_ERROR",
+      httpStatus: 400,
+      message: "Invalid storage path.",
+    });
+  }
+  return trimmed;
+}
+
+export function assertSafePathSegment(rawSegment: string, label: string): string {
+  const trimmed = rawSegment.trim();
+  if (!trimmed || !SAFE_SEGMENT_PATTERN.test(trimmed) || trimmed === "." || trimmed === "..") {
+    throw new CentralStorageError({
+      code: "CONFIGURATION_INVALID",
+      category: "STORAGE_OPERATION_ERROR",
+      httpStatus: 400,
+      message: `Invalid ${label}.`,
+    });
+  }
+  return trimmed;
+}
+
 export function getUnitAppDataPrefix(unit?: GitHubUnitContext): string {
   if (unit && unit.unitId && unit.unitId !== DEFAULT_LEGACY_UNIT_ID && !unit.isLegacyDefaultUnit) {
-    return `appData/units/${unit.unitId}`;
+    const safeUnitId = assertSafePathSegment(unit.unitId, "unitId");
+    return `appData/units/${safeUnitId}`;
   }
   return "appData";
 }
@@ -37,22 +89,61 @@ export interface UnitGitHubFolderPaths {
   unitDataFilePath: string;
   biodataFolder: string;
   biodataKeepPath: string;
+  seekersFolder: string;
 }
 
 export function getUnitGitHubFolderPaths(unitId: string): UnitGitHubFolderPaths {
-  const rootFolder = `appData/units/${unitId}`;
+  const safeUnitId = assertSafePathSegment(unitId, "unitId");
+  const rootFolder = `appData/units/${safeUnitId}`;
   return {
     rootFolder,
     unitDataFolder: `${rootFolder}/unitdata`,
     unitDataFilePath: `${rootFolder}/unitdata/unit.json`,
     biodataFolder: `${rootFolder}/biodata`,
     biodataKeepPath: `${rootFolder}/biodata/.gitkeep`,
+    seekersFolder: `${rootFolder}/seekers`,
   };
+}
+
+export function getSeekerFolderPath(seekerId: string, unit?: GitHubUnitContext): string {
+  const safeSeekerId = assertSafePathSegment(seekerId, "seekerId");
+  const prefix = getUnitAppDataPrefix(unit);
+  return `${prefix}/seekers/${safeSeekerId}`;
+}
+
+export function isPathWithinUnitBoundary(filePath: string, unit?: GitHubUnitContext): boolean {
+  let safePath: string;
+  try {
+    safePath = assertSafeRelativeStoragePath(filePath);
+  } catch {
+    return false;
+  }
+  const prefix = getUnitAppDataPrefix(unit);
+  if (prefix === "appData") {
+    return safePath.startsWith("appData/") && !safePath.startsWith("appData/units/");
+  }
+  return safePath.startsWith(`${prefix}/`);
+}
+
+export function isPathWithinSeekerFolder(
+  filePath: string,
+  seekerId: string,
+  unit?: GitHubUnitContext,
+): boolean {
+  let safePath: string;
+  let folder: string;
+  try {
+    safePath = assertSafeRelativeStoragePath(filePath);
+    folder = getSeekerFolderPath(seekerId, unit);
+  } catch {
+    return false;
+  }
+  return safePath.startsWith(`${folder}/`);
 }
 
 export function isUnitPublicSelectionImagePath(
   filePath: string,
-  unit?: GitHubUnitContext
+  unit?: GitHubUnitContext,
 ): boolean {
   const prefix = getUnitAppDataPrefix(unit);
   if (prefix === "appData") {
@@ -69,83 +160,438 @@ export function isUnitPublicSelectionImagePath(
   );
 }
 
-export interface GitHubUploadResult {
+export interface StorageFolderEntry {
+  path: string;
+  name: string;
+  type: "file" | "dir";
+  sha: string;
+  size?: number;
+}
+
+export interface StorageReadFileResult {
+  path: string;
+  buffer: Buffer;
+  contentType: string;
+  sha: string;
+  size: number;
+}
+
+export interface StoragePutResult {
   path: string;
   sha: string;
-  htmlUrl: string;
 }
 
 export interface GitHubConfig {
-  grantId: string;
+  applicationId: string;
   owner: string;
   repo: string;
   repoId?: number;
   branch: string;
-  client: GitHubStorageClient;
-}
-
-export class GitHubPartialUploadError extends GitHubBatchRollbackError {
-  constructor(
-    message: string,
-    uploadedPaths: string[],
-    cleanedUpPaths: string[],
-    status = 502,
-    cause?: unknown,
-  ) {
-    super(message, uploadedPaths, cleanedUpPaths, status, cause);
-    this.name = "GitHubPartialUploadError";
-  }
+  ctx: CentralStorageContext;
 }
 
 /**
- * Resolve verified active central GitHub storage context (`YVSApps_Data_VastMatchesVerse`).
+ * Resolve verified active central storage context (`YVSApps_Data_VastMatchesVerse`).
+ * Always ensures the assigned repository is private when `verifyPrivate` is requested.
  */
 export async function getGitHubConfig(options?: {
   verifyPrivate?: boolean;
   unit?: GitHubUnitContext;
+  requestOrigin?: string;
+  fetchImpl?: typeof fetch;
 }): Promise<GitHubConfig> {
-  const ctx = await resolveActiveGitHubContext(undefined, options?.unit);
+  const ctx = await resolveActiveCentralStorageContext(options?.requestOrigin, options?.unit, {
+    fetchImpl: options?.fetchImpl,
+  });
 
   if (options?.verifyPrivate) {
-    const repoInfo = await ctx.client.getRepository(ctx.owner, ctx.repo);
+    const inspectRes = await invokeCentralStorageOperation<{
+      repository: CentralRepoMetadata | null;
+    }>({
+      applicationId: ctx.applicationId,
+      config: ctx.config,
+      fetchImpl: options?.fetchImpl,
+      payload: {
+        operation: "inspect_repository",
+        owner: ctx.owner,
+        repository: ctx.repo,
+      },
+    });
+    const repoInfo = inspectRes.data?.repository ?? null;
     if (!repoInfo) {
-      const err = new Error(
-        `Private repository "${ctx.repo}" does not exist under @${ctx.owner}. Please verify/provision it in VMVAdmin (/vmv-admin).`,
-      );
-      (err as unknown as { status: number }).status = 503;
-      throw err;
+      throw new CentralStorageError({
+        code: "REPOSITORY_NOT_ACCESSIBLE",
+        category: "REPOSITORY_NOT_ACCESSIBLE",
+        httpStatus: 503,
+        message: `Assigned central storage repository "${ctx.repo}" is not accessible through Yet Vast Auth.`,
+      });
     }
     if (!repoInfo.private) {
-      const err = new Error(
-        `Repository "${ctx.repo}" is not private. Storage operations are blocked until the repository is private.`,
-      );
-      (err as unknown as { status: number }).status = 403;
-      throw err;
+      throw new CentralStorageError({
+        code: "REPOSITORY_PUBLIC",
+        category: "REPOSITORY_PUBLIC",
+        httpStatus: 403,
+        message: `Central storage repository "${ctx.repo}" is not private. Storage operations are blocked until the repository is private.`,
+      });
     }
     return {
-      grantId: ctx.grantId,
+      applicationId: ctx.applicationId,
       owner: repoInfo.ownerLogin,
       repo: ctx.repo,
       repoId: repoInfo.id,
       branch: repoInfo.defaultBranch || ctx.branch,
-      client: ctx.client,
+      ctx,
     };
   }
 
   return {
-    grantId: ctx.grantId,
+    applicationId: ctx.applicationId,
     owner: ctx.owner,
     repo: ctx.repo,
-    repoId: ctx.repoId,
     branch: ctx.branch,
-    client: ctx.client,
+    ctx,
+  };
+}
+
+// ============================================================================
+// Core Central Server-Side Storage CRUD Operations (Yet Vast-Owned PAT Mode)
+// ============================================================================
+
+/**
+ * Create a folder (or nested folders) using a `.gitkeep` placeholder file since Git does not
+ * track empty directories.
+ */
+export async function createStorageFolder(
+  folderPath: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    markerFileName?: string;
+    markerContent?: string;
+    message?: string;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<StoragePutResult> {
+  const safeFolder = assertSafeRelativeStoragePath(folderPath).replace(/\/+$/, "");
+  const markerName = assertSafePathSegment(options?.markerFileName ?? ".gitkeep", "markerFileName");
+  const fullPath = assertSafeRelativeStoragePath(`${safeFolder}/${markerName}`);
+  const content = Buffer.from(
+    options?.markerContent ?? `# Managed folder: ${safeFolder}\n`,
+    "utf-8",
+  );
+  return uploadStorageFile(
+    fullPath,
+    content,
+    options?.message ?? `chore: initialize folder ${safeFolder}`,
+    {
+      unit: options?.unit,
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+      verifyPrivate: true,
+    },
+  );
+}
+
+/**
+ * Explicit alias for creating nested folders via placeholder metadata.
+ */
+export async function createNestedStorageFolders(
+  nestedFolderPath: string,
+  options?: Parameters<typeof createStorageFolder>[1],
+): Promise<StoragePutResult> {
+  return createStorageFolder(nestedFolderPath, options);
+}
+
+/**
+ * List contents of a folder via Yet Vast Auth's central `list_tree` operation.
+ */
+export async function listStorageFolderContents(
+  folderPath: string,
+  options?: {
+    recursive?: boolean;
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<StorageFolderEntry[]> {
+  const safeFolder = assertSafeRelativeStoragePath(folderPath).replace(/\/+$/, "");
+  const cfg = await getGitHubConfig({
+    verifyPrivate: false,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const treeRes = await invokeCentralStorageOperation<{ tree: CentralTreeEntry[] }>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "list_tree",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      branch: cfg.branch,
+      recursive: true,
+    },
+  });
+
+  const prefix = `${safeFolder}/`;
+  const recursive = options?.recursive ?? false;
+  const entries: StorageFolderEntry[] = [];
+
+  for (const item of treeRes.data?.tree ?? []) {
+    if (!item?.path || !item.path.startsWith(prefix)) continue;
+    const relative = item.path.slice(prefix.length);
+    if (!relative) continue;
+    if (!recursive && relative.includes("/")) continue;
+    entries.push({
+      path: item.path,
+      name: relative.split("/").pop() || relative,
+      type: item.type === "tree" ? "dir" : "file",
+      sha: item.sha,
+      ...(item.size !== undefined ? { size: item.size } : {}),
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Read a single file from central private storage via Yet Vast Auth.
+ */
+export async function readStorageFile(
+  filePath: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<StorageReadFileResult | null> {
+  const safePath = assertSafeRelativeStoragePath(filePath);
+  const cfg = await getGitHubConfig({
+    verifyPrivate: false,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const res = await invokeCentralStorageOperation<CentralFileContentData>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "read_file",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      path: safePath,
+      ref: cfg.branch,
+    },
+  });
+
+  const file = res.data?.file;
+  if (!file) return null;
+  return {
+    path: file.path,
+    buffer: Buffer.from(file.contentBase64, "base64"),
+    contentType: file.contentType,
+    sha: file.sha,
+    size: file.size,
   };
 }
 
 /**
- * Persists a Unit's GitHub folder structure (`appData/units/${unitId}/unitdata/` and
- * `appData/units/${unitId}/biodata/`), `unit.json`, and optional Bride/Groom selection images
- * through the centrally authenticated VMVAdmin GitHub repository.
+ * Upload (create or upsert) a file in central private storage via Yet Vast Auth.
+ */
+export async function uploadStorageFile(
+  filePath: string,
+  content: Buffer,
+  message: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    expectedSha?: string;
+    retryOnConflict?: boolean;
+    verifyPrivate?: boolean;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<StoragePutResult> {
+  const safePath = assertSafeRelativeStoragePath(filePath);
+  const cfg = await getGitHubConfig({
+    verifyPrivate: options?.verifyPrivate ?? true,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const res = await invokeCentralStorageOperation<{ path: string; sha: string }>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "put_file",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      path: safePath,
+      branch: cfg.branch,
+      contentBase64: content.toString("base64"),
+      message,
+      ...(options?.expectedSha ? { expectedSha: options.expectedSha } : {}),
+      retryOnConflict: options?.retryOnConflict ?? true,
+    },
+  });
+
+  return {
+    path: res.data.path,
+    sha: res.data.sha,
+  };
+}
+
+/**
+ * Update an existing file in central private storage via Yet Vast Auth.
+ */
+export async function updateStorageFile(
+  filePath: string,
+  content: Buffer,
+  message: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    expectedSha?: string;
+    retryOnConflict?: boolean;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<StoragePutResult> {
+  const safePath = assertSafeRelativeStoragePath(filePath);
+  const cfg = await getGitHubConfig({
+    verifyPrivate: true,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const res = await invokeCentralStorageOperation<{ path: string; sha: string }>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "update_file",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      path: safePath,
+      branch: cfg.branch,
+      contentBase64: content.toString("base64"),
+      message,
+      ...(options?.expectedSha ? { expectedSha: options.expectedSha } : {}),
+      retryOnConflict: options?.retryOnConflict ?? true,
+    },
+  });
+
+  return {
+    path: res.data.path,
+    sha: res.data.sha,
+  };
+}
+
+/**
+ * Delete a single file in central private storage via Yet Vast Auth.
+ */
+export async function deleteStorageFile(
+  filePath: string,
+  message: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    sha?: string;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<boolean> {
+  const safePath = assertSafeRelativeStoragePath(filePath);
+  const cfg = await getGitHubConfig({
+    verifyPrivate: false,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const res = await invokeCentralStorageOperation<{ deleted: boolean }>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "delete_file",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      path: safePath,
+      branch: cfg.branch,
+      message,
+      ...(options?.sha ? { sha: options.sha } : {}),
+    },
+  });
+
+  return Boolean(res.data?.deleted);
+}
+
+/**
+ * Delete all files within a permitted folder (never allows deleting root, `appData`,
+ * or `appData/units`).
+ */
+export async function deleteStorageFolderContents(
+  folderPath: string,
+  message: string,
+  options?: {
+    unit?: GitHubUnitContext;
+    requestOrigin?: string;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<{ deletedPaths: string[] }> {
+  const safeFolder = assertSafeRelativeStoragePath(folderPath).replace(/\/+$/, "");
+  const segments = safeFolder.split("/");
+  if (
+    segments.length < 3 ||
+    safeFolder === "appData" ||
+    safeFolder === "appData/units" ||
+    safeFolder === "appData/config"
+  ) {
+    throw new CentralStorageError({
+      code: "CONFIGURATION_INVALID",
+      category: "STORAGE_OPERATION_ERROR",
+      httpStatus: 400,
+      message: "Deleting root or top-level system folders is not permitted.",
+    });
+  }
+
+  const entries = await listStorageFolderContents(safeFolder, {
+    recursive: true,
+    unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  const deletedPaths: string[] = [];
+  for (const entry of entries) {
+    if (entry.type !== "file") continue;
+    const deleted = await deleteStorageFile(entry.path, message, {
+      unit: options?.unit,
+      requestOrigin: options?.requestOrigin,
+      sha: entry.sha,
+      fetchImpl: options?.fetchImpl,
+    });
+    if (deleted) {
+      deletedPaths.push(entry.path);
+    }
+  }
+
+  return { deletedPaths };
+}
+
+// ============================================================================
+// Domain Helpers (Units, Config Images, Seeker Documents)
+// ============================================================================
+
+/**
+ * Persists a Unit's folder structure (`appData/units/${unitId}/unitdata/`,
+ * `appData/units/${unitId}/biodata/`, and `appData/units/${unitId}/seekers/`),
+ * `unit.json`, and optional Bride/Groom selection images via central Yet Vast Auth storage.
  */
 export async function syncUnitFolderAndAssetsToGitHub(params: {
   unitId: string;
@@ -157,6 +603,8 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
   deletePaths?: string[];
   existingBridePath?: string;
   existingGroomPath?: string;
+  requestOrigin?: string;
+  fetchImpl?: typeof fetch;
 }): Promise<{
   unitDataFilePath: string;
   biodataKeepPath?: string;
@@ -164,9 +612,13 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
   groomSelectionImagePath?: string;
   uploadedPaths: string[];
 }> {
-  const config = await getGitHubConfig({ verifyPrivate: true });
+  const cfg = await getGitHubConfig({
+    verifyPrivate: true,
+    requestOrigin: params.requestOrigin,
+    fetchImpl: params.fetchImpl,
+  });
   const isLegacy = Boolean(
-    params.isLegacyDefaultUnit || params.unitId === DEFAULT_LEGACY_UNIT_ID
+    params.isLegacyDefaultUnit || params.unitId === DEFAULT_LEGACY_UNIT_ID,
   );
   const paths = getUnitGitHubFolderPaths(params.unitId);
   const unitDataFilePath = isLegacy ? "appData/config/unit.json" : paths.unitDataFilePath;
@@ -176,28 +628,36 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
 
   const filesToUpload: Array<{
     path: string;
-    content: Buffer;
+    contentBase64: string;
     message: string;
   }> = [];
 
   if (params.isCreate && !isLegacy) {
     filesToUpload.push({
-      path: assertRelativeGitHubPath(paths.biodataKeepPath),
-      content: Buffer.from(
+      path: assertSafeRelativeStoragePath(paths.biodataKeepPath),
+      contentBase64: Buffer.from(
         `# Unit biodata storage root for ${params.unitId}\n`,
-        "utf-8"
-      ),
+        "utf-8",
+      ).toString("base64"),
       message: `chore(${params.unitId}): initialize unit biodata folder`,
+    });
+    filesToUpload.push({
+      path: assertSafeRelativeStoragePath(`${paths.seekersFolder}/.gitkeep`),
+      contentBase64: Buffer.from(
+        `# Unit seekers storage root for ${params.unitId}\n`,
+        "utf-8",
+      ).toString("base64"),
+      message: `chore(${params.unitId}): initialize unit seekers folder`,
     });
   }
 
   if (params.brideImage) {
     const ext = getFileExtension("bride-selection-image", params.brideImage.mimeType);
     const dir = isLegacy ? "appData/config" : paths.unitDataFolder;
-    nextBridePath = assertRelativeGitHubPath(`${dir}/bride-selection-image${ext}`);
+    nextBridePath = assertSafeRelativeStoragePath(`${dir}/bride-selection-image${ext}`);
     filesToUpload.push({
       path: nextBridePath,
-      content: Buffer.from(params.brideImage.base64Content, "base64"),
+      contentBase64: params.brideImage.base64Content,
       message: `chore(${params.unitId}): upload bride selection image`,
     });
   }
@@ -205,10 +665,10 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
   if (params.groomImage) {
     const ext = getFileExtension("groom-selection-image", params.groomImage.mimeType);
     const dir = isLegacy ? "appData/config" : paths.unitDataFolder;
-    nextGroomPath = assertRelativeGitHubPath(`${dir}/groom-selection-image${ext}`);
+    nextGroomPath = assertSafeRelativeStoragePath(`${dir}/groom-selection-image${ext}`);
     filesToUpload.push({
       path: nextGroomPath,
-      content: Buffer.from(params.groomImage.base64Content, "base64"),
+      contentBase64: params.groomImage.base64Content,
       message: `chore(${params.unitId}): upload groom selection image`,
     });
   }
@@ -220,35 +680,30 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
   };
 
   filesToUpload.push({
-    path: assertRelativeGitHubPath(unitDataFilePath),
-    content: Buffer.from(`${JSON.stringify(finalPayload, null, 2)}\n`, "utf-8"),
+    path: assertSafeRelativeStoragePath(unitDataFilePath),
+    contentBase64: Buffer.from(`${JSON.stringify(finalPayload, null, 2)}\n`, "utf-8").toString(
+      "base64",
+    ),
     message: params.isCreate
       ? `chore(${params.unitId}): create unit metadata`
       : `chore(${params.unitId}): update unit metadata`,
   });
 
-  try {
-    await config.client.uploadBatchWithRollback({
-      owner: config.owner,
-      repo: config.repo,
-      branch: config.branch,
+  await invokeCentralStorageOperation({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: params.fetchImpl,
+    payload: {
+      operation: "upload_batch",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      branch: cfg.branch,
       rollbackMessage: `chore(${params.unitId}): rollback partial unit save`,
       files: filesToUpload,
-    });
-  } catch (err) {
-    if (err instanceof GitHubBatchRollbackError) {
-      throw new GitHubPartialUploadError(
-        err.message,
-        err.uploadedPaths,
-        err.cleanedUpPaths,
-        err.status,
-        err.cause,
-      );
-    }
-    throw err;
-  }
+    },
+  });
 
-  // Delete explicitly removed/replaced selection image paths ONLY after new batch succeeds
+  // Delete explicitly removed/replaced selection image paths ONLY after new batch succeeds.
   if (params.deletePaths?.length) {
     for (const delPath of params.deletePaths) {
       if (
@@ -257,22 +712,21 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
         delPath !== nextGroomPath &&
         (delPath.startsWith(`${paths.unitDataFolder}/`) || delPath.startsWith("appData/config/"))
       ) {
-        const sha = await config.client.getFileSha(
-          config.owner,
-          config.repo,
-          delPath,
-          config.branch,
-        );
-        if (sha) {
-          await config.client.deleteFile({
-            owner: config.owner,
-            repo: config.repo,
+        await invokeCentralStorageOperation({
+          applicationId: cfg.applicationId,
+          config: cfg.ctx.config,
+          fetchImpl: params.fetchImpl,
+          payload: {
+            operation: "delete_file",
+            owner: cfg.owner,
+            repository: cfg.repo,
             path: delPath,
-            branch: config.branch,
-            sha,
+            branch: cfg.branch,
             message: `chore(${params.unitId}): remove superseded selection image`,
-          });
-        }
+          },
+        }).catch(() => {
+          // Non-fatal cleanup of superseded asset
+        });
       }
     }
   }
@@ -286,32 +740,44 @@ export async function syncUnitFolderAndAssetsToGitHub(params: {
   };
 }
 
-export async function rollbackUnitGitHubPaths(pathsToDelete: string[]): Promise<void> {
+export async function rollbackUnitGitHubPaths(
+  pathsToDelete: string[],
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
+): Promise<void> {
   if (!pathsToDelete.length) return;
-  const config = await getGitHubConfig({ verifyPrivate: false });
-  for (const p of pathsToDelete) {
-    try {
-      const sha = await config.client.getFileSha(config.owner, config.repo, p, config.branch);
-      if (sha) {
-        await config.client.deleteFile({
-          owner: config.owner,
-          repo: config.repo,
+  try {
+    const cfg = await getGitHubConfig({
+      verifyPrivate: false,
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+    });
+    for (const p of pathsToDelete) {
+      await invokeCentralStorageOperation({
+        applicationId: cfg.applicationId,
+        config: cfg.ctx.config,
+        fetchImpl: options?.fetchImpl,
+        payload: {
+          operation: "delete_file",
+          owner: cfg.owner,
+          repository: cfg.repo,
           path: p,
-          branch: config.branch,
-          sha,
-          message: "chore: rollback GitHub unit files after persistence failure",
-        });
-      }
-    } catch {
-      // Best-effort cleanup
+          branch: cfg.branch,
+          message: "chore: rollback unit files after persistence failure",
+        },
+      }).catch(() => {
+        // Best-effort cleanup
+      });
     }
+  } catch {
+    // Best-effort cleanup
   }
 }
 
 /**
- * Upload multiple seeker biodata files into the unit's isolated GitHub directory:
- * - Legacy default unit: `appData/${submissionId}/`
- * - Registered VMV units: `appData/units/${unitId}/biodata/${submissionId}/`
+ * Upload multiple seeker biodata files into the unit's isolated central storage directory.
+ * When `seekerId` is supplied and `useSeekerFolder` is true, stores under
+ * `appData/units/${unitId}/seekers/${seekerId}/${submissionId}/` (or legacy equivalent).
+ * Otherwise preserves existing `appData/units/${unitId}/biodata/${submissionId}/` paths.
  */
 export async function uploadSeekerDocumentsToGitHub(
   submissionId: string,
@@ -321,7 +787,15 @@ export async function uploadSeekerDocumentsToGitHub(
     size: number;
     base64Content: string;
   }>,
-  options?: { isTest?: boolean; verifyPrivateRepo?: boolean; unit?: GitHubUnitContext },
+  options?: {
+    isTest?: boolean;
+    verifyPrivateRepo?: boolean;
+    unit?: GitHubUnitContext;
+    seekerId?: string;
+    useSeekerFolder?: boolean;
+    requestOrigin?: string;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<{
   files: Array<{
     originalFileName: string;
@@ -341,58 +815,61 @@ export async function uploadSeekerDocumentsToGitHub(
   };
 }> {
   if (!submissionId || !/^[a-zA-Z0-9_-]+$/.test(submissionId)) {
-    const err = new Error("Invalid submissionId for GitHub storage.");
+    const err = new Error("Invalid submissionId for storage upload.");
     (err as unknown as { status: number }).status = 400;
     throw err;
   }
 
-  const config = await getGitHubConfig({
+  const cfg = await getGitHubConfig({
     verifyPrivate: options?.verifyPrivateRepo ?? true,
     unit: options?.unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
   });
+
   const basePrefix = getUnitAppDataPrefix(options?.unit);
-  const biodataBase = basePrefix === "appData" ? "appData" : `${basePrefix}/biodata`;
-  const folderPath = options?.isTest
-    ? `${biodataBase}/test/${submissionId}`
-    : `${biodataBase}/${submissionId}`;
+  let folderPath: string;
+  if (options?.useSeekerFolder && options?.seekerId) {
+    const seekerBase = getSeekerFolderPath(options.seekerId, options.unit);
+    folderPath = options.isTest
+      ? `${seekerBase}/test/${submissionId}`
+      : `${seekerBase}/${submissionId}`;
+  } else {
+    const biodataBase = basePrefix === "appData" ? "appData" : `${basePrefix}/biodata`;
+    folderPath = options?.isTest
+      ? `${biodataBase}/test/${submissionId}`
+      : `${biodataBase}/${submissionId}`;
+  }
 
   const prepared = files.map((file, i) => {
     const ext = getFileExtension(file.name, file.mimeType);
     const storedFileName = `${submissionId}-${i + 1}${ext}`;
-    const githubPath = assertRelativeGitHubPath(`${folderPath}/${storedFileName}`);
+    const githubPath = assertSafeRelativeStoragePath(`${folderPath}/${storedFileName}`);
     return {
       original: file,
       storedFileName,
       githubPath,
       fileIndex: i + 1,
-      buffer: Buffer.from(file.base64Content, "base64"),
     };
   });
 
-  try {
-    await config.client.uploadBatchWithRollback({
-      owner: config.owner,
-      repo: config.repo,
-      branch: config.branch,
+  await invokeCentralStorageOperation({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: options?.fetchImpl,
+    payload: {
+      operation: "upload_batch",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      branch: cfg.branch,
       rollbackMessage: `chore: rollback partial upload for ${submissionId}`,
       files: prepared.map((item) => ({
         path: item.githubPath,
-        content: item.buffer,
+        contentBase64: item.original.base64Content,
         message: `chore: upload seeker biodata ${submissionId} file ${item.fileIndex}`,
       })),
-    });
-  } catch (err) {
-    if (err instanceof GitHubBatchRollbackError) {
-      throw new GitHubPartialUploadError(
-        err.message,
-        err.uploadedPaths,
-        err.cleanedUpPaths,
-        err.status,
-        err.cause,
-      );
-    }
-    throw err;
-  }
+    },
+  });
 
   const uploadedAt = new Date().toISOString();
   return {
@@ -406,60 +883,81 @@ export async function uploadSeekerDocumentsToGitHub(
       uploadedAt,
     })),
     repository: {
-      owner: config.owner,
-      repo: config.repo,
-      repoId: config.repoId,
-      branch: config.branch,
+      owner: "yetvast-central",
+      repo: cfg.repo,
+      repoId: cfg.repoId,
+      branch: cfg.branch,
       folderPath,
     },
   };
 }
 
 /**
- * Upload an admin configuration image (bride/groom selection image) to GitHub under the unit folder.
+ * Deletes a single seeker document inside the unit's storage boundary via Yet Vast Auth.
+ */
+export async function deleteSeekerDocumentFromGitHub(
+  filePath: string,
+  unit?: GitHubUnitContext,
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
+): Promise<boolean> {
+  const safePath = assertSafeRelativeStoragePath(filePath);
+  if (!isPathWithinUnitBoundary(safePath, unit)) {
+    throw new CentralStorageError({
+      code: "CONFIGURATION_INVALID",
+      category: "STORAGE_OPERATION_ERROR",
+      httpStatus: 403,
+      message: "Cross-unit storage deletion is forbidden.",
+    });
+  }
+  return deleteStorageFile(safePath, "chore: remove seeker document", {
+    unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+/**
+ * Upload a unit configuration image (bride/groom selection image) under the unit folder.
  */
 export async function uploadConfigImageToGitHub(
   fileName: string,
   base64Content: string,
   unit?: GitHubUnitContext,
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
 ): Promise<string> {
-  const safeName = assertRelativeGitHubPath(fileName);
+  const safeName = assertSafeRelativeStoragePath(fileName);
   if (safeName.includes("/")) {
     throw new Error("Config image filename must not contain subdirectories.");
   }
-  const config = await getGitHubConfig({ verifyPrivate: true, unit });
   const basePrefix = getUnitAppDataPrefix(unit);
   const subDir = basePrefix === "appData" ? "config" : "unitdata";
   const filePath = `${basePrefix}/${subDir}/${safeName}`;
-  const existingSha = await config.client.getFileSha(
-    config.owner,
-    config.repo,
-    filePath,
-    config.branch,
-  );
 
-  await config.client.putFile({
-    owner: config.owner,
-    repo: config.repo,
-    path: filePath,
-    branch: config.branch,
-    content: Buffer.from(base64Content, "base64"),
-    message: `chore: update unit config image ${safeName}`,
-    expectedSha: existingSha ?? undefined,
-    retryOnConflict: true,
-  });
+  await uploadStorageFile(
+    filePath,
+    Buffer.from(base64Content, "base64"),
+    `chore: update unit config image ${safeName}`,
+    {
+      unit,
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+      verifyPrivate: true,
+      retryOnConflict: true,
+    },
+  );
 
   return filePath;
 }
 
 /**
- * Fetch raw binary content from the private repository using server-side centrally brokered credentials.
+ * Fetch raw binary content from the private central storage via Yet Vast Auth.
  */
 export async function fetchGitHubFileContent(
   filePath: string,
   unit?: GitHubUnitContext,
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
-  const safePath = assertRelativeGitHubPath(filePath);
+  const safePath = assertSafeRelativeStoragePath(filePath);
   const expectedPrefix = `${getUnitAppDataPrefix(unit)}/`;
   if (!safePath.startsWith(expectedPrefix)) {
     const err = new Error(`Storage access is restricted to ${expectedPrefix}`);
@@ -471,31 +969,21 @@ export async function fetchGitHubFileContent(
     (err as unknown as { status: number }).status = 403;
     throw err;
   }
-  const config = await getGitHubConfig({ unit });
-  try {
-    const result = await config.client.getFile({
-      owner: config.owner,
-      repo: config.repo,
-      path: safePath,
-      ref: config.branch,
-    });
-    if (!result) return null;
-    return {
-      buffer: result.buffer,
-      contentType: result.contentType,
-    };
-  } catch (err) {
-    if (err instanceof GitHubStorageError) {
-      const mapped = new Error(err.message);
-      (mapped as unknown as { status: number }).status = err.status;
-      throw mapped;
-    }
-    throw err;
-  }
+
+  const result = await readStorageFile(safePath, {
+    unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+  if (!result) return null;
+  return {
+    buffer: result.buffer,
+    contentType: result.contentType,
+  };
 }
 
 /**
- * Get a served URL for a private GitHub file via our authenticated RBAC content proxy.
+ * Get a served URL for a private stored file via VMV's authenticated RBAC content proxy.
  */
 export function getGitHubContentProxyUrl(
   githubPath: string,

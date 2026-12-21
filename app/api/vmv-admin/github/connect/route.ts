@@ -1,59 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireVmvAdminApi } from "@/lib/api/vmv-auth";
 import { discoverVmvIdentity } from "@/lib/auth/oauth";
-import {
-  buildCentralGitHubConnectErrorPayload,
-  classifyGitHubStorageError,
-  DATA_REPO_NAME,
-  initiateCentralGitHubStorageConnect,
-} from "@/lib/github/github-storage-auth";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/vmv-admin/github/connect
- * VMVAdmin-only: Reuses an already-active central Yet Vast Auth GitHub storage grant
- * (unless `reconnect=1` is supplied), or initiates central Yet Vast Auth consent (`app_delegated`)
- * for the shared YVSApps_Data_VastMatchesVerse repository.
+ * VMV uses Yet Vast-Owned central PAT storage managed by Yet Vast Auth.
+ * Interactive GitHub OAuth account connections are not used or required.
  */
 export async function GET(request: NextRequest) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
-  const url = new URL(request.url);
-  const requestOrigin = url.origin;
-  const forceReconnect = url.searchParams.get("reconnect") === "1";
-  const wantsJson = url.searchParams.get("format") === "json";
-
+  const requestOrigin = new URL(request.url).origin;
+  let applicationId: string | undefined;
   try {
-    const result = await initiateCentralGitHubStorageConnect({
-      adminYvUserId: auth.ctx.userId,
-      requestOrigin,
-      returnPath: "/vmv-admin",
-      reuseExistingIfActive: !forceReconnect,
-    });
-    const redirectUrl = result.alreadyConnected ? result.returnTo : result.connectUrl;
-    if (wantsJson) {
-      return NextResponse.json({
-        ok: true,
-        alreadyConnected: result.alreadyConnected,
-        redirectUrl,
-      });
-    }
-    return NextResponse.redirect(redirectUrl);
-  } catch (error) {
-    const classified = classifyGitHubStorageError(error);
-    let applicationId: string | undefined;
-    try {
-      applicationId = (await discoverVmvIdentity({ requestOrigin })).identity.applicationId;
-    } catch {
-      applicationId = undefined;
-    }
-    const payload = buildCentralGitHubConnectErrorPayload(classified, {
-      applicationId,
-      yvUserId: auth.ctx.userId,
-      repoName: DATA_REPO_NAME,
-    });
-    return NextResponse.json(payload, { status: classified.httpStatus });
+    applicationId = (await discoverVmvIdentity({ requestOrigin })).identity.applicationId;
+  } catch {
+    applicationId = undefined;
   }
+
+  return NextResponse.json(
+    {
+      error:
+        "VMV uses Yet Vast-Owned central storage managed by Yet Vast Auth. Individual GitHub account connections are not required.",
+      code: "CENTRAL_PAT_MODE_ACTIVE",
+      category: "CONFIGURATION_ERROR",
+      ...(applicationId ? { applicationId } : {}),
+      remediation:
+        "Verify YETVAST_AUTH_CLIENT_SECRET on VMV and the central storage assignment in Yet Vast Auth Admin.",
+    },
+    { status: 409 },
+  );
 }

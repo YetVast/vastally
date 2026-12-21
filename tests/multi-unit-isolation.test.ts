@@ -59,105 +59,15 @@ vi.mock("next/navigation", () => ({
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
+import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+
 function installMockCentralGitHub() {
-  const repoFiles = new Map<string, { sha: string; contentBase64: string }>();
-
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = (init?.method || "GET").toUpperCase();
-
-    if (url.startsWith("https://auth.yetvast.com/api/applications/discover")) {
-      return new Response(
-        JSON.stringify({
-          applicationId: "vastalliance-test-app",
-          name: "VastAlliance",
-          primaryOrigin: "http://localhost:3000",
-          callbackUrl: "http://localhost:3000/api/auth/callback",
-          status: "APPROVED",
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (url === "https://auth.yetvast.com/api/services/github/token") {
-      return new Response(
-        JSON.stringify({
-          grantId: "ghgrant_multi_1",
-          applicationId: "vastalliance-test-app",
-          tenancyMode: "app_delegated",
-          accessToken: "ghs_multi_test_token",
-          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-          authMechanism: "github_app_installation",
-          githubLogin: "yvs-admin-gh",
-          githubAccountId: "999",
-          scopes: [],
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (method === "GET" && url.endsWith(`/repos/yvs-admin-gh/${DATA_REPO_NAME}`)) {
-      return new Response(
-        JSON.stringify({
-          id: 9001,
-          name: DATA_REPO_NAME,
-          full_name: `yvs-admin-gh/${DATA_REPO_NAME}`,
-          private: true,
-          default_branch: "main",
-          owner: { login: "yvs-admin-gh" },
-        }),
-        { status: 200 }
-      );
-    }
-
-    if (url.includes("/contents/")) {
-      const encodedPath = url.split("/contents/")[1]!.split("?")[0]!;
-      const repoPath = decodeURIComponent(encodedPath);
-
-      if (method === "GET") {
-        const existing = repoFiles.get(repoPath);
-        if (!existing) {
-          return new Response("Not Found", { status: 404 });
-        }
-        return new Response(
-          JSON.stringify({
-            type: "file",
-            name: repoPath.split("/").pop() || "file",
-            path: repoPath,
-            sha: existing.sha,
-            content: existing.contentBase64,
-            encoding: "base64",
-          }),
-          { status: 200 }
-        );
-      }
-
-      if (method === "PUT") {
-        const parsed = JSON.parse(String(init?.body || "{}")) as { content?: string };
-        const sha = `sha_${repoFiles.size + 1}`;
-        repoFiles.set(repoPath, {
-          sha,
-          contentBase64: parsed.content || "",
-        });
-        return new Response(
-          JSON.stringify({
-            content: { path: repoPath, sha, html_url: `https://github.com/${repoPath}` },
-          }),
-          { status: 201 }
-        );
-      }
-
-      if (method === "DELETE") {
-        repoFiles.delete(repoPath);
-        return new Response(JSON.stringify({ commit: { sha: "del_sha" } }), { status: 200 });
-      }
-    }
-
-    return new Response("Unexpected upstream call", { status: 500 });
+  const mock = createMockYetVastCentralStorage({
+    expectedClientSecret: "multiunit-secret-0001",
+    assignedOwner: "yvs-central-owner",
   });
-
-  globalThis.fetch = fetchMock as unknown as typeof fetch;
-  return { repoFiles };
+  globalThis.fetch = mock.fetchImpl;
+  return { repoFiles: mock.repoFiles };
 }
 
 describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semantics", () => {

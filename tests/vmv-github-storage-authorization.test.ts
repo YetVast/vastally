@@ -2,15 +2,6 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asApplicationId, asYvUserId, isAuthError } from "@yetvast/auth";
-import { NonProductionInMemoryAuthStore } from "@yetvast/auth/persistence";
-import {
-  clearApplicationDiscoveryCache,
-  createAuthServerAuthority,
-  encryptServiceCredentialEnvelope,
-  generateAssertionSigningKeyPair,
-  type AuthServerAuthority,
-} from "@yetvast/auth/server";
 import {
   resetAllStoresForTesting,
   setConfigStoreForTesting,
@@ -33,10 +24,11 @@ import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import {
   checkGitHubConnectionStatus,
   DATA_REPO_NAME,
-  resolveActiveGitHubContext,
+  resolveActiveCentralStorageContext,
 } from "@/lib/github/github-storage-auth";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import type { VastSessionUser } from "@/types/user";
+import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
@@ -50,22 +42,15 @@ vi.mock("@/lib/auth/session", async (importOriginal) => {
   };
 });
 
-describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorization", () => {
+describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Workflow)", () => {
   const originalFetch = globalThis.fetch;
   const AUTH_ORIGIN = "https://auth.yetvast.com";
   const APP_ORIGIN = "http://localhost:3000";
-  const APP_ID = asApplicationId("vastalliance-yetvast-com-g0in28i3");
-  const CLIENT_SECRET = "vmv-integration-client-secret-32chars-01";
-  const ENCRYPTION_KEY = "yetvast-service-token-encryption-key-32bytes";
+  const APP_ID = "vmv-yetvast-com";
+  const CLIENT_SECRET = "vmv-valid-client-secret-32chars-01";
   const VMV_ADMIN_ID = "yv_vmv_admin_1";
 
-  let authStore: NonProductionInMemoryAuthStore;
-  let authority: AuthServerAuthority;
-  let ghConnectionStore: InMemoryGitHubConnectionStore;
   let vmvStore: InMemoryVmvControlPlaneStore;
-  let repoFiles: Map<string, string>;
-  let currentAccessToken: string;
-  let acceptAccessToken: string;
 
   const vmvAdminUser: VastSessionUser = {
     yvUserId: VMV_ADMIN_ID,
@@ -73,279 +58,51 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     displayName: "VMV Admin",
     email: "vmvadmin@yetvast.com",
     provider: "google",
-    authenticatedAt: "2026-12-16T10:00:00Z",
+    authenticatedAt: "2026-12-21T10:00:00Z",
+    sessionId: "sess_vmv_admin_1",
   };
 
-  const unitAdminUser: VastSessionUser = {
-    yvUserId: "yv_unit_admin_1",
+  const unitAAdmin: VastSessionUser = {
+    yvUserId: "yv_unit_admin_a",
     role: "UNIT_ADMIN",
-    displayName: "Unit Admin",
-    email: "unitadmin@example.com",
+    displayName: "Unit A Admin",
+    email: "admin-a@example.com",
     provider: "google",
-    authenticatedAt: "2026-12-16T10:00:00Z",
+    authenticatedAt: "2026-12-21T10:00:00Z",
+    sessionId: "sess_unit_admin_a",
   };
 
-  async function seedActiveVmvAdminUser(yvUserId = VMV_ADMIN_ID) {
-    const nowIso = new Date().toISOString();
-    await authStore.runInTransaction(async (tx) => {
-      await tx.saveUser({
-        yvUserId: asYvUserId(yvUserId),
-        primaryEmail: "vmvadmin@yetvast.com",
-        primaryEmailVerified: true,
-        displayName: "VMV Admin",
-        status: "active",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-    });
-  }
+  const unitBAdmin: VastSessionUser = {
+    yvUserId: "yv_unit_admin_b",
+    role: "UNIT_ADMIN",
+    displayName: "Unit B Admin",
+    email: "admin-b@example.com",
+    provider: "google",
+    authenticatedAt: "2026-12-21T10:00:00Z",
+    sessionId: "sess_unit_admin_b",
+  };
 
-  async function authorizeVastMatchesVerseStorage(overrides?: {
-    adminUserIds?: string[];
-    allowedRepoPatterns?: string[];
-    tenancyMode?: "app_delegated" | "user";
-    requiredCapabilities?: {
-      repositoryRead: boolean;
-      repositoryWrite: boolean;
-      repositoryCreate: boolean;
-    };
-    enabled?: boolean;
-  }) {
-    await authority.sessions.registerApplication({
-      applicationId: APP_ID,
-      name: "VastAlliance",
-      primaryUrl: APP_ORIGIN,
-      primaryOrigin: APP_ORIGIN,
-      allowedRedirectUris: [`${APP_ORIGIN}/api/auth/callback`],
-      clientSecret: CLIENT_SECRET,
-      enabledProviders: ["google"],
-      allowEphemeralGithub: false,
-      requirePersistentIdentity: true,
-      adminUserIds: (overrides?.adminUserIds ?? [VMV_ADMIN_ID]).map((id) => asYvUserId(id)),
-      githubStoragePolicy: {
-        enabled: overrides?.enabled ?? true,
-        tenancyMode: overrides?.tenancyMode ?? "app_delegated",
-        allowedRepoPatterns: overrides?.allowedRepoPatterns ?? [DATA_REPO_NAME],
-        requiredCapabilities: overrides?.requiredCapabilities ?? {
-          repositoryRead: true,
-          repositoryWrite: true,
-          repositoryCreate: true,
-        },
-      },
-      status: "APPROVED",
-    });
-  }
+  const seekerA: VastSessionUser = {
+    yvUserId: "yv_seeker_a",
+    role: "SEEKER",
+    displayName: "Seeker A",
+    email: "seekera@example.com",
+    provider: "google",
+    authenticatedAt: "2026-12-21T10:00:00Z",
+    sessionId: "sess_seeker_a",
+  };
 
-  async function seedCentralGitHubStorageGrant(options?: {
-    grantId?: string;
-    status?: "ACTIVE" | "EXPIRED" | "REVOKED";
-    tokenExpiresAt?: string;
-    accessToken?: string;
-    yvUserId?: string;
-  }) {
-    const grantId = options?.grantId ?? "ghgrant_vmv_central_1";
-    const yvUserId = asYvUserId(options?.yvUserId ?? VMV_ADMIN_ID);
-    const nowIso = new Date().toISOString();
-    const token = options?.accessToken ?? currentAccessToken;
-    const envelope = encryptServiceCredentialEnvelope(
-      {
-        accessToken: token,
-        tokenType: "bearer",
-        scopes: ["repo"],
-      },
-      {
-        encryptionKey: ENCRYPTION_KEY,
-        keyVersion: "v1",
-        aadContext: {
-          applicationId: APP_ID,
-          grantId,
-          yvUserId,
-        },
-      },
-    );
+  const seekerB: VastSessionUser = {
+    yvUserId: "yv_seeker_b",
+    role: "SEEKER",
+    displayName: "Seeker B",
+    email: "seekerb@example.com",
+    provider: "google",
+    authenticatedAt: "2026-12-21T10:00:00Z",
+    sessionId: "sess_seeker_b",
+  };
 
-    await authStore.runInTransaction(async (tx) => {
-      await tx.saveGitHubStorageGrant({
-        grantId,
-        applicationId: APP_ID,
-        yvUserId,
-        tenancyMode: "app_delegated",
-        githubAccountId: "998877",
-        githubLogin: "yvs-central-admin",
-        authMechanism: "oauth_token",
-        repositorySelection: "all",
-        permittedRepos: [DATA_REPO_NAME],
-        scopes: ["repo"],
-        encryptedCredentialEnvelope: options?.status === "REVOKED" ? "" : envelope,
-        keyVersion: "v1",
-        ...(options?.tokenExpiresAt ? { tokenExpiresAt: options.tokenExpiresAt } : {}),
-        status: options?.status ?? "ACTIVE",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-    });
-
-    return grantId;
-  }
-
-  function installInProcessYetVastAuthFetch() {
-    globalThis.fetch = vi.fn(async (input, init) => {
-      const url = new URL(typeof input === "string" ? input : input.toString());
-      const method = (init?.method ?? "GET").toUpperCase();
-      const rawBody = typeof init?.body === "string" ? init.body : undefined;
-      const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
-
-      // Real Yet Vast Auth endpoints backed by @yetvast/auth/server's authority
-      if (url.origin === AUTH_ORIGIN) {
-        try {
-          if (url.pathname === "/api/applications/discover") {
-            const resolved = await authority.sessions.resolveApplicationConfigurationWithDiagnostics(
-              method === "POST"
-                ? {
-                    clientSecret: String(body.client_secret ?? ""),
-                    ...(body.app_id ? { applicationId: String(body.app_id) } : {}),
-                    ...(body.origin ? { expectedOrigin: String(body.origin) } : {}),
-                  }
-                : { expectedOrigin: url.searchParams.get("origin") ?? "" },
-            );
-            return new Response(
-              JSON.stringify({
-                applicationId: resolved.application.applicationId,
-                name: resolved.application.name,
-                primaryOrigin: resolved.primaryOrigin,
-                callbackUrl: resolved.callbackUrl,
-                allowedRedirectUris: resolved.application.allowedRedirectUris,
-                status: resolved.application.status,
-              }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            );
-          }
-
-          if (url.pathname === "/api/services/github/connect-intent" && method === "POST") {
-            const result = await authority.githubStorage.createConnectIntent({
-              applicationId: asApplicationId(String(body.app_id)),
-              clientSecret: String(body.client_secret),
-              initiatorYvUserId: asYvUserId(String(body.initiator_yv_user_id)),
-              returnTo: String(body.return_to),
-              ...(body.target_repo_name
-                ? { targetRepoName: String(body.target_repo_name) }
-                : {}),
-            });
-            return new Response(
-              JSON.stringify({
-                connectUrl: result.connectUrl,
-                intentId: result.intentId,
-                expiresAt: result.expiresAt,
-                policy: result.policy,
-              }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            );
-          }
-
-          if (url.pathname === "/api/services/github/status" && method === "POST") {
-            const status = await authority.githubStorage.getStatusForApplication({
-              applicationId: asApplicationId(String(body.app_id)),
-              clientSecret: String(body.client_secret),
-              ...(body.grant_id ? { grantId: String(body.grant_id) } : {}),
-              ...(body.yv_user_id ? { yvUserId: asYvUserId(String(body.yv_user_id)) } : {}),
-            });
-            return new Response(JSON.stringify(status), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-
-          if (url.pathname === "/api/services/github/token" && method === "POST") {
-            const cred = await authority.githubStorage.brokerStorageCredential({
-              applicationId: asApplicationId(String(body.app_id)),
-              clientSecret: String(body.client_secret),
-              ...(body.grant_id ? { grantId: String(body.grant_id) } : {}),
-              ...(body.yv_user_id ? { yvUserId: asYvUserId(String(body.yv_user_id)) } : {}),
-              ...(body.repository_name ? { repositoryName: String(body.repository_name) } : {}),
-            });
-            return new Response(JSON.stringify(cred), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            });
-          }
-        } catch (err) {
-          if (isAuthError(err)) {
-            return new Response(
-              JSON.stringify({ error: err.code, message: err.safeMessage }),
-              { status: err.httpStatus, headers: { "Content-Type": "application/json" } },
-            );
-          }
-          return new Response(
-            JSON.stringify({ error: "INTERNAL_ERROR", message: (err as Error).message }),
-            { status: 500, headers: { "Content-Type": "application/json" } },
-          );
-        }
-      }
-
-      // GitHub REST API mock (strictly scoped to YVSApps_Data_VastMatchesVerse)
-      if (url.origin === "https://api.github.com") {
-        const headers = init?.headers as Record<string, string> | undefined;
-        const authHeader = headers?.Authorization || headers?.authorization || "";
-        if (authHeader !== `Bearer ${acceptAccessToken}`) {
-          return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
-        }
-
-        if (url.pathname === `/repos/yvs-central-admin/${DATA_REPO_NAME}` && method === "GET") {
-          return new Response(
-            JSON.stringify({
-              id: 77001,
-              name: DATA_REPO_NAME,
-              full_name: `yvs-central-admin/${DATA_REPO_NAME}`,
-              private: true,
-              default_branch: "main",
-              html_url: `https://github.com/yvs-central-admin/${DATA_REPO_NAME}`,
-              owner: { login: "yvs-central-admin" },
-            }),
-            { status: 200 },
-          );
-        }
-
-        if (url.pathname.startsWith(`/repos/yvs-central-admin/${DATA_REPO_NAME}/contents/`)) {
-          const repoPath = decodeURIComponent(
-            url.pathname.slice(`/repos/yvs-central-admin/${DATA_REPO_NAME}/contents/`.length),
-          );
-          if (method === "GET") {
-            const existing = repoFiles.get(repoPath);
-            if (!existing) return new Response("Not Found", { status: 404 });
-            return new Response(
-              JSON.stringify({
-                type: "file",
-                path: repoPath,
-                sha: "sha_1",
-                content: existing,
-                encoding: "base64",
-              }),
-              { status: 200 },
-            );
-          }
-          if (method === "PUT") {
-            repoFiles.set(repoPath, String(body.content ?? ""));
-            return new Response(
-              JSON.stringify({
-                content: { path: repoPath, sha: "sha_put_1", html_url: `https://github.com/${repoPath}` },
-              }),
-              { status: 201 },
-            );
-          }
-          if (method === "DELETE") {
-            repoFiles.delete(repoPath);
-            return new Response(JSON.stringify({ commit: { sha: "sha_del" } }), { status: 200 });
-          }
-        }
-
-        return new Response("Not Found", { status: 404 });
-      }
-
-      return new Response("Unexpected external URL", { status: 500 });
-    }) as typeof fetch;
-  }
-
-  beforeEach(async () => {
+  beforeEach(() => {
     resetAllStoresForTesting();
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSubmissionStoreForTesting(new InMemorySubmissionStore());
@@ -353,8 +110,7 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
-    ghConnectionStore = new InMemoryGitHubConnectionStore();
-    setGitHubConnectionStoreForTesting(ghConnectionStore);
+    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
     vmvStore = new InMemoryVmvControlPlaneStore();
     setVmvControlPlaneStoreForTesting(vmvStore);
 
@@ -363,62 +119,7 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     process.env.NEXT_PUBLIC_APP_ORIGIN = APP_ORIGIN;
     process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
     process.env.GITHUB_REPO_BRANCH = "main";
-    clearApplicationDiscoveryCache();
     mockSessionHolder.user = null;
-
-    repoFiles = new Map();
-    currentAccessToken = "gho_central_valid_token_secret_never_exposed";
-    acceptAccessToken = currentAccessToken;
-
-    const signingPair = generateAssertionSigningKeyPair({ alg: "EdDSA", kid: "test-k1" });
-    authStore = new NonProductionInMemoryAuthStore();
-    authority = createAuthServerAuthority({
-      config: {
-        application: { id: "auth-server", name: "Yet Vast Auth" },
-        identity: {
-          providers: {
-            google: { enabled: true, allowSignIn: true, allowLinking: true },
-            github: { enabled: true, allowSignIn: false, allowLinking: true },
-            firebase: { enabled: false },
-          },
-        },
-      },
-      secrets: {
-        assertionSigningKey: {
-          privateKeyPem: signingPair.privateKeyPem,
-          kid: signingPair.kid,
-          alg: "EdDSA",
-        },
-        serviceTokenEncryptionKey: ENCRYPTION_KEY,
-        serviceTokenKeyVersion: "v1",
-        serviceProviders: {
-          githubStorageOAuth: {
-            clientId: "central-gh-oauth-client",
-            clientSecret: "central-gh-oauth-secret",
-          },
-        },
-      },
-      store: authStore,
-      allowNonProductionStore: true,
-      issuer: AUTH_ORIGIN,
-    });
-
-    await seedActiveVmvAdminUser();
-    await authority.sessions.registerApplication({
-      applicationId: APP_ID,
-      name: "VastAlliance",
-      primaryUrl: APP_ORIGIN,
-      primaryOrigin: APP_ORIGIN,
-      allowedRedirectUris: [`${APP_ORIGIN}/api/auth/callback`],
-      clientSecret: CLIENT_SECRET,
-      enabledProviders: ["google"],
-      allowEphemeralGithub: false,
-      requirePersistentIdentity: true,
-      adminUserIds: [asYvUserId(VMV_ADMIN_ID)],
-      status: "APPROVED",
-    });
-
-    installInProcessYetVastAuthFetch();
   });
 
   afterEach(() => {
@@ -426,241 +127,204 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     vi.restoreAllMocks();
   });
 
-  it("Scenario 2: returns clear application authorization error when VastMatchesVerse lacks GitHub storage policy", async () => {
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-
-    const statusDto = await checkGitHubConnectionStatus();
-    expect(statusDto.connected).toBe(false);
-    expect(statusDto.connectionStatus).toBe("APP_NOT_AUTHORIZED");
-    expect(statusDto.errorCode).toBe("SERVICE_NOT_ENABLED");
-    expect(statusDto.error).toBe("This application is not authorized for GitHub storage access.");
-    expect(statusDto.applicationId).toBe(APP_ID);
-
-    const html = renderToStaticMarkup(
-      React.createElement(VmvUnitsListClient, {
-        initialUnits: [],
-        initialGitHubStatus: statusDto,
-      }),
-    );
-    expect(html).toContain("Application Policy Not Authorized");
-    expect(html).toContain("Application Policy Configuration Error:");
-    expect(html).toContain(APP_ID);
-    expect(html).not.toContain("Connect Central GitHub");
-
-    const res = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(res.status).toBe(403);
-    const json = await res.json();
-    expect(json.error).toBe("This application is not authorized for GitHub storage access.");
-    expect(json.code).toBe("SERVICE_NOT_ENABLED");
-    expect(json.category).toBe("APPLICATION_NOT_AUTHORIZED");
-  });
-
-  it("Scenario 1b: rejects FORBIDDEN with ADMIN_AUTHORIZATION_REQUIRED when VMVAdmin is not in Yet Vast Auth adminUserIds", async () => {
-    await authorizeVastMatchesVerseStorage({ adminUserIds: ["different-yetvast-admin"] });
-
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-
-    const res = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(res.status).toBe(403);
-    const json = await res.json();
-    expect(json.error).toBe("Only authorized application administrators may connect delegated storage.");
-    expect(json.code).toBe("FORBIDDEN");
-    expect(json.category).toBe("ADMIN_AUTHORIZATION_REQUIRED");
-    expect(json.applicationId).toBe(APP_ID);
-    expect(json.authenticatedYvUserId).toBe(VMV_ADMIN_ID);
-    expect(json.details).toContain("adminUserIds");
-    expect(json.details).not.toContain("githubStoragePolicy.enabled = true");
-  });
-
-  it("Scenario 4 & 5b: rejects disallowed repository patterns and missing repository capabilities in central policy", async () => {
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-
-    // Disallowed repository pattern
-    await authorizeVastMatchesVerseStorage({ allowedRepoPatterns: ["YVSApps_Data_Other"] });
-    const badPatternStatus = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
-    expect(badPatternStatus.connectionStatus).toBe("APP_NOT_AUTHORIZED");
-    expect(badPatternStatus.errorCode).toBe("SERVICE_PERMISSION_INSUFFICIENT");
-    expect(badPatternStatus.policy?.repoPatternAllowed).toBe(false);
-
-    const badPatternConnect = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(badPatternConnect.status).toBe(403);
-    const badPatternJson = await badPatternConnect.json();
-    expect(badPatternJson.code).toBe("SERVICE_PERMISSION_INSUFFICIENT");
-    expect(badPatternJson.category).toBe("POLICY_CAPABILITY_OR_REPO_DENIED");
-
-    // Missing repositoryCreate capability
-    await authorizeVastMatchesVerseStorage({
-      requiredCapabilities: {
-        repositoryRead: true,
-        repositoryWrite: true,
-        repositoryCreate: false,
-      },
+  it("renders neutral 'Central Storage: Connected' UI with no GitHub login, connect button, or reauth prompts", async () => {
+    const mock = createMockYetVastCentralStorage({
+      applicationId: APP_ID,
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: CLIENT_SECRET,
+      assignedOwner: "yetvasts",
     });
-    const missingCapStatus = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
-    expect(missingCapStatus.connectionStatus).toBe("APP_NOT_AUTHORIZED");
-    expect(missingCapStatus.errorCode).toBe("SERVICE_PERMISSION_INSUFFICIENT");
-    expect(missingCapStatus.error).toContain("repositoryCreate");
+    globalThis.fetch = mock.fetchImpl;
 
-    const missingCapConnect = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(missingCapConnect.status).toBe(403);
-    const missingCapJson = await missingCapConnect.json();
-    expect(missingCapJson.code).toBe("SERVICE_PERMISSION_INSUFFICIENT");
-    expect(missingCapJson.category).toBe("POLICY_CAPABILITY_OR_REPO_DENIED");
-  });
-
-  it("Scenario 3: directs VMVAdmin to central Yet Vast Auth linking flow when app is authorized and no grant exists, without conflating policy enabled with connected status", async () => {
-    await authorizeVastMatchesVerseStorage();
-
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-
-    const statusDto = await checkGitHubConnectionStatus(undefined, undefined, VMV_ADMIN_ID);
-    expect(statusDto.connected).toBe(false);
-    expect(statusDto.connectionStatus).toBe("NOT_CONNECTED");
-    expect(statusDto.policy?.enabled).toBe(true);
-    expect(statusDto.policy?.tenancyMode).toBe("app_delegated");
+    const status = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    expect(status.connected).toBe(true);
+    expect(status.centralStatusLabel).toBe("Central Storage: Connected");
+    expect(status.connectionStatus).toBe("READY");
+    expect(status.repoName).toBe(DATA_REPO_NAME);
+    expect(status.repoPrivate).toBe(true);
+    expect(status.githubLogin).toBeUndefined();
+    expect(status.repoFullName).toBeUndefined();
+    expect(status.grantId).toBeUndefined();
 
     const html = renderToStaticMarkup(
       React.createElement(VmvUnitsListClient, {
         initialUnits: [],
-        initialGitHubStatus: statusDto,
+        initialGitHubStatus: status,
       }),
     );
-    expect(html).toContain("Policy Enabled (app_delegated)");
-    expect(html).toContain("GitHub Connection Required");
-    expect(html).toContain("<strong>Storage Connection:</strong> Not Connected");
-    expect(html).toContain("Connect Central GitHub");
 
-    const jsonPreflight = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect?format=json`),
-    );
-    expect(jsonPreflight.status).toBe(200);
-    const preflightBody = await jsonPreflight.json();
-    expect(preflightBody.ok).toBe(true);
-    expect(preflightBody.redirectUrl).toContain(`${AUTH_ORIGIN}/api/services/github/connect?intent=`);
-
-    const res = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(res.status).toBe(307);
-    const location = res.headers.get("location")!;
-    expect(location).toContain(`${AUTH_ORIGIN}/api/services/github/connect?intent=`);
+    expect(html).toContain("Central Storage: Connected");
+    expect(html).not.toContain("Connect Central GitHub");
+    expect(html).not.toContain("Reauthorize via Yet Vast Auth");
+    expect(html).not.toContain("yetvasts");
+    expect(html).not.toContain("github.com");
+    expect(html).not.toContain(CLIENT_SECRET);
   });
 
-  it("Scenario 1 & 7: reuses existing central Yet Vast Auth GitHub connection without exposing tokens", async () => {
-    await authorizeVastMatchesVerseStorage();
-    const grantId = await seedCentralGitHubStorageGrant();
+  it("produces precise Application Configuration Errors for missing secret, invalid secret, unapproved app, and origin mismatch", async () => {
+    const mock = createMockYetVastCentralStorage({
+      applicationId: APP_ID,
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: CLIENT_SECRET,
+      assignedOwner: "yetvasts",
+    });
+    globalThis.fetch = mock.fetchImpl;
 
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-    const { GET: ghConnStatusGet } = await import("@/app/api/github/connection/route");
+    // 1. Missing client secret
+    delete process.env.YETVAST_AUTH_CLIENT_SECRET;
+    const missingStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    expect(missingStatus.connected).toBe(false);
+    expect(missingStatus.centralStatusLabel).toBe("Central Storage: Configuration Required");
+    expect(missingStatus.errorCode).toBe("MISSING_CLIENT_SECRET");
+    expect(missingStatus.errorCategory).toBe("APPLICATION_AUTH_ERROR");
 
-    const statusDto = await checkGitHubConnectionStatus();
-    expect(statusDto.connected).toBe(true);
-    expect(statusDto.connectionStatus).toBe("READY");
-    expect(statusDto.grantId).toBe(grantId);
-    expect(statusDto.githubLogin).toBe("yvs-central-admin");
-    expect(statusDto.repoName).toBe(DATA_REPO_NAME);
-
-    // Clicking connect when already active reuses central grant instead of starting duplicate OAuth
-    const connectRes = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(connectRes.status).toBe(307);
-    expect(connectRes.headers.get("location")).toBe(
-      `${APP_ORIGIN}/vmv-admin?github=connected&grant_id=${grantId}`,
-    );
-
-    const apiStatusRes = await ghConnStatusGet();
-    expect(apiStatusRes.status).toBe(200);
-    const apiStatusJson = await apiStatusRes.json();
-    expect(apiStatusJson.connectionStatus).toBe("READY");
-    expect(JSON.stringify(apiStatusJson)).not.toContain(currentAccessToken);
-    expect(JSON.stringify(await ghConnectionStore.getConnection())).not.toContain(
-      currentAccessToken,
-    );
-
-    const html = renderToStaticMarkup(
+    const missingHtml = renderToStaticMarkup(
       React.createElement(VmvUnitsListClient, {
         initialUnits: [],
-        initialGitHubStatus: statusDto,
+        initialGitHubStatus: missingStatus,
       }),
     );
-    expect(html).toContain("Connected (yvs-central-admin)");
-    expect(html).not.toContain(currentAccessToken);
+    expect(missingHtml).toContain("Central Storage: Configuration Required");
+    expect(missingHtml).toContain("Application Configuration Error:");
+    expect(missingHtml).not.toContain("GitHub Connection Required");
+
+    // 2. Invalid/stale client secret
+    process.env.YETVAST_AUTH_CLIENT_SECRET = "stale-secret-from-deleted-app";
+    const invalidStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    expect(invalidStatus.connected).toBe(false);
+    expect(invalidStatus.errorCode).toBe("INVALID_CLIENT_CREDENTIALS");
+    expect(invalidStatus.errorCategory).toBe("APPLICATION_AUTH_ERROR");
+    expect(invalidStatus.error).toMatch(/YETVAST_AUTH_CLIENT_SECRET/i);
+
+    // 3. Application not approved
+    process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
+    mock.setState({ applicationStatus: "PENDING" });
+    const pendingStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    expect(pendingStatus.connected).toBe(false);
+    expect(pendingStatus.errorCode).toBe("APPLICATION_NOT_APPROVED");
+    expect(pendingStatus.errorCategory).toBe("APPLICATION_NOT_APPROVED");
+
+    // 4. Origin mismatch
+    mock.setState({ applicationStatus: "APPROVED" });
+    const mismatchStatus = await checkGitHubConnectionStatus(
+      "https://wrong-origin.example.com",
+      undefined,
+      VMV_ADMIN_ID,
+    );
+    expect(mismatchStatus.connected).toBe(false);
+    expect(mismatchStatus.errorCode).toBe("ORIGIN_MISMATCH");
+    expect(mismatchStatus.errorCategory).toBe("ORIGIN_MISMATCH");
   });
 
-  it("Scenario 4, 5, 6, 7: denies UnitAdmin from GitHub connect while UnitAdmin biodata uploads use central VMVAdmin repo with unit folder isolation", async () => {
-    await authorizeVastMatchesVerseStorage();
-    await seedCentralGitHubStorageGrant();
+  it("reports policy disabled, repository unassigned, missing capabilities, and central PAT unavailable accurately", async () => {
+    const mock = createMockYetVastCentralStorage({
+      applicationId: APP_ID,
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: CLIENT_SECRET,
+      assignedOwner: "yetvasts",
+    });
+    globalThis.fetch = mock.fetchImpl;
 
-    const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
+    mock.setState({ yetVastOwnedEnabled: false });
+    const disabled = await checkGitHubConnectionStatus(APP_ORIGIN);
+    expect(disabled.connected).toBe(false);
+    expect(disabled.errorCode).toBe("STORAGE_POLICY_DISABLED");
+
+    mock.setState({ yetVastOwnedEnabled: true, assignedRepo: "" });
+    const unassigned = await checkGitHubConnectionStatus(APP_ORIGIN);
+    expect(unassigned.connected).toBe(false);
+    expect(unassigned.errorCode).toBe("REPOSITORY_NOT_ASSIGNED");
+
+    mock.setState({
+      assignedRepo: DATA_REPO_NAME,
+      capabilities: { read: true, create: true, update: false, delete: false, repositoryCreate: false },
+    });
+    const missingCaps = await checkGitHubConnectionStatus(APP_ORIGIN);
+    expect(missingCaps.connected).toBe(false);
+    expect(missingCaps.errorCode).toBe("CAPABILITY_DENIED");
+    expect(missingCaps.error).toContain("Update");
+    expect(missingCaps.error).toContain("Delete");
+
+    mock.setState({
+      capabilities: { read: true, create: true, update: true, delete: true, repositoryCreate: true },
+      centralPatAvailable: false,
+    });
+    const patDown = await checkGitHubConnectionStatus(APP_ORIGIN);
+    expect(patDown.connected).toBe(false);
+    expect(patDown.errorCode).toBe("CENTRAL_PAT_UNAVAILABLE");
+  });
+
+  it("runs complete end-to-end unit, AppAdmin, seeker upload/read/delete, cross-tenant denial, and revocation flow", async () => {
+    const { POST: createUnitPost } = await import("@/app/api/vmv-admin/units/route");
     const { POST: unitSeekerSubPost } = await import(
       "@/app/api/units/[unitSlug]/seeker/submissions/route"
     );
     const { POST: unitSeekerUploadPost } = await import(
       "@/app/api/units/[unitSlug]/seeker/upload/route"
     );
+    const { DELETE: unitSeekerDocDelete } = await import(
+      "@/app/api/units/[unitSlug]/seeker/submissions/[submissionId]/route"
+    );
+    const { GET: unitContentGet } = await import(
+      "@/app/api/units/[unitSlug]/github-content/route"
+    );
 
-    // VMVAdmin creates an isolated unit
+    const mock = createMockYetVastCentralStorage({
+      applicationId: APP_ID,
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: CLIENT_SECRET,
+      assignedOwner: "dynamically-resolved-owner",
+    });
+    globalThis.fetch = mock.fetchImpl;
+
+    // 1. Dynamically resolves owner from Yet Vast Auth (never hardcoded)
+    const ctx = await resolveActiveCentralStorageContext(APP_ORIGIN);
+    expect(ctx.owner).toBe("dynamically-resolved-owner");
+    expect(ctx.repo).toBe(DATA_REPO_NAME);
+
+    // 2. VMV Admin (no GitHub account) creates Unit A and Unit B with separate AppAdmins
     mockSessionHolder.user = vmvAdminUser;
-    const createUnitRes = await unitsPost(
+    const unitARes = await createUnitPost(
       new NextRequest(`${APP_ORIGIN}/api/vmv-admin/units`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: "Sri Rama Matrimony",
-          slug: "sri-rama",
-          unitAdminEmails: ["unitadmin@example.com"],
+          name: "Unit Alpha",
+          slug: "unit-alpha",
+          unitAdminEmails: ["admin-a@example.com"],
         }),
       }),
     );
-    expect(createUnitRes.status).toBe(201);
-    const { unit } = await createUnitRes.json();
+    expect(unitARes.status).toBe(201);
+    const unitA = (await unitARes.json()).unit;
+    expect(mock.repoFiles.has(`appData/units/${unitA.unitId}/unitdata/unit.json`)).toBe(true);
+    expect(mock.repoFiles.has(`appData/units/${unitA.unitId}/biodata/.gitkeep`)).toBe(true);
+    expect(mock.repoFiles.has(`appData/units/${unitA.unitId}/seekers/.gitkeep`)).toBe(true);
 
-    // UnitAdmin & ordinary Seeker (no GitHub account!) are denied on /api/vmv-admin/github/connect
-    mockSessionHolder.user = {
-      yvUserId: "yv_plain_seeker",
-      role: "MATCH_SEEKER",
-      displayName: "Plain Seeker",
-      email: "seeker@example.com",
-      provider: "google",
-      authenticatedAt: "2026-12-16T10:00:00Z",
-    };
-    const deniedSeekerConnect = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(deniedSeekerConnect.status).toBe(403);
-
-    mockSessionHolder.user = unitAdminUser;
-    const deniedConnect = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect`),
-    );
-    expect(deniedConnect.status).toBe(403);
-
-    // UnitAdmin creates submission & uploads biodata while VMVAdmin is offline -> uses central VMVAdmin grant & writes to unit folder
-    const subRes = await unitSeekerSubPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/sri-rama/seeker/submissions`, {
+    const unitBRes = await createUnitPost(
+      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/units`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          selection: "LOOKING_FOR_BRIDE",
-          candidateName: "Ananya Rao",
+          name: "Unit Beta",
+          slug: "unit-beta",
+          unitAdminEmails: ["admin-b@example.com"],
         }),
       }),
-      { params: Promise.resolve({ unitSlug: "sri-rama" }) },
+    );
+    expect(unitBRes.status).toBe(201);
+    const unitB = (await unitBRes.json()).unit;
+    expect(unitB.unitId).not.toBe(unitA.unitId);
+
+    // 3. Seeker A uploads document into Unit Alpha (no GitHub account)
+    mockSessionHolder.user = seekerA;
+    const subRes = await unitSeekerSubPost(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ selection: "LOOKING_FOR_BRIDE", candidateName: "Priya Sharma" }),
+      }),
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
     );
     expect(subRes.status).toBe(201);
     const { submission } = await subRes.json();
@@ -669,194 +333,90 @@ describe("VastMatchesVerse — Central Yet Vast Auth GitHub Storage Authorizatio
     form.append("submissionId", submission.submissionId);
     form.append(
       "files[]",
-      new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "ananya-biodata.pdf", {
+      new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "biodata.pdf", {
         type: "application/pdf",
       }),
     );
     const upRes = await unitSeekerUploadPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/sri-rama/seeker/upload`, {
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/seeker/upload`, {
         method: "POST",
         body: form,
       }),
-      { params: Promise.resolve({ unitSlug: "sri-rama" }) },
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
     );
     expect(upRes.status).toBe(200);
     const upJson = await upRes.json();
-    const uploadedPath = upJson.submission.documentPaths[0].githubPath as string;
-    expect(uploadedPath).toMatch(
-      new RegExp(`^appData/units/${unit.unitId}/biodata/${submission.submissionId}/`),
-    );
-    expect(repoFiles.has(uploadedPath)).toBe(true);
-    expect(JSON.stringify(upJson)).not.toContain(currentAccessToken);
-  });
-
-  it("Scenario 8: handles expired credentials via Yet Vast Auth and automatically recovers when renewed centrally", async () => {
-    await authorizeVastMatchesVerseStorage();
-    await seedCentralGitHubStorageGrant({
-      grantId: "ghgrant_expired_1",
-      tokenExpiresAt: "2020-01-01T00:00:00.000Z",
-    });
-
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
-
-    // 1. Token brokerage detects expired OAuth grant and marks EXPIRED
-    await expect(resolveActiveGitHubContext()).resolves.toBeDefined();
-    await expect(
-      (await resolveActiveGitHubContext()).client.getRepository("yvs-central-admin", DATA_REPO_NAME),
-    ).rejects.toThrow(/expired/i);
-
-    const expiredStatus = await checkGitHubConnectionStatus();
-    expect(expiredStatus.connected).toBe(false);
-    expect(expiredStatus.connectionStatus).toBe("EXPIRED");
-    expect(expiredStatus.reauthorizationRequired).toBe(true);
-
-    const html = renderToStaticMarkup(
-      React.createElement(VmvUnitsListClient, {
-        initialUnits: [],
-        initialGitHubStatus: expiredStatus,
-      }),
-    );
-    expect(html).toContain("Authorization Expired");
-    expect(html).toContain("Reauthorize via Yet Vast Auth");
-
-    // Clicking reauthorize routes through Yet Vast Auth connect-intent
-    const reauthRes = await vmvGhConnectGet(
-      new NextRequest(`${APP_ORIGIN}/api/vmv-admin/github/connect?reconnect=1`),
-    );
-    expect(reauthRes.status).toBe(307);
-    expect(reauthRes.headers.get("location")).toContain(
-      `${AUTH_ORIGIN}/api/services/github/connect?intent=`,
+    const docPath = upJson.submission.documentPaths[0].githubPath as string;
+    expect(docPath.startsWith(`appData/units/${unitA.unitId}/biodata/${submission.submissionId}/`)).toBe(
+      true,
     );
 
-    // 2. Once renewed centrally in Yet Vast Auth (new active grant), stale local EXPIRED cache recovers automatically
-    currentAccessToken = "gho_renewed_central_token_secret";
-    acceptAccessToken = currentAccessToken;
-    const renewedGrantId = await seedCentralGitHubStorageGrant({
-      grantId: "ghgrant_renewed_2",
-      status: "ACTIVE",
-      accessToken: currentAccessToken,
-    });
-
-    const recoveredCtx = await resolveActiveGitHubContext();
-    expect(recoveredCtx.grantId).toBe(renewedGrantId);
-    const recoveredStatus = await checkGitHubConnectionStatus();
-    expect(recoveredStatus.connected).toBe(true);
-    expect(recoveredStatus.connectionStatus).toBe("READY");
-    expect(recoveredStatus.grantId).toBe(renewedGrantId);
-  });
-
-  it("diagnoses stale deleted-app YETVAST_AUTH_CLIENT_SECRET against vmv-yetvast-com and ignores deleted-app grantIds after secret update", async () => {
-    const newAppId = asApplicationId("vmv-yetvast-com");
-    const newOrigin = "https://vmv.yetvast.com";
-    const newSecret = "yva_live_new_vmv_yetvast_com_secret_0001";
-    const oldDeletedAppSecret = "yva_live_deleted_vastalliance_secret_0001";
-
-    // Register recreated vmv-yetvast-com in Yet Vast Auth with designated admin `yetvast`
-    // and verified domain ownership.
-    const registeredVmv = await authority.sessions.registerApplication({
-      applicationId: newAppId,
-      name: "vmv.yetvast.com",
-      primaryUrl: newOrigin,
-      primaryOrigin: newOrigin,
-      allowedRedirectUris: [`${newOrigin}/api/auth/callback`],
-      clientSecret: newSecret,
-      enabledProviders: ["google"],
-      allowEphemeralGithub: false,
-      requirePersistentIdentity: true,
-      adminUserIds: [asYvUserId("yetvast")],
-      githubStoragePolicy: {
-        enabled: true,
-        tenancyMode: "app_delegated",
-        allowedRepoPatterns: [DATA_REPO_NAME],
-        requiredCapabilities: {
-          repositoryRead: true,
-          repositoryWrite: true,
-          repositoryCreate: true,
-        },
-      },
-      status: "APPROVED",
-    });
-    await authStore.runInTransaction(async (tx) => {
-      await tx.upsertApplicationRegistration({
-        ...registeredVmv,
-        domainVerification: {
-          status: "VERIFIED",
-          ownershipVerificationStatus: "VERIFIED",
-          recordName: "_yetvast-auth-challenge.vmv.yetvast.com",
-          recordType: "TXT",
-          recordValue: "verified-vmv-token",
-          token: "verified-vmv-token",
-          createdAt: "2026-12-18T00:00:00Z",
-          expiresAt: "2027-12-18T00:00:00Z",
-          verifiedAt: "2026-12-18T00:01:00Z",
-        },
-      });
-    });
-
-    // Seed an active grant belonging to the OLD deleted application registration
-    const oldGrantId = await seedCentralGitHubStorageGrant({
-      grantId: "ghgrant_old_deleted_app",
-      status: "ACTIVE",
-    });
-    await ghConnectionStore.saveConnection({
-      id: "github_storage",
-      grantId: oldGrantId,
-      applicationId: APP_ID,
-      githubLogin: "yvs-central-admin",
-      githubUserId: "998877",
-      repoName: DATA_REPO_NAME,
-      connectedByYvUserId: VMV_ADMIN_ID,
-      connectedAt: "2026-12-16T10:00:00Z",
-      updatedAt: "2026-12-16T10:00:00Z",
-      status: "CONNECTED",
-    });
-
-    // 1. With stale YETVAST_AUTH_CLIENT_SECRET from the deleted app, /vmv-admin reports
-    //    INVALID_CLIENT_CREDENTIALS ("Invalid application client credentials.") and identifies vmv-yetvast-com.
-    process.env.NEXT_PUBLIC_APP_ORIGIN = newOrigin;
-    process.env.YETVAST_AUTH_CLIENT_SECRET = oldDeletedAppSecret;
-    clearApplicationDiscoveryCache();
-
-    const staleStatus = await checkGitHubConnectionStatus(newOrigin, undefined, "yetvast");
-    expect(staleStatus.connected).toBe(false);
-    expect(staleStatus.connectionStatus).toBe("CONFIG_ERROR");
-    expect(staleStatus.errorCode).toBe("INVALID_CLIENT_CREDENTIALS");
-    expect(staleStatus.error).toBe("Invalid application client credentials.");
-    expect(staleStatus.applicationId).toBe("vmv-yetvast-com");
-
-    const staleHtml = renderToStaticMarkup(
-      React.createElement(VmvUnitsListClient, {
-        initialUnits: [],
-        initialGitHubStatus: staleStatus,
-        githubOauthSuccess: false,
-        githubOauthError: "",
-      }),
+    // 4. Seeker A reads own uploaded document
+    const seekerARead = await unitContentGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/github-content?path=${encodeURIComponent(docPath)}`),
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
     );
-    expect(staleHtml).toContain("Yet Vast Auth Error:");
-    expect(staleHtml).toContain("Invalid application client credentials.");
-    expect(staleHtml).toContain("vmv-yetvast-com");
-    expect(staleHtml).toContain("YETVAST_AUTH_CLIENT_SECRET");
+    expect(seekerARead.status).toBe(200);
 
-    // 2. Once YETVAST_AUTH_CLIENT_SECRET is updated to match vmv-yetvast-com, the stale grantId
-    //    from the deleted app is ignored and central GitHub storage policy for vmv-yetvast-com loads cleanly.
-    process.env.YETVAST_AUTH_CLIENT_SECRET = newSecret;
-    clearApplicationDiscoveryCache();
+    // 5. Unit A AppAdmin CAN read Unit A's document
+    mockSessionHolder.user = unitAAdmin;
+    const adminARead = await unitContentGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/github-content?path=${encodeURIComponent(docPath)}`),
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
+    );
+    expect(adminARead.status).toBe(200);
 
-    const updatedStatus = await checkGitHubConnectionStatus(newOrigin, undefined, "yetvast");
-    expect(updatedStatus.connected).toBe(false);
-    expect(updatedStatus.connectionStatus).toBe("NOT_CONNECTED");
-    expect(updatedStatus.applicationId).toBe("vmv-yetvast-com");
-    expect(updatedStatus.policy).toEqual({
-      enabled: true,
-      tenancyMode: "app_delegated",
-      repoPatternAllowed: true,
-      allowedRepoPatterns: [DATA_REPO_NAME],
-      requiredCapabilities: {
-        repositoryRead: true,
-        repositoryWrite: true,
-        repositoryCreate: true,
-      },
-    });
+    // 6. Unit B AppAdmin CANNOT read Unit A's document (neither via unit-alpha nor via unit-beta)
+    mockSessionHolder.user = unitBAdmin;
+    const adminBCrossUnit = await unitContentGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/github-content?path=${encodeURIComponent(docPath)}`),
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
+    );
+    expect(adminBCrossUnit.status).toBe(403);
+
+    const adminBPathSpoof = await unitContentGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-beta/github-content?path=${encodeURIComponent(docPath)}`),
+      { params: Promise.resolve({ unitSlug: "unit-beta" }) },
+    );
+    expect(adminBPathSpoof.status).toBe(403);
+
+    // 7. Seeker B CANNOT read or delete Seeker A's document
+    mockSessionHolder.user = seekerB;
+    const seekerBRead = await unitContentGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/github-content?path=${encodeURIComponent(docPath)}`),
+      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
+    );
+    expect(seekerBRead.status).toBe(403);
+
+    const seekerBDelete = await unitSeekerDocDelete(
+      new NextRequest(
+        `${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions/${submission.submissionId}?path=${encodeURIComponent(docPath)}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ unitSlug: "unit-alpha", submissionId: submission.submissionId }) },
+    );
+    expect(seekerBDelete.status).toBe(403);
+
+    // 8. Seeker A deletes own document
+    mockSessionHolder.user = seekerA;
+    const seekerADelete = await unitSeekerDocDelete(
+      new NextRequest(
+        `${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions/${submission.submissionId}?path=${encodeURIComponent(docPath)}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ unitSlug: "unit-alpha", submissionId: submission.submissionId }) },
+    );
+    expect(seekerADelete.status).toBe(200);
+    expect(mock.repoFiles.has(docPath)).toBe(false);
+
+    // 9. Revoking central storage assignment immediately blocks further operations
+    mock.setState({ assignedRepo: "" });
+    await expect(resolveActiveCentralStorageContext(APP_ORIGIN)).rejects.toThrow(
+      /not assigned/i,
+    );
+
+    // 10. Verify zero token/OAuth calls were ever made
+    expect(mock.calls.some((c) => c.endpoint === "/api/services/github/token")).toBe(false);
+    expect(mock.calls.some((c) => c.endpoint === "/api/services/github/connect-intent")).toBe(false);
   });
 });

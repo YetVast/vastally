@@ -250,7 +250,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
   });
 
   it("renders /vmv-admin Server Component cleanly without NEXT_PUBLIC_APP_ORIGIN using centrally resolved configuration", async () => {
-    const { store, sessions, fetchMock } = setupCentralAuthority();
+    const { store, sessions } = setupCentralAuthority();
     const adminId = asYvUserId("yvnowyv");
     const appOrigin = "https://alliance-prod.example.test";
     const clientSecret = "va-prod-secret-0000000000000000001";
@@ -280,40 +280,42 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       ...approved,
       clientSecret,
       adminUserIds: [adminId],
-      githubStoragePolicy: {
-        enabled: true,
-        tenancyMode: "app_delegated",
-        allowedRepoPatterns: ["YVSApps_Data_VastMatchesVerse"],
-        requiredCapabilities: {
-          repositoryRead: true,
-          repositoryWrite: true,
-          repositoryCreate: true,
-        },
-      },
     });
 
     process.env.YETVAST_AUTH_CLIENT_SECRET = clientSecret;
-    globalThis.fetch = fetchMock;
+    const { createMockYetVastCentralStorage } = await import(
+      "./helpers/mock-yetvast-central-storage"
+    );
+    const mockCentral = createMockYetVastCentralStorage({
+      authOrigin: "https://auth.example.test",
+      applicationId: reg.applicationId,
+      applicationName: "Alliance Production",
+      primaryOrigin: appOrigin,
+      expectedClientSecret: clientSecret,
+      yetVastOwnedEnabled: true,
+      centralPatAvailable: true,
+      repoExists: true,
+      repoPrivate: true,
+    });
+    globalThis.fetch = mockCentral.fetchImpl;
     mockSessionHolder.user = adminUser;
 
     // Render VMVAdmin units list Server Component directly with NEXT_PUBLIC_APP_ORIGIN & APP_ORIGIN deleted
-    const element = await VmvAdminUnitsPage({
-      searchParams: Promise.resolve({}),
-    });
+    const element = await VmvAdminUnitsPage();
     const html = renderToStaticMarkup(element);
 
     expect(html).toContain("Units");
-    expect(html).toContain("YVSApps_Data_VastMatchesVerse");
-    expect(html).toContain("GitHub Connection Required");
-    expect(html).toContain("Connect Central GitHub");
+    expect(html).toContain("Central Storage: Connected");
+    expect(html).not.toContain("Connect Central GitHub");
+    expect(html).not.toContain("GitHub Connection Required");
     expect(html).not.toContain("Application origin is not configured");
-    expect(html).not.toContain("Could not verify central GitHub grant status");
 
-    // Also verify connect intent resolves returnTo from central primaryOrigin without NEXT_PUBLIC_APP_ORIGIN
-    const connectIntent = await initiateCentralGitHubStorageConnect({
-      adminYvUserId: "yvnowyv",
-    });
-    expect(connectIntent.connectUrl).toContain("https://auth.example.test/api/services/github/connect");
+    // Interactive OAuth connect intent MUST be blocked in Yet Vast-Owned central PAT mode
+    await expect(
+      initiateCentralGitHubStorageConnect({
+        adminYvUserId: "yvnowyv",
+      }),
+    ).rejects.toThrow(/Yet Vast-Owned central storage/i);
   });
 
   it("enforces Public Client (PKCE Only) identity OAuth even when YETVAST_AUTH_CLIENT_SECRET is set and rejects untrusted origins", async () => {
