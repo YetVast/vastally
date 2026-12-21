@@ -1,4 +1,4 @@
-import { getVmvControlPlaneStore } from "@/lib/db";
+import { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } from "@/lib/db";
 import type { SessionValidityInfo, VastSessionUser } from "@/types/user";
 
 export async function revokeSessionById(
@@ -8,6 +8,12 @@ export async function revokeSessionById(
   expiresAt?: string
 ): Promise<void> {
   if (!sessionId) return;
+  if (!isVmvControlPlanePersistenceConfigured()) {
+    console.warn(
+      "Skipping persistent session revocation write because VMV control-plane Firestore is not configured."
+    );
+    return;
+  }
   const now = new Date().toISOString();
   await getVmvControlPlaneStore().saveSessionRevocation({
     key: `session:${sessionId}`,
@@ -25,6 +31,12 @@ export async function revokeAllUserSessionsBefore(
   reason = "admin_revocation"
 ): Promise<void> {
   if (!yvUserId) return;
+  if (!isVmvControlPlanePersistenceConfigured()) {
+    console.warn(
+      "Skipping persistent user revocation write because VMV control-plane Firestore is not configured."
+    );
+    return;
+  }
   const now = new Date().toISOString();
   await getVmvControlPlaneStore().saveSessionRevocation({
     key: `user:${yvUserId.toLowerCase()}`,
@@ -45,7 +57,43 @@ export async function evaluateSessionValidity(
   const issuedAt = new Date(issuedAtMs).toISOString();
   const expiresAt = new Date(expiresAtMs).toISOString();
 
-  const store = getVmvControlPlaneStore();
+  // Do not let absent VMV Firestore credentials invalidate an already-verified
+  // Yet Vast Auth session cookie. When VMV control-plane persistence IS configured,
+  // persistent session and user revocations are enforced strictly below.
+  if (!isVmvControlPlanePersistenceConfigured()) {
+    return {
+      sessionId,
+      assertionJti: user.assertionJti,
+      authKind: user.authKind,
+      issuedAt,
+      expiresAt,
+      isValid: true,
+      revoked: false,
+    };
+  }
+
+  let store;
+  try {
+    store = getVmvControlPlaneStore();
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === "FIRESTORE_UNAVAILABLE") {
+      console.warn(
+        "VMV control-plane persistence unavailable during session revocation check; accepting verified signed session cookie:",
+        err instanceof Error ? err.message : String(err)
+      );
+      return {
+        sessionId,
+        assertionJti: user.assertionJti,
+        authKind: user.authKind,
+        issuedAt,
+        expiresAt,
+        isValid: true,
+        revoked: false,
+      };
+    }
+    throw err;
+  }
 
   if (user.sessionId) {
     const sessionRec = await store.getSessionRevocation(`session:${user.sessionId}`);

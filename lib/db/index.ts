@@ -125,6 +125,24 @@ function createStore<T>(
   return createMemory();
 }
 
+/**
+ * Returns whether the VMV control-plane persistence backend is available without
+ * triggering Firebase initialization or throwing. Used strictly by auth/session
+ * paths so Yet Vast Auth login never depends on VMV's own Firestore configuration.
+ *
+ * Production unit persistence (`getVmvControlPlaneStore()`) still fails closed
+ * with 503 FIRESTORE_UNAVAILABLE when Firebase credentials are absent.
+ */
+export function isVmvControlPlanePersistenceConfigured(): boolean {
+  if (currentVmvControlPlaneStore) {
+    return true;
+  }
+  if (process.env.NODE_ENV === "production") {
+    return hasFirebase();
+  }
+  return true;
+}
+
 export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
   if (!currentVmvControlPlaneStore) {
     // Production control plane MUST use authoritative Firestore persistence — never silently

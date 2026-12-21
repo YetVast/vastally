@@ -1,4 +1,4 @@
-import { getVmvControlPlaneStore } from "@/lib/db";
+import { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } from "@/lib/db";
 import {
   formatRoleLabel,
   isSeekerRole,
@@ -66,7 +66,40 @@ export async function resolvePlatformRoleAndUnits(
   assignedUnitIds: string[];
   hasStoredAssignments: boolean;
 }> {
-  const store = getVmvControlPlaneStore();
+  const resolveWithoutControlPlane = (): {
+    platformRole: CanonicalVastRole;
+    activeAssignments: UnitAdminAssignmentRecord[];
+    assignedUnitIds: string[];
+    hasStoredAssignments: boolean;
+  } => ({
+    // Fail-closed: without VMV's control-plane assignment store, only the exact
+    // configured single canonical VMVAdmin ID receives VMV_ADMIN; all other
+    // authenticated Yet Vast Auth users resolve as SEEKER (never UNIT_ADMIN).
+    platformRole: isVmvAdminUserId(yvUserId) ? "VMV_ADMIN" : "SEEKER",
+    activeAssignments: [],
+    assignedUnitIds: [],
+    hasStoredAssignments: false,
+  });
+
+  if (!isVmvControlPlanePersistenceConfigured()) {
+    return resolveWithoutControlPlane();
+  }
+
+  let store;
+  try {
+    store = getVmvControlPlaneStore();
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === "FIRESTORE_UNAVAILABLE") {
+      console.warn(
+        "VMV control-plane persistence unavailable during role resolution; resolving least-privilege role from Yet Vast Auth identity:",
+        err instanceof Error ? err.message : String(err)
+      );
+      return resolveWithoutControlPlane();
+    }
+    throw err;
+  }
+
   const rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
   const claimedAssignments: UnitAdminAssignmentRecord[] = [];
 
