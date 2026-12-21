@@ -80,16 +80,22 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     unit?: UnitRecord;
   }> {
     return this.runSerialized(() => {
+      const normalizedSlug = unit.slug.trim().toLowerCase();
       if (this.units.has(unit.unitId)) {
         return { created: false, reason: "UNIT_EXISTS" };
       }
-      const existingBySlug = this.unitSlugIndex.get(unit.slug);
-      if (existingBySlug) {
+      const existingBySlug = this.unitSlugIndex.get(normalizedSlug);
+      if (existingBySlug && this.units.has(existingBySlug)) {
         return { created: false, reason: "SLUG_TAKEN" };
       }
-      const cloned: UnitRecord = JSON.parse(JSON.stringify(unit));
-      this.units.set(unit.unitId, cloned);
-      this.unitSlugIndex.set(unit.slug, unit.unitId);
+      for (const existing of this.units.values()) {
+        if ((existing.slug || "").trim().toLowerCase() === normalizedSlug) {
+          return { created: false, reason: "SLUG_TAKEN" };
+        }
+      }
+      const cloned: UnitRecord = JSON.parse(JSON.stringify({ ...unit, slug: normalizedSlug }));
+      this.units.set(cloned.unitId, cloned);
+      this.unitSlugIndex.set(normalizedSlug, cloned.unitId);
       if (cloned.idempotencyKey) {
         this.idempotencyKeys.set(cloned.idempotencyKey, cloned.unitId);
       }
@@ -142,8 +148,16 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   async getUnitBySlug(slug: string): Promise<UnitRecord | null> {
     const normalized = slug.trim().toLowerCase();
     const unitId = this.unitSlugIndex.get(normalized);
-    if (!unitId) return null;
-    return this.getUnitById(unitId);
+    if (unitId) {
+      const found = await this.getUnitById(unitId);
+      if (found) return found;
+    }
+    for (const unit of this.units.values()) {
+      if ((unit.slug || "").trim().toLowerCase() === normalized) {
+        return JSON.parse(JSON.stringify(unit));
+      }
+    }
+    return null;
   }
 
   async getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null> {

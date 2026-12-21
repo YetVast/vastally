@@ -64,7 +64,11 @@ export default async function VmvAdminEditUnitPage({
       actorRole="VMV_ADMIN"
       submitApiUrl={`/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}`}
       initialUnit={unit}
-      createdSuccessBanner={sp.created === "1"}
+      createdSuccessBanner={
+        sp.created === "1" &&
+        unit.status === "ACTIVE" &&
+        unit.dataStoreConfig?.provisioningStatus === "READY"
+      }
     />
   );
 }

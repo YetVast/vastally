@@ -46,9 +46,45 @@ function actorInfo(actor: VastSessionUser | ServerAuthorizationContext): {
   };
 }
 
-function createHttpError(message: string, status: number): Error {
-  const err = new Error(message) as Error & { status?: number };
+export function getUnitDetailsUrl(unitId: string): string {
+  return `/vmv-admin/editunit/${encodeURIComponent(unitId)}`;
+}
+
+function safeDecodeUnitId(rawUnitId: string): string {
+  const trimmed = (rawUnitId || "").trim();
+  if (!trimmed) return "";
+  try {
+    return decodeURIComponent(trimmed).trim();
+  } catch {
+    return trimmed;
+  }
+}
+
+function createHttpError(
+  message: string,
+  status: number,
+  extra?: {
+    unitId?: string;
+    detailsUrl?: string;
+    recoverable?: boolean;
+    provisioningStatus?: UnitRecord["dataStoreConfig"]["provisioningStatus"];
+    stage?: string;
+    code?: string;
+  }
+): Error {
+  const err = new Error(message) as Error & {
+    status?: number;
+    unitId?: string;
+    detailsUrl?: string;
+    recoverable?: boolean;
+    provisioningStatus?: UnitRecord["dataStoreConfig"]["provisioningStatus"];
+    stage?: string;
+    code?: string;
+  };
   err.status = status;
+  if (extra) {
+    Object.assign(err, extra);
+  }
   return err;
 }
 
@@ -317,20 +353,25 @@ export class VmvPlatformService {
       throw createHttpError("Session has been revoked or expired.", 401);
     }
 
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    if (!resolvedUnitId || resolvedUnitId.includes("/") || resolvedUnitId.includes("\\") || resolvedUnitId === ".." || resolvedUnitId === ".") {
+      throw createHttpError("Unit not found.", 404);
+    }
+
     if (options?.requireVmvAdmin) {
       assertVmvAdmin(context);
     } else if (
       context.platformRole !== "VMV_ADMIN" &&
-      (context.platformRole !== "UNIT_ADMIN" || !context.assignedUnitIds.includes(unitId))
+      (context.platformRole !== "UNIT_ADMIN" || !context.assignedUnitIds.includes(resolvedUnitId))
     ) {
       throw createHttpError(
-        `Forbidden: UnitAdmin privileges for unit "${unitId}" are required.`,
+        `Forbidden: UnitAdmin privileges for unit "${resolvedUnitId}" are required.`,
         403
       );
     }
 
-    let unit = await this.store.getUnitById(unitId);
-    if (!unit && unitId === DEFAULT_LEGACY_UNIT_ID) {
+    let unit = await this.store.getUnitById(resolvedUnitId);
+    if (!unit && resolvedUnitId === DEFAULT_LEGACY_UNIT_ID) {
       unit = await resolveDefaultLegacyUnit();
     }
     if (!unit) {
@@ -348,41 +389,260 @@ export class VmvPlatformService {
     };
   }
 
+  private async provisionPersistedUnit(
+    persistedUnit: UnitRecord,
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    options?: {
+      isCreate?: boolean;
+      brideImage?: { base64Content: string; mimeType: string };
+      groomImage?: { base64Content: string; mimeType: string };
+    }
+  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[]; detailsUrl: string }> {
+    const { actorUserId } = actorInfo(adminActor);
+    const ghPaths = getUnitGitHubFolderPaths(persistedUnit.unitId);
+    const previousAttempts = persistedUnit.provisioningState?.attempts ?? 0;
+    const attemptNumber = Math.max(previousAttempts, 1);
+
+    // Stage 1: Sync UnitAdmin assignments (idempotent by unitId + normalized email).
+    const unitAdmins = await this.syncUnitAdminsForUnit(
+      persistedUnit,
+      persistedUnit.unitAdminEmails,
+      adminActor
+    );
+    let currentUnit = await this.store.updateUnit(persistedUnit.unitId, (current) => ({
+      updated: {
+        ...current,
+        updatedAt: new Date().toISOString(),
+        provisioningState: {
+          stage: "ADMINS_SYNCED",
+          attempts: attemptNumber,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    }));
+
+    // Stage 2: Initialize central storage folder structure through Yet Vast Auth.
+    // On failure, preserve the Firestore unit record and any already-created storage resources
+    // so provisioning can resume safely without restarting from scratch.
+    let ghResult: Awaited<ReturnType<typeof syncUnitFolderAndAssetsToGitHub>>;
+    try {
+      ghResult = await syncUnitFolderAndAssetsToGitHub({
+        unitId: currentUnit.unitId,
+        isCreate: options?.isCreate ?? currentUnit.dataStoreConfig?.provisioningStatus !== "READY",
+        isLegacyDefaultUnit: currentUnit.isLegacyDefaultUnit,
+        unitDataPayload: {
+          unitId: currentUnit.unitId,
+          name: currentUnit.name,
+          slug: currentUnit.slug,
+          unitAdminEmails: currentUnit.unitAdminEmails,
+          ...(currentUnit.unitAdminPhone ? { unitAdminPhone: currentUnit.unitAdminPhone } : {}),
+          createdAt: currentUnit.createdAt,
+          updatedAt: new Date().toISOString(),
+          createdByUserId: currentUnit.createdByUserId,
+        },
+        brideImage: options?.brideImage,
+        groomImage: options?.groomImage,
+        existingBridePath: currentUnit.brideSelectionImagePath,
+        existingGroomPath: currentUnit.groomSelectionImagePath,
+      });
+    } catch (err) {
+      const errMessage =
+        err instanceof Error ? err.message : "Central storage folder initialization failed.";
+      const errCode = (err as { code?: string })?.code;
+      const errStatus = (err as { httpStatus?: number; status?: number })?.httpStatus ||
+        (err as { status?: number })?.status ||
+        502;
+      const failNow = new Date().toISOString();
+      await this.store
+        .updateUnit(currentUnit.unitId, (current) => ({
+          updated: {
+            ...current,
+            status: current.status === "ACTIVE" ? current.status : "PENDING_SETUP",
+            updatedAt: failNow,
+            dataStoreConfig: {
+              ...current.dataStoreConfig,
+              githubRepoName: DATA_REPO_NAME,
+              provisioningStatus: "PROVISIONING_PENDING",
+            },
+            provisioningState: {
+              stage: "STORAGE_FAILED",
+              attempts: attemptNumber,
+              updatedAt: failNow,
+              lastError: errMessage,
+              ...(errCode ? { lastErrorCode: errCode } : {}),
+            },
+          },
+        }))
+        .catch(() => {});
+
+      throw createHttpError(
+        `Unit record was saved, but central storage initialization failed: ${errMessage}. You can resume provisioning safely from the unit page.`,
+        errStatus >= 400 && errStatus < 600 ? errStatus : 502,
+        {
+          unitId: currentUnit.unitId,
+          detailsUrl: getUnitDetailsUrl(currentUnit.unitId),
+          recoverable: true,
+          provisioningStatus: "PROVISIONING_PENDING",
+          stage: "STORAGE_FAILED",
+          ...(errCode ? { code: errCode } : {}),
+        }
+      );
+    }
+
+    // Stage 3: Persist resulting storage metadata in authoritative Firestore record.
+    const unitScope = {
+      unitId: currentUnit.unitId,
+      slug: currentUnit.slug,
+      isLegacyDefaultUnit: currentUnit.isLegacyDefaultUnit,
+    };
+    const storageNow = new Date().toISOString();
+    currentUnit = await this.store.updateUnit(currentUnit.unitId, (current) => ({
+      updated: {
+        ...current,
+        githubFolderPath: current.isLegacyDefaultUnit ? "appData" : ghPaths.rootFolder,
+        githubUnitDataPath: ghResult.unitDataFilePath,
+        githubBiodataFolderPath: current.isLegacyDefaultUnit ? "appData" : ghPaths.biodataFolder,
+        ...(ghResult.brideSelectionImagePath
+          ? {
+              brideSelectionImagePath: ghResult.brideSelectionImagePath,
+              brideSelectionImageUrl: getGitHubContentProxyUrl(
+                ghResult.brideSelectionImagePath,
+                unitScope
+              ),
+            }
+          : {}),
+        ...(ghResult.groomSelectionImagePath
+          ? {
+              groomSelectionImagePath: ghResult.groomSelectionImagePath,
+              groomSelectionImageUrl: getGitHubContentProxyUrl(
+                ghResult.groomSelectionImagePath,
+                unitScope
+              ),
+            }
+          : {}),
+        dataStoreConfig: {
+          ...current.dataStoreConfig,
+          githubRepoName: DATA_REPO_NAME,
+          provisioningStatus: "READY",
+        },
+        provisioningState: {
+          stage: "STORAGE_INITIALIZED",
+          attempts: attemptNumber,
+          updatedAt: storageNow,
+        },
+        updatedAt: storageNow,
+        updatedByUserId: actorUserId,
+      },
+    }));
+
+    // Stage 4: Sync unit data-plane config (non-destructive on failure).
+    try {
+      await this.syncUnitDataPlaneConfig(currentUnit, actorUserId);
+    } catch (err) {
+      const errMessage =
+        err instanceof Error ? err.message : "Failed to synchronize unit data configuration.";
+      const failNow = new Date().toISOString();
+      await this.store
+        .updateUnit(currentUnit.unitId, (current) => ({
+          updated: {
+            ...current,
+            updatedAt: failNow,
+            provisioningState: {
+              stage: "CONFIG_SYNC_FAILED",
+              attempts: attemptNumber,
+              updatedAt: failNow,
+              lastError: errMessage,
+            },
+          },
+        }))
+        .catch(() => {});
+
+      throw createHttpError(
+        `Unit storage is ready, but unit configuration sync failed: ${errMessage}. Resume provisioning to activate the unit.`,
+        500,
+        {
+          unitId: currentUnit.unitId,
+          detailsUrl: getUnitDetailsUrl(currentUnit.unitId),
+          recoverable: true,
+          provisioningStatus: "READY",
+          stage: "CONFIG_SYNC_FAILED",
+        }
+      );
+    }
+
+    // Stage 5: Mark unit ACTIVE once all required steps succeed.
+    const activatedNow = new Date().toISOString();
+    const activatedUnit = await this.store.updateUnit(currentUnit.unitId, (current) => ({
+      updated: {
+        ...current,
+        status: current.status === "SUSPENDED" || current.status === "ARCHIVED"
+          ? current.status
+          : "ACTIVE",
+        activatedAt: current.activatedAt || activatedNow,
+        updatedAt: activatedNow,
+        updatedByUserId: actorUserId,
+        dataStoreConfig: {
+          ...current.dataStoreConfig,
+          githubRepoName: DATA_REPO_NAME,
+          provisioningStatus: "READY",
+        },
+        provisioningState: {
+          stage: "COMPLETED",
+          attempts: attemptNumber,
+          updatedAt: activatedNow,
+        },
+      },
+    }));
+
+    return {
+      unit: activatedUnit,
+      unitAdmins,
+      detailsUrl: getUnitDetailsUrl(activatedUnit.unitId),
+    };
+  }
+
+  async retryUnitProvisioning(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string
+  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[]; detailsUrl: string }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const existing = await this.store.getUnitById(resolvedUnitId);
+    if (!existing) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const bumped = await this.store.updateUnit(existing.unitId, (current) => ({
+      updated: {
+        ...current,
+        provisioningState: {
+          stage: current.provisioningState?.stage || "RECORD_CREATED",
+          attempts: (current.provisioningState?.attempts ?? 0) + 1,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    }));
+
+    return this.provisionPersistedUnit(bumped, adminActor, {
+      isCreate: bumped.dataStoreConfig?.provisioningStatus !== "READY",
+    });
+  }
+
   async createUnit(
     adminActor: VastSessionUser | ServerAuthorizationContext,
     input: CreateUnitInput
-  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[]; deduplicated?: boolean }> {
+  ): Promise<{
+    unit: UnitRecord;
+    unitAdmins: UnitAdminAssignmentRecord[];
+    detailsUrl: string;
+    deduplicated?: boolean;
+  }> {
     assertVmvAdmin(adminActor);
 
     const idempotencyKey =
       typeof input.idempotencyKey === "string" && input.idempotencyKey.trim()
         ? input.idempotencyKey.trim()
         : undefined;
-
-    if (idempotencyKey) {
-      const existingIdempotent = await this.store.getUnitByIdempotencyKey(idempotencyKey);
-      if (existingIdempotent) {
-        const unitAdmins = await this.store.listUnitAdminAssignments({
-          unitId: existingIdempotent.unitId,
-          status: "ACTIVE",
-        });
-        return { unit: existingIdempotent, unitAdmins, deduplicated: true };
-      }
-    }
-
-    const name = typeof input.name === "string" ? input.name.trim() : "";
-    if (name.length < 2 || name.length > 80) {
-      throw createHttpError("Unit Name must be between 2 and 80 characters.", 400);
-    }
-
-    const slugCheck = await this.checkSlugAvailability(input.slug || name);
-    if (!slugCheck.valid) {
-      const status = slugCheck.available === false && slugCheck.error?.includes("already in use") ? 409 : 400;
-      throw createHttpError(slugCheck.error || "Invalid unit slug.", status);
-    }
-
-    const unitAdminEmails = validateAndNormalizeEmails(input.unitAdminEmails);
-    const unitAdminPhone = validateOptionalPhone(input.unitAdminPhone);
 
     const brideImage =
       input.brideImageAction === "UPLOAD" || input.brideSelectionImageBase64
@@ -402,98 +662,110 @@ export class VmvPlatformService {
           )
         : undefined;
 
+    if (idempotencyKey) {
+      const existingIdempotent = await this.store.getUnitByIdempotencyKey(idempotencyKey);
+      if (existingIdempotent) {
+        if (
+          existingIdempotent.status === "ACTIVE" &&
+          existingIdempotent.dataStoreConfig?.provisioningStatus === "READY"
+        ) {
+          const unitAdmins = await this.store.listUnitAdminAssignments({
+            unitId: existingIdempotent.unitId,
+            status: "ACTIVE",
+          });
+          return {
+            unit: existingIdempotent,
+            unitAdmins,
+            detailsUrl: getUnitDetailsUrl(existingIdempotent.unitId),
+            deduplicated: true,
+          };
+        }
+
+        // Resume incomplete provisioning instead of creating a duplicate record.
+        const bumped = await this.store.updateUnit(existingIdempotent.unitId, (current) => ({
+          updated: {
+            ...current,
+            provisioningState: {
+              stage: current.provisioningState?.stage || "RECORD_CREATED",
+              attempts: (current.provisioningState?.attempts ?? 0) + 1,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        }));
+        const resumed = await this.provisionPersistedUnit(bumped, adminActor, {
+          isCreate: bumped.dataStoreConfig?.provisioningStatus !== "READY",
+          brideImage,
+          groomImage,
+        });
+        return { ...resumed, deduplicated: true };
+      }
+    }
+
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (name.length < 2 || name.length > 80) {
+      throw createHttpError("Unit Name must be between 2 and 80 characters.", 400);
+    }
+
+    const slugCheck = await this.checkSlugAvailability(input.slug || name);
+    if (!slugCheck.valid) {
+      const status =
+        slugCheck.available === false && slugCheck.error?.includes("already in use") ? 409 : 400;
+      throw createHttpError(slugCheck.error || "Invalid unit slug.", status);
+    }
+
+    const unitAdminEmails = validateAndNormalizeEmails(input.unitAdminEmails);
+    const unitAdminPhone = validateOptionalPhone(input.unitAdminPhone);
+
     const { actorUserId } = actorInfo(adminActor);
     const now = new Date().toISOString();
     const unitId = `unit_${slugCheck.slug}_${crypto.randomBytes(4).toString("hex")}`;
     const ghPaths = getUnitGitHubFolderPaths(unitId);
 
-    const unitDataForGitHub = {
-      unitId,
-      name,
-      slug: slugCheck.slug,
-      unitAdminEmails,
-      ...(unitAdminPhone ? { unitAdminPhone } : {}),
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: actorUserId,
-    };
-
-    const ghResult = await syncUnitFolderAndAssetsToGitHub({
-      unitId,
-      isCreate: true,
-      unitDataPayload: unitDataForGitHub,
-      brideImage,
-      groomImage,
-    });
-
-    const unitScope = { unitId, slug: slugCheck.slug };
-    const unit: UnitRecord = {
+    // Reserve slug and persist authoritative PENDING_SETUP record in Firestore FIRST.
+    const initialUnit: UnitRecord = {
       unitId,
       slug: slugCheck.slug,
       name,
       displayName: name,
       unitAdminEmails,
       ...(unitAdminPhone ? { unitAdminPhone, contactPhone: unitAdminPhone } : {}),
-      ...(ghResult.brideSelectionImagePath
-        ? {
-            brideSelectionImagePath: ghResult.brideSelectionImagePath,
-            brideSelectionImageUrl: getGitHubContentProxyUrl(
-              ghResult.brideSelectionImagePath,
-              unitScope
-            ),
-          }
-        : {}),
-      ...(ghResult.groomSelectionImagePath
-        ? {
-            groomSelectionImagePath: ghResult.groomSelectionImagePath,
-            groomSelectionImageUrl: getGitHubContentProxyUrl(
-              ghResult.groomSelectionImagePath,
-              unitScope
-            ),
-          }
-        : {}),
       githubFolderPath: ghPaths.rootFolder,
-      githubUnitDataPath: ghResult.unitDataFilePath,
+      githubUnitDataPath: ghPaths.unitDataFilePath,
       githubBiodataFolderPath: ghPaths.biodataFolder,
-      status: "ACTIVE",
+      status: "PENDING_SETUP",
       theme: {},
       features: { ...DEFAULT_UNIT_FEATURES },
       dataStoreConfig: {
         mode: "unit_scoped_firestore",
         githubRepoName: DATA_REPO_NAME,
-        provisioningStatus: "READY",
+        provisioningStatus: "PROVISIONING_PENDING",
+      },
+      provisioningState: {
+        stage: "RECORD_CREATED",
+        attempts: 1,
+        updatedAt: now,
       },
       ...(idempotencyKey ? { idempotencyKey } : {}),
       createdAt: now,
       updatedAt: now,
       createdByUserId: actorUserId,
-      activatedAt: now,
     };
 
-    try {
-      const createdRes = await this.store.createUnitAtomic(unit);
-      if (!createdRes.created || !createdRes.unit) {
-        await rollbackUnitGitHubPaths(ghResult.uploadedPaths);
-        throw createHttpError(
-          createdRes.reason === "SLUG_TAKEN"
-            ? `Unit slug "${slugCheck.slug}" is already allocated.`
-            : "Could not create unit due to an ID conflict.",
-          409
-        );
-      }
-
-      const unitAdmins = await this.syncUnitAdminsForUnit(
-        createdRes.unit,
-        unitAdminEmails,
-        adminActor
+    const createdRes = await this.store.createUnitAtomic(initialUnit);
+    if (!createdRes.created || !createdRes.unit) {
+      throw createHttpError(
+        createdRes.reason === "SLUG_TAKEN"
+          ? `Unit slug "${slugCheck.slug}" is already allocated.`
+          : "Could not create unit due to an ID conflict.",
+        409
       );
-      await this.syncUnitDataPlaneConfig(createdRes.unit, actorUserId);
-
-      return { unit: createdRes.unit, unitAdmins };
-    } catch (err) {
-      await rollbackUnitGitHubPaths(ghResult.uploadedPaths);
-      throw err;
     }
+
+    return this.provisionPersistedUnit(createdRes.unit, adminActor, {
+      isCreate: true,
+      brideImage,
+      groomImage,
+    });
   }
 
   async updateUnitByVmvAdmin(

@@ -30,6 +30,23 @@ export interface UnitFeaturesConfig {
 
 export type UnitSelectionImageAction = "KEEP" | "UPLOAD" | "REMOVE";
 
+export type UnitProvisioningStage =
+  | "RECORD_CREATED"
+  | "ADMINS_SYNCED"
+  | "STORAGE_INITIALIZED"
+  | "CONFIG_SYNCED"
+  | "COMPLETED"
+  | "STORAGE_FAILED"
+  | "CONFIG_SYNC_FAILED";
+
+export interface UnitProvisioningState {
+  stage: UnitProvisioningStage;
+  attempts: number;
+  updatedAt: string;
+  lastError?: string;
+  lastErrorCode?: string;
+}
+
 export interface UnitRecord {
   unitId: string;
   slug: string;
@@ -39,16 +56,18 @@ export interface UnitRecord {
   unitAdminEmails: string[];
   /** Optional UnitAdmin contact phone number */
   unitAdminPhone?: string;
-  /** Optional unit-folder GitHub asset path & authenticated proxy URL for Bride image */
+  /** Optional unit-folder central storage asset path & authenticated proxy URL for Bride image */
   brideSelectionImagePath?: string;
   brideSelectionImageUrl?: string;
-  /** Optional unit-folder GitHub asset path & authenticated proxy URL for Groom image */
+  /** Optional unit-folder central storage asset path & authenticated proxy URL for Groom image */
   groomSelectionImagePath?: string;
   groomSelectionImageUrl?: string;
-  /** Stable GitHub repository folder paths under central YVSApps_Data_VastMatchesVerse */
+  /** Stable central storage folder paths under YVSApps_Data_VastMatchesVerse */
   githubFolderPath?: string;
   githubUnitDataPath?: string;
   githubBiodataFolderPath?: string;
+  /** Explicit recoverable provisioning lifecycle metadata */
+  provisioningState?: UnitProvisioningState;
   /** Optional legacy metadata preserved for backward compatibility */
   contactPhone?: string;
   status: UnitStatus;

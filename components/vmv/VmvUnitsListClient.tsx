@@ -10,6 +10,7 @@ import {
   Database,
   Loader2,
   Plus,
+  RefreshCw,
 } from "lucide-react";
 import type { GitHubConnectionStatusDto } from "@/types/seeker";
 import type { UnitRecord } from "@/types/vmv";
@@ -17,6 +18,7 @@ import styles from "./VmvAdmin.module.css";
 
 interface VmvUnitsListClientProps {
   initialUnits: UnitRecord[];
+  initialUnitsError?: string;
   initialGitHubStatus: GitHubConnectionStatusDto;
   githubOauthSuccess?: boolean;
   githubOauthError?: string;
@@ -58,8 +60,14 @@ function getAdminErrorHeading(status: GitHubConnectionStatusDto): string {
 
 export function VmvUnitsListClient({
   initialUnits,
+  initialUnitsError = "",
   initialGitHubStatus,
 }: VmvUnitsListClientProps) {
+  const [units, setUnits] = useState<UnitRecord[]>(initialUnits);
+  const [unitsError, setUnitsError] = useState(initialUnitsError);
+  const [isLoadingUnits, setIsLoadingUnits] = useState(false);
+  const [resumingUnitId, setResumingUnitId] = useState<string | null>(null);
+
   const [storageStatus, setStorageStatus] =
     useState<GitHubConnectionStatusDto>(initialGitHubStatus);
   const [isProvisioning, setIsProvisioning] = useState(false);
@@ -70,6 +78,60 @@ export function VmvUnitsListClient({
   const canInitializeStorage =
     storageStatus.connectionStatus === "REPO_MISSING" &&
     Boolean(storageStatus.policy?.requiredCapabilities.repositoryCreate);
+
+  const handleRefreshUnits = async () => {
+    if (isLoadingUnits) return;
+    setIsLoadingUnits(true);
+    setUnitsError("");
+    setActionError("");
+    try {
+      const res = await fetch("/api/vmv-admin/units", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Failed to load units (HTTP ${res.status}).`);
+      }
+      setUnits(Array.isArray(data.units) ? data.units : []);
+    } catch (err) {
+      setUnitsError(
+        err instanceof Error ? err.message : "Unable to load units from the server."
+      );
+    } finally {
+      setIsLoadingUnits(false);
+    }
+  };
+
+  const handleResumeUnitProvisioning = async (unitId: string) => {
+    if (resumingUnitId) return;
+    setResumingUnitId(unitId);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(unitId)}/provision`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to resume unit provisioning.");
+      }
+      if (data.unit) {
+        setUnits((prev) =>
+          prev.map((u) => (u.unitId === unitId ? (data.unit as UnitRecord) : u))
+        );
+      }
+      setActionSuccess("Unit provisioning completed and unit is now active.");
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to resume unit provisioning."
+      );
+      await handleRefreshUnits();
+    } finally {
+      setResumingUnitId(null);
+    }
+  };
 
   const handleInitializeStorage = async () => {
     if (isProvisioning) return;
@@ -103,10 +165,21 @@ export function VmvUnitsListClient({
           </p>
         </div>
 
-        <Link href="/vmv-admin/editunit" className={styles.primaryBtn}>
-          <Plus size={16} />
-          Add Unit
-        </Link>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={() => void handleRefreshUnits()}
+            disabled={isLoadingUnits}
+          >
+            <RefreshCw size={15} />
+            {isLoadingUnits ? "Refreshing..." : "Refresh"}
+          </button>
+          <Link href="/vmv-admin/editunit" className={styles.primaryBtn}>
+            <Plus size={16} />
+            Add Unit
+          </Link>
+        </div>
       </header>
 
       {actionError && (
@@ -176,7 +249,33 @@ export function VmvUnitsListClient({
         </div>
       )}
 
-      {initialUnits.length === 0 ? (
+      {isLoadingUnits ? (
+        <section className={styles.card} aria-busy="true">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <Loader2 size={18} color="var(--muted-foreground)" />
+            <p className={styles.emptyText}>Loading units...</p>
+          </div>
+        </section>
+      ) : unitsError ? (
+        <section className={styles.card} role="alert">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+            <div className={styles.alertError}>
+              <strong>Unable to Load Units: </strong>
+              {unitsError}
+            </div>
+            <div>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => void handleRefreshUnits()}
+              >
+                <RefreshCw size={14} />
+                Retry
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : units.length === 0 ? (
         <section className={styles.card}>
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
             <Building2 size={18} color="var(--muted-foreground)" />
@@ -187,33 +286,57 @@ export function VmvUnitsListClient({
         </section>
       ) : (
         <section className={styles.unitListGrid} aria-label="Matrimony units">
-          {initialUnits.map((unit) => (
-            <Link
-              key={unit.unitId}
-              href={`/vmv-admin/editunit/${encodeURIComponent(unit.unitId)}`}
-              className={styles.unitCardLink}
-            >
-              <div className={styles.unitCardMain}>
-                <div className={styles.unitCardTitleRow}>
-                  <h2 className={styles.unitCardName}>{unit.name}</h2>
-                  <code className={styles.monoCode}>/{unit.slug}</code>
-                  <span className={`${styles.badge} ${badgeClassForStatus(unit.status)}`}>
-                    {unit.status}
-                  </span>
+          {units.map((unit) => {
+            const needsResume =
+              unit.status === "PENDING_SETUP" ||
+              unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING";
+            const detailsHref = `/vmv-admin/editunit/${encodeURIComponent(unit.unitId)}`;
+            return (
+              <div key={unit.unitId} className={styles.unitCardLink}>
+                <Link
+                  href={detailsHref}
+                  className={styles.unitCardMain}
+                  style={{ textDecoration: "none", color: "inherit", flex: 1 }}
+                >
+                  <div className={styles.unitCardTitleRow}>
+                    <h2 className={styles.unitCardName}>{unit.name}</h2>
+                    <code className={styles.monoCode}>/{unit.slug}</code>
+                    <span className={`${styles.badge} ${badgeClassForStatus(unit.status)}`}>
+                      {unit.status}
+                    </span>
+                  </div>
+                  <p className={styles.unitCardEmails}>
+                    <strong>UnitAdmins:</strong>{" "}
+                    {unit.unitAdminEmails && unit.unitAdminEmails.length > 0
+                      ? unit.unitAdminEmails.join(", ")
+                      : "No UnitAdmin email configured"}
+                    {unit.unitAdminPhone ? ` · Phone: ${unit.unitAdminPhone}` : ""}
+                  </p>
+                  {needsResume && unit.provisioningState?.lastError && (
+                    <p style={{ margin: "0.25rem 0 0", fontSize: "0.8rem", color: "var(--danger)" }}>
+                      Provisioning pending: {unit.provisioningState.lastError}
+                    </p>
+                  )}
+                </Link>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  {needsResume && (
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      disabled={resumingUnitId === unit.unitId}
+                      onClick={() => void handleResumeUnitProvisioning(unit.unitId)}
+                    >
+                      {resumingUnitId === unit.unitId && <Loader2 size={14} />}
+                      Resume Provisioning
+                    </button>
+                  )}
+                  <Link href={detailsHref} className={styles.unitCardAction}>
+                    Manage Unit <ArrowRight size={15} />
+                  </Link>
                 </div>
-                <p className={styles.unitCardEmails}>
-                  <strong>UnitAdmins:</strong>{" "}
-                  {unit.unitAdminEmails && unit.unitAdminEmails.length > 0
-                    ? unit.unitAdminEmails.join(", ")
-                    : "No UnitAdmin email configured"}
-                  {unit.unitAdminPhone ? ` · Phone: ${unit.unitAdminPhone}` : ""}
-                </p>
               </div>
-              <span className={styles.unitCardAction}>
-                Manage Unit <ArrowRight size={15} />
-              </span>
-            </Link>
-          ))}
+            );
+          })}
         </section>
       )}
     </>

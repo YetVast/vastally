@@ -765,11 +765,15 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(seekerReadBrideImg.status).toBe(200);
   });
 
-  it("handles GitHub upload failure cleanly with rollback & no partial unit persistence (requirement 14)", async () => {
-    const { repoFiles, deletedPaths } = installMockCentralGitHub({
+  it("preserves recoverable PENDING_SETUP unit on storage failure and resumes safely without duplicating records", async () => {
+    const mock = createMockYetVastCentralStorage({
+      expectedClientSecret: "vmv-platform-client-secret",
+      assignedOwner: "yvs-central-owner",
       failOnPathSubstring: "bride-selection-image.png",
     });
+    globalThis.fetch = mock.fetchImpl;
     const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
+    const { POST: provisionPost } = await import("@/app/api/vmv-admin/units/[unitId]/provision/route");
 
     mockSessionHolder.user = vmvAdminUser;
     const failRes = await unitsPost(
@@ -780,6 +784,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
           name: "Partial Fail Matrimony",
           slug: "partial-fail-matrimony",
           unitAdminEmails: ["fail@example.com"],
+          idempotencyKey: "idem-partial-fail-01",
           brideImageAction: "UPLOAD",
           brideSelectionImageBase64: VALID_PNG_BASE64,
           brideSelectionImageMimeType: "image/png",
@@ -788,12 +793,35 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
 
     expect(failRes.status).toBeGreaterThanOrEqual(400);
-    // ZERO partial unit stored in DB!
-    expect(await vmvStore.getUnitBySlug("partial-fail-matrimony")).toBeNull();
-    expect(await vmvStore.listUnitAdminAssignments()).toHaveLength(0);
-    // Previously uploaded files (e.g., .gitkeep / unit.json before bride image failed) were rolled back
-    expect(deletedPaths.length).toBeGreaterThan(0);
-    expect(Array.from(repoFiles.keys())).toHaveLength(0);
+    const failJson = await failRes.json();
+    expect(failJson.recoverable).toBe(true);
+    expect(failJson.unitId).toBeTruthy();
+    expect(failJson.detailsUrl).toBe(`/vmv-admin/editunit/${encodeURIComponent(failJson.unitId)}`);
+
+    // Persisted in authoritative DB in PENDING_SETUP state (visible in Units list, slug reserved)
+    const pending = await vmvStore.getUnitById(failJson.unitId);
+    expect(pending?.status).toBe("PENDING_SETUP");
+    expect(pending?.dataStoreConfig.provisioningStatus).toBe("PROVISIONING_PENDING");
+    expect(pending?.provisioningState?.stage).toBe("STORAGE_FAILED");
+    expect(await vmvStore.listUnits()).toHaveLength(1);
+
+    // Clear simulated storage failure and resume provisioning cleanly
+    mock.setState({ failOnPathSubstring: undefined });
+    const resumeRes = await provisionPost(
+      new NextRequest(`http://localhost:3000/api/vmv-admin/units/${failJson.unitId}/provision`, {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ unitId: failJson.unitId }) }
+    );
+    expect(resumeRes.status).toBe(200);
+    const resumeJson = await resumeRes.json();
+    expect(resumeJson.unit.unitId).toBe(failJson.unitId);
+    expect(resumeJson.unit.status).toBe("ACTIVE");
+    expect(resumeJson.unit.dataStoreConfig.provisioningStatus).toBe("READY");
+    expect(resumeJson.unit.provisioningState.stage).toBe("COMPLETED");
+    expect(resumeJson.detailsUrl).toBe(failJson.detailsUrl);
+    expect(await vmvStore.listUnits()).toHaveLength(1);
+    expect(mock.repoFiles.has(`appData/units/${failJson.unitId}/unitdata/unit.json`)).toBe(true);
   });
 
   it("invalidates removed UnitAdmin sessions immediately and supports signout session revocation", async () => {

@@ -41,29 +41,59 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
     unit?: UnitRecord;
   }> {
     return this.db.runTransaction(async (tx) => {
+      const normalizedSlug = unit.slug.trim().toLowerCase();
       const unitRef = this.db.collection(this.unitsCol).doc(unit.unitId);
-      const slugRef = this.db.collection(this.slugIndexCol).doc(unit.slug);
-      const [unitSnap, slugSnap] = await Promise.all([tx.get(unitRef), tx.get(slugRef)]);
+      const slugRef = this.db.collection(this.slugIndexCol).doc(normalizedSlug);
+      const slugQuery = this.db
+        .collection(this.unitsCol)
+        .where("slug", "==", normalizedSlug)
+        .limit(1);
+
+      const [unitSnap, slugSnap, slugQuerySnap] = await Promise.all([
+        tx.get(unitRef),
+        tx.get(slugRef),
+        tx.get(slugQuery),
+      ]);
 
       if (unitSnap.exists) {
         return { created: false, reason: "UNIT_EXISTS" };
       }
-      if (slugSnap.exists) {
+
+      if (!slugQuerySnap.empty) {
         return { created: false, reason: "SLUG_TAKEN" };
       }
 
-      const cleanUnit = stripUndefinedDeep(unit);
+      if (slugSnap.exists) {
+        // Guard against orphaned slug index entries pointing to a deleted/missing unit doc.
+        const indexedUnitId = slugSnap.data()?.unitId as string | undefined;
+        if (indexedUnitId) {
+          const indexedUnitSnap = await tx.get(
+            this.db.collection(this.unitsCol).doc(indexedUnitId)
+          );
+          if (indexedUnitSnap.exists) {
+            return { created: false, reason: "SLUG_TAKEN" };
+          }
+        }
+        // Orphaned index entry — reclaim atomically inside this transaction.
+      }
+
+      const cleanUnit = stripUndefinedDeep({ ...unit, slug: normalizedSlug });
       tx.create(unitRef, cleanUnit);
       tx.set(slugRef, {
-        unitId: unit.unitId,
-        slug: unit.slug,
-        updatedAt: unit.updatedAt,
+        unitId: cleanUnit.unitId,
+        slug: normalizedSlug,
+        updatedAt: cleanUnit.updatedAt,
       });
       if (cleanUnit.idempotencyKey) {
-        tx.set(this.db.collection(this.idempotencyCol).doc(encodeURIComponent(cleanUnit.idempotencyKey)), {
-          unitId: cleanUnit.unitId,
-          createdAt: cleanUnit.createdAt,
-        });
+        tx.set(
+          this.db
+            .collection(this.idempotencyCol)
+            .doc(encodeURIComponent(cleanUnit.idempotencyKey)),
+          {
+            unitId: cleanUnit.unitId,
+            createdAt: cleanUnit.createdAt,
+          }
+        );
       }
       return { created: true, unit: cleanUnit };
     });
@@ -153,11 +183,28 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
   }
 
   async listUnits(): Promise<UnitRecord[]> {
-    const snap = await this.db
-      .collection(this.unitsCol)
-      .orderBy("createdAt", "desc")
-      .get();
-    return snap.docs.map((d) => d.data() as UnitRecord);
+    // Do NOT use Firestore orderBy("createdAt"), which silently omits any document
+    // missing a createdAt field. Read all unit docs from the authoritative collection
+    // and sort deterministically in memory.
+    const snap = await this.db.collection(this.unitsCol).get();
+    return snap.docs
+      .map((d) => {
+        const raw = d.data() as Partial<UnitRecord>;
+        return {
+          ...raw,
+          unitId: raw.unitId || d.id,
+          slug: typeof raw.slug === "string" ? raw.slug.trim().toLowerCase() : "",
+          name: raw.name || raw.displayName || d.id,
+          displayName: raw.displayName || raw.name || d.id,
+          unitAdminEmails: Array.isArray(raw.unitAdminEmails) ? raw.unitAdminEmails : [],
+        } as UnitRecord;
+      })
+      .sort((a, b) => {
+        const aTime = Date.parse(a.createdAt || a.updatedAt || "") || 0;
+        const bTime = Date.parse(b.createdAt || b.updatedAt || "") || 0;
+        if (bTime !== aTime) return bTime - aTime;
+        return a.unitId.localeCompare(b.unitId);
+      });
   }
 
   async saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void> {

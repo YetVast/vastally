@@ -5,8 +5,10 @@ import { resolveServerAuthContext } from "@/lib/auth/context";
 import { checkGitHubConnectionStatus } from "@/lib/github/github-storage-auth";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
+import type { UnitRecord } from "@/types/vmv";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function VmvAdminUnitsPage() {
   const resolved = await resolveServerAuthContext();
@@ -35,14 +37,33 @@ export default async function VmvAdminUnitsPage() {
     requestOrigin = undefined;
   }
 
-  const [units, storageStatus] = await Promise.all([
-    vmvPlatformService.listUnitsForVmvAdmin(resolved.context),
+  let initialUnits: UnitRecord[] = [];
+  let initialUnitsError = "";
+
+  const [unitsResult, storageStatus] = await Promise.all([
+    vmvPlatformService
+      .listUnitsForVmvAdmin(resolved.context)
+      .then((units) => ({ ok: true as const, units }))
+      .catch((err) => ({
+        ok: false as const,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Unable to load units from the authoritative database.",
+      })),
     checkGitHubConnectionStatus(requestOrigin, undefined, resolved.context.userId),
   ]);
 
+  if (unitsResult.ok) {
+    initialUnits = unitsResult.units;
+  } else {
+    initialUnitsError = unitsResult.error;
+  }
+
   return (
     <VmvUnitsListClient
-      initialUnits={units}
+      initialUnits={initialUnits}
+      initialUnitsError={initialUnitsError}
       initialGitHubStatus={storageStatus}
     />
   );

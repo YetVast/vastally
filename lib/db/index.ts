@@ -66,10 +66,22 @@ let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
 const unitDataPlanes = new Map<string, { fingerprint: string; plane: UnitDataPlane }>();
 
 function hasFirebase(): boolean {
-  return (
-    Boolean(process.env.FIREBASE_PROJECT_ID) &&
-    (Boolean(process.env.FIREBASE_CLIENT_EMAIL) || Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS))
-  );
+  const hasServiceAccount =
+    Boolean(process.env.FIREBASE_PROJECT_ID?.trim()) &&
+    Boolean(process.env.FIREBASE_CLIENT_EMAIL?.trim()) &&
+    Boolean(process.env.FIREBASE_PRIVATE_KEY?.trim());
+  const hasAdc = Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim());
+  return hasServiceAccount || hasAdc;
+}
+
+function createProductionPersistenceError(message: string, cause?: unknown): Error {
+  const err = new Error(message, cause !== undefined ? { cause } : undefined) as Error & {
+    status?: number;
+    code?: string;
+  };
+  err.status = 503;
+  err.code = "FIRESTORE_UNAVAILABLE";
+  return err;
 }
 
 type ResolvedBackend = "firestore" | "local-test-db" | "memory";
@@ -115,6 +127,28 @@ function createStore<T>(
 
 export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
   if (!currentVmvControlPlaneStore) {
+    // Production control plane MUST use authoritative Firestore persistence — never silently
+    // fall back to ephemeral per-instance memory on serverless deployments, which causes
+    // slug collisions, missing units in the listing, and 404s on subsequent navigations.
+    if (process.env.NODE_ENV === "production") {
+      if (!hasFirebase()) {
+        throw createProductionPersistenceError(
+          "Production Firestore persistence is not configured. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or GOOGLE_APPLICATION_CREDENTIALS)."
+        );
+      }
+      try {
+        currentVmvControlPlaneStore = new FirestoreVmvControlPlaneStore();
+      } catch (err) {
+        throw createProductionPersistenceError(
+          `Failed to initialize production Firestore control plane: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err
+        );
+      }
+      return currentVmvControlPlaneStore;
+    }
+
     currentVmvControlPlaneStore = createStore<IVmvControlPlaneStore>(
       "VmvControlPlaneStore",
       () => new FirestoreVmvControlPlaneStore(),

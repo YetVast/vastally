@@ -141,12 +141,15 @@ export function UnitEditorForm({
 
   const [isValidatingPreview, setIsValidatingPreview] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResuming, setIsResuming] = useState(false);
   const [formError, setFormError] = useState("");
+  const [recoverableUnit, setRecoverableUnit] = useState<{
+    unitId: string;
+    detailsUrl: string;
+  } | null>(null);
   const [formSuccess, setFormSuccess] = useState(
     createdSuccessBanner
-      ? actorRole === "VMV_ADMIN"
-        ? "Unit created and saved to Firestore and central GitHub storage."
-        : "Unit created and saved."
+      ? "Unit created and saved."
       : ""
   );
 
@@ -413,10 +416,20 @@ export function UnitEditorForm({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (data.recoverable && data.unitId && typeof data.detailsUrl === "string") {
+          setRecoverableUnit({
+            unitId: data.unitId,
+            detailsUrl: data.detailsUrl,
+          });
+        }
         throw new Error(data.error || "Failed to save unit configuration.");
       }
 
       const savedUnit: UnitRecord = data.unit;
+      if (!savedUnit || !savedUnit.unitId) {
+        throw new Error("Unit creation response did not include a persisted unit identifier.");
+      }
+      setRecoverableUnit(null);
       setUnit(savedUnit);
       setName(savedUnit.name);
       setSlug(savedUnit.slug);
@@ -443,22 +456,65 @@ export function UnitEditorForm({
       rotateIdempotencyKey();
 
       if (mode === "create") {
-        router.push(`/vmv-admin/editunit/${encodeURIComponent(savedUnit.unitId)}?created=1`);
+        const canonicalPath =
+          typeof data.detailsUrl === "string" &&
+          data.detailsUrl.startsWith("/vmv-admin/editunit/")
+            ? data.detailsUrl
+            : `/vmv-admin/editunit/${encodeURIComponent(savedUnit.unitId)}`;
+        const separator = canonicalPath.includes("?") ? "&" : "?";
+        router.push(`${canonicalPath}${separator}created=1`);
+        router.refresh();
         return;
       }
 
       setStep("edit");
-      setFormSuccess(
-        actorRole === "VMV_ADMIN"
-          ? "Unit updated and persisted to Firestore and central GitHub storage."
-          : "Unit updated and saved."
-      );
+      setFormSuccess("Unit updated and saved.");
       router.refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Failed to save unit.");
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);
+    }
+  };
+
+  const handleResumeProvisioning = async () => {
+    const targetUnitId = unit?.unitId || recoverableUnit?.unitId;
+    if (!targetUnitId || isResuming) return;
+    setIsResuming(true);
+    setFormError("");
+    setFormSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(targetUnitId)}/provision`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to resume unit provisioning.");
+      }
+      const provisionedUnit: UnitRecord = data.unit;
+      setUnit(provisionedUnit);
+      setRecoverableUnit(null);
+      if (mode === "create") {
+        const canonicalPath =
+          typeof data.detailsUrl === "string" &&
+          data.detailsUrl.startsWith("/vmv-admin/editunit/")
+            ? data.detailsUrl
+            : `/vmv-admin/editunit/${encodeURIComponent(provisionedUnit.unitId)}`;
+        const separator = canonicalPath.includes("?") ? "&" : "?";
+        router.push(`${canonicalPath}${separator}created=1`);
+        router.refresh();
+        return;
+      }
+      setFormSuccess("Unit provisioning completed and unit is now active.");
+      router.refresh();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Failed to resume unit provisioning."
+      );
+    } finally {
+      setIsResuming(false);
     }
   };
 
@@ -496,8 +552,52 @@ export function UnitEditorForm({
         <div className={styles.alertError} role="alert">
           <AlertCircle size={16} style={{ marginRight: "0.4rem", verticalAlign: "text-bottom" }} />
           {formError}
+          {recoverableUnit && (
+            <div style={{ marginTop: "0.6rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={isResuming}
+                onClick={() => void handleResumeProvisioning()}
+              >
+                {isResuming && <Loader2 size={14} />}
+                Resume Provisioning
+              </button>
+              <Link href={recoverableUnit.detailsUrl} className={styles.secondaryBtn}>
+                Open Unit Record
+              </Link>
+            </div>
+          )}
         </div>
       )}
+
+      {mode === "edit" &&
+        actorRole === "VMV_ADMIN" &&
+        unit &&
+        (unit.status === "PENDING_SETUP" ||
+          unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING") && (
+          <div className={styles.previewBanner} role="status">
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "0.1rem", color: "var(--warning)" }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+              <div>
+                <strong>Provisioning Pending:</strong>{" "}
+                {unit.provisioningState?.lastError ||
+                  "Central storage initialization has not completed for this unit."}
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={isResuming}
+                  onClick={() => void handleResumeProvisioning()}
+                >
+                  {isResuming && <Loader2 size={14} />}
+                  Resume Provisioning
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
       {isPreview && (
         <div className={styles.previewBanner} role="status">
@@ -775,9 +875,7 @@ export function UnitEditorForm({
               </div>
             </div>
             <span className={styles.fieldHint}>
-              {actorRole === "VMV_ADMIN"
-                ? "Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit's central GitHub folder."
-                : "Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit's secure central storage."}
+              Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit&apos;s secure central storage.
             </span>
           </div>
         </div>
