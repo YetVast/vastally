@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
+import { UnitLifecycleAndAdminsPanel } from "@/components/vmv/UnitLifecycleAndAdminsPanel";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import styles from "@/components/vmv/VmvAdmin.module.css";
@@ -59,16 +60,19 @@ export default async function VmvAdminEditUnitPage({
   }
 
   return (
-    <UnitEditorForm
-      mode="edit"
-      actorRole="VMV_ADMIN"
-      submitApiUrl={`/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}`}
-      initialUnit={unit}
-      createdSuccessBanner={
-        sp.created === "1" &&
-        unit.status === "ACTIVE" &&
-        unit.dataStoreConfig?.provisioningStatus === "READY"
-      }
-    />
+    <>
+      <UnitEditorForm
+        mode="edit"
+        actorRole="VMV_ADMIN"
+        submitApiUrl={`/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}`}
+        initialUnit={unit}
+        createdSuccessBanner={
+          sp.created === "1" &&
+          unit.status === "ACTIVE" &&
+          unit.dataStoreConfig?.provisioningStatus === "READY"
+        }
+      />
+      <UnitLifecycleAndAdminsPanel initialUnit={unit} />
+    </>
   );
 }

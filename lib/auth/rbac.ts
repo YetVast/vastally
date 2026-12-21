@@ -113,7 +113,8 @@ export async function resolvePlatformRoleAndUnits(
       const claimed = await store.claimUnitAdminAssignment(
         resolved.assignmentId,
         yvUserId,
-        email.trim().toLowerCase()
+        email.trim().toLowerCase(),
+        resolved.unitId
       );
       if (claimed) resolved = claimed;
     }
@@ -215,9 +216,13 @@ export function assertUnitAdminAccess(
     return;
   }
 
-  if (unit.status === "SUSPENDED" || unit.status === "ARCHIVED") {
+  if (
+    unit.status === "SUSPENDED" ||
+    unit.status === "ARCHIVED" ||
+    unit.status === "REJECTED"
+  ) {
     const error = new Error(`Unit "${unit.slug}" is currently ${unit.status.toLowerCase()}.`);
-    (error as unknown as { status: number }).status = 403;
+    (error as unknown as { status?: number }).status = 403;
     throw error;
   }
 

@@ -22,7 +22,10 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
     slug: DEFAULT_LEGACY_UNIT_SLUG,
     name: "VastAlliance",
     displayName: "VastAlliance",
+    unitAdmins: [],
     unitAdminEmails: [],
+    unitAdminYvUserIds: [],
+    activeUnitAdminYvUserIds: [],
     status: "ACTIVE",
     theme: {
       tagline: "Verified family & bio-data matchmaking unit",
@@ -36,6 +39,7 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
     createdAt: now,
     updatedAt: now,
     createdByUserId: "system",
+    createdByYvUserId: "system",
     activatedAt: now,
     isLegacyDefaultUnit: true,
   };
@@ -96,11 +100,13 @@ export function toPublicUnitSummary(unit: UnitRecord): PublicUnitSummary {
 
 export function assertUnitActiveForSeeker(unit: UnitRecord): void {
   if (unit.status !== "ACTIVE") {
-    const err = new Error(
+    const message =
       unit.status === "SUSPENDED"
         ? `${unit.displayName} is temporarily suspended.`
-        : `${unit.displayName} is not currently active.`
-    ) as Error & { status?: number };
+        : unit.status === "REJECTED"
+          ? `${unit.displayName} is not approved.`
+          : `${unit.displayName} is not currently active.`;
+    const err = new Error(message) as Error & { status?: number };
     err.status = 403;
     throw err;
   }

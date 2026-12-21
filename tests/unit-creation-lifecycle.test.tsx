@@ -147,7 +147,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     }
 
     // Listing API returns every created unit
-    const listRes = await unitsGet();
+    const listRes = await unitsGet(new NextRequest(`${APP_ORIGIN}/api/vmv-admin/units`));
     expect(listRes.status).toBe(200);
     const listJson = await listRes.json();
     expect(listJson.units).toHaveLength(fixtures.length);
@@ -275,7 +275,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
 
   it("reclaims orphaned slug index entries cleanly inside createUnitAtomic", async () => {
     const orphanSlug = "orphaned-slug-entry";
-    // Simulate orphaned slug index entry pointing to a nonexistent unitId
+    // Simulate orphaned legacy slug index entry with empty units (no separate index collection exists now)
     vmvStore.importSnapshot({
       units: {},
       unitSlugIndex: { [orphanSlug]: "unit_deleted_ghost_123" },
@@ -396,6 +396,9 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     resetAllStoresForTesting();
     const { getVmvControlPlaneStore } = await import("@/lib/db");
     const prevNodeEnv = process.env.NODE_ENV;
+    delete process.env.VMV_FIREBASE_PROJECT_ID;
+    delete process.env.VMV_FIREBASE_CLIENT_EMAIL;
+    delete process.env.VMV_FIREBASE_PRIVATE_KEY;
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.FIREBASE_CLIENT_EMAIL;
     delete process.env.FIREBASE_PRIVATE_KEY;

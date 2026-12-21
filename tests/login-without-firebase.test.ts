@@ -145,6 +145,9 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       NEXT_PUBLIC_APP_ORIGIN: APP_ORIGIN,
       YETVAST_VMV_ADMIN_USER_ID: VMV_ADMIN_ID,
     };
+    delete process.env.VMV_FIREBASE_PROJECT_ID;
+    delete process.env.VMV_FIREBASE_CLIENT_EMAIL;
+    delete process.env.VMV_FIREBASE_PRIVATE_KEY;
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.FIREBASE_CLIENT_EMAIL;
     delete process.env.FIREBASE_PRIVATE_KEY;
@@ -315,6 +318,31 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
 
   it("preserves UnitAdmin resolution and strict session revocation when VMV control-plane store IS configured", async () => {
     const vmvStore = new InMemoryVmvControlPlaneStore();
+    await vmvStore.createUnitAtomic({
+      unitId: "unit_demo_1",
+      slug: "demo-1",
+      name: "Demo Unit 1",
+      displayName: "Demo Unit 1",
+      unitAdmins: [],
+      unitAdminEmails: ["unitadmin@example.test"],
+      status: "ACTIVE",
+      theme: {},
+      features: {
+        publicFeedEnabled: true,
+        seekerOnboardingEnabled: true,
+        addProfileEnabled: true,
+        documentSubmissionsEnabled: true,
+        githubStorageEnabled: true,
+      },
+      dataStoreConfig: {
+        mode: "unit_scoped_firestore",
+        provisioningStatus: "READY",
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      createdByUserId: VMV_ADMIN_ID,
+      createdByYvUserId: VMV_ADMIN_ID,
+    });
     await vmvStore.saveUnitAdminAssignment({
       assignmentId: "UADM_TEST_1",
       unitId: "unit_demo_1",

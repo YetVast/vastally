@@ -388,13 +388,13 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     process.env.YETVAST_VMV_ADMIN_USER_IDS = "vmv_boss_01";
 
     mockSessionHolder.user = { ...vmvAdminUser, role: "ADMIN" };
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
     mockSessionHolder.user = vmvAdminUser;
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
 
     // 2. Comma-separated / invalid YETVAST_VMV_ADMIN_USER_ID MUST also fail closed!
     process.env.YETVAST_VMV_ADMIN_USER_ID = "vmv_boss_01,other_admin";
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
 
     // 3. Even with YETVAST_VMV_ADMIN_USER_ID missing, assigned UnitAdmin still works independently!
     delete process.env.YETVAST_VMV_ADMIN_USER_ID;
@@ -422,11 +422,11 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     await expect(VmvAdminCreateUnitPage()).rejects.toThrow(
       "NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin/editunit"
     );
-    expect((await unitsGet()).status).toBe(401);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(401);
 
     // 2. Seeker accessing VMVAdmin APIs -> 403
     mockSessionHolder.user = plainSeeker;
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
     expect(
       (
         await unitsPost(
@@ -888,6 +888,6 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     await revokeSessionById("sess_vmv_01", "vmv_boss_01", "signout");
     mockSessionHolder.user = vmvAdminUser;
     const { GET: unitsGet } = await import("@/app/api/vmv-admin/units/route");
-    expect((await unitsGet()).status).toBe(401);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(401);
   });
 });

@@ -19,12 +19,62 @@ import {
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type {
   CreateUnitInput,
+  ManageUnitAdminInput,
   PublicUnitSummary,
   SaveUnitInput,
   UnitAdminAssignmentRecord,
+  UnitAdminAssignmentStatus,
+  UnitAdminEntry,
   UnitRecord,
+  UnitStatus,
   UpdateUnitInput,
+  UpdateUnitStatusInput,
 } from "@/types/vmv";
+
+const ALLOWED_UNIT_STATUS_TRANSITIONS: Record<UnitStatus, ReadonlySet<UnitStatus>> = {
+  PENDING_SETUP: new Set<UnitStatus>(["PENDING_SETUP", "PENDING", "ACTIVE", "SUSPENDED", "REJECTED", "ARCHIVED"]),
+  PENDING: new Set<UnitStatus>(["PENDING", "PENDING_SETUP", "ACTIVE", "SUSPENDED", "REJECTED", "ARCHIVED"]),
+  ACTIVE: new Set<UnitStatus>(["ACTIVE", "SUSPENDED", "ARCHIVED"]),
+  SUSPENDED: new Set<UnitStatus>(["SUSPENDED", "ACTIVE", "ARCHIVED"]),
+  REJECTED: new Set<UnitStatus>(["REJECTED", "PENDING", "PENDING_SETUP", "ACTIVE", "ARCHIVED"]),
+  ARCHIVED: new Set<UnitStatus>(["ARCHIVED"]),
+};
+
+const VALID_UNIT_STATUSES = new Set<UnitStatus>([
+  "PENDING_SETUP",
+  "PENDING",
+  "ACTIVE",
+  "SUSPENDED",
+  "REJECTED",
+  "ARCHIVED",
+]);
+
+const VALID_UNIT_ADMIN_STATUSES = new Set<UnitAdminAssignmentStatus>([
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+]);
+
+const PROTECTED_UNIT_ADMIN_UPDATE_FIELDS = new Set([
+  "role",
+  "platformRole",
+  "assignedUnitIds",
+  "targetUnitId",
+  "status",
+  "provisioningState",
+  "dataStoreConfig",
+  "storageConfig",
+  "unitAdmins",
+  "unitAdminYvUserIds",
+  "activeUnitAdminYvUserIds",
+  "createdByUserId",
+  "createdByYvUserId",
+  "isLegacyDefaultUnit",
+  "idempotencyKey",
+  "githubFolderPath",
+  "githubUnitDataPath",
+  "githubBiodataFolderPath",
+]);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -245,7 +295,15 @@ export class VmvPlatformService {
         };
         await this.store.saveUnitAdminAssignment(revoked);
         if (prev.yvUserId) {
-          await revokeAllUserSessionsBefore(prev.yvUserId, "unit_admin_removed");
+          // Do not revoke a user's session globally when they still hold active
+          // UnitAdmin assignments on other units.
+          const remaining = await this.store.listAssignmentsForUser(prev.yvUserId, prev.email);
+          const stillActiveElsewhere = remaining.some(
+            (r) => r.status === "ACTIVE" && r.unitId !== unit.unitId
+          );
+          if (!stillActiveElsewhere) {
+            await revokeAllUserSessionsBefore(prev.yvUserId, "unit_admin_removed");
+          }
         }
       }
     }
@@ -570,17 +628,22 @@ export class VmvPlatformService {
       );
     }
 
-    // Stage 5: Mark unit ACTIVE once all required steps succeed.
+    // Stage 5: Mark unit ACTIVE once all required steps succeed — never override
+    // explicit business lifecycle states (SUSPENDED, REJECTED, ARCHIVED).
     const activatedNow = new Date().toISOString();
     const activatedUnit = await this.store.updateUnit(currentUnit.unitId, (current) => ({
       updated: {
         ...current,
-        status: current.status === "SUSPENDED" || current.status === "ARCHIVED"
-          ? current.status
-          : "ACTIVE",
+        status:
+          current.status === "SUSPENDED" ||
+          current.status === "ARCHIVED" ||
+          current.status === "REJECTED"
+            ? current.status
+            : "ACTIVE",
         activatedAt: current.activatedAt || activatedNow,
         updatedAt: activatedNow,
         updatedByUserId: actorUserId,
+        updatedByYvUserId: actorUserId,
         dataStoreConfig: {
           ...current.dataStoreConfig,
           githubRepoName: DATA_REPO_NAME,
@@ -727,14 +790,26 @@ export class VmvPlatformService {
       slug: slugCheck.slug,
       name,
       displayName: name,
+      ...(typeof input.description === "string" && input.description.trim()
+        ? { description: input.description.trim().slice(0, 500) }
+        : {}),
+      unitAdmins: [],
       unitAdminEmails,
-      ...(unitAdminPhone ? { unitAdminPhone, contactPhone: unitAdminPhone } : {}),
+      unitAdminYvUserIds: [],
+      activeUnitAdminYvUserIds: [],
+      ...(unitAdminPhone
+        ? {
+            unitAdminPhone,
+            contactPhone: unitAdminPhone,
+            contact: { phone: unitAdminPhone },
+          }
+        : {}),
       githubFolderPath: ghPaths.rootFolder,
       githubUnitDataPath: ghPaths.unitDataFilePath,
       githubBiodataFolderPath: ghPaths.biodataFolder,
       status: "PENDING_SETUP",
-      theme: {},
-      features: { ...DEFAULT_UNIT_FEATURES },
+      theme: input.theme ? { ...input.theme } : {},
+      features: { ...DEFAULT_UNIT_FEATURES, ...(input.features || {}) },
       dataStoreConfig: {
         mode: "unit_scoped_firestore",
         githubRepoName: DATA_REPO_NAME,
@@ -749,6 +824,7 @@ export class VmvPlatformService {
       createdAt: now,
       updatedAt: now,
       createdByUserId: actorUserId,
+      createdByYvUserId: actorUserId,
     };
 
     const createdRes = await this.store.createUnitAtomic(initialUnit);
@@ -810,16 +886,13 @@ export class VmvPlatformService {
       );
     }
 
-    if (
-      rawBody.role !== undefined ||
-      rawBody.platformRole !== undefined ||
-      rawBody.assignedUnitIds !== undefined ||
-      rawBody.targetUnitId !== undefined
-    ) {
-      throw createHttpError(
-        "Forbidden: Role or cross-unit assignment fields cannot be modified.",
-        403
-      );
+    for (const key of Object.keys(rawBody)) {
+      if (PROTECTED_UNIT_ADMIN_UPDATE_FIELDS.has(key)) {
+        throw createHttpError(
+          `Forbidden: Protected field "${key}" cannot be modified by UnitAdmin.`,
+          403
+        );
+      }
     }
 
     let existing = await this.store.getUnitById(unitId);
@@ -981,25 +1054,50 @@ export class VmvPlatformService {
           githubBiodataFolderPath: current.githubBiodataFolderPath || ghPaths.biodataFolder,
           updatedAt: now,
           updatedByUserId: actorUserId,
+          updatedByYvUserId: actorUserId,
         };
+
+        if (typeof input.description === "string") {
+          const desc = input.description.trim().slice(0, 500);
+          if (desc) {
+            next.description = desc;
+          } else {
+            delete next.description;
+          }
+        }
 
         if (unitAdminPhone) {
           next.unitAdminPhone = unitAdminPhone;
           next.contactPhone = unitAdminPhone;
+          next.contact = { ...(current.contact || {}), phone: unitAdminPhone };
         } else {
           delete next.unitAdminPhone;
           delete next.contactPhone;
+          if (current.contact) {
+            const nextContact = { ...current.contact };
+            delete nextContact.phone;
+            if (Object.keys(nextContact).length > 0) {
+              next.contact = nextContact;
+            } else {
+              delete next.contact;
+            }
+          }
         }
 
+        const nextBranding = { ...(current.branding || {}) };
         if (ghResult.brideSelectionImagePath) {
           next.brideSelectionImagePath = ghResult.brideSelectionImagePath;
           next.brideSelectionImageUrl = getGitHubContentProxyUrl(
             ghResult.brideSelectionImagePath,
             nextUnitScope
           );
+          nextBranding.brideSelectionImagePath = next.brideSelectionImagePath;
+          nextBranding.brideSelectionImageUrl = next.brideSelectionImageUrl;
         } else {
           delete next.brideSelectionImagePath;
           delete next.brideSelectionImageUrl;
+          delete nextBranding.brideSelectionImagePath;
+          delete nextBranding.brideSelectionImageUrl;
         }
 
         if (ghResult.groomSelectionImagePath) {
@@ -1008,9 +1106,19 @@ export class VmvPlatformService {
             ghResult.groomSelectionImagePath,
             nextUnitScope
           );
+          nextBranding.groomSelectionImagePath = next.groomSelectionImagePath;
+          nextBranding.groomSelectionImageUrl = next.groomSelectionImageUrl;
         } else {
           delete next.groomSelectionImagePath;
           delete next.groomSelectionImageUrl;
+          delete nextBranding.groomSelectionImagePath;
+          delete nextBranding.groomSelectionImageUrl;
+        }
+
+        if (Object.keys(nextBranding).length > 0) {
+          next.branding = nextBranding;
+        } else {
+          delete next.branding;
         }
 
         return { updated: next };
@@ -1028,6 +1136,256 @@ export class VmvPlatformService {
       await rollbackUnitGitHubPaths(ghResult.uploadedPaths);
       throw err;
     }
+  }
+
+  /**
+   * Transitions a unit's business lifecycle `status` inside its single `vmv_units` document.
+   * Strictly keeps `provisioningState` (technical setup progress) untouched.
+   */
+  async transitionUnitStatus(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    input: UpdateUnitStatusInput
+  ): Promise<UnitRecord> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const nextStatus = input?.status;
+
+    if (!nextStatus || !VALID_UNIT_STATUSES.has(nextStatus)) {
+      throw createHttpError(
+        `Invalid unit status "${String(nextStatus)}". Allowed: ${Array.from(VALID_UNIT_STATUSES).join(", ")}.`,
+        400
+      );
+    }
+
+    const { actorUserId } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    return this.store.updateUnit(resolvedUnitId, (current) => {
+      const allowed = ALLOWED_UNIT_STATUS_TRANSITIONS[current.status];
+      if (!allowed || !allowed.has(nextStatus)) {
+        throw createHttpError(
+          `Invalid lifecycle transition from "${current.status}" to "${nextStatus}".`,
+          409
+        );
+      }
+
+      const updated: UnitRecord = {
+        ...current,
+        status: nextStatus,
+        updatedAt: now,
+        updatedByUserId: actorUserId,
+        updatedByYvUserId: actorUserId,
+        ...(nextStatus === "ACTIVE" && !current.activatedAt ? { activatedAt: now } : {}),
+        // Preserve technical provisioningState verbatim
+        ...(current.provisioningState ? { provisioningState: { ...current.provisioningState } } : {}),
+      };
+
+      return { updated };
+    });
+  }
+
+  /**
+   * Reads the embedded `unitAdmins[]` entries directly from `vmv_units/{unitId}`.
+   */
+  async listUnitAdminsForUnit(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string
+  ): Promise<UnitAdminEntry[]> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const unit = await this.store.getUnitById(resolvedUnitId);
+    if (!unit) {
+      throw createHttpError("Unit not found.", 404);
+    }
+    return unit.unitAdmins || [];
+  }
+
+  /**
+   * Adds or assigns a UnitAdmin directly inside `vmv_units/{unitId}.unitAdmins`.
+   * Prevents duplicate assignments within the unit and never trusts client-supplied
+   * `assignedByYvUserId`.
+   */
+  async addOrAssignUnitAdmin(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    input: ManageUnitAdminInput
+  ): Promise<{ unit: UnitRecord; assignment: UnitAdminAssignmentRecord }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const unit = await this.store.getUnitById(resolvedUnitId);
+    if (!unit) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+    const yvUserId =
+      typeof input.yvUserId === "string" && input.yvUserId.trim()
+        ? input.yvUserId.trim()
+        : null;
+
+    if (!email && !yvUserId) {
+      throw createHttpError(
+        "A valid email address or verified Yet Vast user ID is required.",
+        400
+      );
+    }
+    if (email && !EMAIL_REGEX.test(email)) {
+      throw createHttpError(`Invalid UnitAdmin email address: "${email}".`, 400);
+    }
+
+    const desiredStatus: UnitAdminAssignmentStatus = input.status || "ACTIVE";
+    if (!VALID_UNIT_ADMIN_STATUSES.has(desiredStatus)) {
+      throw createHttpError(`Invalid UnitAdmin status: "${String(input.status)}".`, 400);
+    }
+
+    const existingEntries = unit.unitAdmins || [];
+    const duplicate = existingEntries.find((entry) => {
+      const sameUid = Boolean(yvUserId && entry.yvUserId && entry.yvUserId.toLowerCase() === yvUserId.toLowerCase());
+      const sameEmail = Boolean(email && entry.email && entry.email.toLowerCase() === email);
+      return sameUid || sameEmail;
+    });
+
+    if (duplicate && duplicate.status === "ACTIVE" && desiredStatus === "ACTIVE") {
+      throw createHttpError(
+        "This user is already assigned as an active UnitAdmin for this unit.",
+        409
+      );
+    }
+
+    const { actorUserId, actorName } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+    const displayName =
+      typeof input.displayName === "string" && input.displayName.trim()
+        ? input.displayName.trim().slice(0, 120)
+        : duplicate?.displayName || email || yvUserId || "UnitAdmin";
+
+    const assignment: UnitAdminAssignmentRecord = {
+      assignmentId:
+        duplicate?.assignmentId ||
+        `UADM_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
+      unitId: unit.unitId,
+      unitSlug: unit.slug,
+      yvUserId: yvUserId ?? duplicate?.yvUserId ?? null,
+      email: email || duplicate?.email || "",
+      displayName,
+      status: desiredStatus,
+      assignedByUserId: duplicate?.assignedByYvUserId || actorUserId,
+      assignedByName: duplicate?.assignedByName || actorName,
+      assignedAt: duplicate?.assignedAt || now,
+      updatedAt: now,
+      ...(desiredStatus !== "ACTIVE"
+        ? {
+            revokedAt: now,
+            revocationReason: input.reason || "updated_by_vmv_admin",
+          }
+        : {}),
+    };
+
+    await this.store.saveUnitAdminAssignment(assignment);
+    const updatedUnit = (await this.store.getUnitById(unit.unitId))!;
+    return { unit: updatedUnit, assignment };
+  }
+
+  /**
+   * Updates, suspends, reactivates, or revokes a single UnitAdmin assignment inside
+   * `vmv_units/{unitId}.unitAdmins`. Never affects assignments in other unit documents.
+   */
+  async updateUnitAdminAssignment(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    input: ManageUnitAdminInput
+  ): Promise<{ unit: UnitRecord; assignment: UnitAdminAssignmentRecord }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const assignmentId = input.assignmentId?.trim();
+    if (!assignmentId) {
+      throw createHttpError("assignmentId is required.", 400);
+    }
+
+    const unit = await this.store.getUnitById(resolvedUnitId);
+    if (!unit) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const existing = (unit.unitAdmins || []).find((e) => e.assignmentId === assignmentId);
+    if (!existing) {
+      throw createHttpError("UnitAdmin assignment not found in this unit.", 404);
+    }
+
+    const nextStatus = input.status ?? existing.status;
+    if (!VALID_UNIT_ADMIN_STATUSES.has(nextStatus)) {
+      throw createHttpError(`Invalid UnitAdmin status: "${String(nextStatus)}".`, 400);
+    }
+
+    const { actorUserId, actorName } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    const assignment: UnitAdminAssignmentRecord = {
+      assignmentId: existing.assignmentId,
+      unitId: unit.unitId,
+      unitSlug: unit.slug,
+      yvUserId:
+        input.yvUserId !== undefined
+          ? (input.yvUserId ? input.yvUserId.trim() : null)
+          : existing.yvUserId,
+      email:
+        typeof input.email === "string" && input.email.trim()
+          ? input.email.trim().toLowerCase()
+          : existing.email,
+      displayName:
+        typeof input.displayName === "string" && input.displayName.trim()
+          ? input.displayName.trim().slice(0, 120)
+          : existing.displayName,
+      status: nextStatus,
+      assignedByUserId: existing.assignedByYvUserId || actorUserId,
+      assignedByName: existing.assignedByName || actorName,
+      assignedAt: existing.assignedAt,
+      updatedAt: now,
+      ...(nextStatus !== "ACTIVE"
+        ? {
+            revokedAt: now,
+            revocationReason: input.reason || `status_set_to_${nextStatus.toLowerCase()}`,
+          }
+        : {}),
+    };
+
+    if (assignment.email && !EMAIL_REGEX.test(assignment.email)) {
+      throw createHttpError(`Invalid UnitAdmin email address: "${assignment.email}".`, 400);
+    }
+
+    await this.store.saveUnitAdminAssignment(assignment);
+    const updatedUnit = (await this.store.getUnitById(unit.unitId))!;
+    return { unit: updatedUnit, assignment };
+  }
+
+  /**
+   * Removes a UnitAdmin assignment from `vmv_units/{unitId}.unitAdmins` only.
+   * Does not affect assignments for the same user in any other unit document.
+   */
+  async removeUnitAdmin(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    assignmentId: string
+  ): Promise<{ unit: UnitRecord; removed: UnitAdminEntry }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    const trimmedId = assignmentId.trim();
+    if (!trimmedId) {
+      throw createHttpError("assignmentId is required.", 400);
+    }
+
+    if (!this.store.removeUnitAdminFromUnit) {
+      throw createHttpError("Store does not support removing UnitAdmin entries.", 500);
+    }
+
+    const removed = await this.store.removeUnitAdminFromUnit(resolvedUnitId, trimmedId);
+    if (!removed) {
+      throw createHttpError("UnitAdmin assignment not found in this unit.", 404);
+    }
+
+    const updatedUnit = (await this.store.getUnitById(resolvedUnitId))!;
+    return { unit: updatedUnit, removed };
   }
 }
 

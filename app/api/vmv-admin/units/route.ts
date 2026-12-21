@@ -5,12 +5,28 @@ import type { CreateUnitInput } from "@/types/vmv";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const auth = await requireVmvAdminApi();
   if (!auth.ok) return auth.response;
 
   try {
-    const units = await vmvPlatformService.listUnitsForVmvAdmin(auth.ctx);
+    let units = await vmvPlatformService.listUnitsForVmvAdmin(auth.ctx);
+    const search = request?.nextUrl?.searchParams?.get("q")?.trim().toLowerCase();
+    const statusFilter = request?.nextUrl?.searchParams?.get("status")?.trim().toUpperCase();
+
+    if (search) {
+      units = units.filter(
+        (u) =>
+          u.name.toLowerCase().includes(search) ||
+          u.slug.toLowerCase().includes(search) ||
+          u.unitId.toLowerCase().includes(search) ||
+          (u.unitAdminEmails || []).some((e) => e.toLowerCase().includes(search))
+      );
+    }
+    if (statusFilter && statusFilter !== "ALL") {
+      units = units.filter((u) => u.status === statusFilter);
+    }
+
     return NextResponse.json(
       { units },
       { status: 200, headers: { "Cache-Control": "no-store" } }

@@ -7,6 +7,15 @@ service cloud.firestore {
     // including `seekers` and `seeker_name_index`.
     // All profile, seeker, configuration, and moderation reads/writes are executed strictly
     // via Firebase Admin SDK on the trusted Next.js server authority.
+    // VMV Single-Collection Control Plane Security Policy
+    // `vmv_units` stores one document per unit (including embedded `unitAdmins[]`).
+    // Because Firebase Admin SDK bypasses Security Rules, all RBAC and authorization
+    // are enforced strictly in Next.js server routes/services; direct browser access
+    // is completely denied.
+    match /vmv_units/{unitId} {
+      allow read, write: if false;
+    }
+
     match /seekers/{seekerId} {
       allow read, write: if false;
     }

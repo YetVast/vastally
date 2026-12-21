@@ -26,8 +26,8 @@ interface VmvUnitsListClientProps {
 
 function badgeClassForStatus(status: UnitRecord["status"]): string {
   if (status === "ACTIVE") return styles.badgeSuccess;
-  if (status === "PENDING_SETUP") return styles.badgeWarning;
-  if (status === "SUSPENDED") return styles.badgeDanger;
+  if (status === "PENDING_SETUP" || status === "PENDING") return styles.badgeWarning;
+  if (status === "SUSPENDED" || status === "REJECTED") return styles.badgeDanger;
   return styles.badgeNeutral;
 }
 
@@ -67,6 +67,27 @@ export function VmvUnitsListClient({
   const [unitsError, setUnitsError] = useState(initialUnitsError);
   const [isLoadingUnits, setIsLoadingUnits] = useState(false);
   const [resumingUnitId, setResumingUnitId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredUnits = units.filter((unit) => {
+    if (statusFilter !== "ALL" && unit.status !== statusFilter) {
+      return false;
+    }
+    if (!normalizedSearch) return true;
+    return (
+      unit.name.toLowerCase().includes(normalizedSearch) ||
+      unit.slug.toLowerCase().includes(normalizedSearch) ||
+      unit.unitId.toLowerCase().includes(normalizedSearch) ||
+      (unit.unitAdminEmails || []).some((e) => e.toLowerCase().includes(normalizedSearch)) ||
+      (unit.unitAdmins || []).some(
+        (a) =>
+          a.email.toLowerCase().includes(normalizedSearch) ||
+          (a.yvUserId || "").toLowerCase().includes(normalizedSearch)
+      )
+    );
+  });
 
   const [storageStatus, setStorageStatus] =
     useState<GitHubConnectionStatusDto>(initialGitHubStatus);
@@ -285,58 +306,93 @@ export function VmvUnitsListClient({
           </div>
         </section>
       ) : (
-        <section className={styles.unitListGrid} aria-label="Matrimony units">
-          {units.map((unit) => {
-            const needsResume =
-              unit.status === "PENDING_SETUP" ||
-              unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING";
-            const detailsHref = `/vmv-admin/editunit/${encodeURIComponent(unit.unitId)}`;
-            return (
-              <div key={unit.unitId} className={styles.unitCardLink}>
-                <Link
-                  href={detailsHref}
-                  className={styles.unitCardMain}
-                  style={{ textDecoration: "none", color: "inherit", flex: 1 }}
-                >
-                  <div className={styles.unitCardTitleRow}>
-                    <h2 className={styles.unitCardName}>{unit.name}</h2>
-                    <code className={styles.monoCode}>/{unit.slug}</code>
-                    <span className={`${styles.badge} ${badgeClassForStatus(unit.status)}`}>
-                      {unit.status}
-                    </span>
-                  </div>
-                  <p className={styles.unitCardEmails}>
-                    <strong>UnitAdmins:</strong>{" "}
-                    {unit.unitAdminEmails && unit.unitAdminEmails.length > 0
-                      ? unit.unitAdminEmails.join(", ")
-                      : "No UnitAdmin email configured"}
-                    {unit.unitAdminPhone ? ` · Phone: ${unit.unitAdminPhone}` : ""}
-                  </p>
-                  {needsResume && unit.provisioningState?.lastError && (
-                    <p style={{ margin: "0.25rem 0 0", fontSize: "0.8rem", color: "var(--danger)" }}>
-                      Provisioning pending: {unit.provisioningState.lastError}
-                    </p>
-                  )}
-                </Link>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  {needsResume && (
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      disabled={resumingUnitId === unit.unitId}
-                      onClick={() => void handleResumeUnitProvisioning(unit.unitId)}
+        <section style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }} aria-label="Matrimony units">
+          <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="search"
+              className={styles.input}
+              style={{ flex: "1 1 240px", maxWidth: "380px" }}
+              placeholder="Search by name, slug, ID, or UnitAdmin..."
+              aria-label="Search units"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <select
+              className={styles.input}
+              style={{ width: "auto", minWidth: "160px" }}
+              aria-label="Filter units by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="PENDING_SETUP">PENDING_SETUP</option>
+              <option value="PENDING">PENDING</option>
+              <option value="SUSPENDED">SUSPENDED</option>
+              <option value="REJECTED">REJECTED</option>
+              <option value="ARCHIVED">ARCHIVED</option>
+            </select>
+          </div>
+
+          {filteredUnits.length === 0 ? (
+            <section className={styles.card}>
+              <p className={styles.emptyText}>No units match the current search or status filter.</p>
+            </section>
+          ) : (
+            <div className={styles.unitListGrid}>
+              {filteredUnits.map((unit) => {
+                const needsResume =
+                  unit.status === "PENDING_SETUP" ||
+                  unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING";
+                const detailsHref = `/vmv-admin/editunit/${encodeURIComponent(unit.unitId)}`;
+                return (
+                  <div key={unit.unitId} className={styles.unitCardLink}>
+                    <Link
+                      href={detailsHref}
+                      className={styles.unitCardMain}
+                      style={{ textDecoration: "none", color: "inherit", flex: 1 }}
                     >
-                      {resumingUnitId === unit.unitId && <Loader2 size={14} />}
-                      Resume Provisioning
-                    </button>
-                  )}
-                  <Link href={detailsHref} className={styles.unitCardAction}>
-                    Manage Unit <ArrowRight size={15} />
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
+                      <div className={styles.unitCardTitleRow}>
+                        <h2 className={styles.unitCardName}>{unit.name}</h2>
+                        <code className={styles.monoCode}>/{unit.slug}</code>
+                        <span className={`${styles.badge} ${badgeClassForStatus(unit.status)}`}>
+                          {unit.status}
+                        </span>
+                      </div>
+                      <p className={styles.unitCardEmails}>
+                        <strong>UnitAdmins:</strong>{" "}
+                        {unit.unitAdminEmails && unit.unitAdminEmails.length > 0
+                          ? unit.unitAdminEmails.join(", ")
+                          : "No UnitAdmin email configured"}
+                        {unit.unitAdminPhone ? ` · Phone: ${unit.unitAdminPhone}` : ""}
+                      </p>
+                      {needsResume && unit.provisioningState?.lastError && (
+                        <p style={{ margin: "0.25rem 0 0", fontSize: "0.8rem", color: "var(--danger)" }}>
+                          Provisioning pending: {unit.provisioningState.lastError}
+                        </p>
+                      )}
+                    </Link>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      {needsResume && (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          disabled={resumingUnitId === unit.unitId}
+                          onClick={() => void handleResumeUnitProvisioning(unit.unitId)}
+                        >
+                          {resumingUnitId === unit.unitId && <Loader2 size={14} />}
+                          Resume Provisioning
+                        </button>
+                      )}
+                      <Link href={detailsHref} className={styles.unitCardAction}>
+                        Manage Unit <ArrowRight size={15} />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
     </>

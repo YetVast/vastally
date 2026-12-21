@@ -712,8 +712,19 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withReadStore((s) => s.listAssignmentsForUser(yvUserId, email));
   }
 
-  claimUnitAdminAssignment(assignmentId: string, yvUserId: string, expectedEmail: string) {
-    return this.withMutateStore((s) => s.claimUnitAdminAssignment(assignmentId, yvUserId, expectedEmail));
+  claimUnitAdminAssignment(
+    assignmentId: string,
+    yvUserId: string,
+    expectedEmail: string,
+    unitId?: string
+  ) {
+    return this.withMutateStore((s) =>
+      s.claimUnitAdminAssignment(assignmentId, yvUserId, expectedEmail, unitId)
+    );
+  }
+
+  removeUnitAdminFromUnit(unitId: string, assignmentId: string) {
+    return this.withMutateStore((s) => s.removeUnitAdminFromUnit(unitId, assignmentId));
   }
 
   saveSessionRevocation(record: SessionRevocationRecord) {

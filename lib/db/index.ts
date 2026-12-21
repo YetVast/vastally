@@ -22,7 +22,10 @@ import { FirestoreSeekerStore } from "./firestore-seeker-store";
 import { IVmvControlPlaneStore } from "./vmv-types";
 import { InMemoryVmvControlPlaneStore } from "./in-memory-vmv-store";
 import { FirestoreVmvControlPlaneStore } from "./firestore-vmv-store";
-import { resolveUnitFirestoreBinding } from "./firebase-registry";
+import {
+  hasVmvFirebaseConfig,
+  resolveUnitFirestoreBinding,
+} from "./firebase-registry";
 import {
   LocalFileConfigStore,
   LocalFileGitHubConnectionStore,
@@ -66,12 +69,12 @@ let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
 const unitDataPlanes = new Map<string, { fingerprint: string; plane: UnitDataPlane }>();
 
 function hasFirebase(): boolean {
-  const hasServiceAccount =
+  const hasLegacyServiceAccount =
     Boolean(process.env.FIREBASE_PROJECT_ID?.trim()) &&
     Boolean(process.env.FIREBASE_CLIENT_EMAIL?.trim()) &&
     Boolean(process.env.FIREBASE_PRIVATE_KEY?.trim());
   const hasAdc = Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim());
-  return hasServiceAccount || hasAdc;
+  return hasVmvFirebaseConfig() || hasLegacyServiceAccount || hasAdc;
 }
 
 function createProductionPersistenceError(message: string, cause?: unknown): Error {
@@ -131,14 +134,14 @@ function createStore<T>(
  * paths so Yet Vast Auth login never depends on VMV's own Firestore configuration.
  *
  * Production unit persistence (`getVmvControlPlaneStore()`) still fails closed
- * with 503 FIRESTORE_UNAVAILABLE when Firebase credentials are absent.
+ * with 503 FIRESTORE_UNAVAILABLE when VMV Firebase credentials are absent.
  */
 export function isVmvControlPlanePersistenceConfigured(): boolean {
   if (currentVmvControlPlaneStore) {
     return true;
   }
   if (process.env.NODE_ENV === "production") {
-    return hasFirebase();
+    return hasVmvFirebaseConfig();
   }
   return true;
 }
@@ -148,10 +151,12 @@ export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
     // Production control plane MUST use authoritative Firestore persistence — never silently
     // fall back to ephemeral per-instance memory on serverless deployments, which causes
     // slug collisions, missing units in the listing, and 404s on subsequent navigations.
+    // Strictly requires VMV_FIREBASE_* (or GOOGLE_APPLICATION_CREDENTIALS), avoiding conflicts
+    // with unrelated FIREBASE_* config belonging to other Yet Vast Solutions apps.
     if (process.env.NODE_ENV === "production") {
-      if (!hasFirebase()) {
+      if (!hasVmvFirebaseConfig()) {
         throw createProductionPersistenceError(
-          "Production Firestore persistence is not configured. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or GOOGLE_APPLICATION_CREDENTIALS)."
+          "Production Firestore persistence is not configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY (or GOOGLE_APPLICATION_CREDENTIALS)."
         );
       }
       try {
