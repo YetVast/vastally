@@ -28,6 +28,7 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
@@ -270,7 +271,7 @@ describe("VMV Firebase Single-Collection (`vmv_units`) Architecture", () => {
   let fakeFs: ReturnType<typeof createSingleCollectionFakeFirestore>;
   let store: FirestoreVmvControlPlaneStore;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env = {
       ...savedEnv,
       NODE_ENV: "test",
@@ -490,6 +491,12 @@ describe("VMV Firebase Single-Collection (`vmv_units`) Architecture", () => {
   });
 
   it("enforces strict RBAC across VMV_ADMIN, UNIT_ADMIN, and SEEKER APIs", async () => {
+    await registerActiveVmvAdminSession({
+      sessionId: vmvAdmin.sessionId!,
+      yvUserId: vmvAdmin.yvUserId,
+      issuedAt: vmvAdmin.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     await store.createUnitAtomic(makeUnit("unit_a", "unit-a", "Unit A", "ACTIVE"));
     await store.createUnitAtomic(makeUnit("unit_b", "unit-b", "Unit B", "ACTIVE"));
     await vmvPlatformService.addOrAssignUnitAdmin(vmvAdmin, "unit_a", {

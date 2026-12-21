@@ -4,6 +4,7 @@ import type {
   UnitAdminAssignmentStatus,
   UnitAdminEntry,
   UnitRecord,
+  VmvAdminActiveSessionRecord,
 } from "@/types/vmv";
 
 export interface IVmvControlPlaneStore {
@@ -51,6 +52,22 @@ export interface IVmvControlPlaneStore {
    */
   saveSessionRevocation(record: SessionRevocationRecord): Promise<void>;
   getSessionRevocation(key: string): Promise<SessionRevocationRecord | null>;
+
+  /**
+   * Atomic single active VMV Admin session state stored at `vmv_runtime_state/admin_session`.
+   * Stores only a SHA-256 hash of the active sessionId (never raw session IDs or tokens).
+   */
+  replaceActiveVmvAdminSession(params: {
+    sessionIdHash: string;
+    yvUserId: string;
+    issuedAt: string;
+    expiresAt: string;
+  }): Promise<VmvAdminActiveSessionRecord>;
+  getActiveVmvAdminSession(): Promise<VmvAdminActiveSessionRecord | null>;
+  clearActiveVmvAdminSessionIfMatches(
+    sessionIdHash: string,
+    reason?: string
+  ): Promise<boolean>;
 
   clearAll?(): Promise<void>;
 }

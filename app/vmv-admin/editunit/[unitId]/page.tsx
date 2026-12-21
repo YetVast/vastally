@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { UnitLifecycleAndAdminsPanel } from "@/components/vmv/UnitLifecycleAndAdminsPanel";
+import { VmvSessionEndedCard } from "@/components/vmv/VmvSessionEndedCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import styles from "@/components/vmv/VmvAdmin.module.css";
@@ -21,8 +22,17 @@ export default async function VmvAdminEditUnitPage({
   const resolved = await resolveServerAuthContext();
 
   if (!resolved.context) {
+    const returnTo = `/vmv-admin/editunit/${unitId}`;
+    if (resolved.sessionRevoked) {
+      return (
+        <VmvSessionEndedCard
+          reason={resolved.revocationReason}
+          returnTo={returnTo}
+        />
+      );
+    }
     redirect(
-      `/api/auth/signin?returnTo=${encodeURIComponent(`/vmv-admin/editunit/${unitId}`)}`
+      `/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`
     );
   }
   if (resolved.context.platformRole !== "VMV_ADMIN") {

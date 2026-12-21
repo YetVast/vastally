@@ -1,4 +1,6 @@
 import { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } from "@/lib/db";
+import { isVmvAdminUserId } from "@/lib/auth/rbac";
+import { validateActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import type { SessionValidityInfo, VastSessionUser } from "@/types/user";
 
 export async function revokeSessionById(
@@ -56,6 +58,19 @@ export async function evaluateSessionValidity(
   const expiresAtMs = typeof user.exp === "number" ? user.exp * 1000 : issuedAtMs + 7 * 24 * 60 * 60 * 1000;
   const issuedAt = new Date(issuedAtMs).toISOString();
   const expiresAt = new Date(expiresAtMs).toISOString();
+
+  if (typeof user.exp === "number" && expiresAtMs <= Date.now()) {
+    return {
+      sessionId,
+      assertionJti: user.assertionJti,
+      authKind: user.authKind,
+      issuedAt,
+      expiresAt,
+      isValid: false,
+      revoked: true,
+      revocationReason: "session_expired",
+    };
+  }
 
   // Do not let absent VMV Firestore credentials invalidate an already-verified
   // Yet Vast Auth session cookie. When VMV control-plane persistence IS configured,
@@ -125,6 +140,25 @@ export async function evaluateSessionValidity(
         isValid: false,
         revoked: true,
         revocationReason: userRec.reason || "user_access_revoked",
+      };
+    }
+  }
+
+  if (isVmvAdminUserId(user.yvUserId)) {
+    const activeCheck = await validateActiveVmvAdminSession({
+      yvUserId: user.yvUserId,
+      sessionId: user.sessionId,
+    });
+    if (!activeCheck.valid) {
+      return {
+        sessionId,
+        assertionJti: user.assertionJti,
+        authKind: user.authKind,
+        issuedAt,
+        expiresAt,
+        isValid: false,
+        revoked: true,
+        revocationReason: activeCheck.reason,
       };
     }
   }

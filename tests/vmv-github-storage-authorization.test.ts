@@ -29,6 +29,7 @@ import {
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import type { VastSessionUser } from "@/types/user";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
@@ -102,7 +103,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     sessionId: "sess_seeker_b",
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetAllStoresForTesting();
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSubmissionStoreForTesting(new InMemorySubmissionStore());
@@ -118,6 +119,12 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     process.env.YETVAST_AUTH_ORIGIN = AUTH_ORIGIN;
     process.env.NEXT_PUBLIC_APP_ORIGIN = APP_ORIGIN;
     process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
+    await registerActiveVmvAdminSession({
+      sessionId: vmvAdminUser.sessionId!,
+      yvUserId: vmvAdminUser.yvUserId,
+      issuedAt: vmvAdminUser.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     process.env.GITHUB_REPO_BRANCH = "main";
     mockSessionHolder.user = null;
   });

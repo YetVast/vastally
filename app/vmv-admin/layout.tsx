@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
+import { VmvSessionEndedCard } from "@/components/vmv/VmvSessionEndedCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import styles from "@/components/vmv/VmvAdmin.module.css";
 
@@ -13,6 +14,14 @@ export default async function VmvAdminLayout({
   const resolved = await resolveServerAuthContext();
 
   if (!resolved.context) {
+    if (resolved.sessionRevoked) {
+      return (
+        <VmvSessionEndedCard
+          reason={resolved.revocationReason}
+          returnTo="/vmv-admin"
+        />
+      );
+    }
     redirect("/api/auth/signin?returnTo=/vmv-admin");
   }
 

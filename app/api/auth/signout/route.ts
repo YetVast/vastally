@@ -6,6 +6,8 @@ import {
   verifySessionToken,
 } from "@/lib/auth/session";
 import { revokeSessionById } from "@/lib/auth/revocation";
+import { isVmvAdminUserId } from "@/lib/auth/rbac";
+import { clearActiveVmvAdminSessionIfMatches } from "@/lib/auth/vmv-admin-session";
 
 async function handleSignOut(request: NextRequest) {
   let origin: string;
@@ -19,6 +21,12 @@ async function handleSignOut(request: NextRequest) {
   if (rawSession) {
     const parsed = verifySessionToken(rawSession);
     if (parsed?.sessionId) {
+      if (isVmvAdminUserId(parsed.yvUserId)) {
+        await clearActiveVmvAdminSessionIfMatches(
+          parsed.sessionId,
+          "user_sign_out"
+        ).catch(() => {});
+      }
       await revokeSessionById(
         parsed.sessionId,
         "user_sign_out",

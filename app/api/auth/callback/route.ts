@@ -5,7 +5,8 @@ import {
   sanitizeRelativeReturnTo,
 } from "@/lib/auth/oauth";
 import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
-import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken, verifySessionToken } from "@/lib/auth/session";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -129,6 +130,23 @@ export async function GET(request: NextRequest) {
       assertionJti: assertion.jti,
       authKind: assertion.authKind,
     });
+
+    if (platformRole === "VMV_ADMIN") {
+      const signedPayload = verifySessionToken(sessionToken);
+      const issuedAt = signedPayload?.iat
+        ? new Date(signedPayload.iat * 1000).toISOString()
+        : new Date().toISOString();
+      const expiresAt = signedPayload?.exp
+        ? new Date(signedPayload.exp * 1000).toISOString()
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      await registerActiveVmvAdminSession({
+        sessionId,
+        yvUserId: assertion.yvUserId,
+        issuedAt,
+        expiresAt,
+      });
+    }
 
     const safeReturnTo =
       typeof flowData.returnTo === "string"

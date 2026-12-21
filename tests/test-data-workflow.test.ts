@@ -32,6 +32,7 @@ import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { issueCsrfToken } from "@/lib/auth/csrf";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import {
   assertSafeTestDataEnvironment,
   inspectTestDataEnvironment,
@@ -84,6 +85,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     email: "admin@yetvast.com",
     provider: "google",
     authenticatedAt: "2026-12-11T10:00:00Z",
+    sessionId: "sess_testdata_admin",
   };
 
   const otherAdminUser: VastSessionUser = {
@@ -141,6 +143,12 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     setConfigStoreForTesting(configStore);
     setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
     setVmvControlPlaneStoreForTesting(new InMemoryVmvControlPlaneStore());
+    await registerActiveVmvAdminSession({
+      sessionId: adminUser.sessionId!,
+      yvUserId: adminUser.yvUserId,
+      issuedAt: adminUser.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
 
     tempStorageDir = await fs.mkdtemp(path.join(os.tmpdir(), "vastally-testdata-"));
     setDocumentStorageForTesting(new LocalPrivateDocumentStorage(tempStorageDir));

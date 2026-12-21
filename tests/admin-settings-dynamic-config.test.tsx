@@ -31,6 +31,7 @@ import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { initiateCentralGitHubStorageConnect } from "@/lib/github/github-storage-auth";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import { VastSessionUser } from "@/types/user";
 
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -64,6 +65,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     email: "admin@yetvast.com",
     provider: "google",
     authenticatedAt: "2026-11-29T10:00:00Z",
+    sessionId: "sess_dyn_admin",
   };
 
   function setupCentralAuthority() {
@@ -298,6 +300,12 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       repoPrivate: true,
     });
     globalThis.fetch = mockCentral.fetchImpl;
+    await registerActiveVmvAdminSession({
+      sessionId: adminUser.sessionId!,
+      yvUserId: adminUser.yvUserId,
+      issuedAt: adminUser.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     mockSessionHolder.user = adminUser;
 
     // Render VMVAdmin units list Server Component directly with NEXT_PUBLIC_APP_ORIGIN & APP_ORIGIN deleted

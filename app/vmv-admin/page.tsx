@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
+import { VmvSessionEndedCard } from "@/components/vmv/VmvSessionEndedCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { checkGitHubConnectionStatus } from "@/lib/github/github-storage-auth";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
@@ -13,6 +14,14 @@ export const revalidate = 0;
 export default async function VmvAdminUnitsPage() {
   const resolved = await resolveServerAuthContext();
   if (!resolved.context) {
+    if (resolved.sessionRevoked) {
+      return (
+        <VmvSessionEndedCard
+          reason={resolved.revocationReason}
+          returnTo="/vmv-admin"
+        />
+      );
+    }
     redirect("/api/auth/signin?returnTo=/vmv-admin");
   }
   if (resolved.context.platformRole !== "VMV_ADMIN") {

@@ -182,7 +182,10 @@ export function assertVmvAdmin(
       (error as unknown as { status: number }).status = 401;
       throw error;
     }
-    if (userOrContext.platformRole !== "VMV_ADMIN") {
+    if (
+      userOrContext.platformRole !== "VMV_ADMIN" ||
+      !isVmvAdminUserId(userOrContext.userId)
+    ) {
       const error = new Error("Forbidden: VMVAdmin privileges required.");
       (error as unknown as { status: number }).status = 403;
       throw error;
@@ -191,7 +194,7 @@ export function assertVmvAdmin(
   }
 
   assertAuthenticated(userOrContext);
-  if (userOrContext.role !== "VMV_ADMIN" && !isVmvAdminUserId(userOrContext.yvUserId)) {
+  if (!isVmvAdminUserId(userOrContext.yvUserId)) {
     const error = new Error("Forbidden: VMVAdmin privileges required.");
     (error as unknown as { status: number }).status = 403;
     throw error;

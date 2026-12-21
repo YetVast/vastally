@@ -29,6 +29,7 @@ export interface ResolvedServerAuthResult {
   unit: UnitRecord | null;
   unitNotFound: boolean;
   sessionRevoked: boolean;
+  revocationReason?: string;
 }
 
 /**
@@ -74,6 +75,9 @@ export async function resolveServerAuthContext(
       unit,
       unitNotFound,
       sessionRevoked: true,
+      ...(sessionValidity.revocationReason
+        ? { revocationReason: sessionValidity.revocationReason }
+        : {}),
     };
   }
 

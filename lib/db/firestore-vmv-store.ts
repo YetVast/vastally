@@ -4,6 +4,7 @@ import type {
   UnitAdminAssignmentStatus,
   UnitAdminEntry,
   UnitRecord,
+  VmvAdminActiveSessionRecord,
 } from "@/types/vmv";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 import { getVmvFirestore } from "./firebase-registry";
@@ -31,6 +32,9 @@ import {
  * - Never creates slug-index, UnitAdmin, application, idempotency, settings,
  *   audit-log, or session-revocation collections, nor any `recordType` discriminator.
  */
+export const VMV_RUNTIME_STATE_COLLECTION = "vmv_runtime_state" as const;
+export const VMV_ADMIN_SESSION_DOC_ID = "admin_session" as const;
+
 export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
   private db: FirebaseFirestore.Firestore;
   private readonly unitsCol = VMV_UNITS_COLLECTION;
@@ -42,6 +46,10 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
 
   private unitsRef() {
     return this.db.collection(this.unitsCol);
+  }
+
+  private adminSessionRef() {
+    return this.db.collection(VMV_RUNTIME_STATE_COLLECTION).doc(VMV_ADMIN_SESSION_DOC_ID);
   }
 
   async createUnitAtomic(unit: UnitRecord): Promise<{
@@ -411,5 +419,66 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
 
   async getSessionRevocation(_key: string): Promise<SessionRevocationRecord | null> {
     return null;
+  }
+
+  async replaceActiveVmvAdminSession(params: {
+    sessionIdHash: string;
+    yvUserId: string;
+    issuedAt: string;
+    expiresAt: string;
+  }): Promise<VmvAdminActiveSessionRecord> {
+    const ref = this.adminSessionRef();
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const prev = snap.exists
+        ? (snap.data() as Partial<VmvAdminActiveSessionRecord>)
+        : undefined;
+      const nextGeneration = (typeof prev?.generation === "number" ? prev.generation : 0) + 1;
+      const record: VmvAdminActiveSessionRecord = {
+        activeSessionIdHash: params.sessionIdHash,
+        yvUserId: params.yvUserId,
+        issuedAt: params.issuedAt,
+        expiresAt: params.expiresAt,
+        updatedAt: new Date().toISOString(),
+        generation: nextGeneration,
+      };
+      tx.set(ref, record);
+      return record;
+    });
+  }
+
+  async getActiveVmvAdminSession(): Promise<VmvAdminActiveSessionRecord | null> {
+    const snap = await this.adminSessionRef().get();
+    if (!snap.exists) return null;
+    const data = snap.data() as Partial<VmvAdminActiveSessionRecord> | undefined;
+    if (!data?.activeSessionIdHash || !data.yvUserId || !data.expiresAt) {
+      return null;
+    }
+    return {
+      activeSessionIdHash: data.activeSessionIdHash,
+      yvUserId: data.yvUserId,
+      issuedAt: data.issuedAt || data.updatedAt || "",
+      expiresAt: data.expiresAt,
+      updatedAt: data.updatedAt || data.issuedAt || "",
+      generation: typeof data.generation === "number" ? data.generation : 1,
+    };
+  }
+
+  async clearActiveVmvAdminSessionIfMatches(
+    sessionIdHash: string,
+    _reason?: string
+  ): Promise<boolean> {
+    if (!sessionIdHash) return false;
+    const ref = this.adminSessionRef();
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const data = snap.data() as Partial<VmvAdminActiveSessionRecord> | undefined;
+      if (!data?.activeSessionIdHash || data.activeSessionIdHash !== sessionIdHash) {
+        return false;
+      }
+      tx.delete(ref);
+      return true;
+    });
   }
 }

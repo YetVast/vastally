@@ -31,6 +31,7 @@ import {
 } from "@/lib/github/github-storage";
 import { VastSessionUser } from "@/types/user";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
 
@@ -50,6 +51,7 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
     email: "admin@yetvast.com",
     provider: "google",
     authenticatedAt: "2026-12-21T08:00:00Z",
+    sessionId: "sess_central_admin",
   };
 
   const seekerA: VastSessionUser = {
@@ -102,6 +104,12 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
       assignedOwner: "yetvasts",
     });
     globalThis.fetch = mockCentral.fetchImpl;
+    await registerActiveVmvAdminSession({
+      sessionId: adminUser.sessionId!,
+      yvUserId: adminUser.yvUserId,
+      issuedAt: adminUser.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     mockSessionHolder.user = adminUser;
 
     const connectRes = await connectRoute(new NextRequest("http://localhost:3000/api/github/connect"));

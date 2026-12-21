@@ -4,6 +4,7 @@ import type {
   UnitAdminAssignmentStatus,
   UnitAdminEntry,
   UnitRecord,
+  VmvAdminActiveSessionRecord,
 } from "@/types/vmv";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 import {
@@ -23,6 +24,7 @@ export interface VmvControlPlaneSnapshot {
   /** @deprecated Legacy snapshot compatibility only; folded into unit.unitAdmins on import. */
   unitAdmins?: Record<string, UnitAdminAssignmentRecord>;
   sessionRevocations?: Record<string, SessionRevocationRecord>;
+  activeVmvAdminSession?: VmvAdminActiveSessionRecord | null;
   /** @deprecated Stored directly on unit.idempotencyKey. */
   idempotencyKeys?: Record<string, string>;
 }
@@ -35,6 +37,7 @@ export interface VmvControlPlaneSnapshot {
 export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   private units = new Map<string, UnitRecord>();
   private sessionRevocations = new Map<string, SessionRevocationRecord>();
+  private activeVmvAdminSession: VmvAdminActiveSessionRecord | null = null;
   private mutexChain: Promise<void> = Promise.resolve();
 
   private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -74,6 +77,9 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
       sessionRevocations: Object.fromEntries(
         Array.from(this.sessionRevocations.entries()).map(([k, v]) => [k, this.clone(v)])
       ),
+      activeVmvAdminSession: this.activeVmvAdminSession
+        ? this.clone(this.activeVmvAdminSession)
+        : null,
       idempotencyKeys: idemKeys,
     };
   }
@@ -81,6 +87,9 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   importSnapshot(data?: Partial<VmvControlPlaneSnapshot> | null): void {
     this.units.clear();
     this.sessionRevocations.clear();
+    this.activeVmvAdminSession = data?.activeVmvAdminSession
+      ? this.clone(data.activeVmvAdminSession)
+      : null;
 
     for (const [k, v] of Object.entries(data?.units || {})) {
       this.units.set(k, this.clone(normalizeUnitDocument(k, v)));
@@ -405,8 +414,51 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     return rec ? this.clone(rec) : null;
   }
 
+  async replaceActiveVmvAdminSession(params: {
+    sessionIdHash: string;
+    yvUserId: string;
+    issuedAt: string;
+    expiresAt: string;
+  }): Promise<VmvAdminActiveSessionRecord> {
+    return this.runSerialized(() => {
+      const nextGeneration = (this.activeVmvAdminSession?.generation ?? 0) + 1;
+      const record: VmvAdminActiveSessionRecord = {
+        activeSessionIdHash: params.sessionIdHash,
+        yvUserId: params.yvUserId,
+        issuedAt: params.issuedAt,
+        expiresAt: params.expiresAt,
+        updatedAt: new Date().toISOString(),
+        generation: nextGeneration,
+      };
+      this.activeVmvAdminSession = this.clone(record);
+      return this.clone(record);
+    });
+  }
+
+  async getActiveVmvAdminSession(): Promise<VmvAdminActiveSessionRecord | null> {
+    return this.activeVmvAdminSession ? this.clone(this.activeVmvAdminSession) : null;
+  }
+
+  async clearActiveVmvAdminSessionIfMatches(
+    sessionIdHash: string,
+    _reason?: string
+  ): Promise<boolean> {
+    return this.runSerialized(() => {
+      if (
+        !sessionIdHash ||
+        !this.activeVmvAdminSession ||
+        this.activeVmvAdminSession.activeSessionIdHash !== sessionIdHash
+      ) {
+        return false;
+      }
+      this.activeVmvAdminSession = null;
+      return true;
+    });
+  }
+
   async clearAll(): Promise<void> {
     this.units.clear();
     this.sessionRevocations.clear();
+    this.activeVmvAdminSession = null;
   }
 }

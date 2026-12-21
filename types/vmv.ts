@@ -178,6 +178,26 @@ export interface SessionRevocationRecord {
   reason?: string;
 }
 
+/**
+ * Single server-side state record enforcing at most one active VMV Admin session
+ * across all browser tabs, devices, and server instances.
+ * Persisted at `vmv_runtime_state/admin_session` (never inside `vmv_units`).
+ */
+export interface VmvAdminActiveSessionRecord {
+  /** SHA-256 hex digest of the active sessionId (never stores raw sessionId or token) */
+  activeSessionIdHash: string;
+  /** Canonical Yet Vast user ID of the single authorized VMV Admin */
+  yvUserId: string;
+  /** ISO UTC timestamp when this session became active */
+  issuedAt: string;
+  /** ISO UTC timestamp when this session expires */
+  expiresAt: string;
+  /** ISO UTC timestamp of the last atomic transition */
+  updatedAt: string;
+  /** Monotonic generation incremented on every atomic replacement */
+  generation: number;
+}
+
 export interface SaveUnitInput {
   name: string;
   slug: string;

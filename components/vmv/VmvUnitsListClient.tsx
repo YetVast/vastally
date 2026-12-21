@@ -94,6 +94,7 @@ export function VmvUnitsListClient({
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionSuccess, setActionSuccess] = useState("");
+  const [sessionRedirectUrl, setSessionRedirectUrl] = useState<string | null>(null);
 
   const isConnected = storageStatus.connectionStatus === "READY";
   const canInitializeStorage =
@@ -112,8 +113,12 @@ export function VmvUnitsListClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 401 && data.sessionRevoked && typeof data.redirectTo === "string") {
+          setSessionRedirectUrl(data.redirectTo);
+        }
         throw new Error(data.error || `Failed to load units (HTTP ${res.status}).`);
       }
+      setSessionRedirectUrl(null);
       setUnits(Array.isArray(data.units) ? data.units : []);
     } catch (err) {
       setUnitsError(
@@ -136,8 +141,12 @@ export function VmvUnitsListClient({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 401 && data.sessionRevoked && typeof data.redirectTo === "string") {
+          setSessionRedirectUrl(data.redirectTo);
+        }
         throw new Error(data.error || "Failed to resume unit provisioning.");
       }
+      setSessionRedirectUrl(null);
       if (data.unit) {
         setUnits((prev) =>
           prev.map((u) => (u.unitId === unitId ? (data.unit as UnitRecord) : u))
@@ -206,6 +215,14 @@ export function VmvUnitsListClient({
       {actionError && (
         <div className={styles.alertError} role="alert">
           {actionError}
+          {sessionRedirectUrl && (
+            <div style={{ marginTop: "0.6rem" }}>
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+              <a href={sessionRedirectUrl} className={styles.primaryBtn}>
+                Sign in with YetVastAuth
+              </a>
+            </div>
+          )}
         </div>
       )}
 
@@ -283,6 +300,14 @@ export function VmvUnitsListClient({
             <div className={styles.alertError}>
               <strong>Unable to Load Units: </strong>
               {unitsError}
+              {sessionRedirectUrl && (
+                <div style={{ marginTop: "0.6rem" }}>
+                  {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                  <a href={sessionRedirectUrl} className={styles.primaryBtn}>
+                    Sign in with YetVastAuth
+                  </a>
+                </div>
+              )}
             </div>
             <div>
               <button

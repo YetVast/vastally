@@ -32,6 +32,7 @@ import { renderUnitHomePage } from "@/lib/vmv/unit-pages";
 import UnitAdminDashboardPage from "@/app/unitadmin/page";
 import EditAssignedUnitPage from "@/app/editunit/[unitId]/page";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
@@ -166,6 +167,12 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     setDocumentStorageForTesting(new LocalPrivateDocumentStorage(tempStorageDir));
 
     const { POST: createUnitPost } = await import("@/app/api/vmv-admin/units/route");
+    await registerActiveVmvAdminSession({
+      sessionId: vmvAdmin.sessionId!,
+      yvUserId: vmvAdmin.yvUserId,
+      issuedAt: vmvAdmin.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     mockSessionHolder.user = vmvAdmin;
 
     const resA = await createUnitPost(

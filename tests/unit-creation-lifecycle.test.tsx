@@ -22,6 +22,7 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import VmvAdminUnitsPage from "@/app/vmv-admin/page";
 import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
@@ -69,7 +70,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     sessionId: "sess_lifecycle_admin",
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env = {
       ...savedEnv,
       NODE_ENV: "test",
@@ -92,6 +93,12 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
 
+    await registerActiveVmvAdminSession({
+      sessionId: vmvAdmin.sessionId!,
+      yvUserId: vmvAdmin.yvUserId,
+      issuedAt: vmvAdmin.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     mockSessionHolder.user = vmvAdmin;
   });
 

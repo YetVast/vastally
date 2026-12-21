@@ -12,6 +12,11 @@ import {
 } from "@/lib/github/github-storage";
 import { DEFAULT_LEGACY_UNIT_ID, validateUnitSlug } from "@/lib/vmv/slug";
 import {
+  generateUnitId,
+  msUntilNextUtcSecond,
+  normalizeUnitNameForId,
+} from "@/lib/vmv/unit-id";
+import {
   DEFAULT_UNIT_FEATURES,
   resolveDefaultLegacyUnit,
   toPublicUnitSummary,
@@ -84,6 +89,11 @@ const ALLOWED_IMAGE_MIMES = new Set([
   "image/webp",
 ]);
 const MAX_UNIT_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_UNIT_ID_COLLISION_ATTEMPTS = 5;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function actorInfo(actor: VastSessionUser | ServerAuthorizationContext): {
   actorUserId: string;
@@ -768,6 +778,9 @@ export class VmvPlatformService {
     if (name.length < 2 || name.length > 80) {
       throw createHttpError("Unit Name must be between 2 and 80 characters.", 400);
     }
+    if (!normalizeUnitNameForId(name)) {
+      throw createHttpError("Unit Name must contain at least one letter or number.", 400);
+    }
 
     const slugCheck = await this.checkSlugAvailability(input.slug || name);
     if (!slugCheck.valid) {
@@ -780,64 +793,99 @@ export class VmvPlatformService {
     const unitAdminPhone = validateOptionalPhone(input.unitAdminPhone);
 
     const { actorUserId } = actorInfo(adminActor);
-    const now = new Date().toISOString();
-    const unitId = `unit_${slugCheck.slug}_${crypto.randomBytes(4).toString("hex")}`;
-    const ghPaths = getUnitGitHubFolderPaths(unitId);
 
     // Reserve slug and persist authoritative PENDING_SETUP record in Firestore FIRST.
-    const initialUnit: UnitRecord = {
-      unitId,
-      slug: slugCheck.slug,
-      name,
-      displayName: name,
-      ...(typeof input.description === "string" && input.description.trim()
-        ? { description: input.description.trim().slice(0, 500) }
-        : {}),
-      unitAdmins: [],
-      unitAdminEmails,
-      unitAdminYvUserIds: [],
-      activeUnitAdminYvUserIds: [],
-      ...(unitAdminPhone
-        ? {
-            unitAdminPhone,
-            contactPhone: unitAdminPhone,
-            contact: { phone: unitAdminPhone },
-          }
-        : {}),
-      githubFolderPath: ghPaths.rootFolder,
-      githubUnitDataPath: ghPaths.unitDataFilePath,
-      githubBiodataFolderPath: ghPaths.biodataFolder,
-      status: "PENDING_SETUP",
-      theme: input.theme ? { ...input.theme } : {},
-      features: { ...DEFAULT_UNIT_FEATURES, ...(input.features || {}) },
-      dataStoreConfig: {
-        mode: "unit_scoped_firestore",
-        githubRepoName: DATA_REPO_NAME,
-        provisioningStatus: "PROVISIONING_PENDING",
-      },
-      provisioningState: {
-        stage: "RECORD_CREATED",
-        attempts: 1,
-        updatedAt: now,
-      },
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: actorUserId,
-      createdByYvUserId: actorUserId,
-    };
+    // Generate deterministic UTC unit ID strictly on the server from the unit name and
+    // the single creation timestamp shared with `createdAt`. Never accept client-supplied IDs.
+    // On a same-name, same-second ID collision, wait for the next UTC second and retry with
+    // a newly generated timestamp so the ID matches the actual creation attempt.
+    let createdUnit: UnitRecord | undefined;
+    let lastReason: "SLUG_TAKEN" | "UNIT_EXISTS" | undefined;
 
-    const createdRes = await this.store.createUnitAtomic(initialUnit);
-    if (!createdRes.created || !createdRes.unit) {
+    for (let attempt = 1; attempt <= MAX_UNIT_ID_COLLISION_ATTEMPTS; attempt++) {
+      const attemptDate = new Date();
+      const createdAt = attemptDate.toISOString();
+      const unitId = generateUnitId(name, attemptDate);
+      const ghPaths = getUnitGitHubFolderPaths(unitId);
+
+      const initialUnit: UnitRecord = {
+        unitId,
+        slug: slugCheck.slug,
+        name,
+        displayName: name,
+        ...(typeof input.description === "string" && input.description.trim()
+          ? { description: input.description.trim().slice(0, 500) }
+          : {}),
+        unitAdmins: [],
+        unitAdminEmails,
+        unitAdminYvUserIds: [],
+        activeUnitAdminYvUserIds: [],
+        ...(unitAdminPhone
+          ? {
+              unitAdminPhone,
+              contactPhone: unitAdminPhone,
+              contact: { phone: unitAdminPhone },
+            }
+          : {}),
+        githubFolderPath: ghPaths.rootFolder,
+        githubUnitDataPath: ghPaths.unitDataFilePath,
+        githubBiodataFolderPath: ghPaths.biodataFolder,
+        status: "PENDING_SETUP",
+        theme: input.theme ? { ...input.theme } : {},
+        features: { ...DEFAULT_UNIT_FEATURES, ...(input.features || {}) },
+        dataStoreConfig: {
+          mode: "unit_scoped_firestore",
+          githubRepoName: DATA_REPO_NAME,
+          provisioningStatus: "PROVISIONING_PENDING",
+        },
+        provisioningState: {
+          stage: "RECORD_CREATED",
+          attempts: 1,
+          updatedAt: createdAt,
+        },
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        createdAt,
+        updatedAt: createdAt,
+        createdByUserId: actorUserId,
+        createdByYvUserId: actorUserId,
+      };
+
+      const createdRes = await this.store.createUnitAtomic(initialUnit);
+      if (createdRes.created && createdRes.unit) {
+        createdUnit = createdRes.unit;
+        break;
+      }
+
+      lastReason = createdRes.reason;
+      if (createdRes.reason === "SLUG_TAKEN") {
+        throw createHttpError(
+          `Unit slug "${slugCheck.slug}" is already allocated.`,
+          409
+        );
+      }
+
+      if (attempt < MAX_UNIT_ID_COLLISION_ATTEMPTS) {
+        const previousSecond = Math.floor(attemptDate.getTime() / 1000);
+        let waitMs = msUntilNextUtcSecond(attemptDate);
+        await sleep(waitMs);
+        // Guard against timer firing slightly before the UTC second flips over
+        while (Math.floor(Date.now() / 1000) <= previousSecond) {
+          waitMs = Math.max(10, 1000 - new Date().getUTCMilliseconds() + 5);
+          await sleep(waitMs);
+        }
+      }
+    }
+
+    if (!createdUnit) {
       throw createHttpError(
-        createdRes.reason === "SLUG_TAKEN"
+        lastReason === "SLUG_TAKEN"
           ? `Unit slug "${slugCheck.slug}" is already allocated.`
-          : "Could not create unit due to an ID conflict.",
+          : "Could not allocate a unique unit ID because another unit with the same name was created at the same moment. Please try again.",
         409
       );
     }
 
-    return this.provisionPersistedUnit(createdRes.unit, adminActor, {
+    return this.provisionPersistedUnit(createdUnit, adminActor, {
       isCreate: true,
       brideImage,
       groomImage,

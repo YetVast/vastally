@@ -16,6 +16,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Single-document server-only runtime state (`vmv_runtime_state/admin_session`)
+    // used exclusively for atomic single active VMV Admin session enforcement.
+    match /vmv_runtime_state/{docId} {
+      allow read, write: if false;
+    }
+
     match /seekers/{seekerId} {
       allow read, write: if false;
     }

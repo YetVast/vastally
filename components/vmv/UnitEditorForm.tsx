@@ -143,13 +143,16 @@ export function UnitEditorForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [formError, setFormError] = useState("");
+  const [sessionRedirectUrl, setSessionRedirectUrl] = useState<string | null>(null);
   const [recoverableUnit, setRecoverableUnit] = useState<{
     unitId: string;
     detailsUrl: string;
   } | null>(null);
   const [formSuccess, setFormSuccess] = useState(
     createdSuccessBanner
-      ? "Unit created and saved."
+      ? initialUnit?.unitId
+        ? `Unit created and saved. Unit ID: ${initialUnit.unitId}`
+        : "Unit created and saved."
       : ""
   );
 
@@ -416,6 +419,9 @@ export function UnitEditorForm({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 401 && data.sessionRevoked && typeof data.redirectTo === "string") {
+          setSessionRedirectUrl(data.redirectTo);
+        }
         if (data.recoverable && data.unitId && typeof data.detailsUrl === "string") {
           setRecoverableUnit({
             unitId: data.unitId,
@@ -424,6 +430,7 @@ export function UnitEditorForm({
         }
         throw new Error(data.error || "Failed to save unit configuration.");
       }
+      setSessionRedirectUrl(null);
 
       const savedUnit: UnitRecord = data.unit;
       if (!savedUnit || !savedUnit.unitId) {
@@ -491,8 +498,12 @@ export function UnitEditorForm({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 401 && data.sessionRevoked && typeof data.redirectTo === "string") {
+          setSessionRedirectUrl(data.redirectTo);
+        }
         throw new Error(data.error || "Failed to resume unit provisioning.");
       }
+      setSessionRedirectUrl(null);
       const provisionedUnit: UnitRecord = data.unit;
       setUnit(provisionedUnit);
       setRecoverableUnit(null);
@@ -552,6 +563,14 @@ export function UnitEditorForm({
         <div className={styles.alertError} role="alert">
           <AlertCircle size={16} style={{ marginRight: "0.4rem", verticalAlign: "text-bottom" }} />
           {formError}
+          {sessionRedirectUrl && (
+            <div style={{ marginTop: "0.6rem" }}>
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+              <a href={sessionRedirectUrl} className={styles.primaryBtn}>
+                Sign in with YetVastAuth
+              </a>
+            </div>
+          )}
           {recoverableUnit && (
             <div style={{ marginTop: "0.6rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
               <button
@@ -623,6 +642,27 @@ export function UnitEditorForm({
         noValidate
       >
         <div className={styles.formGrid}>
+          {mode === "edit" && unit?.unitId && (
+            <div className={styles.fieldGroup}>
+              <span className={styles.fieldLabel}>Unit ID</span>
+              <div
+                style={{
+                  padding: "0.6rem 0.75rem",
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--border)",
+                  backgroundColor: "var(--muted)",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+              >
+                <code className={styles.monoCode}>{unit.unitId}</code>
+              </div>
+              <span className={styles.fieldHint}>
+                Server-generated immutable identifier.
+              </span>
+            </div>
+          )}
+
           <div className={styles.fieldGroup}>
             <label htmlFor="unit-name" className={styles.fieldLabel}>
               Unit Name *

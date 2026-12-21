@@ -28,6 +28,7 @@ import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { formatRoleLabel, resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { revokeSessionById } from "@/lib/auth/revocation";
+import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
@@ -168,6 +169,12 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       status: "CONNECTED",
     });
 
+    await registerActiveVmvAdminSession({
+      sessionId: vmvAdminUser.sessionId!,
+      yvUserId: vmvAdminUser.yvUserId,
+      issuedAt: vmvAdminUser.authenticatedAt,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     mockSessionHolder.user = null;
   });
 

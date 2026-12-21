@@ -735,6 +735,25 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withReadStore((s) => s.getSessionRevocation(key));
   }
 
+  replaceActiveVmvAdminSession(params: {
+    sessionIdHash: string;
+    yvUserId: string;
+    issuedAt: string;
+    expiresAt: string;
+  }) {
+    return this.withMutateStore((s) => s.replaceActiveVmvAdminSession(params));
+  }
+
+  getActiveVmvAdminSession() {
+    return this.withReadStore((s) => s.getActiveVmvAdminSession());
+  }
+
+  clearActiveVmvAdminSessionIfMatches(sessionIdHash: string, reason?: string) {
+    return this.withMutateStore((s) =>
+      s.clearActiveVmvAdminSessionIfMatches(sessionIdHash, reason)
+    );
+  }
+
   clearAll() {
     return this.withMutateStore((s) => s.clearAll());
   }
