@@ -15,6 +15,7 @@ import {
   setSeekerSubmissionStoreForTesting,
   setSubmissionStoreForTesting,
   setVmvControlPlaneStoreForTesting,
+  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
@@ -24,6 +25,11 @@ import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submiss
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
+import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import {
+  SEEKER_CONTEXT_COOKIE_NAME,
+  signSeekerContextToken,
+} from "@/lib/auth/seeker-context";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
@@ -38,7 +44,17 @@ import type { UnitRecord } from "@/types/vmv";
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
 const mockPathHolder = { pathname: "/bhagaswami" };
+
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) =>
+      mockCookiesHolder.values[name]
+        ? { name, value: mockCookiesHolder.values[name] }
+        : undefined,
+  })),
+}));
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -74,11 +90,29 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
   const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
   let vmvStore: InMemoryVmvControlPlaneStore;
+  let vmvSeekerStore: InMemoryVmvSeekerStore;
   let ghConnectionStore: InMemoryGitHubConnectionStore;
   let repoFiles: Map<string, { sha: string; contentBase64: string }>;
   let tempStorageDir: string;
   let unitBhagaswami: UnitRecord;
   let unitRoyal: UnitRecord;
+
+  async function bindSeekerToUnit(user: VastSessionUser, unit: UnitRecord) {
+    mockSessionHolder.user = user;
+    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
+      yvUserId: user.yvUserId,
+      unitId: unit.unitId,
+      unitSlug: unit.slug,
+      email: user.email,
+      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
+      emailVerified: true,
+      displayName: user.displayName,
+      now: new Date(),
+    });
+    if (!res.ok) throw new Error(res.message);
+    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
+    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+  }
 
   const vmvAdmin: VastSessionUser = {
     yvUserId: "vmv_super_1",
@@ -134,8 +168,11 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     clearApplicationDiscoveryCache();
 
     vmvStore = new InMemoryVmvControlPlaneStore();
+    vmvSeekerStore = new InMemoryVmvSeekerStore();
     ghConnectionStore = new InMemoryGitHubConnectionStore();
     setVmvControlPlaneStoreForTesting(vmvStore);
+    setVmvSeekerStoreForTesting(vmvSeekerStore);
+    mockCookiesHolder.values = {};
     setGitHubConnectionStoreForTesting(ghConnectionStore);
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSeekerStoreForTesting(new InMemorySeekerStore());
@@ -303,7 +340,12 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(crossEditPageHtml).toContain("403");
 
-    // Server-rendered /royalmatrimony home shows ZERO UnitAdmin banner to bhagaswamiAdmin
+    // Server-rendered /royalmatrimony home does NOT grant UnitAdmin banner to bhagaswamiAdmin
+    // (when bound as a Seeker in Royal Matrimony, renders strictly as a Seeker; without context redirects to entry)
+    await expect(renderUnitHomePage({ unitSlug: "royalmatrimony" })).rejects.toThrow(
+      /NEXT_REDIRECT:\/api\/units\/royalmatrimony\/seeker\/enter/
+    );
+    await bindSeekerToUnit(bhagaswamiAdmin, unitRoyal);
     const royalHomeHtml = renderToStaticMarkup(
       await renderUnitHomePage({ unitSlug: "royalmatrimony" })
     );
@@ -405,7 +447,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(modB.status).toBe(200);
 
-    mockSessionHolder.user = seekerUser;
+    await bindSeekerToUnit(seekerUser, unitBhagaswami);
     const feedA = await (
       await feedGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/feed"), {
         params: Promise.resolve({ unitSlug: "bhagaswami" }),
@@ -415,6 +457,17 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
       "Bhagaswami Verified Candidate",
     ]);
 
+    // While bound to Bhagaswami, Royal feed MUST return 403
+    expect(
+      (
+        await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {
+          params: Promise.resolve({ unitSlug: "royalmatrimony" }),
+        })
+      ).status
+    ).toBe(403);
+
+    // Explicitly binding to Royal allows Royal feed
+    await bindSeekerToUnit(seekerUser, unitRoyal);
     const feedB = await (
       await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {
         params: Promise.resolve({ unitSlug: "royalmatrimony" }),
@@ -497,7 +550,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
       repoFiles.has(`appData/units/${unitBhagaswami.unitId}/unitdata/bride-selection-image.png`)
     ).toBe(true);
 
-    mockSessionHolder.user = seekerUser;
+    await bindSeekerToUnit(seekerUser, unitBhagaswami);
     const imgInBhag = await ghContentGet(
       new NextRequest(
         `http://localhost:3000${updatedUnit.brideSelectionImageUrl}`
@@ -506,11 +559,15 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(imgInBhag.status).toBe(200);
 
+    await bindSeekerToUnit(seekerUser, unitRoyal);
     const imgInRoyal = await configImageGet(
       new NextRequest("http://localhost:3000/api/units/royalmatrimony/config/image?slot=bride"),
       { params: Promise.resolve({ unitSlug: "royalmatrimony" }) }
     );
     expect(imgInRoyal.status).toBe(404);
+
+    // Re-bind back to Bhagaswami for submission upload below
+    await bindSeekerToUnit(seekerUser, unitBhagaswami);
 
     // 4. Unit-scoped biodata uploads write strictly to central repo appData/units/[unitId]/biodata/[subId]/
     const subRes = await unitSeekerSubPost(
@@ -581,7 +638,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
       },
     }));
 
-    mockSessionHolder.user = seekerUser;
+    await bindSeekerToUnit(seekerUser, unitBhagaswami);
     expect(
       (
         await feedGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/feed"), {
@@ -589,6 +646,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
         })
       ).status
     ).toBe(403);
+    await bindSeekerToUnit(seekerUser, unitRoyal);
     expect(
       (
         await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {

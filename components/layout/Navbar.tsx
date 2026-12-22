@@ -264,6 +264,14 @@ export function Navbar({
                   Add Profile
                 </Link>
               )}
+              {user && (
+                <Link
+                  href={`/${firstSegment}/settings`}
+                  className={`${styles.navLink} ${pathname === `/${firstSegment}/settings` ? styles.activeNavLink : ""}`}
+                >
+                  Settings
+                </Link>
+              )}
               {canAdminActiveUnit && !isVmvAdmin && (
                 <Link href="/unitadmin" className={styles.navLink}>
                   UnitAdmin

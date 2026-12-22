@@ -124,6 +124,9 @@ export async function getSessionUser(): Promise<VerifiedSessionUserWithClaims | 
       role: session.role,
       displayName: session.displayName,
       email: session.email,
+      ...(typeof session.emailVerified === "boolean"
+        ? { emailVerified: session.emailVerified }
+        : {}),
       provider: session.provider,
       authenticatedAt: session.authenticatedAt,
       ...(session.sessionId ? { sessionId: session.sessionId } : {}),

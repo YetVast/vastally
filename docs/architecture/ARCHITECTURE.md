@@ -78,3 +78,18 @@ flowchart TD
   - `user.service.ts`: Role resolution (`ADMIN` vs. `MATCH_SEEKER`)
 - `types/`: Strict TypeScript domain definitions
 - `docs/`: Comprehensive project documentation and YVS reference mappings
+
+---
+
+## 5. VMV Seeker Registration & Strict Unit-Bound Access (Added 2026-12-22)
+
+- **Collection:** `vmv_seekers` (single collection, distinct from `vmv_units` and per-unit Candidate biodata `seekers`). Uses the existing lazy `vmv-control-plane` Firebase Admin app (`VMV_FIREBASE_*`).
+- **Unified Schema:** Both `SELF_REGISTERED` and `UNIT_ADMIN_CREATED` registrations share the exact same `VmvSeekerRecord` model and converge into identical `ACTIVE` Seeker permissions (`role: "SEEKER"`).
+- **Document ID Strategy:**
+  - Active/linked registrations: `<normalizedYvUserId>_<unitId>_<YYYYmmmDDHHmmss>` (UTC 24-hour clock).
+  - Pending UnitAdmin-created registrations: `pending_<emailHash12>_<unitId>_<YYYYmmmDDHHmmss>` with `yvUserId: null` and `status: "PENDING_IDENTITY"`.
+  - On first sign-in with a JWKS-verified matching email (`emailVerified === true`), the registration is atomically promoted to its canonical document ID and the old pending document is deleted in the same Firestore transaction.
+- **Uniqueness:** Guaranteed inside `vmv_seekers` via serializable Firestore transactions querying `(unitId, yvUserIdNormalized)` and `(unitId, emailNormalized)` — zero extra lookup collections required. Composite indexes are declared in `firestore.indexes.json`.
+- **Unit-Bound Context:** Host-bound, domain-separated HMAC cookie `vmv_seeker_context` binds `(yvUserId, sessionId, seekerId, unitId, unitSlug, role: "SEEKER")` alongside Yet Vast Auth's unchanged `yv_alliance_session`. Validated against `vmv_seekers` and `vmv_units` on every protected Seeker request and page render. Changing units requires an explicit CSRF-protected `POST /api/seeker/switch-unit`.
+- **Role Precedence:** `VMV_ADMIN` (`YETVAST_VMV_ADMIN_USER_ID`) > assigned `UNIT_ADMIN` (embedded in `vmv_units/{unitId}.unitAdmins`) > `SEEKER` (`vmv_seekers`). Administrators are never auto-registered as Seekers in units they administer.
+- **Auth Isolation:** Yet Vast Auth login, callback, token exchange, and signout never touch Firestore or `vmv_seekers`; `app/api/auth/callback/route.ts` only forwards the JWKS-verified boolean `assertion.emailVerified` into VMV's session token (fail-closed when absent or `false`).

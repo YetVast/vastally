@@ -8,6 +8,7 @@ import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { VastSessionUser } from "@/types/user";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
+import { RegisteredSeekersPanel } from "@/components/admin/RegisteredSeekersPanel";
 import {
   buildBiodataPreviewViewModel,
   groupProfileDetailsIntoFourSections,
@@ -88,10 +89,11 @@ export function AdminDashboard({
   const [modReason, setModReason] = useState("");
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
 
-  // Active Tab: Profiles vs Seekers vs Submissions
+  // Active Tab: Profiles vs Seekers vs Submissions vs Registered Seekers
   const [activeTab, setActiveTab] = useState<
-    "profiles" | "seekers" | "submissions" | "seeker-submissions"
+    "profiles" | "seekers" | "submissions" | "seeker-submissions" | "seeker-registrations"
   >("profiles");
+  const [registeredSeekersCount, setRegisteredSeekersCount] = useState<number>(0);
 
   // Seekers State (/addprofile -> seekers collection)
   const [seekersList, setSeekersList] = useState<SeekerRecord[]>([]);
@@ -232,7 +234,8 @@ export function AdminDashboard({
         tabParam === "submissions" ||
         tabParam === "seeker-submissions" ||
         tabParam === "profiles" ||
-        tabParam === "seekers"
+        tabParam === "seekers" ||
+        tabParam === "seeker-registrations"
       ) {
         setActiveTab(tabParam);
       }
@@ -558,6 +561,15 @@ export function AdminDashboard({
           Seeker Biodata
           <span className={`${styles.tabBadge} ${activeTab === "seeker-submissions" ? styles.activeTabBadge : ""}`}>
             {seekerSubmissions.filter((s) => s.profileStatus === "PENDING_REVIEW").length} pending
+          </span>
+        </button>
+        <button
+          className={`${styles.tabBtn} ${activeTab === "seeker-registrations" ? styles.activeTabBtn : ""}`}
+          onClick={() => setActiveTab("seeker-registrations")}
+        >
+          Registered Seekers
+          <span className={`${styles.tabBadge} ${activeTab === "seeker-registrations" ? styles.activeTabBadge : ""}`}>
+            {registeredSeekersCount}
           </span>
         </button>
       </div>
@@ -1134,6 +1146,15 @@ export function AdminDashboard({
             </table>
           </div>
         </>
+      )}
+
+      {/* Registered Seekers View (vmv_seekers collection) */}
+      {activeTab === "seeker-registrations" && (
+        <RegisteredSeekersPanel
+          apiBasePath={resolvedApiBase}
+          unitDisplayName={resolvedDisplayName}
+          onCountChange={setRegisteredSeekersCount}
+        />
       )}
 
       {/* View Seeker Read-Only Modal */}

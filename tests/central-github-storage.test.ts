@@ -7,12 +7,19 @@ import {
   setNotificationStoreForTesting,
   setProfileStoreForTesting,
   setSeekerSubmissionStoreForTesting,
+  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
+import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import {
+  SEEKER_CONTEXT_COOKIE_NAME,
+  signSeekerContextToken,
+} from "@/lib/auth/seeker-context";
+import { DEFAULT_LEGACY_UNIT_ID, DEFAULT_LEGACY_UNIT_SLUG } from "@/lib/vmv/slug";
 import {
   checkGitHubConnectionStatus,
   DATA_REPO_NAME,
@@ -33,15 +40,47 @@ import { VastSessionUser } from "@/types/user";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
 
-vi.mock("@/lib/auth/session", () => ({
-  getSessionUser: vi.fn(async () => mockSessionHolder.user),
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) =>
+      mockCookiesHolder.values[name]
+        ? { name, value: mockCookiesHolder.values[name] }
+        : undefined,
+  })),
 }));
+
+vi.mock("@/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/session")>();
+  return {
+    ...actual,
+    getSessionUser: vi.fn(async () => mockSessionHolder.user),
+  };
+});
 
 describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
   const originalFetch = globalThis.fetch;
   let ghConnectionStore: InMemoryGitHubConnectionStore;
   let seekerStore: InMemorySeekerSubmissionStore;
+  let vmvSeekerStore: InMemoryVmvSeekerStore;
+
+  async function bindLegacySeeker(user: VastSessionUser) {
+    mockSessionHolder.user = user;
+    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
+      yvUserId: user.yvUserId,
+      unitId: DEFAULT_LEGACY_UNIT_ID,
+      unitSlug: DEFAULT_LEGACY_UNIT_SLUG,
+      email: user.email,
+      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
+      emailVerified: true,
+      displayName: user.displayName,
+      now: new Date(),
+    });
+    if (!res.ok) throw new Error(res.message);
+    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
+    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+  }
 
   const adminUser: VastSessionUser = {
     yvUserId: "yvnowyv",
@@ -73,11 +112,14 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
   beforeEach(() => {
     setProfileStoreForTesting(new InMemoryProfileStore());
     seekerStore = new InMemorySeekerSubmissionStore();
+    vmvSeekerStore = new InMemoryVmvSeekerStore();
     setSeekerSubmissionStoreForTesting(seekerStore);
+    setVmvSeekerStoreForTesting(vmvSeekerStore);
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
     ghConnectionStore = new InMemoryGitHubConnectionStore();
     setGitHubConnectionStoreForTesting(ghConnectionStore);
+    mockCookiesHolder.values = {};
 
     delete process.env.YETVAST_APP_ADMIN_USER_IDS;
     delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
@@ -199,7 +241,7 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
     globalThis.fetch = mockCentral.fetchImpl;
 
     // 1. Seeker A creates & uploads without any GitHub account or local OAuth grant
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const subRes = await createSubPost(
       new NextRequest("http://localhost:3000/api/seeker/submissions", {
         method: "POST",
@@ -238,7 +280,7 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
     expect(ownRead.status).toBe(200);
 
     // 3. Seeker B CANNOT read or delete Seeker A's document or submission
-    mockSessionHolder.user = seekerB;
+    await bindLegacySeeker(seekerB);
     const crossReadMeta = await subDetailGet(
       new NextRequest(`http://localhost:3000/api/seeker/submissions/${submission.submissionId}`),
       { params: Promise.resolve({ submissionId: submission.submissionId }) },
@@ -268,7 +310,7 @@ describe("VMV Central Yet Vast-Owned PAT Storage Integration", () => {
     await expect(uploadConfigImageToGitHub("../escape.png", "AAAA")).rejects.toThrow();
 
     // 5. Seeker A CAN delete their own uploaded document
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const ownDelete = await subDelete(
       new NextRequest(
         `http://localhost:3000/api/seeker/submissions/${submission.submissionId}?path=${encodeURIComponent(docPath)}`,

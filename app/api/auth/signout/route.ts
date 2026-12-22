@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveTrustedAppOrigin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { clearSeekerContextCookie } from "@/lib/auth/seeker-context";
 
 async function handleSignOut(request: NextRequest) {
   let origin: string;
@@ -15,6 +16,7 @@ async function handleSignOut(request: NextRequest) {
   const response = NextResponse.redirect(new URL(returnTo, origin));
   response.cookies.delete(SESSION_COOKIE_NAME);
   response.cookies.delete(OAUTH_COOKIE_NAME);
+  clearSeekerContextCookie(response);
   return response;
 }
 

@@ -12,14 +12,26 @@ import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard"
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
+import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
+import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
+import { issueCsrfToken } from "@/lib/auth/csrf";
+import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { seekerService } from "@/services/seeker.service";
 import { submissionService } from "@/services/submission.service";
+import { vmvPlatformService } from "@/services/vmv-platform.service";
+import {
+  hasAdminPrecedenceForUnit,
+  vmvSeekerService,
+  VmvSeekerError,
+} from "@/services/vmv-seeker.service";
+import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import type { VmvSeekerRecord } from "@/types/vmv-seeker";
 
 interface UnitPaths {
   isLegacyRoute: boolean;
@@ -31,6 +43,7 @@ interface UnitPaths {
   adminDashboardHref: string;
   adminSettingsHref: string;
   editBioDataPrefix: string;
+  enterHref: string;
 }
 
 function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPaths {
@@ -44,6 +57,7 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
       adminDashboardHref: "/unitadmin",
       adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
       editBioDataPrefix: "/editBioData",
+      enterHref: `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter`,
     };
   }
   const base = `/${encodeURIComponent(unit.slug)}`;
@@ -57,7 +71,120 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
     adminDashboardHref: `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`,
     adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
     editBioDataPrefix: `${base}/editBioData`,
+    enterHref: `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter`,
   };
+}
+
+function describeSeekerErrorCode(code: string): { title: string; message: string } {
+  switch (code) {
+    case "EMAIL_VERIFICATION_REQUIRED":
+      return {
+        title: "Verified Email Required",
+        message:
+          "A pending Seeker registration exists for your email in this unit, but Yet Vast Auth did not confirm email verification. Please sign in with a verified email address to complete identity linking.",
+      };
+    case "SEEKER_SUSPENDED":
+      return {
+        title: "Seeker Registration Suspended",
+        message:
+          "Your Seeker registration in this unit is currently suspended. Please contact your UnitAdmin for assistance.",
+      };
+    case "EMAIL_ALREADY_REGISTERED":
+      return {
+        title: "Email Already Registered",
+        message:
+          "This email address is already linked to another Seeker registration in this unit. Please sign in with the linked Yet Vast account or contact your UnitAdmin.",
+      };
+    case "IDENTITY_ALREADY_REGISTERED":
+    case "ALREADY_LINKED":
+      return {
+        title: "Registration Conflict",
+        message:
+          "This registration conflicts with an existing linked Seeker identity in this unit. Please contact your UnitAdmin.",
+      };
+    case "UNIT_INACTIVE":
+      return {
+        title: "Unit Not Active",
+        message: "This unit is not currently accepting Seeker registrations.",
+      };
+    case "EMAIL_REQUIRED":
+      return {
+        title: "Email Address Required",
+        message:
+          "A verified email address from Yet Vast Auth is required to complete Seeker registration.",
+      };
+    case "FIRESTORE_UNAVAILABLE":
+      return {
+        title: "Registration Service Temporarily Unavailable",
+        message:
+          "Your Yet Vast Auth session is active, but VMV Seeker persistence is temporarily unavailable. Please try again shortly.",
+      };
+    default:
+      return {
+        title: "Unable to Establish Unit Seeker Session",
+        message:
+          "We could not complete your Seeker registration or link for this unit. Please try again or contact your UnitAdmin.",
+      };
+  }
+}
+
+function renderSeekerErrorCard(code: string, retryHref?: string) {
+  const { title, message } = describeSeekerErrorCode(code);
+  return (
+    <div
+      style={{
+        maxWidth: "560px",
+        margin: "4rem auto",
+        backgroundColor: "var(--card)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-lg)",
+        padding: "2.5rem 2rem",
+        textAlign: "center",
+        boxShadow: "var(--shadow-sm)",
+      }}
+    >
+      <ShieldAlert size={36} color="var(--destructive)" style={{ margin: "0 auto 1rem" }} />
+      <h1 style={{ fontSize: "1.45rem", fontWeight: 700, margin: "0 0 0.65rem 0" }}>
+        {title}
+      </h1>
+      <p style={{ color: "var(--muted-foreground)", lineHeight: 1.6, marginBottom: "1.5rem" }}>
+        {message}
+      </p>
+      <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
+        <Link
+          href="/"
+          style={{
+            display: "inline-block",
+            padding: "0.65rem 1.25rem",
+            backgroundColor: "var(--secondary)",
+            color: "var(--foreground)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-md)",
+            fontWeight: 600,
+            textDecoration: "none",
+          }}
+        >
+          ← Return Home
+        </Link>
+        {retryHref && code !== "SEEKER_SUSPENDED" && code !== "EMAIL_ALREADY_REGISTERED" && (
+          <a
+            href={retryHref}
+            style={{
+              display: "inline-block",
+              padding: "0.65rem 1.25rem",
+              backgroundColor: "var(--primary)",
+              color: "var(--primary-foreground)",
+              borderRadius: "var(--radius-md)",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Try Again
+          </a>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function renderUnitUnavailableCard(unit: UnitRecord) {
@@ -100,7 +227,12 @@ function renderUnitUnavailableCard(unit: UnitRecord) {
   );
 }
 
-function renderSignInCard(title: string, subtitle: string, returnTo: string, extraLink?: { href: string; label: string }) {
+function renderSignInCard(
+  title: string,
+  subtitle: string,
+  returnTo: string,
+  extraLink?: { href: string; label: string }
+) {
   return (
     <div
       style={{
@@ -196,9 +328,119 @@ function renderSignInCard(title: string, subtitle: string, returnTo: string, ext
   );
 }
 
+/**
+ * Authoritative server-side unit-bound Seeker page guard.
+ * - VMV_ADMIN and assigned UNIT_ADMIN always pass via role precedence without creating a Seeker record.
+ * - Seekers bound to another unit receive a UnitSwitchNoticeCard (zero silent switching).
+ * - Unbound Seekers redirect to `/api/units/[unitSlug]/seeker/enter` so the Route Handler can
+ *   atomically self-register / verify-email-link and set the HttpOnly `vmv_seeker_context` cookie.
+ * - Bound Seekers are re-validated against `vmv_seekers` on every page render.
+ */
+async function evaluateSeekerUnitPageGuard(params: {
+  ctx: ServerAuthorizationContext;
+  unit: UnitRecord;
+  paths: UnitPaths;
+  currentPath: string;
+  seekerError?: string;
+}): Promise<
+  | { ok: true; isAdmin: boolean; seeker?: VmvSeekerRecord }
+  | { ok: false; node: React.ReactNode }
+> {
+  const { ctx, unit, paths, currentPath, seekerError } = params;
+  if (hasAdminPrecedenceForUnit(ctx, unit)) {
+    return { ok: true, isAdmin: true };
+  }
+
+  const cookieState = await readSeekerContextCookie(ctx.user);
+  if (
+    cookieState.present &&
+    cookieState.payload &&
+    cookieState.payload.unitId !== unit.unitId
+  ) {
+    return {
+      ok: false,
+      node: (
+        <UnitSwitchNoticeCard
+          activeUnitSlug={cookieState.payload.unitSlug}
+          requestedUnitSlug={unit.slug}
+          requestedUnitName={unit.displayName}
+          csrfToken={issueCsrfToken(ctx.user, "seeker-switch-unit")}
+        />
+      ),
+    };
+  }
+
+  const enterUrl = paths.isLegacyRoute
+    ? null
+    : `${paths.enterHref}?next=${encodeURIComponent(currentPath)}`;
+
+  if (!cookieState.present || !cookieState.payload) {
+    if (seekerError) {
+      return {
+        ok: false,
+        node: renderSeekerErrorCard(seekerError, enterUrl || undefined),
+      };
+    }
+    if (!paths.isLegacyRoute && enterUrl) {
+      redirect(enterUrl);
+    }
+    // Legacy root/default route without a dedicated slug entry redirect:
+    // Still enforce suspension / require registration safely.
+    try {
+      const existing = await vmvSeekerService.getSeekerForUserInUnit(ctx.userId, unit.unitId);
+      if (existing?.status === "SUSPENDED") {
+        return { ok: false, node: renderSeekerErrorCard("SEEKER_SUSPENDED") };
+      }
+      if (!existing) {
+        redirect(`${paths.enterHref}?next=${encodeURIComponent(currentPath)}`);
+      }
+      return { ok: true, isAdmin: false, seeker: existing };
+    } catch (error) {
+      const code =
+        error instanceof VmvSeekerError
+          ? error.code
+          : (error as { code?: string }).code || "FIRESTORE_UNAVAILABLE";
+      return { ok: false, node: renderSeekerErrorCard(code) };
+    }
+  }
+
+  try {
+    const validated = await vmvSeekerService.validateActiveSeekerContext(
+      ctx,
+      unit,
+      cookieState.payload
+    );
+    return { ok: true, isAdmin: false, seeker: validated.seeker };
+  } catch (error) {
+    if (error instanceof VmvSeekerError) {
+      if (error.code === "CROSS_UNIT_ACCESS_DENIED") {
+        return {
+          ok: false,
+          node: (
+            <UnitSwitchNoticeCard
+              activeUnitSlug={cookieState.payload.unitSlug}
+              requestedUnitSlug={unit.slug}
+              requestedUnitName={unit.displayName}
+              csrfToken={issueCsrfToken(ctx.user, "seeker-switch-unit")}
+            />
+          ),
+        };
+      }
+      return {
+        ok: false,
+        node: renderSeekerErrorCard(error.code, enterUrl || undefined),
+      };
+    }
+    const code = (error as { code?: string }).code || "FIRESTORE_UNAVAILABLE";
+    return { ok: false, node: renderSeekerErrorCard(code, enterUrl || undefined) };
+  }
+}
+
 export async function renderUnitHomePage(options: {
   unitSlug: string | null;
   authError?: string;
+  seekerError?: string;
+  unitError?: string;
 }) {
   const resolved = await resolveServerAuthContext(
     options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
@@ -241,13 +483,24 @@ export async function renderUnitHomePage(options: {
           `Welcome to ${unit.displayName}`,
           unit.theme.tagline ||
             `Connect with ${unit.displayName} on VastMatchesVerse using your verified Yet Vast identity.`,
-          paths.basePath,
+          paths.isLegacyRoute ? paths.basePath : paths.enterHref,
           unit.features.publicFeedEnabled !== false
             ? { href: paths.feedHref, label: "Browse Verified Directory" }
             : undefined
         )}
       </div>
     );
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: paths.basePath,
+    seekerError: options.seekerError,
+  });
+  if (!guard.ok) {
+    return guard.node;
   }
 
   const [initialProfile, initialSubmissions, seekerSubmission, publicConfig, ownSeekers] =
@@ -410,7 +663,9 @@ export async function renderUnitOnboardingPage(options: { unitSlug: string | nul
     return renderSignInCard(
       `Sign in to continue — ${unit.displayName}`,
       `You must be signed in to access ${unit.displayName} onboarding.`,
-      paths.isLegacyRoute ? "/vastalliance" : `${paths.basePath}/onboarding`
+      paths.isLegacyRoute
+        ? "/vastalliance"
+        : `${paths.enterHref}?next=${encodeURIComponent(`${paths.basePath}/onboarding`)}`
     );
   }
 
@@ -454,6 +709,16 @@ export async function renderUnitOnboardingPage(options: { unitSlug: string | nul
     );
   }
 
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: paths.isLegacyRoute ? "/vastalliance" : `${paths.basePath}/onboarding`,
+  });
+  if (!guard.ok) {
+    return guard.node;
+  }
+
   const [existingSubmission, publicConfig] = await Promise.all([
     seekerSubmissionService.getOwnSubmission(ctx.user, unit),
     adminConfigService.getPublicConfig(unit),
@@ -492,6 +757,16 @@ export async function renderUnitAddProfilePage(options: { unitSlug: string | nul
 
   if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {
     return renderUnitUnavailableCard(unit);
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: paths.addProfileHref,
+  });
+  if (!guard.ok) {
+    return guard.node;
   }
 
   if (unit.features.addProfileEnabled === false && ctx.unitRole !== "UNIT_ADMIN") {
@@ -558,6 +833,16 @@ export async function renderUnitEditBioDataPage(options: {
 
   if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {
     return renderUnitUnavailableCard(unit);
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: `${paths.editBioDataPrefix}/${encodeURIComponent(options.seekerUniqueId)}`,
+  });
+  if (!guard.ok) {
+    return guard.node;
   }
 
   try {
@@ -655,17 +940,129 @@ export async function renderUnitEditBioDataPage(options: {
   }
 }
 
+export async function renderUnitSettingsPage(options: { unitSlug: string }) {
+  const resolved = await resolveServerAuthContext({ unitSlug: options.unitSlug });
+  if (resolved.unitNotFound || !resolved.unit) {
+    notFound();
+  }
+
+  const unit = resolved.unit;
+  const paths = buildUnitPaths(unit, options.unitSlug);
+  const ctx = resolved.context;
+
+  if (!ctx) {
+    return renderSignInCard(
+      `Sign in to manage settings — ${unit.displayName}`,
+      `Sign in through Yet Vast Auth to view your ${unit.displayName} Seeker settings.`,
+      `${paths.enterHref}?next=${encodeURIComponent(`${paths.basePath}/settings`)}`
+    );
+  }
+
+  if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {
+    return renderUnitUnavailableCard(unit);
+  }
+
+  if (hasAdminPrecedenceForUnit(ctx, unit)) {
+    return (
+      <div
+        style={{
+          maxWidth: "560px",
+          margin: "4rem auto",
+          backgroundColor: "var(--card)",
+          border: "1px solid var(--border)",
+          borderRadius: "var(--radius-lg)",
+          padding: "2.5rem",
+          textAlign: "center",
+          boxShadow: "var(--shadow-sm)",
+        }}
+      >
+        <h1 style={{ fontSize: "1.45rem", fontWeight: 700, margin: "0 0 0.65rem 0" }}>
+          Administrator Account
+        </h1>
+        <p style={{ color: "var(--muted-foreground)", lineHeight: 1.6, marginBottom: "1.5rem" }}>
+          Manage <strong>{unit.displayName}</strong> configuration and Seeker registrations from
+          the UnitAdmin portal.
+        </p>
+        <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
+          <Link
+            href={paths.adminDashboardHref}
+            style={{
+              padding: "0.65rem 1.25rem",
+              backgroundColor: "var(--primary)",
+              color: "var(--primary-foreground)",
+              borderRadius: "var(--radius-md)",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Go to UnitAdmin Dashboard →
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: `${paths.basePath}/settings`,
+  });
+  if (!guard.ok) {
+    return guard.node;
+  }
+
+  if (!guard.seeker) {
+    return renderSeekerErrorCard("SEEKER_REGISTRATION_REQUIRED", paths.enterHref);
+  }
+
+  const activeUnits = await vmvPlatformService.listPublicActiveUnits().catch(() => []);
+  const otherActiveUnits = activeUnits
+    .filter((u) => u.unitId !== unit.unitId)
+    .map((u) => ({ unitId: u.unitId, slug: u.slug, displayName: u.displayName }));
+
+  return (
+    <SeekerSettingsClient
+      unitDisplayName={unit.displayName}
+      unitSlug={unit.slug}
+      seeker={vmvSeekerService.toSelfDto(guard.seeker)}
+      profileCsrfToken={issueCsrfToken(ctx.user, "seeker-profile")}
+      switchCsrfToken={issueCsrfToken(ctx.user, "seeker-switch-unit")}
+      otherActiveUnits={otherActiveUnits}
+    />
+  );
+}
+
 export async function loadActiveUnitLayoutData(unitSlug: string): Promise<{
   unit: UnitRecord | null;
   canBypassSuspended: boolean;
+  crossUnitBlocked: { activeUnitSlug: string; csrfToken: string } | null;
 }> {
   const unit = await resolveUnitBySlug(unitSlug);
   if (!unit) {
-    return { unit: null, canBypassSuspended: false };
+    return { unit: null, canBypassSuspended: false, crossUnitBlocked: null };
   }
   const resolved = await resolveServerAuthContext({ unit });
+  const ctx = resolved.context;
+
+  let crossUnitBlocked: { activeUnitSlug: string; csrfToken: string } | null = null;
+  if (ctx && !hasAdminPrecedenceForUnit(ctx, unit)) {
+    const cookieState = await readSeekerContextCookie(ctx.user);
+    if (
+      cookieState.present &&
+      cookieState.payload &&
+      cookieState.payload.unitId !== unit.unitId
+    ) {
+      crossUnitBlocked = {
+        activeUnitSlug: cookieState.payload.unitSlug,
+        csrfToken: issueCsrfToken(ctx.user, "seeker-switch-unit"),
+      };
+    }
+  }
+
   return {
     unit,
-    canBypassSuspended: resolved.context?.platformRole === "VMV_ADMIN",
+    canBypassSuspended: ctx?.platformRole === "VMV_ADMIN",
+    crossUnitBlocked,
   };
 }

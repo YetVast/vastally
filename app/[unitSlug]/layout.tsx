@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
+import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import {
   isValidHexColor,
   normalizeUnitSlug,
@@ -25,9 +26,20 @@ export default async function UnitLayout({
     notFound();
   }
 
-  const { unit, canBypassSuspended } = await loadActiveUnitLayoutData(normalized);
+  const { unit, canBypassSuspended, crossUnitBlocked } = await loadActiveUnitLayoutData(normalized);
   if (!unit) {
     notFound();
+  }
+
+  if (crossUnitBlocked) {
+    return (
+      <UnitSwitchNoticeCard
+        activeUnitSlug={crossUnitBlocked.activeUnitSlug}
+        requestedUnitSlug={unit.slug}
+        requestedUnitName={unit.displayName}
+        csrfToken={crossUnitBlocked.csrfToken}
+      />
+    );
   }
 
   if (unit.status !== "ACTIVE" && !canBypassSuspended) {

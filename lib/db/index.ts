@@ -22,6 +22,9 @@ import { FirestoreSeekerStore } from "./firestore-seeker-store";
 import { IVmvControlPlaneStore } from "./vmv-types";
 import { InMemoryVmvControlPlaneStore } from "./in-memory-vmv-store";
 import { FirestoreVmvControlPlaneStore } from "./firestore-vmv-store";
+import { IVmvSeekerStore } from "./vmv-seeker-types";
+import { InMemoryVmvSeekerStore } from "./in-memory-vmv-seeker-store";
+import { FirestoreVmvSeekerStore } from "./firestore-vmv-seeker-store";
 import {
   hasVmvFirebaseConfig,
   resolveUnitFirestoreBinding,
@@ -35,6 +38,7 @@ import {
   LocalFileSeekerSubmissionStore,
   LocalFileSubmissionStore,
   LocalFileVmvControlPlaneStore,
+  LocalFileVmvSeekerStore,
 } from "./local-file-db";
 import { inspectTestDataEnvironment } from "@/lib/test-data/environment";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
@@ -65,6 +69,7 @@ let currentConfigStore: IConfigStore | null = null;
 let currentGitHubConnectionStore: IGitHubConnectionStore | null = null;
 let currentSeekerStore: ISeekerStore | null = null;
 let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
+let currentVmvSeekerStore: IVmvSeekerStore | null = null;
 
 const unitDataPlanes = new Map<string, { fingerprint: string; plane: UnitDataPlane }>();
 
@@ -182,6 +187,56 @@ export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
 
 export function setVmvControlPlaneStoreForTesting(store: IVmvControlPlaneStore | null) {
   currentVmvControlPlaneStore = store;
+}
+
+/**
+ * Dedicated VMV Seeker registration store (`vmv_seekers`).
+ * Reuses VMV's isolated `vmv-control-plane` Firebase Admin app in production and
+ * fails closed with 503 FIRESTORE_UNAVAILABLE when VMV_FIREBASE_* is not configured.
+ */
+export function isVmvSeekerPersistenceConfigured(): boolean {
+  if (currentVmvSeekerStore) {
+    return true;
+  }
+  if (process.env.NODE_ENV === "production") {
+    return hasVmvFirebaseConfig();
+  }
+  return true;
+}
+
+export function getVmvSeekerStore(): IVmvSeekerStore {
+  if (!currentVmvSeekerStore) {
+    if (process.env.NODE_ENV === "production") {
+      if (!hasVmvFirebaseConfig()) {
+        throw createProductionPersistenceError(
+          "Production VMV Seeker Firestore persistence is not configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY (or VMV_FIREBASE_PROJECT_ID with GOOGLE_APPLICATION_CREDENTIALS)."
+        );
+      }
+      try {
+        currentVmvSeekerStore = new FirestoreVmvSeekerStore();
+      } catch (err) {
+        throw createProductionPersistenceError(
+          `Failed to initialize production VMV Seeker Firestore store: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err
+        );
+      }
+      return currentVmvSeekerStore;
+    }
+
+    currentVmvSeekerStore = createStore<IVmvSeekerStore>(
+      "VmvSeekerStore",
+      () => new FirestoreVmvSeekerStore(),
+      () => new LocalFileVmvSeekerStore(),
+      () => new InMemoryVmvSeekerStore()
+    );
+  }
+  return currentVmvSeekerStore;
+}
+
+export function setVmvSeekerStoreForTesting(store: IVmvSeekerStore | null) {
+  currentVmvSeekerStore = store;
 }
 
 export function getProfileStore(): IProfileStore {
@@ -406,5 +461,6 @@ export function resetAllStoresForTesting() {
   currentGitHubConnectionStore = null;
   currentSeekerStore = null;
   currentVmvControlPlaneStore = null;
+  currentVmvSeekerStore = null;
   unitDataPlanes.clear();
 }

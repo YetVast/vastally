@@ -8,12 +8,19 @@ import {
   setNotificationStoreForTesting,
   setProfileStoreForTesting,
   setSeekerSubmissionStoreForTesting,
+  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
+import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import {
+  SEEKER_CONTEXT_COOKIE_NAME,
+  signSeekerContextToken,
+} from "@/lib/auth/seeker-context";
+import { DEFAULT_LEGACY_UNIT_ID, DEFAULT_LEGACY_UNIT_SLUG } from "@/lib/vmv/slug";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import { VastSessionUser } from "@/types/user";
@@ -25,10 +32,24 @@ import { AdminDashboard } from "@/components/admin/AdminDashboard";
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
 
-vi.mock("@/lib/auth/session", () => ({
-  getSessionUser: vi.fn(async () => mockSessionHolder.user),
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) =>
+      mockCookiesHolder.values[name]
+        ? { name, value: mockCookiesHolder.values[name] }
+        : undefined,
+  })),
 }));
+
+vi.mock("@/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/session")>();
+  return {
+    ...actual,
+    getSessionUser: vi.fn(async () => mockSessionHolder.user),
+  };
+});
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
@@ -59,12 +80,32 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
   };
 
   const originalFetch = globalThis.fetch;
+  let vmvSeekerStore: InMemoryVmvSeekerStore;
+
+  async function bindLegacySeeker(user: VastSessionUser) {
+    mockSessionHolder.user = user;
+    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
+      yvUserId: user.yvUserId,
+      unitId: DEFAULT_LEGACY_UNIT_ID,
+      unitSlug: DEFAULT_LEGACY_UNIT_SLUG,
+      email: user.email,
+      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
+      emailVerified: true,
+      displayName: user.displayName,
+      now: new Date(),
+    });
+    if (!res.ok) throw new Error(res.message);
+    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
+    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+  }
 
   beforeEach(async () => {
     setProfileStoreForTesting(new InMemoryProfileStore());
     setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
+    vmvSeekerStore = new InMemoryVmvSeekerStore();
+    setVmvSeekerStoreForTesting(vmvSeekerStore);
     const ghConnectionStore = new InMemoryGitHubConnectionStore();
     setGitHubConnectionStoreForTesting(ghConnectionStore);
 
@@ -92,6 +133,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     });
 
     mockSessionHolder.user = null;
+    mockCookiesHolder.values = {};
   });
 
   afterEach(() => {
@@ -103,7 +145,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     const { POST: createSubPost } = await import("@/app/api/seeker/submissions/route");
     const { POST: uploadPost } = await import("@/app/api/seeker/upload/route");
 
-    mockSessionHolder.user = seekerUser;
+    await bindLegacySeeker(seekerUser);
 
     // 1. Create submission
     const createReq = new NextRequest("http://localhost:3000/api/seeker/submissions", {
@@ -280,7 +322,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(res401.status).toBe(401);
 
     // Seeker CAN read config image under appData/config/
-    mockSessionHolder.user = seekerUser;
+    await bindLegacySeeker(seekerUser);
     const resConfig = await githubContentGet(
       new NextRequest("http://localhost:3000/api/github-content?path=appData/config/bride-selection.png")
     );
@@ -327,7 +369,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect(adminHtml).not.toContain("/testasadmin");
 
     // Seeker visiting /vastalliance still accesses normal onboarding flow
-    mockSessionHolder.user = seekerUser;
+    await bindLegacySeeker(seekerUser);
     const seekerHtml = renderToStaticMarkup(await VastAlliancePage());
     expect(seekerHtml).toContain("Looking for Bride");
     expect(seekerHtml).toContain("Looking for Groom");
@@ -386,7 +428,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
 
   it("ignores spoofed gender fields on POST /api/seeker/submissions and derives opposite genders server-side", async () => {
     const { POST: createSubPost } = await import("@/app/api/seeker/submissions/route");
-    mockSessionHolder.user = seekerUser;
+    await bindLegacySeeker(seekerUser);
 
     // Even if client sends wrong seekerGender/candidateGender, server derives FEMALE candidate + MALE seeker for LOOKING_FOR_BRIDE
     const req = new NextRequest("http://localhost:3000/api/seeker/submissions", {

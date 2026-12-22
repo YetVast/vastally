@@ -30,7 +30,15 @@ import {
   InMemoryVmvControlPlaneStore,
   type VmvControlPlaneSnapshot,
 } from "./in-memory-vmv-store";
+import {
+  InMemoryVmvSeekerStore,
+  type VmvSeekersSnapshot,
+} from "./in-memory-vmv-seeker-store";
 import type { IVmvControlPlaneStore } from "./vmv-types";
+import type {
+  IVmvSeekerStore,
+  VmvSeekerListFilter,
+} from "./vmv-seeker-types";
 import type {
   UnitAdminAssignmentStatus,
   UnitRecord,
@@ -54,6 +62,7 @@ export interface LocalTestDatabaseSnapshot extends UnitLocalPartitionSnapshot {
   databaseKind: "vastally-isolated-test-db";
   updatedAt: string;
   vmvControlPlane?: VmvControlPlaneSnapshot;
+  vmvSeekers?: VmvSeekersSnapshot;
   unitPartitions?: Record<string, UnitLocalPartitionSnapshot>;
 }
 
@@ -133,6 +142,7 @@ function normalizeSnapshot(raw: unknown): LocalTestDatabaseSnapshot {
     config: obj.config ?? null,
     githubConnection: obj.githubConnection ?? null,
     ...(obj.vmvControlPlane ? { vmvControlPlane: obj.vmvControlPlane } : {}),
+    ...(obj.vmvSeekers ? { vmvSeekers: obj.vmvSeekers } : {}),
     unitPartitions: obj.unitPartitions ?? {},
   };
 }
@@ -711,6 +721,64 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withMutateStore((s) =>
       s.claimUnitAdminInUnit(unitId, yvUserId, expectedEmail, displayName)
     );
+  }
+
+  clearAll() {
+    return this.withMutateStore((s) => s.clearAll());
+  }
+}
+
+export class LocalFileVmvSeekerStore implements IVmvSeekerStore {
+  constructor(private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile) {}
+
+  private withReadStore<T>(fn: (store: InMemoryVmvSeekerStore) => Promise<T>): Promise<T> {
+    return this.dbFile.read((snap) => {
+      const mem = new InMemoryVmvSeekerStore();
+      mem.importSnapshot(snap.vmvSeekers);
+      return fn(mem);
+    });
+  }
+
+  private withMutateStore<T>(fn: (store: InMemoryVmvSeekerStore) => Promise<T>): Promise<T> {
+    return this.dbFile.mutate(async (snap) => {
+      const mem = new InMemoryVmvSeekerStore();
+      mem.importSnapshot(snap.vmvSeekers);
+      const res = await fn(mem);
+      snap.vmvSeekers = mem.exportSnapshot();
+      return res;
+    });
+  }
+
+  getSeekerById(seekerId: string) {
+    return this.withReadStore((s) => s.getSeekerById(seekerId));
+  }
+
+  getSeekerByUserAndUnit(yvUserId: string, unitId: string) {
+    return this.withReadStore((s) => s.getSeekerByUserAndUnit(yvUserId, unitId));
+  }
+
+  getSeekerByEmailAndUnit(emailNormalized: string, unitId: string) {
+    return this.withReadStore((s) => s.getSeekerByEmailAndUnit(emailNormalized, unitId));
+  }
+
+  listSeekersByUnit(unitId: string, filter?: VmvSeekerListFilter) {
+    return this.withReadStore((s) => s.listSeekersByUnit(unitId, filter));
+  }
+
+  resolveOrLinkOrCreateAtomic(params: Parameters<IVmvSeekerStore["resolveOrLinkOrCreateAtomic"]>[0]) {
+    return this.withMutateStore((s) => s.resolveOrLinkOrCreateAtomic(params));
+  }
+
+  createPendingSeekerAtomic(params: Parameters<IVmvSeekerStore["createPendingSeekerAtomic"]>[0]) {
+    return this.withMutateStore((s) => s.createPendingSeekerAtomic(params));
+  }
+
+  updateStatusInUnitAtomic(params: Parameters<IVmvSeekerStore["updateStatusInUnitAtomic"]>[0]) {
+    return this.withMutateStore((s) => s.updateStatusInUnitAtomic(params));
+  }
+
+  updateProfileInUnitAtomic(params: Parameters<IVmvSeekerStore["updateProfileInUnitAtomic"]>[0]) {
+    return this.withMutateStore((s) => s.updateProfileInUnitAtomic(params));
   }
 
   clearAll() {

@@ -123,6 +123,7 @@ export async function GET(request: NextRequest) {
       role: platformRole,
       displayName: assertion.displayName,
       email: assertion.email,
+      emailVerified: assertion.emailVerified === true,
       provider: "google",
       authenticatedAt: assertion.authenticatedAt,
       sessionId,

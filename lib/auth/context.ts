@@ -143,6 +143,9 @@ export async function resolveServerAuthContext(
     role: unit ? unitRole || effectiveRole : platformRole,
     displayName: rawUser.displayName,
     email: rawUser.email,
+    ...(typeof rawUser.emailVerified === "boolean"
+      ? { emailVerified: rawUser.emailVerified }
+      : {}),
     provider: rawUser.provider,
     authenticatedAt: rawUser.authenticatedAt,
     ...(rawUser.sessionId ? { sessionId: rawUser.sessionId } : {}),

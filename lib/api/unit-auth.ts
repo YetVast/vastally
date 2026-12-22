@@ -1,20 +1,33 @@
 import { NextResponse } from "next/server";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { assertUnitAdminAccess } from "@/lib/auth/rbac";
+import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import {
   assertUnitActiveForSeeker,
   resolveDefaultLegacyUnit,
   resolveUnitBySlug,
 } from "@/lib/vmv/unit-resolver";
+import {
+  hasAdminPrecedenceForUnit,
+  vmvSeekerService,
+  VmvSeekerError,
+} from "@/services/vmv-seeker.service";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import type { VmvSeekerRecord, VmvSeekerUnitContext } from "@/types/vmv-seeker";
 
 export type UnitPublicResolution =
   | { ok: true; unit: UnitRecord }
   | { ok: false; response: NextResponse };
 
 export type UnitAuthResolution =
-  | { ok: true; ctx: ServerAuthorizationContext; unit: UnitRecord }
+  | {
+      ok: true;
+      ctx: ServerAuthorizationContext;
+      unit: UnitRecord;
+      seeker?: VmvSeekerRecord;
+      unitContext?: VmvSeekerUnitContext;
+    }
   | { ok: false; response: NextResponse };
 
 function authErrorStatus(resolved: {
@@ -34,7 +47,8 @@ function authErrorStatus(resolved: {
 
 /**
  * Resolves a public-facing Unit by slug (or the default legacy unit when unitSlug is null),
- * rejecting unknown slugs (404) and suspended/archived units (403).
+ * rejecting unknown slugs (404), suspended/archived units (403), and cross-unit access when
+ * an authenticated Seeker holds an active unit-bound context cookie for another unit.
  */
 export async function resolveUnitForPublicApi(
   unitSlug: string | null
@@ -50,6 +64,32 @@ export async function resolveUnitForPublicApi(
       };
     }
     assertUnitActiveForSeeker(unit);
+
+    // Zero Firestore reads for anonymous visitors or unbound sessions.
+    const cookieState = await readSeekerContextCookie();
+    if (cookieState.present && cookieState.payload && cookieState.payload.unitId !== unit.unitId) {
+      const resolvedAuth = await resolveServerAuthContext({ unit });
+      if (
+        resolvedAuth.context &&
+        !hasAdminPrecedenceForUnit(resolvedAuth.context, unit) &&
+        cookieState.payload.yvUserId.toLowerCase() === resolvedAuth.context.userId.toLowerCase() &&
+        (!resolvedAuth.context.session.sessionId ||
+          cookieState.payload.sessionId === resolvedAuth.context.session.sessionId)
+      ) {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            {
+              error: `Forbidden: Your active Seeker session is bound to unit "${cookieState.payload.unitSlug}". Switch units explicitly to access "${unit.slug}".`,
+              code: "CROSS_UNIT_ACCESS_DENIED",
+              activeUnitSlug: cookieState.payload.unitSlug,
+            },
+            { status: 403 }
+          ),
+        };
+      }
+    }
+
     return { ok: true, unit };
   } catch (error) {
     const status = (error as { status?: number }).status || 500;
@@ -62,7 +102,14 @@ export async function resolveUnitForPublicApi(
 
 /**
  * Resolves an authenticated Seeker/Unit-scoped API request against the target Unit.
- * Ensures valid un-revoked session, existing unit, and active status (or VMVAdmin override).
+ *
+ * Strict enforcement order:
+ * 1. Valid Yet Vast Auth session & verified canonical `yvUserId`.
+ * 2. Target unit exists and is `ACTIVE` (or explicit VMVAdmin override).
+ * 3. Role precedence: `VMV_ADMIN` and assigned `UNIT_ADMIN` bypass Seeker registration checks.
+ * 4. For Seekers: requires a valid signed `vmv_seeker_context` cookie bound to this exact
+ *    `(yvUserId, sessionId, seekerId, unitId)` AND verified server-side against an `ACTIVE`
+ *    document in `vmv_seekers` owned by `yvUserId` for `unitId`.
  */
 export async function resolveUnitSeekerApi(
   unitSlug: string | null,
@@ -109,6 +156,7 @@ export async function resolveUnitSeekerApi(
         response: NextResponse.json(
           {
             error: `Unit "${resolved.unit.slug}" is currently ${resolved.unit.status.toLowerCase()}.`,
+            code: "UNIT_INACTIVE",
           },
           { status: 403 }
         ),
@@ -116,7 +164,103 @@ export async function resolveUnitSeekerApi(
     }
   }
 
-  return { ok: true, ctx: resolved.context, unit: resolved.unit };
+  if (hasAdminPrecedenceForUnit(resolved.context, resolved.unit)) {
+    return { ok: true, ctx: resolved.context, unit: resolved.unit };
+  }
+
+  const cookieState = await readSeekerContextCookie(resolved.context.user);
+  if (!cookieState.present) {
+    try {
+      const existing = await vmvSeekerService.getSeekerForUserInUnit(
+        resolved.context.userId,
+        resolved.unit.unitId
+      );
+      if (existing?.status === "SUSPENDED") {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            {
+              error: "Your Seeker registration in this unit is suspended.",
+              code: "SEEKER_SUSPENDED",
+            },
+            { status: 403 }
+          ),
+        };
+      }
+    } catch (error) {
+      const err = error as Error & { status?: number; code?: string };
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: err.message, ...(err.code ? { code: err.code } : {}) },
+          { status: err.status || 503 }
+        ),
+      };
+    }
+
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `An active unit-bound Seeker session for "${resolved.unit.slug}" is required. Enter the unit to register or establish your session.`,
+          code: "SEEKER_REGISTRATION_REQUIRED",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!cookieState.payload) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: "Invalid, expired, or mismatched Seeker unit context. Please re-enter your unit.",
+          code: "INVALID_SEEKER_CONTEXT",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  try {
+    const validated = await vmvSeekerService.validateActiveSeekerContext(
+      resolved.context,
+      resolved.unit,
+      cookieState.payload
+    );
+    return {
+      ok: true,
+      ctx: resolved.context,
+      unit: resolved.unit,
+      seeker: validated.seeker,
+      unitContext: validated.unitContext,
+    };
+  } catch (error) {
+    if (error instanceof VmvSeekerError) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error: error.message,
+            code: error.code,
+            ...(error.code === "CROSS_UNIT_ACCESS_DENIED"
+              ? { activeUnitSlug: cookieState.payload.unitSlug }
+              : {}),
+          },
+          { status: error.status }
+        ),
+      };
+    }
+    const err = error as Error & { status?: number; code?: string };
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: err.message, ...(err.code ? { code: err.code } : {}) },
+        { status: err.status || 500 }
+      ),
+    };
+  }
 }
 
 /**

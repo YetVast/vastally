@@ -9,6 +9,8 @@ export interface VastSessionUser {
   role: VastRole;   // Canonical: VMV_ADMIN | UNIT_ADMIN | SEEKER (legacy ADMIN | MATCH_SEEKER supported)
   displayName: string | null;
   email: string | null;
+  /** Forwarded strictly from Yet Vast Auth's JWKS-verified identity assertion; undefined means unverified/unknown */
+  emailVerified?: boolean;
   provider: "google";
   authenticatedAt: string;
   sessionId?: string;

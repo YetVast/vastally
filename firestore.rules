@@ -13,6 +13,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /vmv_seekers/{seekerId} {
+      // Single-collection VMV Seeker registrations (self-registered & UnitAdmin-created).
+      // All reads/writes execute exclusively server-side via Firebase Admin SDK.
+      allow read, write: if false;
+    }
+
     match /seekers/{seekerId} {
       allow read, write: if false;
     }

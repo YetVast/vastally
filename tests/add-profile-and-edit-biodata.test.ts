@@ -10,11 +10,18 @@ import {
   setGitHubConnectionStoreForTesting,
   setProfileStoreForTesting,
   setSeekerStoreForTesting,
+  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
 import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
+import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import {
+  SEEKER_CONTEXT_COOKIE_NAME,
+  signSeekerContextToken,
+} from "@/lib/auth/seeker-context";
+import { DEFAULT_LEGACY_UNIT_ID, DEFAULT_LEGACY_UNIT_SLUG } from "@/lib/vmv/slug";
 import {
   LocalPrivateDocumentStorage,
   setDocumentStorageForTesting,
@@ -40,10 +47,24 @@ import { VastSessionUser } from "@/types/user";
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
 
-vi.mock("@/lib/auth/session", () => ({
-  getSessionUser: vi.fn(async () => mockSessionHolder.user),
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) =>
+      mockCookiesHolder.values[name]
+        ? { name, value: mockCookiesHolder.values[name] }
+        : undefined,
+  })),
 }));
+
+vi.mock("@/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/session")>();
+  return {
+    ...actual,
+    getSessionUser: vi.fn(async () => mockSessionHolder.user),
+  };
+});
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
@@ -59,8 +80,26 @@ vi.mock("next/navigation", () => ({
 
 describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Access Control", () => {
   let seekerStore: InMemorySeekerStore;
+  let vmvSeekerStore: InMemoryVmvSeekerStore;
   let configStore: InMemoryConfigStore;
   let tempStorageDir: string;
+
+  async function bindLegacySeeker(user: VastSessionUser) {
+    mockSessionHolder.user = user;
+    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
+      yvUserId: user.yvUserId,
+      unitId: DEFAULT_LEGACY_UNIT_ID,
+      unitSlug: DEFAULT_LEGACY_UNIT_SLUG,
+      email: user.email,
+      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
+      emailVerified: true,
+      displayName: user.displayName,
+      now: new Date(),
+    });
+    if (!res.ok) throw new Error(res.message);
+    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
+    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+  }
 
   const adminUser: VastSessionUser = {
     yvUserId: "yv_admin_1",
@@ -91,8 +130,10 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
 
   beforeEach(async () => {
     seekerStore = new InMemorySeekerStore();
+    vmvSeekerStore = new InMemoryVmvSeekerStore();
     configStore = new InMemoryConfigStore();
     setSeekerStoreForTesting(seekerStore);
+    setVmvSeekerStoreForTesting(vmvSeekerStore);
     setConfigStoreForTesting(configStore);
     setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
     setProfileStoreForTesting(new InMemoryProfileStore());
@@ -100,6 +141,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     tempStorageDir = await fs.mkdtemp(path.join(os.tmpdir(), "vastally-addprofile-"));
     setDocumentStorageForTesting(new LocalPrivateDocumentStorage(tempStorageDir));
     mockSessionHolder.user = null;
+    mockCookiesHolder.values = {};
   });
 
   afterEach(async () => {
@@ -357,7 +399,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(unauthRes.status).toBe(401);
 
     // Seeker attempting to spoof role=ADMIN and claim victim@example.com
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const seekerRes = await createPost(
       new NextRequest("http://localhost:3000/api/seekers", {
         method: "POST",
@@ -434,7 +476,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     ).rejects.toThrow(/NEXT_REDIRECT/);
 
     // 2. Unrelated seeker B gets 403 on GET, PUT, and Page
-    mockSessionHolder.user = seekerB;
+    await bindLegacySeeker(seekerB);
     const forbiddenGet = await getSeekerRoute(
       new NextRequest(`http://localhost:3000/api/seekers/${adminCreated.seekerUniqueId}`),
       { params: Promise.resolve({ seekerUniqueId: adminCreated.seekerUniqueId }) }
@@ -461,7 +503,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(forbiddenHtml).not.toContain("Meera Joshi");
 
     // 3. Linked seeker A (verified email matches ownerEmail) is authorized & binds ownerUserId
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const ownerHtml = renderToStaticMarkup(
       await EditBioDataPage({
         params: Promise.resolve({ seekerUniqueId: adminCreated.seekerUniqueId }),
@@ -513,7 +555,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     const { GET: configImgGet } = await import("@/app/api/config/image/route");
 
     // Seeker cannot modify config images
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const seekerUpload = await settingsPost(
       new NextRequest("http://localhost:3000/api/admin/settings", {
         method: "POST",
@@ -552,7 +594,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(unauthImg.status).toBe(401);
 
     // Seeker CAN read configured image via /api/config/image
-    mockSessionHolder.user = seekerA;
+    await bindLegacySeeker(seekerA);
     const seekerImg = await configImgGet(
       new NextRequest("http://localhost:3000/api/config/image?slot=bride")
     );

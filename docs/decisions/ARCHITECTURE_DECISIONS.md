@@ -34,3 +34,13 @@
 - **Context:** Production uses Google Cloud Firestore via Firebase Admin SDK. Local development and automated testing must run reliably without requiring immediate live Google Cloud credentials.
 - **Decision:** Provide a unified repository interface (`ProfileRepository`) implemented by both `FirestoreProfileRepository` and `InMemoryProfileRepository`.
 - **Consequence:** Tests and builds pass without live network dependencies while production seamlessly targets Firestore.
+
+## ADR-008: Unified `vmv_seekers` Collection with Atomic ID Promotion and Unit-Bound Context
+- **Context:** VMV requires both self-registered Seekers and UnitAdmin-created (email pre-registered) Seekers without creating separate collections, separate Seeker types, or lookup collections, while preserving strict unit isolation and Yet Vast Auth independence.
+- **Decision:**
+  1. Persist all VMV Seeker registrations in a single dedicated `vmv_seekers` collection sharing the `VmvSeekerRecord` schema (`role: "SEEKER"`).
+  2. Enforce uniqueness atomically inside Firestore transactions using `(unitId, yvUserIdNormalized)` and `(unitId, emailNormalized)` queries (documented in `firestore.indexes.json`) rather than adding a lookup collection.
+  3. Store unlinked UnitAdmin-created records under `pending_<emailHash12>_<unitId>_<YYYYmmmDDHHmmss>` with `yvUserId: null` and `status: "PENDING_IDENTITY"`. Atomically promote them to `<normalizedYvUserId>_<unitId>_<YYYYmmmDDHHmmss>` (and delete the pending document in the same transaction) only when Yet Vast Auth supplies `emailVerified === true` and exact normalized email equality.
+  4. Forward `assertion.emailVerified` from `@yetvast/auth`'s JWKS-verified assertion into the signed `yv_alliance_session` cookie (fail-closed if missing or `false`) with zero Firestore calls during OAuth callback.
+  5. Bind each active Seeker session to exactly one unit via the separate host-bound HMAC cookie `vmv_seeker_context` validated against `vmv_seekers` on every protected request; require CSRF-protected `POST /api/seeker/switch-unit` for unit changes.
+- **Consequence:** Both registration methods converge into identical Seeker capabilities and authorization boundaries, zero cross-unit leakage is possible even for multi-unit users, and legacy `seekers` (Candidate biodata) and `vmv_units` remain untouched.

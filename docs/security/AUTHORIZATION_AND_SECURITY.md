@@ -33,9 +33,17 @@ VastAlliance enforces security controls strictly at the server trust boundary. C
   - Permitted: Access `/adminDahsboard`, read overview statistics, read all profiles with filters/search, create unlimited profiles, edit any profile, delete any profile, change moderation status (`PENDING`, `VERIFIED`, `IGNORED`), apply tags, audit trail recording.
 
 ### 2.2 Server-Side Authorization Enforcement
-- All protected API routes (`/api/profiles/*`, `/api/admin/*`, `/api/moderation/*`, `/api/vmv-admin/*`, `/api/unitadmin/*`) execute server-side session verification.
-- VMVAdmin identity is computed server-side by comparing the verified canonical `yvUserId` against the single-value `YETVAST_VMV_ADMIN_USER_ID` environment variable (failing closed when unset or invalid). UnitAdmin roles are resolved independently from unit assignments.
+- All protected API routes (`/api/profiles/*`, `/api/admin/*`, `/api/moderation/*`, `/api/vmv-admin/*`, `/api/unitadmin/*`, `/api/units/[unitSlug]/*`) execute server-side session verification.
+- VMVAdmin identity is computed server-side by comparing the verified canonical `yvUserId` against the single-value `YETVAST_VMV_ADMIN_USER_ID` environment variable (failing closed when unset or invalid). UnitAdmin roles are resolved independently from embedded `vmv_units/{unitId}.unitAdmins` assignments.
 - A user cannot modify their own role via any API parameter.
+
+### 2.3 VMV Seeker Unit-Bound Access & Identity Linking (`vmv_seekers`)
+- Role precedence within a unit: `VMV_ADMIN` > assigned `UNIT_ADMIN` > `SEEKER`. Administrators are never auto-registered as Seekers in units they administer.
+- Pending `UNIT_ADMIN_CREATED` Seeker registrations carry `yvUserId: null` and `status: "PENDING_IDENTITY"`, cannot mint a `vmv_seeker_context` cookie, and never authenticate or authorize access via email alone.
+- Identity linking requires strict `emailVerified === true` forwarded from Yet Vast Auth's JWKS-verified assertion plus exact normalized email equality within the target unit inside an atomic transaction.
+- Active Seekers carry a separate host-bound `HttpOnly`, `SameSite=Lax`, `Secure` (prod) HMAC cookie `vmv_seeker_context` bound to `(yvUserId, sessionId, seekerId, unitId, unitSlug, role: "SEEKER")`. Every protected Seeker API and unit route verifies signature, session binding, unit match, active unit status, and live `vmv_seekers` ownership/status (`ACTIVE`).
+- Cross-unit navigation and API access are rejected server-side (`403 CROSS_UNIT_ACCESS_DENIED`). Switching units requires explicit CSRF-protected `POST /api/seeker/switch-unit`, preserving `yv_alliance_session`.
+- UnitAdmin Seeker management (`/api/units/[unitSlug]/admin/seeker-registrations*`) restricts all reads, creations, and suspend/reactivate actions to the admin's assigned unit and ignores client-submitted identities, roles, units, or timestamps. Reactivating an unlinked registration restores `PENDING_IDENTITY` (never `ACTIVE`).
 
 ---
 
