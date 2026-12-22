@@ -352,6 +352,7 @@ export class LocalFileSeekerStore implements ISeekerStore {
     nameKeyHash: string;
     normalizedFirstName: string;
     normalizedSurname: string;
+    idempotencyKey?: string;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult> {
     return this.withMutateStore((s) => s.createSeekerAtomic(params));

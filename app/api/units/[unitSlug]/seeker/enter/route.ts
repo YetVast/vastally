@@ -85,6 +85,16 @@ export async function GET(
     return NextResponse.redirect(new URL(safeNext, origin));
   }
 
+  // Strict UnitAdmin isolation: unassigned UnitAdmin cannot enter another unit as a Seeker.
+  if (
+    resolved.context.platformRole === "UNIT_ADMIN" &&
+    !resolved.context.assignedUnitIds.includes(unit.unitId)
+  ) {
+    return NextResponse.redirect(
+      new URL(`/${encodeURIComponent(unit.slug)}?seeker_error=CROSS_UNIT_ACCESS_DENIED`, origin)
+    );
+  }
+
   // Strict multi-unit guard: never silently switch an active unit-bound Seeker context.
   const existingCookie = await readSeekerContextCookie(resolved.context.user);
   if (

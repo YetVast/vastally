@@ -8,16 +8,18 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AddProfileForm } from "@/components/add-profile/AddProfileForm";
+import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
-import { ProfileWorkflowContainer } from "@/components/profile/ProfileWorkflowContainer";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
+import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { issueCsrfToken } from "@/lib/auth/csrf";
 import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
-import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
+import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
+import { resolveUnitById, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
@@ -68,8 +70,8 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
     apiBasePath: `/api/units/${encodeURIComponent(unit.slug)}`,
     feedHref: `${base}/feed`,
     addProfileHref: `${base}/addprofile`,
-    adminDashboardHref: `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`,
-    adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
+    adminDashboardHref: `/${encodeURIComponent(unit.slug)}`,
+    adminSettingsHref: `${base}/settings`,
     editBioDataPrefix: `${base}/editBioData`,
     enterHref: `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter`,
   };
@@ -328,9 +330,36 @@ function renderSignInCard(
   );
 }
 
+async function resolveAssignedUnitFallbackHref(
+  ctx: ServerAuthorizationContext
+): Promise<string> {
+  const firstAssignedId = ctx.assignedUnitIds[0];
+  if (!firstAssignedId) return "/unitadmin";
+  try {
+    const firstUnit = await resolveUnitById(firstAssignedId);
+    if (firstUnit?.slug) {
+      return `/${encodeURIComponent(firstUnit.slug)}`;
+    }
+  } catch {
+    // fall back to /unitadmin
+  }
+  return "/unitadmin";
+}
+
+function isUnassignedUnitAdmin(
+  ctx: ServerAuthorizationContext,
+  unit: UnitRecord
+): boolean {
+  return (
+    ctx.platformRole === "UNIT_ADMIN" &&
+    !ctx.assignedUnitIds.includes(unit.unitId)
+  );
+}
+
 /**
- * Authoritative server-side unit-bound Seeker page guard.
+ * Authoritative server-side unit-bound Seeker & UnitAdmin page guard.
  * - VMV_ADMIN and assigned UNIT_ADMIN always pass via role precedence without creating a Seeker record.
+ * - Unassigned UNIT_ADMIN is strictly blocked (403 AdminUnauthorizedCard) and NEVER auto-converted to a Seeker.
  * - Seekers bound to another unit receive a UnitSwitchNoticeCard (zero silent switching).
  * - Unbound Seekers redirect to `/api/units/[unitSlug]/seeker/enter` so the Route Handler can
  *   atomically self-register / verify-email-link and set the HttpOnly `vmv_seeker_context` cookie.
@@ -349,6 +378,22 @@ async function evaluateSeekerUnitPageGuard(params: {
   const { ctx, unit, paths, currentPath, seekerError } = params;
   if (hasAdminPrecedenceForUnit(ctx, unit)) {
     return { ok: true, isAdmin: true };
+  }
+
+  if (isUnassignedUnitAdmin(ctx, unit)) {
+    const returnHref = await resolveAssignedUnitFallbackHref(ctx);
+    return {
+      ok: false,
+      node: (
+        <AdminUnauthorizedCard
+          yvUserId={ctx.userId}
+          routeLabel={currentPath}
+          requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
+          returnHref={returnHref}
+          returnLabel="← Return to Assigned Unit"
+        />
+      ),
+    };
   }
 
   const cookieState = await readSeekerContextCookie(ctx.user);
@@ -503,19 +548,123 @@ export async function renderUnitHomePage(options: {
     return guard.node;
   }
 
-  const [initialProfile, initialSubmissions, seekerSubmission, publicConfig, ownSeekers] =
-    await Promise.all([
-      profileService.getOwnProfile(ctx.user, unit),
-      submissionService.listUserSubmissions(ctx.user, unit),
-      seekerSubmissionService.getOwnSubmission(ctx.user, unit),
-      adminConfigService.getPublicConfig(unit),
-      seekerService.listOwnSeekers(ctx.user, unit),
-    ]);
-
   const isUnitAdminHere = ctx.unitRole === "UNIT_ADMIN";
 
+  // UnitAdmin & VMVAdmin visiting a unit home see the Unit Dashboard directly
+  // — NO duplicate "Create Bio-Data Profile" form on Unit Home.
+  if (isUnitAdminHere) {
+    const stats = await profileService.getAdminStats(ctx.user, false, unit);
+    const testDataEnabled = isTestDataEnvironmentAllowed();
+
+    const assignedUnitSummaries: Array<{
+      unitId: string;
+      displayName: string;
+      slug: string;
+    }> = [];
+    if (ctx.platformRole === "UNIT_ADMIN" && ctx.assignedUnitIds.length > 1) {
+      for (const id of ctx.assignedUnitIds) {
+        try {
+          const candidate = await vmvPlatformService.getUnitForEditor(ctx, id);
+          assignedUnitSummaries.push({
+            unitId: candidate.unitId,
+            displayName: candidate.displayName,
+            slug: candidate.slug,
+          });
+        } catch {
+          // Ignore unavailable/suspended unit options in switcher
+        }
+      }
+    }
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        {options.authError && (
+          <div
+            style={{
+              padding: "1rem",
+              backgroundColor: "rgba(198, 40, 40, 0.1)",
+              border: "1px solid var(--destructive)",
+              borderRadius: "var(--radius-md)",
+              color: "var(--destructive)",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              fontSize: "0.9rem",
+            }}
+          >
+            <AlertCircle size={18} />
+            <span>{options.authError}</span>
+          </div>
+        )}
+
+        {assignedUnitSummaries.length > 1 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              flexWrap: "wrap",
+              padding: "0.75rem 1rem",
+              backgroundColor: "var(--card)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-md)",
+              fontSize: "0.85rem",
+            }}
+          >
+            <span style={{ fontWeight: 600, color: "var(--muted-foreground)" }}>
+              Assigned Units:
+            </span>
+            {assignedUnitSummaries.map((item) => {
+              const active = item.unitId === unit.unitId;
+              return (
+                <Link
+                  key={item.unitId}
+                  href={`/${encodeURIComponent(item.slug)}`}
+                  style={{
+                    padding: "0.3rem 0.7rem",
+                    borderRadius: "var(--radius-sm)",
+                    textDecoration: "none",
+                    fontWeight: 600,
+                    backgroundColor: active ? "var(--primary)" : "var(--secondary)",
+                    color: active ? "var(--primary-foreground)" : "var(--foreground)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  {item.displayName} (/{item.slug})
+                </Link>
+              );
+            })}
+          </div>
+        )}
+
+        <AdminDashboard
+          currentUser={ctx.user}
+          initialStats={stats}
+          testDataEnabled={testDataEnabled}
+          unitSlug={unit.isLegacyDefaultUnit ? undefined : unit.slug}
+          unitDisplayName={unit.displayName}
+          apiBasePath={paths.apiBasePath}
+          unitBasePath={paths.isLegacyRoute ? "" : paths.basePath}
+          settingsHref={paths.adminSettingsHref}
+          addProfileHref={paths.addProfileHref}
+          testHrefBase={`/unitadmin/test?unit=${encodeURIComponent(unit.unitId)}`}
+        />
+      </div>
+    );
+  }
+
+  const [initialProfile, initialSubmissions, ownSeekers] = await Promise.all([
+    profileService.getOwnProfile(ctx.user, unit),
+    submissionService.listUserSubmissions(ctx.user, unit),
+    seekerService.listOwnSeekers(ctx.user, unit),
+  ]);
+
+  const pendingSubmission = initialSubmissions.find((s) => s.status === "PENDING_REVIEW");
+
+  // Single unified profile creation workflow lives strictly at /<unitSlug>/addprofile.
+  // Unit Home never renders a second Create Bio-Data Profile form.
   return (
-    <div style={{ maxWidth: "820px", margin: "0 auto" }}>
+    <div style={{ maxWidth: "820px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       {options.authError && (
         <div
           style={{
@@ -524,7 +673,6 @@ export async function renderUnitHomePage(options: {
             border: "1px solid var(--destructive)",
             borderRadius: "var(--radius-md)",
             color: "var(--destructive)",
-            marginBottom: "1.25rem",
             display: "flex",
             alignItems: "center",
             gap: "0.5rem",
@@ -536,38 +684,128 @@ export async function renderUnitHomePage(options: {
         </div>
       )}
 
-      {isUnitAdminHere && (
+      <div
+        style={{
+          backgroundColor: "var(--card)",
+          border: "1px solid var(--border)",
+          borderRadius: "var(--radius-lg)",
+          padding: "1.75rem",
+          boxShadow: "var(--shadow-sm)",
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.9rem",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+          <div>
+            <h1 style={{ fontSize: "1.5rem", fontWeight: 700, margin: "0 0 0.25rem 0", color: "var(--foreground)" }}>
+              Welcome to {unit.displayName}
+            </h1>
+            <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--muted-foreground)" }}>
+              {unit.theme.tagline || `Manage Candidate bio-data profiles and explore verified matches in ${unit.displayName}.`}
+            </p>
+          </div>
+          <Link
+            href={paths.addProfileHref}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.45rem",
+              padding: "0.65rem 1.25rem",
+              backgroundColor: "var(--primary)",
+              color: "var(--primary-foreground)",
+              borderRadius: "var(--radius-md)",
+              fontWeight: 600,
+              fontSize: "0.9rem",
+              textDecoration: "none",
+            }}
+          >
+            Add Profile
+          </Link>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", fontSize: "0.86rem" }}>
+          {unit.features.publicFeedEnabled !== false && (
+            <Link
+              href={paths.feedHref}
+              style={{
+                padding: "0.45rem 0.9rem",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+                backgroundColor: "var(--secondary)",
+                color: "var(--foreground)",
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              Browse Verified Directory
+            </Link>
+          )}
+          {!paths.isLegacyRoute && (
+            <Link
+              href={`${paths.basePath}/settings`}
+              style={{
+                padding: "0.45rem 0.9rem",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+                backgroundColor: "var(--card)",
+                color: "var(--foreground)",
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              Seeker Settings
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {pendingSubmission && (
         <div
           style={{
-            backgroundColor: "var(--secondary)",
-            border: "1px solid var(--brand-border)",
+            backgroundColor: "rgba(161, 92, 0, 0.1)",
+            border: "1px solid var(--warning)",
             borderRadius: "var(--radius-md)",
-            padding: "0.85rem 1.25rem",
-            marginBottom: "1.5rem",
+            padding: "0.95rem 1.2rem",
+            color: "var(--foreground)",
+            fontSize: "0.88rem",
+          }}
+        >
+          <strong>Submission Under Review:</strong>{" "}
+          {pendingSubmission.biodata.fullName} (<code>{pendingSubmission.submissionId}</code>) is awaiting UnitAdmin review.
+        </div>
+      )}
+
+      {initialProfile && (
+        <div
+          style={{
+            backgroundColor: "var(--card)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-md)",
+            padding: "1rem 1.25rem",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: "0.75rem",
+            gap: "0.6rem",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <UserCheck size={18} color="var(--primary)" />
-            <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>
-              Signed in as UnitAdmin for {unit.displayName} (<strong>{ctx.userId}</strong>)
-            </span>
+          <div>
+            <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--foreground)" }}>
+              Directory Profile: {initialProfile.name}
+            </div>
+            <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
+              <code>{initialProfile.profileId}</code> · Status: {initialProfile.status}
+            </div>
           </div>
-          <Link
-            href={paths.adminDashboardHref}
-            style={{
-              fontSize: "0.85rem",
-              fontWeight: 600,
-              color: "var(--primary)",
-              textDecoration: "underline",
-            }}
-          >
-            Go to UnitAdmin Dashboard →
-          </Link>
+          {unit.features.publicFeedEnabled !== false && (
+            <Link
+              href={paths.feedHref}
+              style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--primary)", textDecoration: "underline" }}
+            >
+              View Directory →
+            </Link>
+          )}
         </div>
       )}
 
@@ -577,15 +815,14 @@ export async function renderUnitHomePage(options: {
             backgroundColor: "var(--card)",
             border: "1px solid var(--brand-border)",
             borderRadius: "var(--radius-md)",
-            padding: "1rem 1.25rem",
-            marginBottom: "1.5rem",
+            padding: "1.1rem 1.25rem",
             display: "flex",
             flexDirection: "column",
-            gap: "0.65rem",
+            gap: "0.7rem",
           }}
         >
-          <div style={{ fontSize: "0.9rem", fontWeight: 700, color: "var(--foreground)" }}>
-            Your Seeker Bio-Data Profile{ownSeekers.length > 1 ? "s" : ""} in {unit.displayName}
+          <div style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--foreground)" }}>
+            Your Candidate Bio-Data Profile{ownSeekers.length > 1 ? "s" : ""} in {unit.displayName}
           </div>
           {ownSeekers.map((s) => (
             <div
@@ -622,22 +859,39 @@ export async function renderUnitHomePage(options: {
         </div>
       )}
 
-      {ctx.unitRole === "SEEKER" && !initialProfile ? (
-        <SeekerOnboarding
-          currentUser={ctx.user}
-          existingSubmission={seekerSubmission}
-          brideImageUrl={publicConfig.brideSelectionImageUrl}
-          groomImageUrl={publicConfig.groomSelectionImageUrl}
-          unitDisplayName={unit.displayName}
-          apiBasePath={paths.apiBasePath}
-        />
-      ) : (
-        <ProfileWorkflowContainer
-          currentUser={ctx.user}
-          initialProfile={initialProfile}
-          initialSubmissions={initialSubmissions}
-          apiBasePath={paths.apiBasePath}
-        />
+      {ownSeekers.length === 0 && !initialProfile && (
+        <div
+          style={{
+            backgroundColor: "var(--card)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-md)",
+            padding: "1.25rem",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <UserCheck size={18} color="var(--primary)" />
+            <span style={{ fontSize: "0.9rem", color: "var(--muted-foreground)" }}>
+              No Candidate bio-data profile created in {unit.displayName} yet. Use{" "}
+              <strong>Add Profile</strong> to create one.
+            </span>
+          </div>
+          <Link
+            href={paths.addProfileHref}
+            style={{
+              fontSize: "0.86rem",
+              fontWeight: 600,
+              color: "var(--primary)",
+              textDecoration: "underline",
+            }}
+          >
+            Go to Add Profile →
+          </Link>
+        </div>
       )}
     </div>
   );
@@ -963,41 +1217,17 @@ export async function renderUnitSettingsPage(options: { unitSlug: string }) {
   }
 
   if (hasAdminPrecedenceForUnit(ctx, unit)) {
+    const isVmvAdmin = ctx.platformRole === "VMV_ADMIN";
     return (
-      <div
-        style={{
-          maxWidth: "560px",
-          margin: "4rem auto",
-          backgroundColor: "var(--card)",
-          border: "1px solid var(--border)",
-          borderRadius: "var(--radius-lg)",
-          padding: "2.5rem",
-          textAlign: "center",
-          boxShadow: "var(--shadow-sm)",
-        }}
-      >
-        <h1 style={{ fontSize: "1.45rem", fontWeight: 700, margin: "0 0 0.65rem 0" }}>
-          Administrator Account
-        </h1>
-        <p style={{ color: "var(--muted-foreground)", lineHeight: 1.6, marginBottom: "1.5rem" }}>
-          Manage <strong>{unit.displayName}</strong> configuration and Seeker registrations from
-          the UnitAdmin portal.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
-          <Link
-            href={paths.adminDashboardHref}
-            style={{
-              padding: "0.65rem 1.25rem",
-              backgroundColor: "var(--primary)",
-              color: "var(--primary-foreground)",
-              borderRadius: "var(--radius-md)",
-              fontWeight: 600,
-              textDecoration: "none",
-            }}
-          >
-            Go to UnitAdmin Dashboard →
-          </Link>
-        </div>
+      <div style={{ maxWidth: "900px", margin: "0 auto" }}>
+        <UnitEditorForm
+          mode="edit"
+          actorRole={isVmvAdmin ? "VMV_ADMIN" : "UNIT_ADMIN"}
+          submitApiUrl={`/api/unitadmin/units/${encodeURIComponent(unit.unitId)}`}
+          backHref={paths.basePath}
+          backLabel="Back to Unit Dashboard"
+          initialUnit={unit}
+        />
       </div>
     );
   }
@@ -1037,16 +1267,30 @@ export async function loadActiveUnitLayoutData(unitSlug: string): Promise<{
   unit: UnitRecord | null;
   canBypassSuspended: boolean;
   crossUnitBlocked: { activeUnitSlug: string; csrfToken: string } | null;
+  unitAdminUnauthorized: { yvUserId: string; returnHref: string } | null;
 }> {
   const unit = await resolveUnitBySlug(unitSlug);
   if (!unit) {
-    return { unit: null, canBypassSuspended: false, crossUnitBlocked: null };
+    return {
+      unit: null,
+      canBypassSuspended: false,
+      crossUnitBlocked: null,
+      unitAdminUnauthorized: null,
+    };
   }
   const resolved = await resolveServerAuthContext({ unit });
   const ctx = resolved.context;
 
+  let unitAdminUnauthorized: { yvUserId: string; returnHref: string } | null = null;
+  if (ctx && isUnassignedUnitAdmin(ctx, unit)) {
+    unitAdminUnauthorized = {
+      yvUserId: ctx.userId,
+      returnHref: await resolveAssignedUnitFallbackHref(ctx),
+    };
+  }
+
   let crossUnitBlocked: { activeUnitSlug: string; csrfToken: string } | null = null;
-  if (ctx && !hasAdminPrecedenceForUnit(ctx, unit)) {
+  if (ctx && !hasAdminPrecedenceForUnit(ctx, unit) && !unitAdminUnauthorized) {
     const cookieState = await readSeekerContextCookie(ctx.user);
     if (
       cookieState.present &&
@@ -1064,5 +1308,6 @@ export async function loadActiveUnitLayoutData(unitSlug: string): Promise<{
     unit,
     canBypassSuspended: ctx?.platformRole === "VMV_ADMIN",
     crossUnitBlocked,
+    unitAdminUnauthorized,
   };
 }

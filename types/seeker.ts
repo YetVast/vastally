@@ -210,6 +210,12 @@ export interface SeekerRecord {
   ownerUserId: string | null; // Canonical YetVast UID when known/linked
   ownerEmail: string | null; // Normalized lowercase email
 
+  /** Authoritative VMV unit ownership metadata (optional for legacy pre-multi-unit docs) */
+  unitId?: string;
+  unitSlug?: string;
+  /** Optional server-validated idempotency key preventing duplicate creation on retry */
+  idempotencyKey?: string;
+
   // Creator & audit metadata
   createdBy: string;
   createdByUserId: string;
@@ -237,6 +243,7 @@ export interface CreateSeekerRecordInput {
   dateOfBirth: string;
   timeOfBirth: string;
   seekerEmail?: string;
+  idempotencyKey?: string;
 }
 
 export interface UpdateSeekerBiodataInput {

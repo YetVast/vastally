@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -24,6 +24,7 @@ import {
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
+import { generateUUID } from "@/lib/utils/uuid";
 import { SeekerDuplicateConflict, SeekerProfileType } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
@@ -112,6 +113,11 @@ export function AddProfileForm({
   const [duplicateConflict, setDuplicateConflict] =
     useState<SeekerDuplicateConflict | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
+
+  const resetIdempotencyKey = () => {
+    idempotencyKeyRef.current = null;
+  };
 
   const personLabel =
     profileType === "BRIDE"
@@ -192,12 +198,16 @@ export function AddProfileForm({
     setIsSubmitting(true);
 
     try {
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current = generateUUID();
+      }
       const payload: Record<string, string> = {
         profileType: validation.data.profileType,
         firstName: validation.data.firstName,
         surname: validation.data.surname,
         dateOfBirth: validation.data.dateOfBirth,
         timeOfBirth: validation.data.timeOfBirth,
+        idempotencyKey: idempotencyKeyRef.current,
       };
       if (isAdmin && validation.data.seekerEmail) {
         payload.seekerEmail = validation.data.seekerEmail;
@@ -209,7 +219,7 @@ export function AddProfileForm({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
       if (res.status === 409 && data?.code === "DUPLICATE_SEEKER_NAME") {
         setDuplicateConflict({
@@ -239,6 +249,7 @@ export function AddProfileForm({
         return;
       }
 
+      resetIdempotencyKey();
       router.push(`${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}`);
     } catch {
       setSubmitError("Network error while saving profile. Please try again.");
@@ -341,6 +352,7 @@ export function AddProfileForm({
                     onClick={() => {
                       setProfileType(card.type);
                       setIsTypePickerOpen(false);
+                      resetIdempotencyKey();
                       setFieldErrors((prev) => ({
                         ...prev,
                         profileType: undefined,
@@ -501,6 +513,7 @@ export function AddProfileForm({
                 value={firstName}
                 onChange={(e) => {
                   setFirstName(e.target.value);
+                  resetIdempotencyKey();
                   if (fieldErrors.firstName) {
                     setFieldErrors((prev) => ({ ...prev, firstName: undefined }));
                   }
@@ -541,6 +554,7 @@ export function AddProfileForm({
                 value={surname}
                 onChange={(e) => {
                   setSurname(e.target.value);
+                  resetIdempotencyKey();
                   if (fieldErrors.surname) {
                     setFieldErrors((prev) => ({ ...prev, surname: undefined }));
                   }
@@ -597,6 +611,7 @@ export function AddProfileForm({
                       value={dateOfBirth}
                       onChange={(e) => {
                         setDateOfBirth(e.target.value);
+                        resetIdempotencyKey();
                         clearDateTimeErrors();
                       }}
                     />
@@ -621,6 +636,7 @@ export function AddProfileForm({
                         value={birthHour12}
                         onChange={(e) => {
                           setBirthHour12(e.target.value);
+                          resetIdempotencyKey();
                           clearDateTimeErrors();
                         }}
                       >
@@ -646,6 +662,7 @@ export function AddProfileForm({
                         value={birthMinute}
                         onChange={(e) => {
                           setBirthMinute(e.target.value);
+                          resetIdempotencyKey();
                           clearDateTimeErrors();
                         }}
                       >
@@ -674,6 +691,7 @@ export function AddProfileForm({
                             }`}
                             onClick={() => {
                               setBirthMeridiem(period);
+                              resetIdempotencyKey();
                               clearDateTimeErrors();
                             }}
                           >
@@ -731,6 +749,7 @@ export function AddProfileForm({
                   value={ownerEmailInput}
                   onChange={(e) => {
                     setOwnerEmailInput(e.target.value);
+                    resetIdempotencyKey();
                     if (fieldErrors.seekerEmail) {
                       setFieldErrors((prev) => ({
                         ...prev,

@@ -89,7 +89,14 @@ export function Navbar({
           : "SEEKER"
       : null);
   const isVmvAdmin = effectivePlatformRole === "VMV_ADMIN";
+  const isStrictUnitAdmin = effectivePlatformRole === "UNIT_ADMIN";
   const primaryAssignedUnit = assignedUnits[0];
+  const assignedUnitOnCurrentRoute = isUnitScopedRoute
+    ? assignedUnits.find((u) => u.slug === firstSegment)
+    : undefined;
+  const activeUnitAdminTarget = isStrictUnitAdmin
+    ? assignedUnitOnCurrentRoute || primaryAssignedUnit
+    : undefined;
 
   const canAdminActiveUnit = isUnitScopedRoute
     ? Boolean(
@@ -99,44 +106,55 @@ export function Navbar({
       )
     : Boolean(isVmvAdmin || (user && isUnitAdminRole(user.role)));
 
-  const activeDisplayUnit = matchedActiveUnit || (isUnitAdminRoute ? primaryAssignedUnit : undefined);
+  const activeDisplayUnit =
+    (isStrictUnitAdmin ? activeUnitAdminTarget : undefined) ||
+    matchedActiveUnit ||
+    (isUnitAdminRoute ? primaryAssignedUnit : undefined);
 
-  const brandHref = isHomeRoute
-    ? "/"
-    : isVmvRoute
-      ? "/vmv-admin"
-      : isUnitAdminRoute
-        ? "/unitadmin"
-        : isUnitScopedRoute
-          ? `/${firstSegment}`
-          : "/";
-  const brandTitle = isHomeRoute
-    ? "VMV – Vast Matches Verse"
-    : isVmvRoute
-      ? "Vast Matches Verse"
-      : activeDisplayUnit
-        ? activeDisplayUnit.displayName
-        : isUnitScopedRoute
-          ? firstSegment
-          : "VMV – Vast Matches Verse";
-  const brandSub = isHomeRoute
-    ? "Vivaha Maha Vedhika"
-    : isVmvRoute
-      ? "VMVAdmin Console"
-      : isUnitAdminRoute
-        ? "UnitAdmin Workspace"
-        : isUnitScopedRoute
-          ? "VMV Unit"
-          : "Yet Vast Solutions";
-  const brandInitials = isHomeRoute
-    ? "VMV"
-    : isVmvRoute
+  const brandHref = isStrictUnitAdmin && activeUnitAdminTarget
+    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
+    : isHomeRoute
+      ? "/"
+      : isVmvRoute
+        ? "/vmv-admin"
+        : isUnitAdminRoute
+          ? "/unitadmin"
+          : isUnitScopedRoute
+            ? `/${firstSegment}`
+            : "/";
+  const brandTitle = isStrictUnitAdmin && activeUnitAdminTarget
+    ? activeUnitAdminTarget.displayName
+    : isHomeRoute
+      ? "VMV – Vast Matches Verse"
+      : isVmvRoute
+        ? "Vast Matches Verse"
+        : activeDisplayUnit
+          ? activeDisplayUnit.displayName
+          : isUnitScopedRoute
+            ? firstSegment
+            : "VMV – Vast Matches Verse";
+  const brandSub = isStrictUnitAdmin
+    ? "UnitAdmin Workspace"
+    : isHomeRoute
+      ? "Vivaha Maha Vedhika"
+      : isVmvRoute
+        ? "VMVAdmin Console"
+        : isUnitAdminRoute
+          ? "UnitAdmin Workspace"
+          : isUnitScopedRoute
+            ? "VMV Unit"
+            : "Yet Vast Solutions";
+  const brandInitials = isStrictUnitAdmin && activeUnitAdminTarget
+    ? initialsFromTitle(activeUnitAdminTarget.displayName)
+    : isHomeRoute
       ? "VMV"
-      : activeDisplayUnit
-        ? initialsFromTitle(activeDisplayUnit.displayName)
-        : isUnitScopedRoute
-          ? initialsFromTitle(firstSegment)
-          : "VMV";
+      : isVmvRoute
+        ? "VMV"
+        : activeDisplayUnit
+          ? initialsFromTitle(activeDisplayUnit.displayName)
+          : isUnitScopedRoute
+            ? initialsFromTitle(firstSegment)
+            : "VMV";
 
   let displayRoleBadge = user ? formatRoleLabel(user.role) : "Seeker";
   let showAdminStyle = Boolean(user && isUnitAdminRole(user.role));
@@ -161,9 +179,37 @@ export function Navbar({
       ? `/api/auth/signin?returnTo=${encodeURIComponent(pathname)}`
       : "/api/auth/signin";
 
+  const unitAdminDashboardHref = activeUnitAdminTarget
+    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
+    : "/unitadmin";
+  const unitAdminSettingsHref = activeUnitAdminTarget
+    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}/settings`
+    : "/unitadmin";
+  const unitAdminAddProfileHref = activeUnitAdminTarget
+    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}/addprofile`
+    : "/addprofile";
+
+  const isUnitAdminDashboardActive = activeUnitAdminTarget
+    ? pathname === `/${activeUnitAdminTarget.slug}` || pathname === "/unitadmin"
+    : pathname === "/unitadmin";
+  const isUnitAdminSettingsActive = activeUnitAdminTarget
+    ? pathname === `/${activeUnitAdminTarget.slug}/settings` ||
+      pathname.startsWith("/editunit")
+    : pathname.startsWith("/editunit");
+  const isUnitAdminAddProfileActive = activeUnitAdminTarget
+    ? pathname === `/${activeUnitAdminTarget.slug}/addprofile` ||
+      pathname === "/addprofile"
+    : pathname === "/addprofile";
+
+  const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
+
   return (
     <header className={styles.header}>
-      <div className={`${styles.container} ${isHomeRoute ? styles.homeContainer : ""}`}>
+      <div
+        className={`${styles.container} ${
+          useCenteredGrid ? styles.unitAdminContainer : ""
+        }`}
+      >
         <Link href={brandHref} className={styles.brandLink}>
           <div className={styles.brandLogo} aria-hidden="true">
             {brandInitials}
@@ -175,7 +221,28 @@ export function Navbar({
         </Link>
 
         <nav className={styles.navLinks} aria-label="Primary navigation">
-          {isHomeRoute ? (
+          {isStrictUnitAdmin && activeUnitAdminTarget ? (
+            <>
+              <Link
+                href={unitAdminDashboardHref}
+                className={`${styles.navLink} ${isUnitAdminDashboardActive ? styles.activeNavLink : ""}`}
+              >
+                Unit Dashboard
+              </Link>
+              <Link
+                href={unitAdminSettingsHref}
+                className={`${styles.navLink} ${isUnitAdminSettingsActive ? styles.activeNavLink : ""}`}
+              >
+                Unit Settings
+              </Link>
+              <Link
+                href={unitAdminAddProfileHref}
+                className={`${styles.navLink} ${isUnitAdminAddProfileActive ? styles.activeNavLink : ""}`}
+              >
+                Add Profile
+              </Link>
+            </>
+          ) : isHomeRoute ? (
             user ? (
               effectivePlatformRole === "VMV_ADMIN" ? (
                 <Link href="/vmv-admin" className={styles.navLink}>

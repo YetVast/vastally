@@ -89,3 +89,19 @@ Example: `YAGN2026nov162217abc`
    - An Admin can create unlimited profiles.
    - Admin-created profiles automatically carry `creationSource: "ADMIN"` and the tag `"Added by Admin"`.
    - Admin-created profiles start with status `"PENDING"`.
+
+---
+
+## 4. VMV Multi-Unit Seeker Registration vs. Candidate Biodata Model (Added 2026-12-22)
+
+Three distinct identifiers are preserved and never conflated:
+1. **`yvUserId`**: Canonical Yet Vast Auth identity.
+2. **`seekerId` (`vmv_seekers`)**: Unit-scoped Seeker account registration (`<normalizedYvUserId>_<unitId>_<YYYYmmmDDHHmmss>` when active/linked, or `pending_<emailHash12>_<unitId>_<YYYYmmmDDHHmmss>` while `PENDING_IDENTITY`).
+3. **`seekerUniqueId` (`seekers`)**: Candidate biodata profile ID (`NAME7YYYYmmmDDHHMMA/P`), persisted in `units/{unitId}/seekers` (or root `seekers` for legacy `vastalliance`) alongside `seeker_name_index`.
+
+### Candidate Record Unit Ownership & Idempotency Fields (`types/seeker.ts`)
+- `unitId?: string`: Authoritative VMV unit ID assigned server-side on creation and verified on retrieval/edit (`404` on mismatch).
+- `unitSlug?: string`: Unit slug snapshot recorded server-side on creation.
+- `idempotencyKey?: string`: Optional client-generated retry key (`[a-zA-Z0-9_-]{8,128}`) preventing duplicate Candidate creation on retry after network/503 failures.
+- `ownerUserId` / `ownerEmail`: Candidate record owner (authenticated Seeker for self-submissions; `null` + assigned email for UnitAdmin-created profiles until linked).
+- `createdByUserId`: Always the verified `yvUserId` of the creator (UnitAdmin or Seeker). Creating a Candidate profile as UnitAdmin never creates a `vmv_seekers` registration for the UnitAdmin.

@@ -357,7 +357,7 @@ export async function handleSeekersPost(request: NextRequest, unitSlug: string |
   }
 
   try {
-    const seeker = await seekerService.createSeeker(
+    const result = await seekerService.createSeeker(
       resolved.ctx.user,
       {
         profileType: body?.profileType as "BRIDE" | "GROOM",
@@ -366,19 +366,32 @@ export async function handleSeekersPost(request: NextRequest, unitSlug: string |
         dateOfBirth: body?.dateOfBirth as string,
         timeOfBirth: body?.timeOfBirth as string,
         seekerEmail: body?.seekerEmail as string | undefined,
+        idempotencyKey:
+          typeof body?.idempotencyKey === "string"
+            ? body.idempotencyKey
+            : undefined,
       },
       { unit: resolved.unit }
     );
 
-    return NextResponse.json({ seeker }, { status: 201 });
+    const { deduplicated, ...seeker } = result;
+    return NextResponse.json(
+      { seeker, ...(deduplicated ? { deduplicated: true } : {}) },
+      { status: deduplicated ? 200 : 201 }
+    );
   } catch (error) {
     if (error instanceof SeekerDuplicateError) {
       return NextResponse.json(error.payload, { status: 409 });
     }
-    const err = error as Error & { status?: number; fieldErrors?: Record<string, string> };
+    const err = error as Error & {
+      status?: number;
+      code?: string;
+      fieldErrors?: Record<string, string>;
+    };
     return NextResponse.json(
       {
         error: err.message,
+        ...(err.code ? { code: err.code } : {}),
         ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
       },
       { status: err.status || 500 }

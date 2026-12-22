@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
+import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import {
   isValidHexColor,
@@ -26,9 +27,22 @@ export default async function UnitLayout({
     notFound();
   }
 
-  const { unit, canBypassSuspended, crossUnitBlocked } = await loadActiveUnitLayoutData(normalized);
+  const { unit, canBypassSuspended, crossUnitBlocked, unitAdminUnauthorized } =
+    await loadActiveUnitLayoutData(normalized);
   if (!unit) {
     notFound();
+  }
+
+  if (unitAdminUnauthorized) {
+    return (
+      <AdminUnauthorizedCard
+        yvUserId={unitAdminUnauthorized.yvUserId}
+        routeLabel={`/${unit.slug}`}
+        requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
+        returnHref={unitAdminUnauthorized.returnHref}
+        returnLabel="← Return to Assigned Unit"
+      />
+    );
   }
 
   if (crossUnitBlocked) {

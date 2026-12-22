@@ -205,7 +205,11 @@ export default async function UnitAdminDashboardPage({ searchParams }: UnitAdmin
         unitDisplayName={unit.displayName}
         apiBasePath={apiBasePath}
         unitBasePath={unitBasePath}
-        settingsHref={`/editunit/${encodeURIComponent(unit.unitId)}`}
+        settingsHref={
+          unit.isLegacyDefaultUnit
+            ? `/editunit/${encodeURIComponent(unit.unitId)}`
+            : `/${encodeURIComponent(unit.slug)}/settings`
+        }
         addProfileHref={addProfileHref}
         testHrefBase={`/unitadmin/test?unit=${encodeURIComponent(unit.unitId)}`}
       />

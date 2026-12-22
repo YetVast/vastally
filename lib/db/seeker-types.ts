@@ -1,7 +1,7 @@
 import { SeekerRecord } from "@/types/seeker";
 
 export type CreateSeekerAtomicResult =
-  | { created: true; seeker: SeekerRecord }
+  | { created: true; seeker: SeekerRecord; deduplicated?: boolean }
   | { created: false; duplicateOfSeekerId: string };
 
 export interface ISeekerStore {
@@ -10,6 +10,7 @@ export interface ISeekerStore {
     nameKeyHash: string;
     normalizedFirstName: string;
     normalizedSurname: string;
+    idempotencyKey?: string;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult>;
 

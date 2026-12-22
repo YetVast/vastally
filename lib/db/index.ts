@@ -82,6 +82,15 @@ function hasFirebase(): boolean {
   return hasServiceAccount || hasAdc;
 }
 
+/**
+ * Checks whether any production Firestore configuration is available for per-unit
+ * data-plane stores (preferring VMV's dedicated `VMV_FIREBASE_*` credentials, or
+ * falling back to legacy `FIREBASE_*` credentials).
+ */
+export function hasUnitDataPlaneFirebaseConfig(): boolean {
+  return hasVmvFirebaseConfig() || hasFirebase();
+}
+
 function createProductionPersistenceError(message: string, cause?: unknown): Error {
   const err = new Error(message, cause !== undefined ? { cause } : undefined) as Error & {
     status?: number;
@@ -96,7 +105,12 @@ type ResolvedBackend = "firestore" | "local-test-db" | "memory";
 
 function resolveBackend(): ResolvedBackend {
   if (process.env.NODE_ENV === "production") {
-    return hasFirebase() ? "firestore" : "memory";
+    if (!hasUnitDataPlaneFirebaseConfig()) {
+      throw createProductionPersistenceError(
+        "Production VMV Firestore persistence is not configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY (or VMV_FIREBASE_PROJECT_ID with GOOGLE_APPLICATION_CREDENTIALS)."
+      );
+    }
+    return "firestore";
   }
 
   const envStatus = inspectTestDataEnvironment();
@@ -125,6 +139,14 @@ function createStore<T>(
     try {
       return createFirestore();
     } catch (err) {
+      if (process.env.NODE_ENV === "production") {
+        throw createProductionPersistenceError(
+          `Failed to initialize production Firestore ${name}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err
+        );
+      }
       console.warn(`Failed to initialize Firestore${name}, falling back to in-memory store:`, err);
     }
   } else if (backend === "local-test-db") {
@@ -433,7 +455,7 @@ export function getUnitDataPlane(
     };
   }
 
-  const fingerprint = `${resolveBackend()}:${JSON.stringify(unitOrScope.dataStoreConfig ?? {})}`;
+  const fingerprint = `${resolveBackend()}:${hasVmvFirebaseConfig() ? "vmv" : "def"}:${JSON.stringify(unitOrScope.dataStoreConfig ?? {})}`;
   const cached = unitDataPlanes.get(unitOrScope.unitId);
   if (cached && cached.fingerprint === fingerprint) {
     return cached.plane;

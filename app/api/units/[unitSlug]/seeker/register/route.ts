@@ -87,6 +87,19 @@ export async function POST(
     );
   }
 
+  if (
+    resolved.context.platformRole === "UNIT_ADMIN" &&
+    !resolved.context.assignedUnitIds.includes(unit.unitId)
+  ) {
+    return NextResponse.json(
+      {
+        error: `Forbidden: You are not assigned as UnitAdmin for unit "${unit.slug}".`,
+        code: "CROSS_UNIT_ACCESS_DENIED",
+      },
+      { status: 403, headers: NO_STORE }
+    );
+  }
+
   const existingCookie = await readSeekerContextCookie(resolved.context.user);
   if (
     existingCookie.present &&

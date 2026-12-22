@@ -252,6 +252,21 @@ export function resolveUnitFirestoreBinding(params: {
     };
   }
 
+  if (hasVmvFirebaseConfig()) {
+    const db = getVmvFirestore();
+    if (isLegacyDefaultUnit) {
+      return {
+        db,
+        collectionPrefix: "",
+      };
+    }
+    // Strict per-unit Firestore subcollection namespace: units/{unitId}/{collection}
+    return {
+      db,
+      collectionPrefix: `units/${unitId}/`,
+    };
+  }
+
   const db = getDefaultFirestore();
   if (isLegacyDefaultUnit) {
     return {

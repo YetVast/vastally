@@ -271,7 +271,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
     expect(ownUnitAdminHtml).toContain("Bhagaswami Matrimony — UnitAdmin Dashboard");
-    expect(ownUnitAdminHtml).toContain(`href="/editunit/${unitBhagaswami.unitId}"`);
+    expect(ownUnitAdminHtml).toContain(`href="/${unitBhagaswami.slug}/settings"`);
 
     const ownEditPageHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitBhagaswami.unitId }) })
@@ -340,15 +340,12 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(crossEditPageHtml).toContain("403");
 
-    // Server-rendered /royalmatrimony home does NOT grant UnitAdmin banner to bhagaswamiAdmin
-    // (when bound as a Seeker in Royal Matrimony, renders strictly as a Seeker; without context redirects to entry)
-    await expect(renderUnitHomePage({ unitSlug: "royalmatrimony" })).rejects.toThrow(
-      /NEXT_REDIRECT:\/api\/units\/royalmatrimony\/seeker\/enter/
-    );
-    await bindSeekerToUnit(bhagaswamiAdmin, unitRoyal);
+    // Server-rendered /royalmatrimony home strictly blocks unassigned bhagaswamiAdmin with 403
+    // (never auto-converts a UnitAdmin into a Seeker on another unit)
     const royalHomeHtml = renderToStaticMarkup(
       await renderUnitHomePage({ unitSlug: "royalmatrimony" })
     );
+    expect(royalHomeHtml).toContain("403");
     expect(royalHomeHtml).not.toContain("Go to UnitAdmin Dashboard");
 
     // Seeker attempting /unitadmin, /editunit/[unitId], or any unit's admin API -> 403
@@ -675,7 +672,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(suspendedHomeHtml).toContain("Suspended");
 
-    // 4. Navbar context adaptation: shows UnitAdmin ONLY when assigned to active route unit
+    // 4. Navbar strict UnitAdmin scoping: stays locked to assigned unit with exact 3 options
     mockPathHolder.pathname = "/royalmatrimony";
     const navForCrossAdmin = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -693,8 +690,13 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
         ],
       })
     );
-    expect(navForCrossAdmin).toContain("Royal Matrimony");
+    expect(navForCrossAdmin).toContain("Bhagaswami Matrimony");
+    expect(navForCrossAdmin).not.toContain("Royal Matrimony");
+    expect(navForCrossAdmin).toContain("Unit Dashboard");
+    expect(navForCrossAdmin).toContain("Unit Settings");
+    expect(navForCrossAdmin).toContain("Add Profile");
+    expect(navForCrossAdmin).not.toContain("Public Feed");
     expect(navForCrossAdmin).not.toContain("/unitadmin");
-    expect(navForCrossAdmin).toContain("Seeker");
+    expect(navForCrossAdmin).not.toContain(">Units<");
   });
 });

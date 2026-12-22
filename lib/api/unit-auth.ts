@@ -65,10 +65,27 @@ export async function resolveUnitForPublicApi(
     }
     assertUnitActiveForSeeker(unit);
 
-    // Zero Firestore reads for anonymous visitors or unbound sessions.
+    // Enforce UnitAdmin isolation on unit-scoped public APIs as well (reject unassigned unit access).
     const cookieState = await readSeekerContextCookie();
+    const resolvedAuth = await resolveServerAuthContext({ unit });
+    if (
+      resolvedAuth.context &&
+      resolvedAuth.context.platformRole === "UNIT_ADMIN" &&
+      !resolvedAuth.context.assignedUnitIds.includes(unit.unitId)
+    ) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error: `Forbidden: You are not assigned as UnitAdmin for unit "${unit.slug}".`,
+            code: "CROSS_UNIT_ACCESS_DENIED",
+          },
+          { status: 403 }
+        ),
+      };
+    }
+
     if (cookieState.present && cookieState.payload && cookieState.payload.unitId !== unit.unitId) {
-      const resolvedAuth = await resolveServerAuthContext({ unit });
       if (
         resolvedAuth.context &&
         !hasAdminPrecedenceForUnit(resolvedAuth.context, unit) &&
@@ -166,6 +183,24 @@ export async function resolveUnitSeekerApi(
 
   if (hasAdminPrecedenceForUnit(resolved.context, resolved.unit)) {
     return { ok: true, ctx: resolved.context, unit: resolved.unit };
+  }
+
+  // Strict UnitAdmin isolation: an assigned UnitAdmin of another unit cannot access
+  // an unassigned unit's protected APIs by changing the URL slug.
+  if (
+    resolved.context.platformRole === "UNIT_ADMIN" &&
+    !resolved.context.assignedUnitIds.includes(resolved.unit.unitId)
+  ) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Forbidden: You are not assigned as UnitAdmin for unit "${resolved.unit.slug}".`,
+          code: "CROSS_UNIT_ACCESS_DENIED",
+        },
+        { status: 403 }
+      ),
+    };
   }
 
   const cookieState = await readSeekerContextCookie(resolved.context.user);

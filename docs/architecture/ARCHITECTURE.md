@@ -93,3 +93,14 @@ flowchart TD
 - **Unit-Bound Context:** Host-bound, domain-separated HMAC cookie `vmv_seeker_context` binds `(yvUserId, sessionId, seekerId, unitId, unitSlug, role: "SEEKER")` alongside Yet Vast Auth's unchanged `yv_alliance_session`. Validated against `vmv_seekers` and `vmv_units` on every protected Seeker request and page render. Changing units requires an explicit CSRF-protected `POST /api/seeker/switch-unit`.
 - **Role Precedence:** `VMV_ADMIN` (`YETVAST_VMV_ADMIN_USER_ID`) > assigned `UNIT_ADMIN` (embedded in `vmv_units/{unitId}.unitAdmins`) > `SEEKER` (`vmv_seekers`). Administrators are never auto-registered as Seekers in units they administer.
 - **Auth Isolation:** Yet Vast Auth login, callback, token exchange, and signout never touch Firestore or `vmv_seekers`; `app/api/auth/callback/route.ts` only forwards the JWKS-verified boolean `assertion.emailVerified` into VMV's session token (fail-closed when absent or `false`).
+
+---
+
+## 6. Unified Profile Creation, Production Persistence Binding & UnitAdmin Navigation (Updated 2026-12-22)
+
+- **Root Cause Fix for Post-Create 404:** `lib/db/index.ts` previously checked only legacy `FIREBASE_*` credentials and silently fell back to `InMemorySeekerStore` in production when only `VMV_FIREBASE_*` was configured (or when Firestore initialization threw), and `lib/db/firebase-registry.ts` bound unit-scoped stores to `getDefaultFirestore()` instead of `getVmvFirestore()`. Both are fixed: `resolveUnitFirestoreBinding()` reuses the lazy `vmv-control-plane` app (`VMV_FIREBASE_*`) when configured, and production fails closed with `503 FIRESTORE_UNAVAILABLE` rather than returning an in-memory fallback.
+- **Collection Separation:**
+  - `vmv_seekers`: Seeker account registrations (one per verified `yvUserId` or pending normalized email per unit).
+  - `seekers` & `seeker_name_index`: Candidate biodata records (`units/{unitId}/seekers` and `units/{unitId}/seeker_name_index` for non-legacy units; root `seekers` / `seeker_name_index` for legacy `vastalliance`). Each record carries `unitId`, `unitSlug`, optional `idempotencyKey`, and distinct `ownerUserId` / `ownerEmail` / `createdByUserId`.
+- **Single Profile Creation Workflow:** The duplicate `ProfileWorkflowContainer` (`Create Bio-Data Profile` form) was removed from Unit Home (`lib/vmv/unit-pages.tsx`). Both Seekers and UnitAdmins use the shared `AddProfileForm` at `/<unitSlug>/addprofile` with retry-safe `idempotencyKey` protection.
+- **Strict UnitAdmin Workspace & Navbar:** `UNIT_ADMIN` users see exactly three centered primary navbar options locked to their assigned unit (`Unit Dashboard` → `/<unitSlug>`, `Unit Settings` → `/<unitSlug>/settings`, `Add Profile` → `/<unitSlug>/addprofile`). Server-side guards (`app/[unitSlug]/layout.tsx`, `lib/vmv/unit-pages.tsx`, `lib/api/unit-auth.ts`, `seeker/enter`, `seeker/register`) reject unassigned units with `403`.

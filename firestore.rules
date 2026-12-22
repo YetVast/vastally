@@ -27,6 +27,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /units/{unitId}/{document=**} {
+      // Strictly isolated per-unit data-plane subcollections (including units/{unitId}/seekers
+      // and units/{unitId}/seeker_name_index). Server-side Firebase Admin SDK only.
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

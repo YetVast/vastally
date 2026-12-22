@@ -43,8 +43,8 @@ export class SeekerService {
   async createSeeker(
     user: VastSessionUser,
     input: Partial<CreateSeekerRecordInput>,
-    options?: { referenceDate?: Date; unit?: UnitDataScope | null }
-  ): Promise<SeekerRecord> {
+    options?: { referenceDate?: Date; unit?: (UnitDataScope & { slug?: string }) | null }
+  ): Promise<SeekerRecord & { deduplicated?: boolean }> {
     assertAuthenticated(user);
     const store = this.getStore(options?.unit);
 
@@ -98,11 +98,20 @@ export class SeekerService {
     const creationSource = isAdmin ? "ADMIN" : "MATCH_SEEKER";
     const tags = isAdmin ? ["Added by Admin"] : [];
 
+    const rawIdem =
+      typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+    const idempotencyKey =
+      rawIdem && /^[a-zA-Z0-9_-]{8,128}$/.test(rawIdem) ? rawIdem : undefined;
+
+    const unitId = options?.unit?.unitId;
+    const unitSlug = options?.unit?.slug;
+
     const result = await store.createSeekerAtomic({
       baseId,
       nameKeyHash: nameKey.nameKeyHash,
       normalizedFirstName: nameKey.normalizedFirstName,
       normalizedSurname: nameKey.normalizedSurname,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       buildRecord: (seekerUniqueId: string): SeekerRecord => ({
         seekerUniqueId,
         profileId: seekerUniqueId,
@@ -121,6 +130,9 @@ export class SeekerService {
         birthTime12h,
         ownerUserId,
         ownerEmail,
+        ...(unitId ? { unitId } : {}),
+        ...(unitSlug ? { unitSlug } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
         createdBy,
         createdByUserId: user.yvUserId,
         createdByEmail,
@@ -154,7 +166,9 @@ export class SeekerService {
       });
     }
 
-    return result.seeker;
+    return result.deduplicated
+      ? { ...result.seeker, deduplicated: true }
+      : result.seeker;
   }
 
   /**
@@ -170,6 +184,12 @@ export class SeekerService {
 
     const existing = await store.getSeekerById(seekerUniqueId);
     if (!existing) {
+      const err = new Error("Seeker profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+
+    if (unit?.unitId && existing.unitId && existing.unitId !== unit.unitId) {
       const err = new Error("Seeker profile not found.") as Error & { status?: number };
       err.status = 404;
       throw err;

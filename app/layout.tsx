@@ -3,7 +3,7 @@ import "@/lib/tokens/tokens.css";
 import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
-import { resolveDefaultLegacyUnit } from "@/lib/vmv/unit-resolver";
+import { resolveDefaultLegacyUnit, resolveUnitById } from "@/lib/vmv/unit-resolver";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const metadata: Metadata = {
@@ -46,6 +46,15 @@ export default async function RootLayout({
           slug: legacy.slug,
           displayName: legacy.displayName,
         });
+      } else {
+        const found = await resolveUnitById(unitId).catch(() => null);
+        if (found) {
+          assignedUnits.push({
+            unitId: found.unitId,
+            slug: found.slug,
+            displayName: found.displayName,
+          });
+        }
       }
     }
   }

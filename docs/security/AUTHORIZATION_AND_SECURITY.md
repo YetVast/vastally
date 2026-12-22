@@ -45,6 +45,13 @@ VastAlliance enforces security controls strictly at the server trust boundary. C
 - Cross-unit navigation and API access are rejected server-side (`403 CROSS_UNIT_ACCESS_DENIED`). Switching units requires explicit CSRF-protected `POST /api/seeker/switch-unit`, preserving `yv_alliance_session`.
 - UnitAdmin Seeker management (`/api/units/[unitSlug]/admin/seeker-registrations*`) restricts all reads, creations, and suspend/reactivate actions to the admin's assigned unit and ignores client-submitted identities, roles, units, or timestamps. Reactivating an unlinked registration restores `PENDING_IDENTITY` (never `ACTIVE`).
 
+### 2.4 Strict UnitAdmin Unit-Level Isolation (Added 2026-12-22)
+- An authenticated `UNIT_ADMIN` is restricted strictly to their assigned unit(s) across all unit layouts (`app/[unitSlug]/layout.tsx`), page renderers (`lib/vmv/unit-pages.tsx`), public and protected unit APIs (`lib/api/unit-auth.ts`), and Seeker entry endpoints (`seeker/enter`, `seeker/register`).
+- Navigating to an unassigned unit slug or calling its APIs returns `403 CROSS_UNIT_ACCESS_DENIED` rather than falling back to Seeker self-registration.
+- Candidate biodata records carry `unitId` and `unitSlug`; `seekerService.getSeekerForEdit()` validates unit ownership before allowing read or update (`404` on cross-unit mismatch).
+- Production persistence fails closed (`503 FIRESTORE_UNAVAILABLE`) when Firestore is unconfigured or fails to initialize; silent in-memory fallback is disabled in production.
+- `firestore.rules` explicitly denies direct client reads/writes on `vmv_units`, `vmv_seekers`, `seekers`, `seeker_name_index`, `units/{unitId}/{document=**}`, and `{document=**}`.
+
 ---
 
 ## 3. Firestore Security Rules (`firestore.rules`)

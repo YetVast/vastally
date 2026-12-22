@@ -46,6 +46,7 @@ export class InMemorySeekerStore implements ISeekerStore {
     nameKeyHash: string;
     normalizedFirstName: string;
     normalizedSurname: string;
+    idempotencyKey?: string;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult> {
     return this.runSerialized(() => {
@@ -54,8 +55,21 @@ export class InMemorySeekerStore implements ISeekerStore {
         nameKeyHash,
         normalizedFirstName,
         normalizedSurname,
+        idempotencyKey,
         buildRecord,
       } = params;
+
+      if (idempotencyKey) {
+        for (const existing of this.seekers.values()) {
+          if (!existing.isDeleted && existing.idempotencyKey === idempotencyKey) {
+            return {
+              created: true,
+              seeker: JSON.parse(JSON.stringify(existing)),
+              deduplicated: true,
+            };
+          }
+        }
+      }
 
       const indexedId = this.nameIndex.get(nameKeyHash);
       if (indexedId) {
