@@ -29,7 +29,10 @@ import {
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import type { VastSessionUser } from "@/types/user";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
@@ -52,6 +55,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
   const VMV_ADMIN_ID = "yv_vmv_admin_1";
 
   let vmvStore: InMemoryVmvControlPlaneStore;
+  let centralMock: ReturnType<typeof createMockYetVastCentralStorage>;
 
   const vmvAdminUser: VastSessionUser = {
     yvUserId: VMV_ADMIN_ID,
@@ -119,6 +123,14 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     process.env.YETVAST_AUTH_ORIGIN = AUTH_ORIGIN;
     process.env.NEXT_PUBLIC_APP_ORIGIN = APP_ORIGIN;
     process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
+    clearVmvAdminSessionDiscoveryCache();
+    centralMock = createMockYetVastCentralStorage({
+      applicationId: APP_ID,
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: CLIENT_SECRET,
+      assignedOwner: "yetvasts",
+    });
+    globalThis.fetch = centralMock.fetchImpl;
     await registerActiveVmvAdminSession({
       sessionId: vmvAdminUser.sessionId!,
       yvUserId: vmvAdminUser.yvUserId,
@@ -131,17 +143,12 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    clearVmvAdminSessionDiscoveryCache();
     vi.restoreAllMocks();
   });
 
   it("renders neutral 'Central Storage: Connected' UI with no GitHub login, connect button, or reauth prompts", async () => {
-    const mock = createMockYetVastCentralStorage({
-      applicationId: APP_ID,
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: CLIENT_SECRET,
-      assignedOwner: "yetvasts",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
 
     const status = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
     expect(status.connected).toBe(true);
@@ -169,13 +176,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
   });
 
   it("produces precise Application Configuration Errors for missing secret, invalid secret, unapproved app, and origin mismatch", async () => {
-    const mock = createMockYetVastCentralStorage({
-      applicationId: APP_ID,
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: CLIENT_SECRET,
-      assignedOwner: "yetvasts",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
 
     // 1. Missing client secret
     delete process.env.YETVAST_AUTH_CLIENT_SECRET;
@@ -224,13 +225,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
   });
 
   it("reports policy disabled, repository unassigned, missing capabilities, and central PAT unavailable accurately", async () => {
-    const mock = createMockYetVastCentralStorage({
-      applicationId: APP_ID,
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: CLIENT_SECRET,
-      assignedOwner: "yetvasts",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
 
     mock.setState({ yetVastOwnedEnabled: false });
     const disabled = await checkGitHubConnectionStatus(APP_ORIGIN);
@@ -276,13 +271,8 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
       "@/app/api/units/[unitSlug]/github-content/route"
     );
 
-    const mock = createMockYetVastCentralStorage({
-      applicationId: APP_ID,
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: CLIENT_SECRET,
-      assignedOwner: "dynamically-resolved-owner",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
+    mock.setState({ assignedOwner: "dynamically-resolved-owner" });
 
     // 1. Dynamically resolves owner from Yet Vast Auth (never hardcoded)
     const ctx = await resolveActiveCentralStorageContext(APP_ORIGIN);

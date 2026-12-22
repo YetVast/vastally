@@ -24,7 +24,8 @@ async function handleSignOut(request: NextRequest) {
       if (isVmvAdminUserId(parsed.yvUserId)) {
         await clearActiveVmvAdminSessionIfMatches(
           parsed.sessionId,
-          "user_sign_out"
+          "user_sign_out",
+          origin
         ).catch(() => {});
       }
       await revokeSessionById(

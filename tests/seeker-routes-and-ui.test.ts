@@ -16,7 +16,10 @@ import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
 import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
 import { VastSessionUser } from "@/types/user";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
@@ -361,6 +364,16 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     expect((await ghRepoCreatePost(req("/api/github/repository/create"))).status).toBe(403);
     expect((await ghConnectGet(req("/api/github/connect"))).status).toBe(403);
 
+    const { createMockYetVastCentralStorage } = await import(
+      "./helpers/mock-yetvast-central-storage"
+    );
+    const mockAdmin = createMockYetVastCentralStorage({
+      expectedClientSecret: process.env.YETVAST_AUTH_CLIENT_SECRET || "test-secret",
+      assignedOwner: "hidden-yvs-owner",
+    });
+    globalThis.fetch = mockAdmin.fetchImpl;
+    clearVmvAdminSessionDiscoveryCache();
+
     // VMVAdmin -> allowed and never leaks tokens, GitHub logins, or URLs
     delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
     delete process.env.YETVAST_APP_ADMIN_USER_IDS;
@@ -372,14 +385,6 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
     mockSessionHolder.user = { ...adminUser, role: "VMV_ADMIN", sessionId: "sess_admin_yv" };
-    const { createMockYetVastCentralStorage } = await import(
-      "./helpers/mock-yetvast-central-storage"
-    );
-    const mockAdmin = createMockYetVastCentralStorage({
-      expectedClientSecret: process.env.YETVAST_AUTH_CLIENT_SECRET || "test-secret",
-      assignedOwner: "hidden-yvs-owner",
-    });
-    globalThis.fetch = mockAdmin.fetchImpl;
 
     const adminConnRes = await ghConnGet(req("/api/github/connection"));
     expect(adminConnRes.status).toBe(200);

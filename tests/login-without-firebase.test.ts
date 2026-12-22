@@ -21,6 +21,7 @@ import {
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { revokeSessionById } from "@/lib/auth/revocation";
+import { clearVmvAdminSessionDiscoveryCache } from "@/lib/auth/vmv-admin-session";
 import {
   OAUTH_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -71,6 +72,11 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
   let sharedKeyPair: ReturnType<typeof generateAssertionSigningKeyPair>;
   let sessions: SessionAndApplicationService;
   let appId: ReturnType<typeof asApplicationId>;
+  let exclusiveSlotStore: Map<
+    string,
+    { yvUserId: string; activeSessionIdHash: string; issuedAt: string; expiresAt: string }
+  >;
+  const CLIENT_SECRET = "login-no-firebase-secret-32chars";
 
   beforeAll(() => {
     sharedKeyPair = generateAssertionSigningKeyPair({
@@ -135,7 +141,9 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     resetAllStoresForTesting();
     firebaseInitSpy.mockClear();
     clearApplicationDiscoveryCache();
+    clearVmvAdminSessionDiscoveryCache();
     mockCookieSession.user = null;
+    exclusiveSlotStore = new Map();
 
     process.env = {
       ...savedEnv,
@@ -143,6 +151,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       SESSION_SECRET: "production-login-test-secret-at-least-32-chars",
       YETVAST_AUTH_ORIGIN: AUTH_ORIGIN,
       NEXT_PUBLIC_APP_ORIGIN: APP_ORIGIN,
+      YETVAST_AUTH_CLIENT_SECRET: CLIENT_SECRET,
       YETVAST_VMV_ADMIN_USER_ID: VMV_ADMIN_ID,
     };
     delete process.env.VMV_FIREBASE_PROJECT_ID;
@@ -152,7 +161,6 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     delete process.env.FIREBASE_CLIENT_EMAIL;
     delete process.env.FIREBASE_PRIVATE_KEY;
     delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
-    delete process.env.YETVAST_AUTH_CLIENT_SECRET;
 
     const store = new NonProductionInMemoryAuthStore();
     sessions = new SessionAndApplicationService(store, {
@@ -181,6 +189,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     );
     await sessions.verifyDomainOwnership(reg.applicationId);
     const approved = await sessions.approveApplication(reg.applicationId, owner, "Approved");
+    await sessions.registerApplication({ ...approved, clientSecret: CLIENT_SECRET });
     appId = approved.applicationId;
 
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -189,9 +198,13 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
         return new Response("Unexpected host", { status: 500 });
       }
       if (url.pathname === "/api/applications/discover") {
-        const resolved = await sessions.resolveApplicationConfigurationWithDiagnostics({
-          expectedOrigin: url.searchParams.get("origin") ?? "",
-        });
+        const body =
+          typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        const resolved = await sessions.resolveApplicationConfigurationWithDiagnostics(
+          (init?.method ?? "GET").toUpperCase() === "POST"
+            ? { clientSecret: String(body.client_secret ?? "") }
+            : { expectedOrigin: url.searchParams.get("origin") ?? "" },
+        );
         return new Response(
           JSON.stringify({
             applicationId: resolved.application.applicationId,
@@ -204,6 +217,53 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+      if (url.pathname === "/api/sessions/exclusive") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        const key = `${body.app_id}::${body.slot_key}`;
+        const hash = String(body.session_id_hash);
+        if (body.action === "register") {
+          const prev = exclusiveSlotStore.get(key);
+          exclusiveSlotStore.set(key, {
+            yvUserId: String(body.yv_user_id),
+            activeSessionIdHash: hash,
+            issuedAt: String(body.issued_at ?? new Date().toISOString()),
+            expiresAt: String(body.expires_at),
+          });
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              applicationId: body.app_id,
+              slotKey: body.slot_key,
+              yvUserId: body.yv_user_id,
+              issuedAt: body.issued_at,
+              expiresAt: body.expires_at,
+              replacedPrevious: Boolean(prev && prev.activeSessionIdHash !== hash),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (body.action === "validate") {
+          const active = exclusiveSlotStore.get(key);
+          if (!active || !active.activeSessionIdHash) {
+            return new Response(JSON.stringify({ valid: false, reason: "session_revoked" }), { status: 200 });
+          }
+          if (Date.parse(active.expiresAt) <= Date.now()) {
+            return new Response(JSON.stringify({ valid: false, reason: "session_expired" }), { status: 200 });
+          }
+          if (active.activeSessionIdHash !== hash) {
+            return new Response(JSON.stringify({ valid: false, reason: "session_replaced" }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ valid: true, expiresAt: active.expiresAt }), { status: 200 });
+        }
+        if (body.action === "clear") {
+          const active = exclusiveSlotStore.get(key);
+          if (!active || active.activeSessionIdHash !== hash) {
+            return new Response(JSON.stringify({ ok: true, cleared: false }), { status: 200 });
+          }
+          exclusiveSlotStore.delete(key);
+          return new Response(JSON.stringify({ ok: true, cleared: true }), { status: 200 });
+        }
       }
       if (url.pathname === "/api/token") {
         const body = JSON.parse(String(init?.body ?? "{}")) as {

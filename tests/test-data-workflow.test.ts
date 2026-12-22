@@ -32,7 +32,11 @@ import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { issueCsrfToken } from "@/lib/auth/csrf";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
+import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 import {
   assertSafeTestDataEnvironment,
   inspectTestDataEnvironment,
@@ -70,6 +74,7 @@ vi.mock("next/navigation", () => ({
 
 describe("Module /test Workflow, Authorization, Environment Guards & Repeatable Seeding", () => {
   const savedEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
   let profileStore: InMemoryProfileStore;
   let seekerStore: InMemorySeekerStore;
   let submissionStore: InMemorySubmissionStore;
@@ -112,8 +117,15 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
       NODE_ENV: "test",
       NEXT_PUBLIC_APP_ORIGIN: "http://localhost:3000",
       SESSION_SECRET: "test-session-secret-for-csrf-and-auth-2026",
+      YETVAST_AUTH_ORIGIN: "https://auth.yetvast.com",
+      YETVAST_AUTH_CLIENT_SECRET: "test-data-workflow-secret-32chars",
       YETVAST_VMV_ADMIN_USER_ID: "yvnowyv",
     };
+    clearVmvAdminSessionDiscoveryCache();
+    globalThis.fetch = createMockYetVastCentralStorage({
+      primaryOrigin: "http://localhost:3000",
+      expectedClientSecret: "test-data-workflow-secret-32chars",
+    }).fetchImpl;
     delete process.env.YETVAST_APP_ADMIN_USER_IDS;
     delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
     delete process.env.VERCEL_ENV;
@@ -156,6 +168,8 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
   });
 
   afterEach(async () => {
+    globalThis.fetch = originalFetch;
+    clearVmvAdminSessionDiscoveryCache();
     process.env = { ...savedEnv };
     resetAllStoresForTesting();
     setDocumentStorageForTesting(null);

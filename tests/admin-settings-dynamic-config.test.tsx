@@ -31,7 +31,10 @@ import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store
 import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
 import { initiateCentralGitHubStorageConnect } from "@/lib/github/github-storage-auth";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
 import { VastSessionUser } from "@/types/user";
 
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -241,6 +244,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
     process.env.YETVAST_VMV_ADMIN_USER_ID = "yvnowyv";
     clearApplicationDiscoveryCache();
+    clearVmvAdminSessionDiscoveryCache();
     mockSessionHolder.user = null;
   });
 
@@ -248,6 +252,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     globalThis.fetch = originalFetch;
     process.env = { ...savedEnv };
     clearApplicationDiscoveryCache();
+    clearVmvAdminSessionDiscoveryCache();
     vi.restoreAllMocks();
   });
 
@@ -411,11 +416,11 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       appState: authUrl.searchParams.get("state")!,
       appCodeChallenge: authUrl.searchParams.get("code_challenge")!,
       authKind: "persistent",
-      yvUserId: asYvUserId("yvnowyv"),
+      yvUserId: asYvUserId("seeker_public_dyn"),
       provider: "google",
-      providerSubjectId: asProviderSubjectId("google-sub-admin-1"),
-      displayName: "Admin User",
-      email: "admin@yetvast.com",
+      providerSubjectId: asProviderSubjectId("google-sub-seeker-public-1"),
+      displayName: "Public Seeker",
+      email: "seeker-public@yetvast.com",
       emailVerified: true,
       authenticatedAt: new Date().toISOString(),
     });
@@ -433,14 +438,14 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       ),
     );
     expect(callbackRes.status).toBe(307);
-    expect(callbackRes.headers.get("location")).toBe(`${trustedOrigin}/vmv-admin`);
+    expect(callbackRes.headers.get("location")).toBe(`${trustedOrigin}/`);
 
     const sessionHeader = callbackRes.headers.get("set-cookie") ?? "";
     const sessionMatch = sessionHeader.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
     expect(sessionMatch).toBeTruthy();
     const verified = verifySessionToken(decodeURIComponent(sessionMatch![1]!));
-    expect(verified?.yvUserId).toBe("yvnowyv");
-    expect(verified?.role).toBe("VMV_ADMIN");
+    expect(verified?.yvUserId).toBe("seeker_public_dyn");
+    expect(verified?.role).toBe("SEEKER");
 
     const flowParsed = JSON.parse(flowCookieRaw) as { codeVerifier: string };
     const { rawCode: rawCode2 } = await sessions.issueAuthorizationCode({

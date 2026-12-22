@@ -72,6 +72,27 @@ export async function evaluateSessionValidity(
     };
   }
 
+  // Exclusive VMV Admin single-session validation is coordinated strictly through
+  // central Yet Vast Auth — never through VMV's own Firebase/Firestore.
+  if (isVmvAdminUserId(user.yvUserId)) {
+    const activeCheck = await validateActiveVmvAdminSession({
+      yvUserId: user.yvUserId,
+      sessionId: user.sessionId,
+    });
+    if (!activeCheck.valid) {
+      return {
+        sessionId,
+        assertionJti: user.assertionJti,
+        authKind: user.authKind,
+        issuedAt,
+        expiresAt,
+        isValid: false,
+        revoked: true,
+        revocationReason: activeCheck.reason,
+      };
+    }
+  }
+
   // Do not let absent VMV Firestore credentials invalidate an already-verified
   // Yet Vast Auth session cookie. When VMV control-plane persistence IS configured,
   // persistent session and user revocations are enforced strictly below.
@@ -140,25 +161,6 @@ export async function evaluateSessionValidity(
         isValid: false,
         revoked: true,
         revocationReason: userRec.reason || "user_access_revoked",
-      };
-    }
-  }
-
-  if (isVmvAdminUserId(user.yvUserId)) {
-    const activeCheck = await validateActiveVmvAdminSession({
-      yvUserId: user.yvUserId,
-      sessionId: user.sessionId,
-    });
-    if (!activeCheck.valid) {
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: false,
-        revoked: true,
-        revocationReason: activeCheck.reason,
       };
     }
   }

@@ -145,6 +145,7 @@ export async function GET(request: NextRequest) {
         yvUserId: assertion.yvUserId,
         issuedAt,
         expiresAt,
+        requestOrigin: origin,
       });
     }
 

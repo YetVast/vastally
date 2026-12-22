@@ -22,6 +22,7 @@ import {
 import { GET as signInGet } from "@/app/api/auth/signin/route";
 import { GET as callbackGet } from "@/app/api/auth/callback/route";
 import { GET as signOutGet, POST as signOutPost } from "@/app/api/auth/signout/route";
+import { clearVmvAdminSessionDiscoveryCache } from "@/lib/auth/vmv-admin-session";
 import { profileService } from "@/services/profile.service";
 
 let harnessCounter = 0;
@@ -40,6 +41,11 @@ function makeRealTimeAuthorityHarness(authOrigin = "https://auth.example.test") 
     dnsResolver: async () => [["yetvast-verified"]],
   });
 
+  const exclusiveSessions = new Map<
+    string,
+    { yvUserId: string; activeSessionIdHash: string; issuedAt: string; expiresAt: string }
+  >();
+
   const mockFetch: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
 
@@ -48,6 +54,44 @@ function makeRealTimeAuthorityHarness(authOrigin = "https://auth.example.test") 
     }
 
     if (url.pathname === "/api/applications/discover") {
+      if ((init?.method ?? "GET").toUpperCase() === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          origin?: string;
+          client_secret?: string;
+        };
+        try {
+          const resolved = await service.resolveApplicationConfigurationWithDiagnostics({
+            ...(body.client_secret ? { clientSecret: body.client_secret } : {}),
+            ...(body.origin ? { expectedOrigin: body.origin } : {}),
+          });
+          return new Response(
+            JSON.stringify({
+              applicationId: resolved.application.applicationId,
+              name: resolved.application.name,
+              primaryOrigin: resolved.primaryOrigin,
+              primaryUrl: resolved.application.primaryUrl,
+              callbackUrl: resolved.callbackUrl,
+              allowedRedirectUris: resolved.application.allowedRedirectUris,
+              enabledProviders: resolved.application.enabledProviders,
+              status: resolved.application.status,
+              ownershipVerificationStatus: resolved.diagnostics.ownershipVerificationStatus,
+              diagnostics: resolved.diagnostics,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        } catch (err) {
+          const e = err as { code?: string; message?: string; safeMessage?: string; httpStatus?: number };
+          return new Response(
+            JSON.stringify({
+              error: e.code ?? "INVALID_CLIENT_CREDENTIALS",
+              message: e.message ?? "Discovery failed",
+              safeMessage: e.safeMessage ?? "Discovery failed",
+            }),
+            { status: e.httpStatus ?? 401, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+
       const originParam = url.searchParams.get("origin") ?? "";
       try {
         const app = await service.discoverApplicationByOrigin(originParam);
@@ -114,6 +158,70 @@ function makeRealTimeAuthorityHarness(authOrigin = "https://auth.example.test") 
       }
     }
 
+    if (url.pathname === "/api/sessions/exclusive") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        action?: string;
+        app_id?: string;
+        client_secret?: string;
+        slot_key?: string;
+        yv_user_id?: string;
+        session_id_hash?: string;
+        issued_at?: string;
+        expires_at?: string;
+      };
+      if (!body.client_secret) {
+        return new Response(
+          JSON.stringify({ error: "INVALID_CLIENT_CREDENTIALS", message: "Client secret required." }),
+          { status: 401, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      const key = `${body.app_id ?? ""}:${body.slot_key ?? "admin_session"}`;
+      if (body.action === "register") {
+        const replacedPrevious = exclusiveSessions.has(key);
+        exclusiveSessions.set(key, {
+          yvUserId: String(body.yv_user_id ?? ""),
+          activeSessionIdHash: String(body.session_id_hash ?? ""),
+          issuedAt: String(body.issued_at ?? ""),
+          expiresAt: String(body.expires_at ?? ""),
+        });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            applicationId: body.app_id,
+            slotKey: body.slot_key,
+            yvUserId: body.yv_user_id,
+            issuedAt: body.issued_at,
+            expiresAt: body.expires_at,
+            replacedPrevious,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (body.action === "validate") {
+        const existing = exclusiveSessions.get(key);
+        if (!existing) {
+          return new Response(JSON.stringify({ valid: false, reason: "session_revoked" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (existing.activeSessionIdHash !== body.session_id_hash) {
+          return new Response(JSON.stringify({ valid: false, reason: "session_replaced" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ valid: true, expiresAt: existing.expiresAt }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, cleared: exclusiveSessions.delete(key) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.pathname === "/.well-known/jwks.json") {
       return new Response(JSON.stringify(service.getJwks()), {
         status: 200,
@@ -176,11 +284,13 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
 
   beforeEach(() => {
     clearApplicationDiscoveryCache();
+    clearVmvAdminSessionDiscoveryCache();
     delete process.env.YETVAST_APP_ID;
     delete process.env.YETVAST_APPLICATION_ID;
     delete process.env.NEXT_PUBLIC_APP_ORIGIN;
     delete process.env.APP_ORIGIN;
     delete process.env.YETVAST_AUTH_ORIGIN;
+    delete process.env.YETVAST_AUTH_CLIENT_SECRET;
     delete process.env.YETVAST_APP_ADMIN_USER_IDS;
     delete process.env.YETVAST_VMV_ADMIN_USER_IDS;
     delete process.env.YETVAST_VMV_ADMIN_USER_ID;
@@ -190,6 +300,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     globalThis.fetch = originalFetch;
     process.env = { ...savedEnv };
     clearApplicationDiscoveryCache();
+    clearVmvAdminSessionDiscoveryCache();
     vi.restoreAllMocks();
   });
 
@@ -369,7 +480,13 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     });
     expect(retainedProfile?.profileId).toBe(createdProfile.profileId);
 
-    // 7. VMVAdmin canonical user routes to /vmv-admin after callback
+    // 7. VMVAdmin canonical user coordinates exclusive session via Yet Vast Auth and routes to /vmv-admin
+    const generated = await service.generateClientSecret(
+      approved.applicationId,
+      { yvUserId: asYvUserId("central-auth-admin"), isAuthAdmin: true },
+    );
+    process.env.YETVAST_AUTH_CLIENT_SECRET = generated.clientSecret;
+    clearVmvAdminSessionDiscoveryCache();
     const adminSigninRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
     const adminAuthUrl = new URL(adminSigninRes.headers.get("location")!);
     const adminFlowCookie = getCookieHeaderValue(adminSigninRes, OAUTH_COOKIE_NAME)!;
@@ -640,17 +757,18 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       .digest("base64url");
     expect(authorizeUrl.searchParams.get("code_challenge")).toBe(expectedChallenge);
 
+    // 7a. Seeker/non-VMV-admin identity login succeeds as Public Client PKCE even with stale client secret
     const { rawCode } = await service.issueAuthorizationCode({
       applicationId: asApplicationId("vmv-yetvast-com"),
       redirectUri: `${vmvOrigin}/api/auth/callback`,
       appState: flowData.state,
       appCodeChallenge: expectedChallenge,
       authKind: "persistent",
-      yvUserId: asYvUserId("vmv_admin_user"),
+      yvUserId: asYvUserId("seeker_public_pkce_user"),
       provider: "google",
-      providerSubjectId: asProviderSubjectId("google-sub-vmv-1"),
-      displayName: "VMV Admin",
-      email: "admin@vmv.yetvast.com",
+      providerSubjectId: asProviderSubjectId("google-sub-seeker-1"),
+      displayName: "Public PKCE Seeker",
+      email: "seeker@vmv.yetvast.com",
       emailVerified: true,
       authenticatedAt: new Date().toISOString(),
     });
@@ -668,13 +786,13 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       ),
     );
     expect(callbackRes.status).toBe(307);
-    expect(callbackRes.headers.get("location")).toBe(`${vmvOrigin}/vmv-admin`);
+    expect(callbackRes.headers.get("location")).toBe(`${vmvOrigin}/`);
 
     const sessionCookie = getCookieHeaderValue(callbackRes, SESSION_COOKIE_NAME);
     expect(sessionCookie).toBeTruthy();
     const session = verifySessionToken(sessionCookie!);
-    expect(session?.yvUserId).toBe("vmv_admin_user");
-    expect(session?.role).toBe("VMV_ADMIN");
+    expect(session?.yvUserId).toBe("seeker_public_pkce_user");
+    expect(session?.role).toBe("SEEKER");
 
     expect(recordedCalls.some((c) => c.path === "/api/applications/discover" && c.method === "GET")).toBe(
       true,

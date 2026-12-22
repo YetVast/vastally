@@ -22,7 +22,10 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
 import VmvAdminUnitsPage from "@/app/vmv-admin/page";
 import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
@@ -59,6 +62,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
   const APP_ORIGIN = "http://localhost:3000";
   const SECRET = "unit-lifecycle-secret-32chars-01";
   let vmvStore: InMemoryVmvControlPlaneStore;
+  let centralMock: ReturnType<typeof createMockYetVastCentralStorage>;
 
   const vmvAdmin: VastSessionUser = {
     yvUserId: "yv_lifecycle_admin",
@@ -93,6 +97,13 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     setNotificationStoreForTesting(new InMemoryNotificationStore());
     setConfigStoreForTesting(new InMemoryConfigStore());
 
+    clearVmvAdminSessionDiscoveryCache();
+    centralMock = createMockYetVastCentralStorage({
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: SECRET,
+      assignedOwner: "dynamic-owner",
+    });
+    globalThis.fetch = centralMock.fetchImpl;
     await registerActiveVmvAdminSession({
       sessionId: vmvAdmin.sessionId!,
       yvUserId: vmvAdmin.yvUserId,
@@ -104,18 +115,14 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    clearVmvAdminSessionDiscoveryCache();
     process.env = { ...savedEnv };
     resetAllStoresForTesting();
     vi.restoreAllMocks();
   });
 
   it("creates multiple dynamic units, persists them, lists them after reload, edits them, and resolves canonical routes", async () => {
-    const mock = createMockYetVastCentralStorage({
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: SECRET,
-      assignedOwner: "dynamic-owner",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
 
     const { GET: unitsGet, POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
     const { PATCH: unitPatch } = await import("@/app/api/vmv-admin/units/[unitId]/route");
@@ -205,12 +212,6 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
   });
 
   it("enforces atomic slug uniqueness under concurrent creation and idempotent retries", async () => {
-    const mock = createMockYetVastCentralStorage({
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: SECRET,
-      assignedOwner: "dynamic-owner",
-    });
-    globalThis.fetch = mock.fetchImpl;
 
     const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
     const slug = `race-slug-${Date.now()}`;
@@ -320,13 +321,8 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
   });
 
   it("resumes partial-failure unit via same idempotencyKey without losing persisted work", async () => {
-    const mock = createMockYetVastCentralStorage({
-      primaryOrigin: APP_ORIGIN,
-      expectedClientSecret: SECRET,
-      assignedOwner: "dynamic-owner",
-      failOnPathSubstring: "unit.json",
-    });
-    globalThis.fetch = mock.fetchImpl;
+    const mock = centralMock;
+    mock.setState({ failOnPathSubstring: "unit.json" });
 
     const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
     const idemKey = `idem-resume-${Date.now()}`;

@@ -28,7 +28,10 @@ import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { formatRoleLabel, resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { revokeSessionById } from "@/lib/auth/revocation";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
@@ -73,14 +76,25 @@ const VALID_PNG_BASE64 =
 
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 
+let activeCentralMock: ReturnType<typeof createMockYetVastCentralStorage> | null = null;
+
 function installMockCentralGitHub(options?: { failOnPathSubstring?: string }) {
-  const mock = createMockYetVastCentralStorage({
-    expectedClientSecret: "vmv-platform-client-secret",
-    assignedOwner: "yvs-central-owner",
-    failOnPathSubstring: options?.failOnPathSubstring,
-  });
-  globalThis.fetch = mock.fetchImpl;
-  return { repoFiles: mock.repoFiles, deletedPaths: mock.deletedPaths };
+  if (!activeCentralMock) {
+    activeCentralMock = createMockYetVastCentralStorage({
+      expectedClientSecret: "vmv-platform-client-secret",
+      assignedOwner: "yvs-central-owner",
+      failOnPathSubstring: options?.failOnPathSubstring,
+    });
+  } else {
+    activeCentralMock.setState({
+      failOnPathSubstring: options?.failOnPathSubstring,
+    });
+  }
+  globalThis.fetch = activeCentralMock.fetchImpl;
+  return {
+    repoFiles: activeCentralMock.repoFiles,
+    deletedPaths: activeCentralMock.deletedPaths,
+  };
 }
 
 describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security Boundaries", () => {
@@ -169,6 +183,12 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       status: "CONNECTED",
     });
 
+    clearVmvAdminSessionDiscoveryCache();
+    activeCentralMock = createMockYetVastCentralStorage({
+      expectedClientSecret: "vmv-platform-client-secret",
+      assignedOwner: "yvs-central-owner",
+    });
+    globalThis.fetch = activeCentralMock.fetchImpl;
     await registerActiveVmvAdminSession({
       sessionId: vmvAdminUser.sessionId!,
       yvUserId: vmvAdminUser.yvUserId,
@@ -180,6 +200,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    activeCentralMock = null;
+    clearVmvAdminSessionDiscoveryCache();
     process.env = { ...savedEnv };
     resetAllStoresForTesting();
     vi.clearAllMocks();
@@ -773,11 +795,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
   });
 
   it("preserves recoverable PENDING_SETUP unit on storage failure and resumes safely without duplicating records", async () => {
-    const mock = createMockYetVastCentralStorage({
-      expectedClientSecret: "vmv-platform-client-secret",
-      assignedOwner: "yvs-central-owner",
-      failOnPathSubstring: "bride-selection-image.png",
-    });
+    const mock = activeCentralMock!;
+    mock.setState({ failOnPathSubstring: "bride-selection-image.png" });
     globalThis.fetch = mock.fetchImpl;
     const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
     const { POST: provisionPost } = await import("@/app/api/vmv-admin/units/[unitId]/provision/route");

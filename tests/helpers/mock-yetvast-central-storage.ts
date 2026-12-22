@@ -112,6 +112,10 @@ export function createMockYetVastCentralStorage(
   const repoFiles = new Map<string, { sha: string; contentBase64: string }>();
   const deletedPaths: string[] = [];
   const calls: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
+  const exclusiveSessions = new Map<
+    string,
+    { yvUserId: string; activeSessionIdHash: string; issuedAt: string; expiresAt: string }
+  >();
 
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), {
@@ -251,6 +255,67 @@ export function createMockYetVastCentralStorage(
         allowedRedirectUris: [`${state.primaryOrigin}/api/auth/callback`],
         status: state.applicationStatus,
       });
+    }
+
+    if (url.pathname === "/api/sessions/exclusive") {
+      const authErr = validateClientSecret(body);
+      if (authErr) return authErr;
+      const appId = String(body.app_id ?? state.applicationId);
+      const slotKey = String(body.slot_key ?? "").trim().toLowerCase();
+      const sessionIdHash = String(body.session_id_hash ?? "").trim().toLowerCase();
+      const key = `${appId}::${slotKey}`;
+      const action = String(body.action ?? "");
+      if (action === "register") {
+        const yvUserId = String(body.yv_user_id ?? "");
+        const issuedAt = String(body.issued_at ?? new Date().toISOString());
+        const expiresAt = String(body.expires_at ?? "");
+        const existing = exclusiveSessions.get(key);
+        const replacedPrevious = Boolean(
+          existing && existing.activeSessionIdHash && existing.activeSessionIdHash !== sessionIdHash,
+        );
+        exclusiveSessions.set(key, {
+          yvUserId,
+          activeSessionIdHash: sessionIdHash,
+          issuedAt,
+          expiresAt,
+        });
+        return json({
+          ok: true,
+          applicationId: appId,
+          slotKey,
+          yvUserId,
+          issuedAt,
+          expiresAt,
+          replacedPrevious,
+        });
+      }
+      if (action === "validate") {
+        const yvUserId = String(body.yv_user_id ?? "");
+        const active = exclusiveSessions.get(key);
+        if (!active || !active.activeSessionIdHash) {
+          return json({ valid: false, reason: "session_revoked" });
+        }
+        const expMs = Date.parse(active.expiresAt);
+        if (Number.isNaN(expMs) || expMs <= Date.now()) {
+          return json({ valid: false, reason: "session_expired" });
+        }
+        if (active.yvUserId.toLowerCase() !== yvUserId.toLowerCase()) {
+          return json({ valid: false, reason: "session_replaced" });
+        }
+        if (active.activeSessionIdHash !== sessionIdHash) {
+          return json({ valid: false, reason: "session_replaced" });
+        }
+        return json({ valid: true, expiresAt: active.expiresAt });
+      }
+      if (action === "clear") {
+        const active = exclusiveSessions.get(key);
+        if (!active || active.activeSessionIdHash !== sessionIdHash) {
+          return json({ ok: true, cleared: false });
+        }
+        exclusiveSessions.delete(key);
+        return json({ ok: true, cleared: true });
+      }
+      return json({ error: "CONFIGURATION_INVALID", message: `Unsupported action: ${action}` }, 400);
     }
 
     if (url.pathname === "/api/services/github/capabilities") {

@@ -28,7 +28,11 @@ import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
 import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
-import { registerActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
+import {
+  clearVmvAdminSessionDiscoveryCache,
+  registerActiveVmvAdminSession,
+} from "@/lib/auth/vmv-admin-session";
+import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
@@ -236,6 +240,7 @@ function makeUnit(id: string, slug: string, name: string, status: UnitRecord["st
 
 describe("VMV Firebase Single-Collection (`vmv_units`) Architecture", () => {
   const savedEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
   const APP_ORIGIN = "http://localhost:3000";
 
   const vmvAdmin: VastSessionUser = {
@@ -296,6 +301,8 @@ describe("VMV Firebase Single-Collection (`vmv_units`) Architecture", () => {
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
+    clearVmvAdminSessionDiscoveryCache();
     process.env = { ...savedEnv };
     resetAllStoresForTesting();
     vi.restoreAllMocks();
@@ -491,6 +498,13 @@ describe("VMV Firebase Single-Collection (`vmv_units`) Architecture", () => {
   });
 
   it("enforces strict RBAC across VMV_ADMIN, UNIT_ADMIN, and SEEKER APIs", async () => {
+    process.env.YETVAST_AUTH_ORIGIN = "https://auth.yetvast.com";
+    process.env.YETVAST_AUTH_CLIENT_SECRET = "vmv-single-col-client-secret-32ch";
+    clearVmvAdminSessionDiscoveryCache();
+    globalThis.fetch = createMockYetVastCentralStorage({
+      primaryOrigin: APP_ORIGIN,
+      expectedClientSecret: "vmv-single-col-client-secret-32ch",
+    }).fetchImpl;
     await registerActiveVmvAdminSession({
       sessionId: vmvAdmin.sessionId!,
       yvUserId: vmvAdmin.yvUserId,
