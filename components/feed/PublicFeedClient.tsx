@@ -3,6 +3,10 @@
 import { useEffect, useState, useCallback } from "react";
 import { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
 import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import {
+  getProfileTerminology,
+  inferProfileTypeFromDetails,
+} from "@/lib/seeker/terminology";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
 import styles from "@/app/feed/feed.module.css";
 import { CheckCircle2, Eye, Search, Sparkles, X } from "lucide-react";
@@ -53,6 +57,10 @@ export function PublicFeedClient({
   const selectedGrouped = selectedProfile
     ? groupProfileDetailsIntoFourSections(selectedProfile.name, selectedProfile.details || [])
     : null;
+  const selectedProfileType = selectedProfile
+    ? inferProfileTypeFromDetails(selectedProfile.details)
+    : null;
+  const selectedTerminology = getProfileTerminology(selectedProfileType);
 
   return (
     <div className={styles.feedContainer}>
@@ -173,7 +181,8 @@ export function PublicFeedClient({
 
             <BiodataProfileView
               name={selectedGrouped.name}
-              subtitle="Verified Candidate Profile"
+              profileType={selectedProfileType}
+              subtitle={selectedTerminology.verifiedProfileTitle}
               candidateDetails={selectedGrouped.candidateDetails}
               employmentRows={selectedGrouped.employmentDetails}
               educationRows={selectedGrouped.educationDetails}

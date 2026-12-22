@@ -184,6 +184,70 @@ export interface PublicUnitConfig {
 /** Profile type selected in /addprofile */
 export type SeekerProfileType = "BRIDE" | "GROOM";
 
+/** Metadata for a single uploaded photo/bio-data file stored in central GitHub storage */
+export interface SeekerUploadedFile {
+  /** Stable unique identifier for this uploaded file */
+  fileId: string;
+  /** Associated VMV Seeker registration ID (vmv_seekers doc ID or stable pending ID) */
+  seekerId: string;
+  /** Associated VMV unit ID */
+  unitId: string;
+  /** Associated Candidate biodata profile ID (seekerUniqueId) */
+  candidateProfileId: string;
+  /** Unique monotonically assigned file index (never reused after deletion) */
+  fileIndex: number;
+  /** Sanitized original filename selected by the user */
+  originalFileName: string;
+  /** Stored filename in central GitHub repo: NN_YYYYmmmDDHHmmss_slug.ext */
+  storedFileName: string;
+  /** Full relative path in central GitHub repository */
+  githubPath: string;
+  /** GitHub blob SHA returned by central storage */
+  githubSha: string;
+  /** Validated MIME type */
+  mimeType: string;
+  /** File size in bytes */
+  fileSize: number;
+  /** SHA-256 hex digest of raw bytes for duplicate detection */
+  contentSha256: string;
+  /** ISO 8601 UTC upload timestamp */
+  uploadedAt: string;
+  /** Upload timestamp token used in folder/filename (YYYYmmmDDHHmmss) */
+  uploadTimestamp: string;
+  /** Verified canonical yvUserId of the uploader */
+  uploadedByYvUserId: string;
+}
+
+/** Safe client-facing DTO for an uploaded file (never exposes GitHub credentials or URLs) */
+export interface SeekerUploadedFileDto {
+  fileId: string;
+  seekerId: string;
+  unitId: string;
+  candidateProfileId: string;
+  fileIndex: number;
+  originalFileName: string;
+  storedFileName: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedAt: string;
+  uploadTimestamp: string;
+  /** Authorized internal proxy endpoint for inline preview */
+  previewUrl: string;
+}
+
+/** Temporary server-side reservation enforcing the 7-file cap under concurrent uploads */
+export interface PendingUploadReservation {
+  reservationId: string;
+  seekerId: string;
+  unitId: string;
+  candidateProfileId: string;
+  reservedFileCount: number;
+  reservedTotalBytes: number;
+  allocatedIndexes: number[];
+  createdAt: string;
+  expiresAt: string;
+}
+
 /**
  * Authoritative seeker identity + bio-data record persisted in Firestore `seekers/{seekerUniqueId}`.
  * Reuses StructuredBiodata + ProfileDetailItem[] conventions so /editBioData/{seekerUniqueId}
@@ -213,6 +277,14 @@ export interface SeekerRecord {
   /** Authoritative VMV unit ownership metadata (optional for legacy pre-multi-unit docs) */
   unitId?: string;
   unitSlug?: string;
+  /** Immutable VMV Seeker registration ID governing central GitHub folder ownership */
+  storageSeekerId?: string;
+  /** Persisted metadata index of uploaded photos/bio-data files stored in central GitHub */
+  uploadedFiles?: SeekerUploadedFile[];
+  /** Monotonic next file index counter (never decremented on deletion) */
+  nextUploadedFileIndex?: number;
+  /** In-flight upload reservations enforcing the 7-file limit under concurrency */
+  pendingUploadReservations?: PendingUploadReservation[];
   /** Optional server-validated idempotency key preventing duplicate creation on retry */
   idempotencyKey?: string;
 
@@ -248,6 +320,7 @@ export interface CreateSeekerRecordInput {
 
 export interface UpdateSeekerBiodataInput {
   biodata: import("./biodata").StructuredBiodata;
+  profileType?: SeekerProfileType;
 }
 
 export interface SeekerDuplicateConflict {

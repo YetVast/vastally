@@ -2,12 +2,18 @@
 
 import { StructuredBiodata } from "@/types/biodata";
 import { buildBiodataPreviewViewModel } from "@/lib/document-processing/mapping/biodataOrdering";
+import {
+  getProfileTerminology,
+  inferProfileTypeFromBiodata,
+} from "@/lib/seeker/terminology";
+import type { SeekerProfileType } from "@/types/seeker";
 import { BiodataProfileView } from "./BiodataProfileView";
 import styles from "./DocumentProcessing.module.css";
 import { ArrowLeft, Send } from "lucide-react";
 
 interface BiodataPreviewProps {
   biodata: StructuredBiodata;
+  profileType?: SeekerProfileType | null;
   isSubmitting?: boolean;
   submitLabel?: string;
   onBackToEdit: () => void;
@@ -16,16 +22,20 @@ interface BiodataPreviewProps {
 
 /**
  * Formatted matrimonial biodata preview reading directly from the authoritative
- * StructuredBiodata state, displaying all 4 sections in saved order with Phone/WhatsApp links.
+ * StructuredBiodata state, displaying all 5 sections in saved order with Phone/WhatsApp links.
  */
 export function BiodataPreview({
   biodata,
+  profileType,
   isSubmitting = false,
   submitLabel = "Submit Biodata",
   onBackToEdit,
   onSubmit,
 }: BiodataPreviewProps) {
   const viewModel = buildBiodataPreviewViewModel(biodata);
+  const resolvedProfileType =
+    profileType ?? inferProfileTypeFromBiodata(biodata);
+  const terminology = getProfileTerminology(resolvedProfileType);
 
   return (
     <div className={styles.editorCard} data-testid="biodata-preview">
@@ -33,7 +43,7 @@ export function BiodataPreview({
         <div>
           <h2 className={styles.editorTitle}>Biodata Preview</h2>
           <p className={styles.editorSubtitle}>
-            Review your formatted matrimonial biodata profile before submitting.
+            Review the formatted {terminology.biodataLabel} before submitting.
           </p>
         </div>
 
@@ -51,6 +61,7 @@ export function BiodataPreview({
 
       <BiodataProfileView
         name={viewModel.name}
+        profileType={resolvedProfileType}
         candidateDetails={viewModel.candidateDetails}
         employment={viewModel.employment}
         education={viewModel.education}

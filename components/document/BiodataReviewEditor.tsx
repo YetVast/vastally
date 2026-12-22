@@ -35,6 +35,13 @@ import {
   normalizeBiodataSections,
   reindexSortOrder,
 } from "@/lib/document-processing/mapping/biodataOrdering";
+import {
+  getProfileTerminology,
+  isGenderEntry,
+  isProfileTypeEntry,
+  normalizeProfileTypeValue,
+} from "@/lib/seeker/terminology";
+import type { SeekerProfileType } from "@/types/seeker";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { BiodataPreview } from "./BiodataPreview";
 import { SortableRowWithMenu } from "./SortableRowWithMenu";
@@ -51,6 +58,7 @@ import {
   Plus,
   Send,
   Trash2,
+  Upload,
   UserCheck,
 } from "lucide-react";
 
@@ -61,7 +69,23 @@ interface BiodataReviewEditorProps {
   editorSubtitle?: string;
   submitLabel?: string;
   isSubmitting?: boolean;
-  onSubmit: (reviewedBiodata: StructuredBiodata) => void;
+  /** Authoritative Profile Type (BRIDE | GROOM) for dynamic terminology & dropdown */
+  profileType?: SeekerProfileType | null;
+  /** Enables the Bride/Groom Profile Type dropdown and hides free-text Profile Type & Gender rows */
+  showProfileTypeDropdown?: boolean;
+  /** Optional explicit override to hide legacy Gender rows in the editor UI */
+  hideGenderField?: boolean;
+  onProfileTypeChange?: (nextType: SeekerProfileType) => void;
+  /** Replaces top section heading button with "Upload Photos / Bio-Data" */
+  onUploadClick?: () => void;
+  uploadDisabled?: boolean;
+  uploadDisabledReason?: string;
+  /** Optional slot rendered directly inside the Bride/Groom/Candidate Details section */
+  headerUploadSlot?: React.ReactNode;
+  onSubmit: (
+    reviewedBiodata: StructuredBiodata,
+    meta?: { profileType: SeekerProfileType | null }
+  ) => void;
   onCancel?: () => void;
 }
 
@@ -84,6 +108,14 @@ export function BiodataReviewEditor({
   editorSubtitle,
   submitLabel = "Submit Biodata",
   isSubmitting = false,
+  profileType: controlledProfileType,
+  showProfileTypeDropdown = false,
+  hideGenderField,
+  onProfileTypeChange,
+  onUploadClick,
+  uploadDisabled = false,
+  uploadDisabledReason,
+  headerUploadSlot,
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
@@ -91,6 +123,17 @@ export function BiodataReviewEditor({
   const [biodata, setBiodata] = useState<StructuredBiodata>(() =>
     initializeEditorState(initialBiodata)
   );
+  const [localProfileType, setLocalProfileType] = useState<SeekerProfileType | null>(() => {
+    if (controlledProfileType) return controlledProfileType;
+    const found = (initialBiodata.candidateDetails || []).find(isProfileTypeEntry);
+    return found ? normalizeProfileTypeValue(found.value) : null;
+  });
+  const activeProfileType: SeekerProfileType | null =
+    controlledProfileType ?? localProfileType;
+  const terminology = getProfileTerminology(activeProfileType);
+  const shouldHideProfileTypeRow = showProfileTypeDropdown;
+  const shouldHideGenderRow = hideGenderField ?? showProfileTypeDropdown;
+
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [showJsonInspector, setShowJsonInspector] = useState(false);
   const [nameError, setNameError] = useState("");
@@ -98,6 +141,44 @@ export function BiodataReviewEditor({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
   const wasDraggingRef = useRef(false);
+
+  const handleProfileTypeSelect = (nextValue: string) => {
+    const normalized = normalizeProfileTypeValue(nextValue);
+    if (!normalized) return;
+    const identityLabel = normalized === "BRIDE" ? "Bride" : "Groom";
+    const genderLabel = normalized === "BRIDE" ? "Female" : "Male";
+    setLocalProfileType(normalized);
+    onProfileTypeChange?.(normalized);
+    setBiodata((prev) => {
+      const existingDetails = prev.candidateDetails || [];
+      let sawProfileType = false;
+      const nextDetails = existingDetails.map((item) => {
+        if (isProfileTypeEntry(item)) {
+          sawProfileType = true;
+          return { ...item, value: identityLabel };
+        }
+        if (isGenderEntry(item)) {
+          return { ...item, value: genderLabel };
+        }
+        return item;
+      });
+      if (!sawProfileType) {
+        nextDetails.unshift({
+          id: generatePrefixedId("profile-type"),
+          label: "Profile Type",
+          value: identityLabel,
+          sourceOrder: 1,
+          sortOrder: 1,
+          fieldKind: "text",
+        });
+      }
+      return {
+        ...prev,
+        candidateNameLabel: `${identityLabel} Name`,
+        candidateDetails: reindexSortOrder(nextDetails),
+      };
+    });
+  };
 
   // Separate MouseSensor (distance: 6px) and TouchSensor (long-press delay: 250ms)
   // so clicking the handle reliably opens the context menu while long-press/drag reorders.
@@ -173,6 +254,11 @@ export function BiodataReviewEditor({
   };
 
   const candidateDetails = biodata.candidateDetails || [];
+  const visibleCandidateDetails = candidateDetails.filter((entry) => {
+    if (shouldHideProfileTypeRow && isProfileTypeEntry(entry)) return false;
+    if (shouldHideGenderRow && isGenderEntry(entry)) return false;
+    return true;
+  });
   const employment = biodata.employment || [];
   const education = biodata.education || [];
   const familyDetails = biodata.familyDetails || [];
@@ -367,7 +453,7 @@ export function BiodataReviewEditor({
   const handlePromoteUnclassified = (item: UnclassifiedBiodataItem) => {
     const promoted: BiodataDetailEntry = {
       id: generatePrefixedId("cand"),
-      label: item.section ? `${item.section} Note` : "Candidate Note",
+      label: item.section ? `${item.section} Note` : terminology.noteDefaultLabel,
       value: item.text,
       sourceOrder: item.sourceOrder,
       fieldKind: "text",
@@ -412,6 +498,18 @@ export function BiodataReviewEditor({
       const list = prev.candidateDetails || [];
       const oldIdx = list.findIndex((x) => x.id === active.id);
       const newIdx = list.findIndex((x) => x.id === over.id);
+      return { ...prev, candidateDetails: reorderEntries(list, oldIdx, newIdx) };
+    });
+  };
+
+  const moveCandidateVisibleRow = (visibleIdx: number, direction: -1 | 1) => {
+    const sourceEntry = visibleCandidateDetails[visibleIdx];
+    const targetEntry = visibleCandidateDetails[visibleIdx + direction];
+    if (!sourceEntry || !targetEntry) return;
+    setBiodata((prev) => {
+      const list = prev.candidateDetails || [];
+      const oldIdx = list.findIndex((x) => x.id === sourceEntry.id);
+      const newIdx = list.findIndex((x) => x.id === targetEntry.id);
       return { ...prev, candidateDetails: reorderEntries(list, oldIdx, newIdx) };
     });
   };
@@ -468,7 +566,7 @@ export function BiodataReviewEditor({
     const nameVal = validateName(biodata.fullName);
     if (!nameVal.isValid) {
       setIsPreviewMode(false);
-      setNameError(nameVal.error || "Please enter a valid full name to continue.");
+      setNameError(nameVal.error || terminology.nameRequiredError);
       return;
     }
 
@@ -477,14 +575,12 @@ export function BiodataReviewEditor({
       biodata.provenance["fullName"]?.status === "uncertain"
     ) {
       setIsPreviewMode(false);
-      setNameError(
-        "Multiple candidate names were detected. Please click or confirm the correct candidate name above before submitting."
-      );
+      setNameError(terminology.multipleNamesError);
       return;
     }
 
     const payload = prepareBiodataSubmissionPayload(biodata);
-    const validation = validateBiodata(payload);
+    const validation = validateBiodata(payload, { profileType: activeProfileType });
     if (!validation.isValid) {
       setIsPreviewMode(false);
       setNameError(
@@ -493,7 +589,7 @@ export function BiodataReviewEditor({
       return;
     }
 
-    onSubmit(payload);
+    onSubmit(payload, { profileType: activeProfileType });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -535,6 +631,7 @@ export function BiodataReviewEditor({
     return (
       <BiodataPreview
         biodata={biodata}
+        profileType={activeProfileType}
         isSubmitting={isSubmitting}
         submitLabel={submitLabel}
         onBackToEdit={() => setIsPreviewMode(false)}
@@ -547,7 +644,7 @@ export function BiodataReviewEditor({
     <div className={styles.editorCard}>
       {/* Editor Header */}
       <div className={styles.editorHeader}>
-        <div>
+        <div className={styles.editorHeaderText}>
           <h2 className={styles.editorTitle}>{editorTitle}</h2>
           <p className={styles.editorSubtitle}>
             {editorSubtitle ? (
@@ -581,15 +678,15 @@ export function BiodataReviewEditor({
 
       {/* JSON Inspection Drawer */}
       {showJsonInspector && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className={styles.jsonInspectorBox}>
+          <div className={styles.jsonInspectorHeader}>
             <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>
               Authoritative Biodata JSON State
             </span>
             <button
               type="button"
               className={styles.secondaryButton}
-              style={{ padding: "0.3rem 0.6rem", fontSize: "0.8rem" }}
+              style={{ padding: "0.3rem 0.65rem", fontSize: "0.8rem", minHeight: "32px" }}
               onClick={copyJson}
             >
               <Copy size={14} /> {copiedJson ? "Copied!" : "Copy JSON"}
@@ -602,23 +699,21 @@ export function BiodataReviewEditor({
       {/* Missing Name Mandatory Notice */}
       {isNameMissing && (
         <div className={styles.missingNameAlert}>
-          <AlertCircle size={20} />
-          <span>
-            We couldn&apos;t identify your name from the uploaded document. Please enter your full name to continue.
-          </span>
+          <AlertCircle size={20} style={{ flexShrink: 0 }} />
+          <span>{terminology.nameMissingAlert}</span>
         </div>
       )}
 
-      {/* Multiple Candidate Names Selection Banner */}
+      {/* Multiple Names Selection Banner */}
       {hasMultipleCandidates && (
         <div className={styles.candidateNamesBanner}>
           <div className={styles.candidateNamesTitle}>
             {needsNameConfirmation
-              ? "Confirmation Required: Multiple Possible Names Detected"
-              : "Candidate Name Confirmed"}
+              ? terminology.multipleNamesTitle
+              : terminology.multipleNamesConfirmedTitle}
           </div>
           <p style={{ margin: "0 0 0.5rem 0", fontSize: "0.825rem", color: "var(--foreground)" }}>
-            We identified multiple plausible candidate names in your document. Click the correct candidate name below to confirm:
+            {terminology.multipleNamesPrompt}
           </p>
           <div className={styles.candidatePills}>
             {biodata.candidateNames.map((cand) => (
@@ -642,68 +737,126 @@ export function BiodataReviewEditor({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
-        {/* Candidate Details */}
+      <form onSubmit={handleSubmit} className={styles.editorForm}>
+        {/* Bride / Groom / Candidate Details */}
         <div className={styles.section}>
           <div className={styles.sectionTitle}>
-            <span>Candidate Details</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={() => handleAddCandidateDetail(false)}
-            >
-              <Plus size={14} /> Add Detail
-            </button>
-          </div>
-
-          {/* Mandatory Candidate Name */}
-          <div className={styles.formGroup}>
-            <label className={styles.fieldLabel} htmlFor="candidate-name-input">
-              <span>
-                {biodata.candidateNameLabel || "Candidate Name"}{" "}
-                <span style={{ color: "var(--destructive)" }}>*</span>
-              </span>
-              {renderProvenanceBadge("fullName")}
-            </label>
-            <input
-              id="candidate-name-input"
-              type="text"
-              className={styles.input}
-              placeholder="Enter candidate name"
-              value={biodata.fullName}
-              onChange={(e) => handleNameChange(e.target.value)}
-            />
-            {nameError && (
-              <div style={{ color: "var(--destructive)", fontSize: "0.8rem", marginTop: "0.2rem" }}>
-                {nameError}
-              </div>
+            <span className={styles.sectionTitleText}>{terminology.detailsHeading}</span>
+            {onUploadClick ? (
+              <button
+                type="button"
+                className={styles.uploadTriggerButton}
+                disabled={uploadDisabled}
+                title={uploadDisabled ? uploadDisabledReason : `Upload ${terminology.photosLabel} or ${terminology.biodataLabel}`}
+                onClick={onUploadClick}
+              >
+                <Upload size={15} /> {terminology.uploadButtonLabel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.addItemButton}
+                onClick={() => handleAddCandidateDetail(false)}
+              >
+                <Plus size={14} /> Add Detail
+              </button>
             )}
           </div>
 
-          {/* Dynamic Candidate Details (sortable label-value rows) */}
-          {candidateDetails.length === 0 ? (
-            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No candidate detail rows yet. Click &ldquo;Add Detail&rdquo; to add personal, horoscope, or other candidate attributes.
-            </p>
+          {headerUploadSlot}
+
+          {/* Mandatory Name + Profile Type Dropdown */}
+          {showProfileTypeDropdown ? (
+            <div className={styles.identityFieldsGrid}>
+              <div className={styles.formGroup}>
+                <label className={styles.fieldLabel} htmlFor="candidate-name-input">
+                  <span>
+                    {terminology.nameLabel}{" "}
+                    <span style={{ color: "var(--destructive)" }}>*</span>
+                  </span>
+                  {renderProvenanceBadge("fullName")}
+                </label>
+                <input
+                  id="candidate-name-input"
+                  type="text"
+                  className={styles.input}
+                  placeholder={terminology.namePlaceholder}
+                  value={biodata.fullName}
+                  onChange={(e) => handleNameChange(e.target.value)}
+                />
+                {nameError && (
+                  <div className={styles.fieldErrorText}>{nameError}</div>
+                )}
+              </div>
+
+              <div className={styles.formGroup}>
+                <label className={styles.fieldLabel} htmlFor="profile-type-select">
+                  <span>
+                    Profile Type{" "}
+                    <span style={{ color: "var(--destructive)" }}>*</span>
+                  </span>
+                </label>
+                <select
+                  id="profile-type-select"
+                  name="profileType"
+                  className={styles.select}
+                  value={activeProfileType ?? "BRIDE"}
+                  onChange={(e) => handleProfileTypeSelect(e.target.value)}
+                >
+                  <option value="BRIDE">Bride</option>
+                  <option value="GROOM">Groom</option>
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.formGroup}>
+              <label className={styles.fieldLabel} htmlFor="candidate-name-input">
+                <span>
+                  {activeProfileType
+                    ? terminology.nameLabel
+                    : biodata.candidateNameLabel || terminology.nameLabel}{" "}
+                  <span style={{ color: "var(--destructive)" }}>*</span>
+                </span>
+                {renderProvenanceBadge("fullName")}
+              </label>
+              <input
+                id="candidate-name-input"
+                type="text"
+                className={styles.input}
+                placeholder={terminology.namePlaceholder}
+                value={biodata.fullName}
+                onChange={(e) => handleNameChange(e.target.value)}
+              />
+              {nameError && (
+                <div className={styles.fieldErrorText}>{nameError}</div>
+              )}
+            </div>
+          )}
+
+          {/* Dynamic Bride/Groom/Candidate Details (sortable label-value rows) */}
+          {visibleCandidateDetails.length === 0 ? (
+            <p className={styles.emptySectionHint}>{terminology.detailsEmptyHint}</p>
           ) : (
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
               onDragStart={(e) =>
                 handleDragStartForList(e, (id) => {
-                  const found = candidateDetails.find((c) => c.id === id);
-                  return found ? `${found.label || "Field"}: ${found.value}` : "Candidate Field";
+                  const found = visibleCandidateDetails.find((c) => c.id === id);
+                  return found
+                    ? `${found.label || "Field"}: ${found.value}`
+                    : `${terminology.subjectLabel} Field`;
                 })
               }
               onDragEnd={handleDragEndCandidate}
               onDragCancel={resetDraggingFlagSoon}
             >
               <SortableContext
-                items={candidateDetails.map((c) => c.id)}
+                items={visibleCandidateDetails.map((c) => c.id)}
                 strategy={verticalListSortingStrategy}
               >
                 <div className={styles.dynamicRowList}>
-                  {candidateDetails.map((entry, idx) => {
+                  {visibleCandidateDetails.map((entry, idx) => {
                     const isDateTime = entry.fieldKind === "date_time";
                     const isDateOnly = entry.fieldKind === "date";
                     const isTimeOnly = entry.fieldKind === "time";
@@ -713,23 +866,13 @@ export function BiodataReviewEditor({
                         key={entry.id}
                         id={entry.id}
                         index={idx}
-                        total={candidateDetails.length}
+                        total={visibleCandidateDetails.length}
                         isMenuOpen={openMenuId === entry.id}
                         onToggleMenu={handleToggleMenu}
                         onCloseMenu={handleCloseMenu}
                         onDelete={handleDeleteCandidateDetail}
-                        onMoveUp={(i) =>
-                          setBiodata((prev) => ({
-                            ...prev,
-                            candidateDetails: reorderEntries(prev.candidateDetails || [], i, i - 1),
-                          }))
-                        }
-                        onMoveDown={(i) =>
-                          setBiodata((prev) => ({
-                            ...prev,
-                            candidateDetails: reorderEntries(prev.candidateDetails || [], i, i + 1),
-                          }))
-                        }
+                        onMoveUp={(i) => moveCandidateVisibleRow(i, -1)}
+                        onMoveDown={(i) => moveCandidateVisibleRow(i, 1)}
                         wasDraggingRef={wasDraggingRef}
                       >
                         <div className={styles.fieldPairGrid}>
@@ -737,8 +880,8 @@ export function BiodataReviewEditor({
                             type="text"
                             data-detail-id={entry.id}
                             className={styles.input}
-                            aria-label={`Label for ${entry.label || "candidate detail"}`}
-                            placeholder="Label (e.g. Height, Complexion, Rashi)"
+                            aria-label={`Label for ${entry.label || `${terminology.subjectLower} detail`}`}
+                            placeholder={terminology.detailLabelPlaceholder}
                             value={entry.label}
                             onChange={(e) =>
                               handleUpdateCandidateDetail(entry.id, (cur) => ({
@@ -748,7 +891,7 @@ export function BiodataReviewEditor({
                             }
                           />
 
-                          <div>
+                          <div className={styles.fieldValueCell}>
                             {isDateTime ? (
                               <div className={styles.dateTimeGroup}>
                                 {entry.isAmbiguous ? (
@@ -873,7 +1016,7 @@ export function BiodataReviewEditor({
                               <input
                                 type="text"
                                 className={styles.input}
-                                aria-label={entry.label || "Candidate detail value"}
+                                aria-label={entry.label || terminology.detailValueAriaLabel}
                                 placeholder="Value"
                                 value={entry.value}
                                 onChange={(e) =>
@@ -903,11 +1046,11 @@ export function BiodataReviewEditor({
             </DndContext>
           )}
 
-          {/* Unclassified lines (if any remain) inline inside Candidate Details */}
+          {/* Unclassified lines (if any remain) inline inside Bride/Groom/Candidate Details */}
           {unclassifiedFields.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.5rem" }}>
-              <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "#7b4300" }}>
-                Unrecognized Lines (Review or Add to Candidate Details)
+              <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--warning)" }}>
+                {terminology.unrecognizedLinesHeading}
               </span>
               {unclassifiedFields.map((item) => (
                 <div key={item.id} className={styles.repeatableCard}>
@@ -915,14 +1058,14 @@ export function BiodataReviewEditor({
                     <span className={styles.repeatableIndex}>
                       {item.section ? `Section: ${item.section}` : "Unclassified Line"}
                     </span>
-                    <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                       <button
                         type="button"
                         className={styles.addItemButton}
                         style={{ padding: "0.25rem 0.6rem" }}
                         onClick={() => handlePromoteUnclassified(item)}
                       >
-                        <ArrowRightCircle size={14} /> Add to Candidate Details
+                        <ArrowRightCircle size={14} /> {terminology.addUnclassifiedLabel}
                       </button>
                       <button
                         type="button"
@@ -940,8 +1083,8 @@ export function BiodataReviewEditor({
             </div>
           )}
 
-          {/* Bottom convenient Add Detail action inside Candidate Details */}
-          <div style={{ display: "flex", justifyContent: "flex-start" }}>
+          {/* Bottom convenient Add Detail action inside Bride/Groom/Candidate Details */}
+          <div className={styles.sectionBottomAction}>
             <button
               type="button"
               className={styles.addItemButton}
@@ -1011,7 +1154,7 @@ export function BiodataReviewEditor({
                       }
                       wasDraggingRef={wasDraggingRef}
                     >
-                      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                      <div className={styles.repeatableCardInner}>
                         <div className={styles.repeatableCardHeader}>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                             <span className={styles.repeatableIndex}>Employment #{idx + 1}</span>
@@ -1140,7 +1283,7 @@ export function BiodataReviewEditor({
                       }
                       wasDraggingRef={wasDraggingRef}
                     >
-                      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                      <div className={styles.repeatableCardInner}>
                         <div className={styles.repeatableCardHeader}>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                             <span className={styles.repeatableIndex}>Education #{idx + 1}</span>
@@ -1375,8 +1518,7 @@ export function BiodataReviewEditor({
                         <div className={styles.contactValueWithActions}>
                           <input
                             type="text"
-                            className={styles.input}
-                            style={{ flex: "1 1 180px" }}
+                            className={`${styles.input} ${styles.contactValueInput}`}
                             aria-label={entry.label || "Contact value"}
                             placeholder="Phone number, email, or address (optional)"
                             value={entry.value}

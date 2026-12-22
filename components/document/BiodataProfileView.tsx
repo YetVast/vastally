@@ -1,6 +1,8 @@
 "use client";
 
 import { EducationEntry, EmploymentEntry } from "@/types/biodata";
+import { getProfileTerminology } from "@/lib/seeker/terminology";
+import type { SeekerProfileType } from "@/types/seeker";
 import { ContactActionLinks } from "./ContactActionLinks";
 import styles from "./DocumentProcessing.module.css";
 
@@ -13,6 +15,7 @@ export interface ProfileViewRow {
 interface BiodataProfileViewProps {
   name: string;
   subtitle?: string;
+  profileType?: SeekerProfileType | "Bride" | "Groom" | null;
   candidateDetails: ProfileViewRow[];
   employment?: EmploymentEntry[];
   employmentRows?: ProfileViewRow[];
@@ -30,7 +33,8 @@ interface BiodataProfileViewProps {
  */
 export function BiodataProfileView({
   name,
-  subtitle = "Candidate Bio-Data",
+  subtitle,
+  profileType,
   candidateDetails,
   employment = [],
   employmentRows = [],
@@ -40,22 +44,37 @@ export function BiodataProfileView({
   contactDetails,
   showContactActions = true,
 }: BiodataProfileViewProps) {
+  const terminology = getProfileTerminology(profileType ?? null);
+  const resolvedSubtitle = subtitle ?? terminology.previewSubtitle;
+  const visibleDetails = terminology.profileType
+    ? candidateDetails.filter((row) => row.label.trim().toLowerCase() !== "gender")
+    : candidateDetails;
   const hasEmployment = employment.length > 0 || employmentRows.length > 0;
   const hasEducation = education.length > 0 || educationRows.length > 0;
 
   return (
-    <article className={styles.previewDocument} aria-label="Formatted Biodata Profile">
+    <article
+      className={styles.previewDocument}
+      aria-label={terminology.previewAriaLabel}
+    >
       <header className={styles.previewBanner}>
-        <span className={styles.previewKicker}>{subtitle}</span>
-        <h3 className={styles.previewCandidateName}>{name || "Unnamed Candidate"}</h3>
+        <span className={styles.previewKicker}>{resolvedSubtitle}</span>
+        <h3 className={styles.previewCandidateName}>
+          {name || terminology.previewUnnamedLabel}
+        </h3>
       </header>
 
-      {/* 1. Candidate Details */}
-      {candidateDetails.length > 0 && (
-        <section className={styles.previewSectionBlock} aria-label="Candidate Details">
-          <h4 className={styles.previewSectionHeading}>Candidate Details</h4>
+      {/* 1. Bride / Groom / Candidate Details */}
+      {visibleDetails.length > 0 && (
+        <section
+          className={styles.previewSectionBlock}
+          aria-label={terminology.detailsHeading}
+        >
+          <h4 className={styles.previewSectionHeading}>
+            {terminology.detailsHeading}
+          </h4>
           <dl className={styles.previewRows} style={{ margin: 0 }}>
-            {candidateDetails.map((item) => (
+            {visibleDetails.map((item) => (
               <div key={item.id} className={styles.previewRow}>
                 <dt className={styles.previewLabel}>{item.label}</dt>
                 <dd className={styles.previewValue} style={{ margin: 0 }}>

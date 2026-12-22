@@ -8,12 +8,17 @@ import {
   SeekerRecord,
   SeekerSubmissionRecord,
   SeekerSubmissionStatus,
+  SeekerUploadedFile,
   UnitConfig,
 } from "@/types/seeker";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { resolveConfiguredTestDbPath, TestDataEnvironmentError } from "@/lib/test-data/environment";
 import { IProfileStore } from "./types";
-import { CreateSeekerAtomicResult, ISeekerStore } from "./seeker-types";
+import {
+  CreateSeekerAtomicResult,
+  ISeekerStore,
+  ReserveUploadSlotsResult,
+} from "./seeker-types";
 import { ISubmissionStore } from "./submission-types";
 import { ISeekerSubmissionStore } from "./seeker-submission-types";
 import { INotificationStore } from "./notification-types";
@@ -380,6 +385,60 @@ export class LocalFileSeekerStore implements ISeekerStore {
 
   listSeekersByOwner(userId: string, email: string | null): Promise<SeekerRecord[]> {
     return this.withReadStore((s) => s.listSeekersByOwner(userId, email));
+  }
+
+  listSeekersByStorageSeekerId(storageSeekerId: string): Promise<SeekerRecord[]> {
+    return this.withReadStore((s) => s.listSeekersByStorageSeekerId(storageSeekerId));
+  }
+
+  pinStorageSeekerIdAtomic(params: {
+    candidateProfileId: string;
+    storageSeekerId: string;
+    nowIso: string;
+  }): Promise<SeekerRecord | null> {
+    return this.withMutateStore((s) => s.pinStorageSeekerIdAtomic(params));
+  }
+
+  reserveUploadSlotsAtomic(params: {
+    candidateProfileId: string;
+    storageSeekerId: string;
+    unitId: string;
+    incomingFileCount: number;
+    incomingTotalBytes: number;
+    incomingHashes: string[];
+    maxFiles: number;
+    maxTotalBytes: number;
+    reservationId: string;
+    nowIso: string;
+    expiresAtIso: string;
+  }): Promise<ReserveUploadSlotsResult> {
+    return this.withMutateStore((s) => s.reserveUploadSlotsAtomic(params));
+  }
+
+  finalizeUploadReservationAtomic(params: {
+    candidateProfileId: string;
+    reservationId: string;
+    storageSeekerId: string;
+    uploadedFiles: SeekerUploadedFile[];
+    nowIso: string;
+  }): Promise<SeekerRecord> {
+    return this.withMutateStore((s) => s.finalizeUploadReservationAtomic(params));
+  }
+
+  releaseUploadReservationAtomic(params: {
+    candidateProfileId: string;
+    reservationId: string;
+    nowIso: string;
+  }): Promise<void> {
+    return this.withMutateStore((s) => s.releaseUploadReservationAtomic(params));
+  }
+
+  removeUploadedFileAtomic(params: {
+    candidateProfileId: string;
+    fileId: string;
+    nowIso: string;
+  }): Promise<{ removed: SeekerUploadedFile | null; seeker: SeekerRecord | null }> {
+    return this.withMutateStore((s) => s.removeUploadedFileAtomic(params));
   }
 
   deleteSeekerById(seekerUniqueId: string, nameKeyHash?: string): Promise<void> {

@@ -31,6 +31,7 @@ import { adminConfigService } from "@/services/admin-config.service";
 import { moderationService } from "@/services/moderation.service";
 import { notificationService } from "@/services/notification.service";
 import { profileService } from "@/services/profile.service";
+import { seekerFileService } from "@/services/seeker-file.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { SeekerDuplicateError, seekerService } from "@/services/seeker.service";
 import { submissionService } from "@/services/submission.service";
@@ -426,7 +427,10 @@ export async function handleSeekerByIdPut(
   const resolved = await resolveUnitSeekerApi(unitSlug);
   if (!resolved.ok) return resolved.response;
 
-  let body: { biodata?: Parameters<typeof seekerService.updateSeekerBiodata>[2] };
+  let body: {
+    biodata?: Parameters<typeof seekerService.updateSeekerBiodata>[2];
+    profileType?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -442,12 +446,175 @@ export async function handleSeekerByIdPut(
       seekerUniqueId,
       resolved.ctx.user,
       body.biodata,
-      resolved.unit
+      resolved.unit,
+      body.profileType !== undefined ? { profileType: body.profileType } : undefined
     );
     return NextResponse.json({ seeker }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerFilesGet(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const requestOrigin = new URL(request.url).origin;
+    const result = await seekerFileService.listFiles(
+      seekerUniqueId,
+      resolved.ctx,
+      resolved.unit,
+      { requestOrigin }
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: (error as Error).message,
+        ...((error as { code?: string }).code
+          ? { code: (error as { code?: string }).code }
+          : {}),
+      },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerFilesPost(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const formData = await request.formData();
+    // Security invariant: ignore any client-supplied seekerId, unitId, repo, owner, or githubPath.
+    const multiFiles = formData.getAll("files[]").filter((v): v is File => v instanceof File);
+    const singleFile = formData.get("file");
+    const fileEntries =
+      multiFiles.length > 0
+        ? multiFiles
+        : singleFile instanceof File
+          ? [singleFile]
+          : [];
+
+    if (fileEntries.length === 0) {
+      return NextResponse.json(
+        { error: "Please select at least one file to upload." },
+        { status: 400 }
+      );
+    }
+
+    const incoming = await Promise.all(
+      fileEntries.map(async (file) => ({
+        name: file.name,
+        mimeType: file.type,
+        size: file.size,
+        buffer: Buffer.from(await file.arrayBuffer()),
+      }))
+    );
+
+    const requestOrigin = new URL(request.url).origin;
+    const result = await seekerFileService.uploadFiles(
+      seekerUniqueId,
+      incoming,
+      resolved.ctx,
+      resolved.unit,
+      { requestOrigin }
+    );
+    return NextResponse.json(result, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: (error as Error).message,
+        ...((error as { code?: string }).code
+          ? { code: (error as { code?: string }).code }
+          : {}),
+      },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerFileByIdGet(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string,
+  fileId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const requestOrigin = new URL(request.url).origin;
+    const { buffer, contentType, file } = await seekerFileService.getFileContentForPreview(
+      seekerUniqueId,
+      fileId,
+      resolved.ctx,
+      resolved.unit,
+      { requestOrigin }
+    );
+
+    const safeFileName = encodeURIComponent(file.originalFileName || file.storedFileName);
+    const headers = new Headers();
+    headers.set("Content-Type", contentType);
+    headers.set("Content-Disposition", `inline; filename*=UTF-8''${safeFileName}`);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-Frame-Options", "SAMEORIGIN");
+    headers.set("Content-Security-Policy", "frame-ancestors 'self'");
+    headers.set("Cache-Control", "private, no-cache, no-store, must-revalidate");
+
+    return new NextResponse(new Uint8Array(buffer), { status: 200, headers });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: (error as Error).message,
+        ...((error as { code?: string }).code
+          ? { code: (error as { code?: string }).code }
+          : {}),
+      },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerFileByIdDelete(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string,
+  fileId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    const requestOrigin = new URL(request.url).origin;
+    const result = await seekerFileService.deleteFile(
+      seekerUniqueId,
+      fileId,
+      resolved.ctx,
+      resolved.unit,
+      { requestOrigin }
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: (error as Error).message,
+        ...((error as { code?: string }).code
+          ? { code: (error as { code?: string }).code }
+          : {}),
+      },
       { status: getErrorStatus(error) }
     );
   }
@@ -892,10 +1059,21 @@ export async function handleGitHubContentGet(request: NextRequest, unitSlug: str
 
   let isSeekerOwner = false;
   if (!isConfigAsset && !isVmvOrAssignedUnitAdmin) {
-    // Allow a seeker to read strictly their own seeker folder or their own submitted document.
-    if (isPathWithinSeekerFolder(filePath, resolved.ctx.userId, resolved.unit)) {
-      isSeekerOwner = true;
-    } else if (isPathWithinUnitBoundary(filePath, resolved.unit)) {
+    // Allow a seeker to read strictly their own seeker folder (canonical or linked pending ID) or submitted document.
+    const candidateFolderIds = new Set<string>([resolved.ctx.userId]);
+    if (resolved.seeker?.seekerId) candidateFolderIds.add(resolved.seeker.seekerId);
+    if (resolved.seeker?.previousPendingSeekerId) {
+      candidateFolderIds.add(resolved.seeker.previousPendingSeekerId);
+    }
+
+    for (const folderId of candidateFolderIds) {
+      if (isPathWithinSeekerFolder(filePath, folderId, resolved.unit)) {
+        isSeekerOwner = true;
+        break;
+      }
+    }
+
+    if (!isSeekerOwner && isPathWithinUnitBoundary(filePath, resolved.unit)) {
       const ownSubmission = await seekerSubmissionService
         .getOwnSubmission(resolved.ctx.user, resolved.unit)
         .catch(() => null);

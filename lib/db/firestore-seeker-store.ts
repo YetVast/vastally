@@ -1,5 +1,9 @@
-import { SeekerRecord } from "@/types/seeker";
-import { CreateSeekerAtomicResult, ISeekerStore } from "./seeker-types";
+import { SeekerRecord, SeekerUploadedFile } from "@/types/seeker";
+import {
+  CreateSeekerAtomicResult,
+  ISeekerStore,
+  ReserveUploadSlotsResult,
+} from "./seeker-types";
 import { getDefaultFirestore } from "./firebase-registry";
 import type { FirestoreStoreScopeOptions } from "./firestore-store";
 
@@ -277,6 +281,305 @@ export class FirestoreSeekerStore implements ISeekerStore {
       return Array.from(map.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async listSeekersByStorageSeekerId(storageSeekerId: string): Promise<SeekerRecord[]> {
+    try {
+      // Single-field equality filter avoids requiring a composite Firestore index.
+      const snap = await this.db
+        .collection(this.collectionName)
+        .where("storageSeekerId", "==", storageSeekerId)
+        .get();
+      return snap.docs
+        .map((d) => d.data() as SeekerRecord)
+        .filter((r) => !r.isDeleted);
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async pinStorageSeekerIdAtomic(params: {
+    candidateProfileId: string;
+    storageSeekerId: string;
+    nowIso: string;
+  }): Promise<SeekerRecord | null> {
+    const docRef = this.db.collection(this.collectionName).doc(params.candidateProfileId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists) return null;
+        const data = snap.data() as SeekerRecord;
+        if (data.isDeleted) return null;
+        if (data.storageSeekerId) return data;
+        const updated: SeekerRecord = {
+          ...data,
+          storageSeekerId: params.storageSeekerId,
+          updatedAt: params.nowIso,
+        };
+        tx.set(docRef, stripUndefinedDeep(updated));
+        return updated;
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async reserveUploadSlotsAtomic(params: {
+    candidateProfileId: string;
+    storageSeekerId: string;
+    unitId: string;
+    incomingFileCount: number;
+    incomingTotalBytes: number;
+    incomingHashes: string[];
+    maxFiles: number;
+    maxTotalBytes: number;
+    reservationId: string;
+    nowIso: string;
+    expiresAtIso: string;
+  }): Promise<ReserveUploadSlotsResult> {
+    const col = this.db.collection(this.collectionName);
+    const targetRef = col.doc(params.candidateProfileId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const targetSnap = await tx.get(targetRef);
+        if (!targetSnap.exists) {
+          return {
+            ok: false,
+            code: "SEEKER_NOT_FOUND",
+            status: 404,
+            message: "Profile record not found.",
+          };
+        }
+        const target = targetSnap.data() as SeekerRecord;
+        if (target.isDeleted) {
+          return {
+            ok: false,
+            code: "SEEKER_NOT_FOUND",
+            status: 404,
+            message: "Profile record not found.",
+          };
+        }
+
+        const resolvedSeekerId = target.storageSeekerId || params.storageSeekerId;
+        // Single-field query inside transaction guarantees strict serializability across sibling profiles
+        const siblingSnap = await tx.get(
+          col.where("storageSeekerId", "==", resolvedSeekerId)
+        );
+        const relatedMap = new Map<string, SeekerRecord>();
+        relatedMap.set(target.seekerUniqueId, target);
+        for (const d of siblingSnap.docs) {
+          const rec = d.data() as SeekerRecord;
+          if (!rec.isDeleted) relatedMap.set(rec.seekerUniqueId, rec);
+        }
+
+        const existingFiles: SeekerUploadedFile[] = [];
+        const existingHashes = new Set<string>();
+        let activeCount = 0;
+        let activeBytes = 0;
+        let nextIndex = 1;
+
+        for (const rec of relatedMap.values()) {
+          for (const f of rec.uploadedFiles || []) {
+            existingFiles.push(f);
+            if (f.contentSha256) existingHashes.add(f.contentSha256);
+            activeCount += 1;
+            activeBytes += f.fileSize;
+            if (f.fileIndex + 1 > nextIndex) nextIndex = f.fileIndex + 1;
+          }
+          if ((rec.nextUploadedFileIndex || 0) > nextIndex) {
+            nextIndex = rec.nextUploadedFileIndex!;
+          }
+          const activeReservations = (rec.pendingUploadReservations || []).filter(
+            (r) => r.expiresAt > params.nowIso
+          );
+          for (const r of activeReservations) {
+            activeCount += r.reservedFileCount;
+            activeBytes += r.reservedTotalBytes;
+            for (const idx of r.allocatedIndexes) {
+              if (idx + 1 > nextIndex) nextIndex = idx + 1;
+            }
+          }
+        }
+
+        if (params.incomingHashes.some((h) => existingHashes.has(h))) {
+          return {
+            ok: false,
+            code: "DUPLICATE_FILE",
+            status: 409,
+            message:
+              "One or more selected files have already been uploaded for this Seeker registration.",
+          };
+        }
+
+        if (activeCount + params.incomingFileCount > params.maxFiles) {
+          const remaining = Math.max(0, params.maxFiles - activeCount);
+          return {
+            ok: false,
+            code: "UPLOAD_LIMIT_EXCEEDED",
+            status: 409,
+            message:
+              remaining === 0
+                ? `Maximum limit of ${params.maxFiles} uploaded files has been reached. Delete an existing file before uploading more.`
+                : `Upload exceeds the maximum limit of ${params.maxFiles} files (${activeCount} / ${params.maxFiles} already used; ${remaining} remaining).`,
+          };
+        }
+
+        if (activeBytes + params.incomingTotalBytes > params.maxTotalBytes) {
+          return {
+            ok: false,
+            code: "TOTAL_SIZE_EXCEEDED",
+            status: 400,
+            message: "Total upload size across all files exceeds the 50 MB limit.",
+          };
+        }
+
+        const allocatedIndexes = Array.from(
+          { length: params.incomingFileCount },
+          (_, i) => nextIndex + i
+        );
+        const prunedReservations = (target.pendingUploadReservations || []).filter(
+          (r) => r.expiresAt > params.nowIso
+        );
+        const updatedTarget: SeekerRecord = {
+          ...target,
+          storageSeekerId: resolvedSeekerId,
+          nextUploadedFileIndex: nextIndex + params.incomingFileCount,
+          pendingUploadReservations: [
+            ...prunedReservations,
+            {
+              reservationId: params.reservationId,
+              seekerId: resolvedSeekerId,
+              unitId: params.unitId,
+              candidateProfileId: params.candidateProfileId,
+              reservedFileCount: params.incomingFileCount,
+              reservedTotalBytes: params.incomingTotalBytes,
+              allocatedIndexes,
+              createdAt: params.nowIso,
+              expiresAt: params.expiresAtIso,
+            },
+          ],
+          updatedAt: params.nowIso,
+        };
+        tx.set(targetRef, stripUndefinedDeep(updatedTarget));
+
+        return {
+          ok: true,
+          reservationId: params.reservationId,
+          allocatedIndexes,
+          storageSeekerId: resolvedSeekerId,
+          existingFiles,
+          activeCountBefore: activeCount,
+          activeBytesBefore: activeBytes,
+        };
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async finalizeUploadReservationAtomic(params: {
+    candidateProfileId: string;
+    reservationId: string;
+    storageSeekerId: string;
+    uploadedFiles: SeekerUploadedFile[];
+    nowIso: string;
+  }): Promise<SeekerRecord> {
+    const targetRef = this.db.collection(this.collectionName).doc(params.candidateProfileId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists) {
+          const err = new Error("Profile record not found.") as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        const target = snap.data() as SeekerRecord;
+        if (target.isDeleted) {
+          const err = new Error("Profile record not found.") as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        const remainingReservations = (target.pendingUploadReservations || []).filter(
+          (r) => r.reservationId !== params.reservationId && r.expiresAt > params.nowIso
+        );
+        const nextFiles = [...(target.uploadedFiles || []), ...params.uploadedFiles].sort(
+          (a, b) => a.fileIndex - b.fileIndex
+        );
+        const maxIdx = nextFiles.reduce((acc, f) => Math.max(acc, f.fileIndex), 0);
+        const updated: SeekerRecord = {
+          ...target,
+          storageSeekerId: target.storageSeekerId || params.storageSeekerId,
+          uploadedFiles: nextFiles,
+          nextUploadedFileIndex: Math.max(target.nextUploadedFileIndex || 1, maxIdx + 1),
+          pendingUploadReservations: remainingReservations,
+          updatedAt: params.nowIso,
+        };
+        tx.set(targetRef, stripUndefinedDeep(updated));
+        return updated;
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async releaseUploadReservationAtomic(params: {
+    candidateProfileId: string;
+    reservationId: string;
+    nowIso: string;
+  }): Promise<void> {
+    const targetRef = this.db.collection(this.collectionName).doc(params.candidateProfileId);
+    try {
+      await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists) return;
+        const target = snap.data() as SeekerRecord;
+        const updated: SeekerRecord = {
+          ...target,
+          pendingUploadReservations: (target.pendingUploadReservations || []).filter(
+            (r) => r.reservationId !== params.reservationId && r.expiresAt > params.nowIso
+          ),
+          updatedAt: params.nowIso,
+        };
+        tx.set(targetRef, stripUndefinedDeep(updated));
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
+
+  async removeUploadedFileAtomic(params: {
+    candidateProfileId: string;
+    fileId: string;
+    nowIso: string;
+  }): Promise<{ removed: SeekerUploadedFile | null; seeker: SeekerRecord | null }> {
+    const targetRef = this.db.collection(this.collectionName).doc(params.candidateProfileId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists) return { removed: null, seeker: null };
+        const target = snap.data() as SeekerRecord;
+        if (target.isDeleted) return { removed: null, seeker: null };
+        const currentFiles = target.uploadedFiles || [];
+        const removed = currentFiles.find((f) => f.fileId === params.fileId) || null;
+        if (!removed) return { removed: null, seeker: target };
+        const remaining = currentFiles.filter((f) => f.fileId !== params.fileId);
+        const maxIdx = Math.max(
+          removed.fileIndex,
+          ...currentFiles.map((f) => f.fileIndex),
+          0
+        );
+        const updated: SeekerRecord = {
+          ...target,
+          uploadedFiles: remaining,
+          nextUploadedFileIndex: Math.max(target.nextUploadedFileIndex || 1, maxIdx + 1),
+          updatedAt: params.nowIso,
+        };
+        tx.set(targetRef, stripUndefinedDeep(updated));
+        return { removed, seeker: updated };
+      });
     } catch (err) {
       throw wrapFirestoreError(err);
     }

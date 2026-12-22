@@ -1,15 +1,20 @@
 import { BiodataValidationResult, StructuredBiodata } from "@/types/biodata";
+import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { validateName } from "./nameValidator";
 
 /**
  * Validates the structured biodata payload ensuring required invariants:
- * - Candidate name is valid and present.
- * - Flags multiple plausible candidate names awaiting confirmation.
+ * - Candidate/Bride/Groom name is valid and present.
+ * - Flags multiple plausible names awaiting confirmation.
  * - Warns on ambiguous dates (in candidateDetails, legacy additionalDetails, or personalInfo).
  * - Flags unclassified lines requiring user review if any remain.
  * Note: Empty contact entries are explicitly permitted; phone numbers are not required.
  */
-export function validateBiodata(biodata: StructuredBiodata): BiodataValidationResult {
+export function validateBiodata(
+  biodata: StructuredBiodata,
+  options?: { profileType?: "BRIDE" | "GROOM" | "Bride" | "Groom" | null }
+): BiodataValidationResult {
+  const terminology = getProfileTerminology(options?.profileType ?? null);
   const errors: Array<{ field: string; message: string }> = [];
   const warnings: Array<{ field: string; message: string }> = [];
 
@@ -18,7 +23,7 @@ export function validateBiodata(biodata: StructuredBiodata): BiodataValidationRe
   if (!nameResult.isValid) {
     errors.push({
       field: "fullName",
-      message: nameResult.error || "Candidate full name is mandatory.",
+      message: nameResult.error || `${terminology.nameLabel} is mandatory.`,
     });
   }
 
@@ -29,8 +34,7 @@ export function validateBiodata(biodata: StructuredBiodata): BiodataValidationRe
   ) {
     warnings.push({
       field: "fullName",
-      message:
-        "Multiple plausible candidate names were detected. Please confirm the correct candidate name before submitting.",
+      message: terminology.multipleNamesError,
     });
   }
 

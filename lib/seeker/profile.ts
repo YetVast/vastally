@@ -401,7 +401,7 @@ export function buildInitialSeekerBiodata(params: {
 
   return {
     fullName: params.fullName,
-    candidateNameLabel: "Candidate Name",
+    candidateNameLabel: `${meta.candidateIdentity} Name`,
     candidateNames: [params.fullName],
     personalInfo: {
       fullName: params.fullName,
@@ -417,18 +417,10 @@ export function buildInitialSeekerBiodata(params: {
       },
       {
         id: generateUUID(),
-        label: "Gender",
-        value: meta.candidateGenderLabel,
-        sourceOrder: 2,
-        sortOrder: 2,
-        fieldKind: "text",
-      },
-      {
-        id: generateUUID(),
         label: "Date of Birth",
         value: params.dateOfBirth,
-        sourceOrder: 3,
-        sortOrder: 3,
+        sourceOrder: 2,
+        sortOrder: 2,
         fieldKind: "date",
         dateValue: params.dateOfBirth,
       },
@@ -436,8 +428,8 @@ export function buildInitialSeekerBiodata(params: {
         id: generateUUID(),
         label: "Birth Time",
         value: birthTime12h,
-        sourceOrder: 4,
-        sortOrder: 4,
+        sourceOrder: 3,
+        sortOrder: 3,
         fieldKind: "time",
         timeValue: params.timeOfBirth,
       },
@@ -450,7 +442,7 @@ export function buildInitialSeekerBiodata(params: {
       fullName: {
         field: "fullName",
         sourceText: params.fullName,
-        sourceLabel: "Candidate Name",
+        sourceLabel: `${meta.candidateIdentity} Name`,
         status: "user_entered",
         isAmbiguous: false,
         confidence: "high",

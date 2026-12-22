@@ -20,6 +20,7 @@ import { issueCsrfToken } from "@/lib/auth/csrf";
 import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
 import { resolveUnitById, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
+import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
@@ -702,7 +703,7 @@ export async function renderUnitHomePage(options: {
               Welcome to {unit.displayName}
             </h1>
             <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--muted-foreground)" }}>
-              {unit.theme.tagline || `Manage Candidate bio-data profiles and explore verified matches in ${unit.displayName}.`}
+              {unit.theme.tagline || `Manage Bride and Groom bio-data profiles and explore verified matches in ${unit.displayName}.`}
             </p>
           </div>
           <Link
@@ -822,7 +823,9 @@ export async function renderUnitHomePage(options: {
           }}
         >
           <div style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--foreground)" }}>
-            Your Candidate Bio-Data Profile{ownSeekers.length > 1 ? "s" : ""} in {unit.displayName}
+            {ownSeekers.length === 1
+              ? getProfileTerminology(ownSeekers[0].profileType).yourProfilesHeading(1, unit.displayName)
+              : `Your Bride/Groom Bio-Data Profiles in ${unit.displayName}`}
           </div>
           {ownSeekers.map((s) => (
             <div
@@ -837,7 +840,7 @@ export async function renderUnitHomePage(options: {
               }}
             >
               <div>
-                <strong>{s.fullName}</strong> ({s.candidateIdentity}) ·{" "}
+                <strong>{s.fullName}</strong> ({getProfileTerminology(s.profileType).subjectLabel}) ·{" "}
                 <code>{s.seekerUniqueId}</code>
               </div>
               <Link
@@ -876,7 +879,7 @@ export async function renderUnitHomePage(options: {
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
             <UserCheck size={18} color="var(--primary)" />
             <span style={{ fontSize: "0.9rem", color: "var(--muted-foreground)" }}>
-              No Candidate bio-data profile created in {unit.displayName} yet. Use{" "}
+              No Bride or Groom bio-data profile created in {unit.displayName} yet. Use{" "}
               <strong>Add Profile</strong> to create one.
             </span>
           </div>

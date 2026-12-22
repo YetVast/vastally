@@ -764,7 +764,12 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
       })
     );
     expect(editHtml).toContain("Edit Bio-Data");
-    expect(editHtml).toContain("Candidate Details");
+    expect(editHtml).toContain("Groom Details");
+    expect(editHtml).not.toContain("Candidate Details");
+    expect(editHtml).toContain("Upload Photos / Bio-Data");
+    expect(editHtml).toContain("Groom Name");
+    expect(editHtml).toContain('id="profile-type-select"');
+    expect(editHtml).not.toContain('value="Gender"');
     expect(editHtml).toContain("Employment Details");
     expect(editHtml).toContain("Education Details");
     expect(editHtml).toContain("Family Details");

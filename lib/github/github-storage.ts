@@ -111,6 +111,47 @@ export function getSeekerFolderPath(seekerId: string, unit?: GitHubUnitContext):
   return `${prefix}/seekers/${safeSeekerId}`;
 }
 
+export function getSeekerBiodataFolderPath(
+  seekerId: string,
+  unit?: GitHubUnitContext,
+): string {
+  return `${getSeekerFolderPath(seekerId, unit)}/biodata`;
+}
+
+export function getSeekerBiodataManifestPath(
+  seekerId: string,
+  unit?: GitHubUnitContext,
+): string {
+  return `${getSeekerBiodataFolderPath(seekerId, unit)}/manifest.json`;
+}
+
+export interface SeekerBiodataManifestFileEntry {
+  fileId: string;
+  seekerId: string;
+  unitId: string;
+  candidateProfileId: string;
+  fileIndex: number;
+  originalFileName: string;
+  storedFileName: string;
+  githubPath: string;
+  githubSha: string;
+  mimeType: string;
+  fileSize: number;
+  contentSha256: string;
+  uploadedAt: string;
+  uploadTimestamp: string;
+  uploadedByYvUserId: string;
+}
+
+export interface SeekerBiodataManifest {
+  schemaVersion: 1;
+  seekerId: string;
+  unitId: string;
+  nextFileIndex: number;
+  updatedAt: string;
+  files: SeekerBiodataManifestFileEntry[];
+}
+
 export function isPathWithinUnitBoundary(filePath: string, unit?: GitHubUnitContext): boolean {
   let safePath: string;
   try {
@@ -914,6 +955,206 @@ export async function deleteSeekerDocumentFromGitHub(
     requestOrigin: options?.requestOrigin,
     fetchImpl: options?.fetchImpl,
   });
+}
+
+/**
+ * Uploads one or more validated Bride/Groom profile files into the Seeker's
+ * isolated central GitHub folder:
+ *   `<unitPrefix>/seekers/<seekerId>/biodata/<uploadTimestamp>/<NN>_<uploadTimestamp>_<slug>.<ext>`
+ *
+ * Uses Yet Vast Auth's existing `upload_batch` operation with automatic rollback
+ * and returns the exact GitHub path and blob SHA for each uploaded file.
+ */
+export async function uploadSeekerProfileFilesToGitHub(params: {
+  seekerId: string;
+  candidateProfileId: string;
+  uploadTimestamp: string;
+  files: Array<{
+    storedFileName: string;
+    contentBuffer: Buffer;
+    fileIndex: number;
+  }>;
+  unit?: GitHubUnitContext;
+  requestOrigin?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  uploaded: Array<{ path: string; sha: string; fileIndex: number }>;
+  folderPath: string;
+}> {
+  const safeTimestamp = assertSafePathSegment(params.uploadTimestamp, "uploadTimestamp");
+  const safeCandidateId = assertSafePathSegment(
+    params.candidateProfileId,
+    "candidateProfileId",
+  );
+  const biodataBase = getSeekerBiodataFolderPath(params.seekerId, params.unit);
+  const folderPath = `${biodataBase}/${safeTimestamp}`;
+
+  const cfg = await getGitHubConfig({
+    verifyPrivate: true,
+    unit: params.unit,
+    requestOrigin: params.requestOrigin,
+    fetchImpl: params.fetchImpl,
+  });
+
+  const prepared = params.files.map((file) => {
+    const safeStoredName = assertSafePathSegment(file.storedFileName, "storedFileName");
+    const githubPath = assertSafeRelativeStoragePath(`${folderPath}/${safeStoredName}`);
+    if (!isPathWithinSeekerFolder(githubPath, params.seekerId, params.unit)) {
+      throw new CentralStorageError({
+        code: "CONFIGURATION_INVALID",
+        category: "STORAGE_OPERATION_ERROR",
+        httpStatus: 400,
+        message: "Computed upload path violates Seeker storage boundary.",
+      });
+    }
+    return {
+      fileIndex: file.fileIndex,
+      path: githubPath,
+      contentBase64: file.contentBuffer.toString("base64"),
+      message: `chore(${safeCandidateId}): upload seeker biodata file ${String(file.fileIndex).padStart(2, "0")}`,
+    };
+  });
+
+  const batchRes = await invokeCentralStorageOperation<unknown>({
+    applicationId: cfg.applicationId,
+    config: cfg.ctx.config,
+    fetchImpl: params.fetchImpl,
+    payload: {
+      operation: "upload_batch",
+      owner: cfg.owner,
+      repository: cfg.repo,
+      branch: cfg.branch,
+      rollbackMessage: `chore(${safeCandidateId}): rollback partial biodata upload`,
+      files: prepared.map((item) => ({
+        path: item.path,
+        contentBase64: item.contentBase64,
+        message: item.message,
+      })),
+    },
+  });
+
+  // Extract returned SHAs robustly whether wrapped in `{ uploaded: [...] }`, `{ files: [...] }`, or array.
+  const rawData = batchRes.data as
+    | Array<{ path?: string; sha?: string }>
+    | { uploaded?: Array<{ path?: string; sha?: string }>; files?: Array<{ path?: string; sha?: string }> }
+    | null;
+  const returnedList = Array.isArray(rawData)
+    ? rawData
+    : Array.isArray(rawData?.uploaded)
+      ? rawData.uploaded
+      : Array.isArray(rawData?.files)
+        ? rawData.files
+        : [];
+  const shaByPath = new Map<string, string>();
+  for (const item of returnedList) {
+    if (item?.path && item?.sha) {
+      shaByPath.set(item.path, item.sha);
+    }
+  }
+
+  const uploaded: Array<{ path: string; sha: string; fileIndex: number }> = [];
+  for (const item of prepared) {
+    let sha = shaByPath.get(item.path) || "";
+    if (!sha) {
+      const shaRes = await invokeCentralStorageOperation<{ sha: string | null }>({
+        applicationId: cfg.applicationId,
+        config: cfg.ctx.config,
+        fetchImpl: params.fetchImpl,
+        payload: {
+          operation: "get_file_sha",
+          owner: cfg.owner,
+          repository: cfg.repo,
+          path: item.path,
+          ref: cfg.branch,
+        },
+      }).catch(() => null);
+      sha = shaRes?.data?.sha || "";
+    }
+    uploaded.push({
+      path: item.path,
+      sha,
+      fileIndex: item.fileIndex,
+    });
+  }
+
+  return { uploaded, folderPath };
+}
+
+export async function readSeekerBiodataManifestFromGitHub(
+  seekerId: string,
+  unit?: GitHubUnitContext,
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
+): Promise<{ manifest: SeekerBiodataManifest; sha: string } | null> {
+  const manifestPath = getSeekerBiodataManifestPath(seekerId, unit);
+  const result = await readStorageFile(manifestPath, {
+    unit,
+    requestOrigin: options?.requestOrigin,
+    fetchImpl: options?.fetchImpl,
+  });
+  if (!result) return null;
+  try {
+    const parsed = JSON.parse(result.buffer.toString("utf-8")) as Partial<SeekerBiodataManifest>;
+    if (!parsed || !Array.isArray(parsed.files)) {
+      return null;
+    }
+    return {
+      sha: result.sha,
+      manifest: {
+        schemaVersion: 1,
+        seekerId: typeof parsed.seekerId === "string" ? parsed.seekerId : seekerId,
+        unitId: typeof parsed.unitId === "string" ? parsed.unitId : unit?.unitId || DEFAULT_LEGACY_UNIT_ID,
+        nextFileIndex:
+          typeof parsed.nextFileIndex === "number" && Number.isFinite(parsed.nextFileIndex)
+            ? parsed.nextFileIndex
+            : 1,
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+        files: parsed.files,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSeekerBiodataManifestToGitHub(
+  seekerId: string,
+  manifest: SeekerBiodataManifest,
+  unit?: GitHubUnitContext,
+  options?: { expectedSha?: string; requestOrigin?: string; fetchImpl?: typeof fetch },
+): Promise<StoragePutResult> {
+  const manifestPath = getSeekerBiodataManifestPath(seekerId, unit);
+  const content = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+  return uploadStorageFile(
+    manifestPath,
+    content,
+    `chore(${seekerId}): update biodata file manifest`,
+    {
+      unit,
+      expectedSha: options?.expectedSha,
+      retryOnConflict: true,
+      verifyPrivate: true,
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+    },
+  );
+}
+
+export async function rollbackUploadedSeekerFilesFromGitHub(
+  paths: string[],
+  seekerId: string,
+  unit?: GitHubUnitContext,
+  options?: { requestOrigin?: string; fetchImpl?: typeof fetch },
+): Promise<void> {
+  for (const p of paths) {
+    if (!isPathWithinSeekerFolder(p, seekerId, unit)) continue;
+    await deleteStorageFile(p, "chore: rollback seeker biodata upload", {
+      unit,
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+    }).catch(() => {
+      // Best-effort cleanup
+    });
+  }
 }
 
 /**

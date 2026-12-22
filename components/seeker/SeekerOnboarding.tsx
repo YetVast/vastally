@@ -141,10 +141,11 @@ export function SeekerOnboarding({
 
   /* ── Step 2: Name Entry ── */
   const validateName = (value: string): string => {
+    const label = identity ? `${identity.candidateIdentity} name` : "Bride or Groom name";
     const trimmed = value.trim();
-    if (!trimmed) return "Candidate name is required.";
-    if (trimmed.length < 2) return "Candidate name must be at least 2 characters.";
-    if (trimmed.length > 120) return "Candidate name must not exceed 120 characters.";
+    if (!trimmed) return `${label} is required.`;
+    if (trimmed.length < 2) return `${label} must be at least 2 characters.`;
+    if (trimmed.length > 120) return `${label} must not exceed 120 characters.`;
     return "";
   };
 
@@ -375,13 +376,13 @@ export function SeekerOnboarding({
 
         <div>
           <div style={{ color: "var(--muted-foreground)", fontSize: "0.74rem", fontWeight: 600 }}>
-            Candidate Profile (Biodata Subject)
+            {identity.candidateIdentity} Profile (Bio-Data Subject)
           </div>
           <div style={{ fontWeight: 700, color: "var(--foreground)", marginTop: "0.15rem" }}>
-            {displayCandidateName?.trim() || `${identity.candidateIdentity} Candidate`}
+            {displayCandidateName?.trim() || `${identity.candidateIdentity} Profile`}
           </div>
           <div style={{ color: "var(--primary)", fontWeight: 600, fontSize: "0.78rem" }}>
-            Candidate Identity: {identity.candidateIdentity} ({identity.candidateGenderLabel}) · {identity.preferenceLabel}
+            {identity.candidateIdentity} · {identity.preferenceLabel}
           </div>
         </div>
       </div>
@@ -459,7 +460,11 @@ export function SeekerOnboarding({
       {/* Step Indicator */}
       {step !== "confirmation" && (
         <div className={styles.stepIndicator}>
-          {["Preference", "Candidate Name", "Upload Biodata"].map((label, idx) => (
+          {[
+            "Preference",
+            identity ? `${identity.candidateIdentity} Name` : "Name",
+            "Upload Bio-Data",
+          ].map((label, idx) => (
             <div key={label} style={{ display: "flex", alignItems: "center", gap: 0 }}>
               <div
                 className={`${styles.stepDot} ${
@@ -502,7 +507,7 @@ export function SeekerOnboarding({
           </div>
           <h1 className={styles.selectionTitle}>Welcome to {unitDisplayName}</h1>
           <p className={styles.selectionSubtitle}>
-            Signed in as <strong>{seekerDisplayName}</strong>. Choose who you are looking for so we can set up the candidate biodata submission.
+            Signed in as <strong>{seekerDisplayName}</strong>. Choose who you are looking for so we can set up the Bride or Groom bio-data submission.
           </p>
 
           <div className={styles.selectionCards}>
@@ -553,11 +558,11 @@ export function SeekerOnboarding({
           <div className={styles.stepHeader}>
             <div className={styles.genderBadge} data-testid="assigned-seeker-gender">
               <UserCheck size={14} />
-              {identity.preferenceLabel} · Seeker: {identity.seekerIdentity} ({identity.seekerGenderLabel}) · Candidate: {identity.candidateIdentity} ({identity.candidateGenderLabel})
+              {identity.preferenceLabel} · {identity.candidateIdentity} Profile
             </div>
             <h2 className={styles.stepTitle}>{identity.namePromptLabel}</h2>
             <p className={styles.stepSubtitle}>
-              Enter the full name of the <strong>{identity.candidateIdentity}</strong> candidate ({identity.candidateGenderLabel}) whose biodata will be uploaded and published upon approval.
+              Enter the full name of the <strong>{identity.candidateIdentity}</strong> whose bio-data will be uploaded and published upon approval.
             </p>
           </div>
 
@@ -620,7 +625,7 @@ export function SeekerOnboarding({
             <div className={styles.stepHeader}>
               <div className={styles.genderBadge}>
                 <UserCheck size={14} />
-                {identity.preferenceLabel} · Candidate: {identity.candidateIdentity} ({identity.candidateGenderLabel})
+                {identity.preferenceLabel} · {identity.candidateIdentity} Profile
               </div>
               <h2 className={styles.stepTitle}>{identity.uploadHeading}</h2>
               <p className={styles.stepSubtitle}>
@@ -865,16 +870,15 @@ export function SeekerOnboarding({
           </div>
           <h2 className={styles.confirmationTitle}>
             {submissionRecord.profileStatus === "APPROVED"
-              ? "Candidate Submission Approved!"
-              : "Candidate Biodata Submitted!"}
+              ? `${identity?.candidateIdentity || "Profile"} Submission Approved!`
+              : `${identity?.candidateIdentity || "Profile"} Bio-Data Submitted!`}
           </h2>
           <p className={styles.confirmationText}>
-            The {identity?.candidateIdentity.toLowerCase() || "candidate"} biodata for{" "}
+            The {identity?.candidateIdentity.toLowerCase() || "profile"} bio-data for{" "}
             <strong>{submissionRecord.candidateName}</strong>{" "}
-            {identity ? `(${identity.candidateGenderLabel})` : ""}{" "}
             {submissionRecord.profileStatus === "APPROVED"
               ? "has been verified by an administrator and published to the Public Feed."
-              : "has been submitted for administrative review. An administrator has been notified. Upon approval, the candidate profile will be published to the public directory."}
+              : `has been submitted for administrative review. An administrator has been notified. Upon approval, the ${identity?.candidateIdentity.toLowerCase() || "profile"} profile will be published to the public directory.`}
           </p>
 
           <div style={{ width: "100%", textAlign: "left" }}>

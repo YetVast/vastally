@@ -489,10 +489,11 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     );
     expect(brideUploadHtml).toContain("Upload Bride&#x27;s Biodata");
     expect(brideUploadHtml).toContain("Upload the bride candidate&#x27;s biodata (PDF or images).");
-    expect(brideUploadHtml).toContain("Candidate Identity: Bride (Female)");
+    expect(brideUploadHtml).toContain("Bride Profile (Bio-Data Subject)");
+    expect(brideUploadHtml).toContain("Bride · Looking for Bride");
     expect(brideUploadHtml).toContain("Seeker Identity: Groom (Male)");
     expect(brideUploadHtml).not.toContain("Upload Groom&#x27;s Biodata");
-    expect(brideUploadHtml).not.toContain("Candidate Identity: Groom (Male)");
+    expect(brideUploadHtml).not.toContain("Groom Profile (Bio-Data Subject)");
 
     // 3. Looking for Groom upload step MUST show Groom's Biodata (Male), NEVER Bride's Biodata or Female candidate
     const groomUploadHtml = renderToStaticMarkup(
@@ -521,10 +522,11 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     );
     expect(groomUploadHtml).toContain("Upload Groom&#x27;s Biodata");
     expect(groomUploadHtml).toContain("Upload the groom candidate&#x27;s biodata (PDF or images).");
-    expect(groomUploadHtml).toContain("Candidate Identity: Groom (Male)");
+    expect(groomUploadHtml).toContain("Groom Profile (Bio-Data Subject)");
+    expect(groomUploadHtml).toContain("Groom · Looking for Groom");
     expect(groomUploadHtml).toContain("Seeker Identity: Bride (Female)");
     expect(groomUploadHtml).not.toContain("Upload Bride&#x27;s Biodata");
-    expect(groomUploadHtml).not.toContain("Candidate Identity: Bride (Female)");
+    expect(groomUploadHtml).not.toContain("Bride Profile (Bio-Data Subject)");
   });
 
   it("renders SeekerOnboarding, UnitEditorForm (6 streamlined fields + Preview), and AdminDashboard (Edit VastAlliance + Seeker Biodata tab)", () => {

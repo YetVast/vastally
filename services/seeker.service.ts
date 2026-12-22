@@ -16,8 +16,14 @@ import { StructuredBiodata } from "@/types/biodata";
 import {
   CreateSeekerRecordInput,
   SeekerDuplicateConflict,
+  SeekerProfileType,
   SeekerRecord,
 } from "@/types/seeker";
+import {
+  isGenderEntry,
+  isProfileTypeEntry,
+  normalizeProfileTypeValue,
+} from "@/lib/seeker/terminology";
 import { VastSessionUser } from "@/types/user";
 
 export class SeekerDuplicateError extends Error {
@@ -222,13 +228,16 @@ export class SeekerService {
   }
 
   /**
-   * Updates the established StructuredBiodata payload on a seeker record.
+   * Updates the established StructuredBiodata payload (and optionally the validated
+   * Profile Type `BRIDE` | `GROOM`) on a seeker record. Preserves storage ownership,
+   * uploaded file metadata, and unit ownership immutably.
    */
   async updateSeekerBiodata(
     seekerUniqueId: string,
     user: VastSessionUser,
     biodata: StructuredBiodata,
-    unit?: UnitDataScope | null
+    unit?: UnitDataScope | null,
+    options?: { profileType?: unknown }
   ): Promise<SeekerRecord> {
     assertAuthenticated(user);
     const store = this.getStore(unit);
@@ -241,7 +250,35 @@ export class SeekerService {
       throw err;
     }
 
-    const validation = validateBiodata(biodata);
+    // Server-side validation for Profile Type dropdown
+    let nextProfileType: SeekerProfileType = existing.profileType;
+    if (options?.profileType !== undefined) {
+      const validatedType = normalizeProfileTypeValue(options.profileType);
+      if (!validatedType) {
+        const err = new Error(
+          'Invalid Profile Type. Must be either "BRIDE" or "GROOM".'
+        ) as Error & { status?: number };
+        err.status = 400;
+        throw err;
+      }
+      nextProfileType = validatedType;
+    } else {
+      const embeddedTypeEntry = (biodata.candidateDetails || []).find(isProfileTypeEntry);
+      if (embeddedTypeEntry && embeddedTypeEntry.value.trim()) {
+        const validatedEmbedded = normalizeProfileTypeValue(embeddedTypeEntry.value);
+        if (!validatedEmbedded) {
+          const err = new Error(
+            'Invalid Profile Type. Must be either "Bride" or "Groom".'
+          ) as Error & { status?: number };
+          err.status = 400;
+          throw err;
+        }
+        nextProfileType = validatedEmbedded;
+      }
+    }
+
+    const profileMeta = resolveProfileTypeMetadata(nextProfileType);
+    const validation = validateBiodata(biodata, { profileType: nextProfileType });
     if (!validation.isValid) {
       const err = new Error(
         validation.errors[0]?.message || "Please resolve validation errors before saving."
@@ -250,29 +287,63 @@ export class SeekerService {
       throw err;
     }
 
+    // Keep candidateDetails Profile Type synchronized and avoid conflicting Gender entries
+    const incomingCandidateDetails = biodata.candidateDetails || [];
+    let hasProfileTypeRow = false;
+    const syncedCandidateDetails = incomingCandidateDetails.map((entry) => {
+      if (isProfileTypeEntry(entry)) {
+        hasProfileTypeRow = true;
+        return { ...entry, value: profileMeta.candidateIdentity };
+      }
+      if (isGenderEntry(entry)) {
+        // Non-destructively keep legacy Gender entry synchronized with authoritative Profile Type
+        return { ...entry, value: profileMeta.candidateGenderLabel };
+      }
+      return entry;
+    });
+
+    if (!hasProfileTypeRow) {
+      syncedCandidateDetails.unshift({
+        id: `profile-type-${existing.seekerUniqueId}`,
+        label: "Profile Type",
+        value: profileMeta.candidateIdentity,
+        sourceOrder: 1,
+        sortOrder: 1,
+        fieldKind: "text",
+      });
+    }
+
+    const reindexedCandidateDetails = syncedCandidateDetails.map((entry, idx) => ({
+      ...entry,
+      sortOrder: idx + 1,
+    }));
+
     const updatedName = biodata.fullName.trim();
-    const details = projectDetailsFromBiodata(biodata);
+    const syncedBiodata: StructuredBiodata = {
+      ...biodata,
+      fullName: updatedName,
+      candidateNameLabel: `${profileMeta.candidateIdentity} Name`,
+      candidateDetails: reindexedCandidateDetails,
+      personalInfo: {
+        ...biodata.personalInfo,
+        fullName: updatedName,
+      },
+    };
+    const details = projectDetailsFromBiodata(syncedBiodata);
     const now = new Date().toISOString();
 
     const updated: SeekerRecord = {
       ...existing,
       name: updatedName,
       fullName: updatedName,
-      biodata: {
-        ...biodata,
-        fullName: updatedName,
-        personalInfo: {
-          ...biodata.personalInfo,
-          fullName: updatedName,
-        },
-      },
+      biodata: syncedBiodata,
       details,
       updatedAt: now,
       seekerUniqueId: existing.seekerUniqueId,
       profileId: existing.profileId,
-      profileType: existing.profileType,
-      candidateIdentity: existing.candidateIdentity,
-      candidateGender: existing.candidateGender,
+      profileType: nextProfileType,
+      candidateIdentity: profileMeta.candidateIdentity,
+      candidateGender: profileMeta.candidateGender,
       firstName: existing.firstName,
       surname: existing.surname,
       normalizedFirstName: existing.normalizedFirstName,
@@ -283,6 +354,12 @@ export class SeekerService {
       birthTime12h: existing.birthTime12h,
       ownerUserId: existing.ownerUserId,
       ownerEmail: existing.ownerEmail,
+      unitId: existing.unitId,
+      unitSlug: existing.unitSlug,
+      storageSeekerId: existing.storageSeekerId,
+      uploadedFiles: existing.uploadedFiles,
+      nextUploadedFileIndex: existing.nextUploadedFileIndex,
+      pendingUploadReservations: existing.pendingUploadReservations,
       createdBy: existing.createdBy,
       createdByUserId: existing.createdByUserId,
       createdByEmail: existing.createdByEmail,
