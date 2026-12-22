@@ -1,7 +1,16 @@
-import { cert, getApp, getApps, initializeApp, type App } from "firebase-admin/app";
+import {
+  applicationDefault,
+  cert,
+  getApp,
+  getApps,
+  initializeApp,
+  type App,
+} from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { UnitDataStoreConfig } from "@/types/vmv";
+
+export const VMV_FIREBASE_APP_NAME = "vmv-control-plane" as const;
 
 function normalizePrivateKey(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -15,8 +24,111 @@ function normalizePrivateKey(raw?: string): string | undefined {
   return value.replace(/\\n/g, "\n");
 }
 
+function createVmvPersistenceConfigError(message: string, cause?: unknown): Error {
+  const err = new Error(message, cause !== undefined ? { cause } : undefined) as Error & {
+    status?: number;
+    code?: string;
+  };
+  err.status = 503;
+  err.code = "FIRESTORE_UNAVAILABLE";
+  return err;
+}
+
+/**
+ * Pure environment check for VMV's isolated Firebase Admin configuration.
+ * Never imports or initializes any Firebase app, never reads generic `FIREBASE_*`
+ * variables, and never touches Yet Vast Auth configuration.
+ */
+export function hasVmvFirebaseConfig(): boolean {
+  const projectId = process.env.VMV_FIREBASE_PROJECT_ID?.trim();
+  const clientEmail = process.env.VMV_FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = normalizePrivateKey(process.env.VMV_FIREBASE_PRIVATE_KEY);
+  if (projectId && clientEmail && privateKey) {
+    return true;
+  }
+  // Support GOOGLE_APPLICATION_CREDENTIALS strictly when paired with explicit
+  // VMV_FIREBASE_PROJECT_ID so shared host credentials cannot silently target
+  // another Yet Vast Solutions project.
+  const gac = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+  return Boolean(projectId && gac);
+}
+
+/**
+ * Lazily initializes and returns the named singleton Firebase Admin App dedicated
+ * exclusively to VMV control-plane Firestore persistence (`vmv-control-plane`).
+ * Never touches the unnamed `[DEFAULT]` app or any Yet Vast Auth credentials.
+ */
+export function getVmvFirebaseApp(): App {
+  const existing = getApps().find((a) => a.name === VMV_FIREBASE_APP_NAME);
+  if (existing) {
+    return existing;
+  }
+
+  const projectId = process.env.VMV_FIREBASE_PROJECT_ID?.trim();
+  const clientEmail = process.env.VMV_FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = normalizePrivateKey(process.env.VMV_FIREBASE_PRIVATE_KEY);
+
+  if (projectId && clientEmail && privateKey) {
+    try {
+      return initializeApp(
+        {
+          projectId,
+          credential: cert({
+            projectId,
+            clientEmail,
+            privateKey,
+          }),
+        },
+        VMV_FIREBASE_APP_NAME
+      );
+    } catch (err) {
+      throw createVmvPersistenceConfigError(
+        `Failed to initialize VMV Firebase Admin app: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        err
+      );
+    }
+  }
+
+  const gac = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+  if (projectId && gac) {
+    try {
+      return initializeApp(
+        {
+          projectId,
+          credential: applicationDefault(),
+        },
+        VMV_FIREBASE_APP_NAME
+      );
+    } catch (err) {
+      throw createVmvPersistenceConfigError(
+        `Failed to initialize VMV Firebase Admin app with GOOGLE_APPLICATION_CREDENTIALS: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        err
+      );
+    }
+  }
+
+  throw createVmvPersistenceConfigError(
+    "VMV Firestore persistence is not configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY (or VMV_FIREBASE_PROJECT_ID with GOOGLE_APPLICATION_CREDENTIALS)."
+  );
+}
+
+/**
+ * Lazily returns the Firestore client bound to the named VMV control-plane app.
+ * Never initializes Firebase Authentication or reads generic `FIREBASE_*` variables.
+ */
+export function getVmvFirestore(): Firestore {
+  const app = getVmvFirebaseApp();
+  const databaseId = process.env.VMV_FIREBASE_DATABASE_ID?.trim();
+  return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+}
+
 function getDefaultApp(): App {
-  if (getApps().length > 0) {
+  const existingDefault = getApps().find((a) => a.name === "[DEFAULT]");
+  if (existingDefault) {
     return getApp();
   }
 

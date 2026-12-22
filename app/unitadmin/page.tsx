@@ -51,8 +51,24 @@ export default async function UnitAdminDashboardPage({ searchParams }: UnitAdmin
   } else if (ctx.assignedUnitIds.length > 0) {
     targetUnitId = ctx.assignedUnitIds[0];
   } else if (ctx.platformRole === "VMV_ADMIN") {
-    const allUnits = await vmvPlatformService.listUnitsForVmvAdmin(ctx);
-    targetUnitId = allUnits[0]?.unitId || (await resolveDefaultLegacyUnit()).unitId;
+    try {
+      const allUnits = await vmvPlatformService.listUnitsForVmvAdmin(ctx);
+      targetUnitId = allUnits[0]?.unitId || (await resolveDefaultLegacyUnit()).unitId;
+    } catch (err) {
+      return (
+        <AdminUnauthorizedCard
+          yvUserId={ctx.userId}
+          routeLabel="/unitadmin"
+          requiredRoleLabel={
+            err instanceof Error
+              ? err.message
+              : "VMV Firestore persistence is currently unavailable."
+          }
+          returnHref="/vmv-admin"
+          returnLabel="← Return to VMVAdmin Units"
+        />
+      );
+    }
   } else {
     return (
       <AdminUnauthorizedCard

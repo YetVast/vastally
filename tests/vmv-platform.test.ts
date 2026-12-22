@@ -27,7 +27,6 @@ import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { formatRoleLabel, resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
-import { revokeSessionById } from "@/lib/auth/revocation";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
@@ -615,7 +614,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       { params: Promise.resolve({ unitId: unitA.unitId }) }
     );
     expect(selfUpdateRes.status).toBe(200);
-    // Removed email ("extra@example.com") should no longer be ACTIVE in vmv_unit_admins
+    // Removed email ("extra@example.com") should no longer be ACTIVE in embedded unitAdmins
     const claimedExtra = await resolvePlatformRoleAndUnits("yv_extra", "extra@example.com");
     expect(claimedExtra.platformRole).toBe("SEEKER");
 
@@ -824,9 +823,9 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(mock.repoFiles.has(`appData/units/${failJson.unitId}/unitdata/unit.json`)).toBe(true);
   });
 
-  it("invalidates removed UnitAdmin sessions immediately and supports signout session revocation", async () => {
+  it("revokes UnitAdmin access immediately on removal without creating session-revocation records or corrupting Yet Vast Auth sessions", async () => {
     installMockCentralGitHub();
-    const { POST: unitsPost, } = await import("@/app/api/vmv-admin/units/route");
+    const { POST: unitsPost } = await import("@/app/api/vmv-admin/units/route");
     const { PATCH: vmvPatchUnit } = await import("@/app/api/vmv-admin/units/[unitId]/route");
 
     mockSessionHolder.user = vmvAdminUser;
@@ -878,16 +877,31 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(removeRes.status).toBe(200);
 
-    // Old session is immediately revoked
+    // Removed UnitAdmin immediately loses UNIT_ADMIN privileges (drops to SEEKER)
+    // while underlying Yet Vast Auth session remains intact (no vmv_revoked_sessions collection).
     mockSessionHolder.user = ktbAdminSession;
     const afterRemoval = await resolveServerAuthContext({ unitSlug: "ktb-matrimony" });
-    expect(afterRemoval.sessionRevoked).toBe(true);
-    expect(afterRemoval.context).toBeNull();
+    expect(afterRemoval.sessionRevoked).toBe(false);
+    expect(afterRemoval.context?.platformRole).toBe("SEEKER");
+    expect(afterRemoval.context?.unitRole).toBe("SEEKER");
+    expect(afterRemoval.context?.assignedUnitIds).toEqual([]);
 
-    // Signout session-ID revocation also invalidates VMVAdmin session immediately
-    await revokeSessionById("sess_vmv_01", "vmv_boss_01", "signout");
-    mockSessionHolder.user = vmvAdminUser;
-    const { GET: unitsGet } = await import("@/app/api/vmv-admin/units/route");
-    expect((await unitsGet()).status).toBe(401);
+    const { PATCH: unitAdminPatch } = await import("@/app/api/unitadmin/units/[unitId]/route");
+    expect(
+      (
+        await unitAdminPatch(
+          new NextRequest(`http://localhost:3000/api/unitadmin/units/${createdUnit.unitId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: "KTB Hijack",
+              slug: "ktb-matrimony",
+              unitAdminEmails: ["ktb-admin@example.com"],
+            }),
+          }),
+          { params: Promise.resolve({ unitId: createdUnit.unitId }) }
+        )
+      ).status
+    ).toBe(403);
   });
 });

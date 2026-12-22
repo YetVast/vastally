@@ -68,9 +68,21 @@ export async function resolveUnitSeekerApi(
   unitSlug: string | null,
   options?: { allowSuspendedForVmvAdmin?: boolean }
 ): Promise<UnitAuthResolution> {
-  const resolved = await resolveServerAuthContext(
-    unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
-  );
+  let resolved;
+  try {
+    resolved = await resolveServerAuthContext(
+      unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
+    );
+  } catch (error) {
+    const err = error as Error & { status?: number; code?: string };
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: err.message, ...(err.code ? { code: err.code } : {}) },
+        { status: err.status || 500 }
+      ),
+    };
+  }
 
   if (resolved.unitNotFound || !resolved.unit) {
     return {
@@ -114,9 +126,21 @@ export async function resolveUnitSeekerApi(
 export async function resolveUnitAdminApi(
   unitSlug: string | null
 ): Promise<UnitAuthResolution> {
-  const resolved = await resolveServerAuthContext(
-    unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
-  );
+  let resolved;
+  try {
+    resolved = await resolveServerAuthContext(
+      unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
+    );
+  } catch (error) {
+    const err = error as Error & { status?: number; code?: string };
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: err.message, ...(err.code ? { code: err.code } : {}) },
+        { status: err.status || 500 }
+      ),
+    };
+  }
 
   if (resolved.unitNotFound || !resolved.unit) {
     return {

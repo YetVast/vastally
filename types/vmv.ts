@@ -1,4 +1,9 @@
-export type UnitStatus = "PENDING_SETUP" | "ACTIVE" | "SUSPENDED" | "ARCHIVED";
+export type UnitStatus =
+  | "PENDING_SETUP"
+  | "ACTIVE"
+  | "SUSPENDED"
+  | "REJECTED"
+  | "ARCHIVED";
 
 export type UnitAdminAssignmentStatus = "ACTIVE" | "SUSPENDED" | "REVOKED";
 
@@ -12,6 +17,24 @@ export interface UnitDataStoreConfig {
   storageBucket?: string;
   githubRepoName?: string;
   provisioningStatus: "READY" | "MANUAL_CONFIG" | "PROVISIONING_PENDING";
+}
+
+export interface UnitStorageConfig extends UnitDataStoreConfig {
+  githubFolderPath?: string;
+  githubUnitDataPath?: string;
+  githubBiodataFolderPath?: string;
+}
+
+export interface UnitContactInfo {
+  phone?: string;
+  email?: string;
+}
+
+export interface UnitBrandingConfig {
+  brideSelectionImagePath?: string;
+  brideSelectionImageUrl?: string;
+  groomSelectionImagePath?: string;
+  groomSelectionImageUrl?: string;
 }
 
 export interface UnitThemeConfig {
@@ -47,13 +70,43 @@ export interface UnitProvisioningState {
   lastErrorCode?: string;
 }
 
+/**
+ * Embedded UnitAdmin entry stored inside the unit's own `vmv_units/{unitId}` document.
+ * No separate UnitAdmin or UnitAdmin assignment collection exists.
+ */
+export interface EmbeddedUnitAdminRecord {
+  /** Canonical Yet Vast Auth user ID; null only for pending email invites before first sign-in */
+  yvUserId: string | null;
+  email: string;
+  displayName: string;
+  status: UnitAdminAssignmentStatus;
+  assignedAt: string;
+  assignedByYvUserId: string;
+  assignedByName?: string;
+  updatedAt: string;
+  revokedAt?: string;
+  revocationReason?: string;
+}
+
 export interface UnitRecord {
+  /** Matches the Firestore document ID inside `vmv_units` */
   unitId: string;
   slug: string;
   name: string;
   displayName: string;
-  /** Authorized UnitAdmin email addresses persisted atomically with the unit */
+  description?: string;
+  contact?: UnitContactInfo;
+  branding?: UnitBrandingConfig;
+  /** Embedded authoritative UnitAdmin assignments stored in the same unit document */
+  unitAdmins: EmbeddedUnitAdminRecord[];
+  /** Active normalized UnitAdmin email list kept synchronized with `unitAdmins` */
   unitAdminEmails: string[];
+  /**
+   * Normalized query-index arrays derived strictly from `unitAdmins` on every write
+   * so single-collection `vmv_units` Firestore lookups stay indexed without extra collections.
+   */
+  activeUnitAdminUserIds?: string[];
+  pendingUnitAdminEmails?: string[];
   /** Optional UnitAdmin contact phone number */
   unitAdminPhone?: string;
   /** Optional unit-folder central storage asset path & authenticated proxy URL for Bride image */
@@ -66,17 +119,22 @@ export interface UnitRecord {
   githubFolderPath?: string;
   githubUnitDataPath?: string;
   githubBiodataFolderPath?: string;
-  /** Explicit recoverable provisioning lifecycle metadata */
+  /** Explicit recoverable provisioning lifecycle metadata (independent of `status`) */
   provisioningState?: UnitProvisioningState;
   /** Optional legacy metadata preserved for backward compatibility */
   contactPhone?: string;
+  /** Business lifecycle status (`PENDING_SETUP` | `ACTIVE` | `SUSPENDED` | `REJECTED` | `ARCHIVED`) */
   status: UnitStatus;
   theme: UnitThemeConfig;
   features: UnitFeaturesConfig;
+  storageConfig?: UnitStorageConfig;
   dataStoreConfig: UnitDataStoreConfig;
   idempotencyKey?: string;
   createdAt: string;
   updatedAt: string;
+  createdByYvUserId: string;
+  updatedByYvUserId?: string;
+  /** Backward-compatible aliases synchronized with `createdByYvUserId` / `updatedByYvUserId` */
   createdByUserId: string;
   updatedByUserId?: string;
   activatedAt?: string;
@@ -88,14 +146,15 @@ export interface PublicUnitSummary {
   slug: string;
   name: string;
   displayName: string;
+  description?: string;
   status: UnitStatus;
   theme: UnitThemeConfig;
   features: UnitFeaturesConfig;
 }
 
 /**
- * Authorization assignment record persisted in `vmv_unit_admins` so verified
- * Yet Vast Auth Google identities resolve deterministically to their assigned Unit.
+ * Projected view of an embedded UnitAdmin assignment for service/RBAC callers.
+ * Persisted strictly inside `vmv_units/{unitId}.unitAdmins` — never in a separate collection.
  */
 export interface UnitAdminAssignmentRecord {
   assignmentId: string;
@@ -106,6 +165,7 @@ export interface UnitAdminAssignmentRecord {
   email: string;
   displayName: string;
   status: UnitAdminAssignmentStatus;
+  assignedByYvUserId: string;
   assignedByUserId: string;
   assignedByName: string;
   assignedAt: string;
@@ -114,20 +174,10 @@ export interface UnitAdminAssignmentRecord {
   revocationReason?: string;
 }
 
-export interface SessionRevocationRecord {
-  key: string; // "session:<sessionId>" or "user:<yvUserId>"
-  kind: "SESSION" | "USER_BEFORE";
-  yvUserId?: string;
-  sessionId?: string;
-  revokedAt: string;
-  revokedBefore?: string;
-  expiresAt?: string;
-  reason?: string;
-}
-
 export interface SaveUnitInput {
   name: string;
   slug: string;
+  description?: string;
   unitAdminEmails: string[];
   unitAdminPhone?: string;
   brideImageAction?: UnitSelectionImageAction;
@@ -137,6 +187,21 @@ export interface SaveUnitInput {
   groomSelectionImageBase64?: string;
   groomSelectionImageMimeType?: string;
   idempotencyKey?: string;
+}
+
+export interface AddUnitAdminInput {
+  yvUserId?: string | null;
+  email: string;
+  displayName?: string;
+}
+
+export interface UpdateUnitAdminInput {
+  targetYvUserId?: string | null;
+  targetEmail?: string | null;
+  email?: string;
+  displayName?: string;
+  status?: UnitAdminAssignmentStatus;
+  revocationReason?: string;
 }
 
 export type CreateUnitInput = SaveUnitInput;

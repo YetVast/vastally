@@ -15,9 +15,11 @@ import {
 } from "lucide-react";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import type {
+  EmbeddedUnitAdminRecord,
   SaveUnitInput,
   UnitRecord,
   UnitSelectionImageAction,
+  UnitStatus,
 } from "@/types/vmv";
 import styles from "./VmvAdmin.module.css";
 
@@ -109,6 +111,35 @@ function sanitizeTypedSlug(value: string): string {
     .replace(/-{2,}/g, "-");
 }
 
+const ALLOWED_STATUS_TRANSITIONS: Record<UnitStatus, Array<{ target: UnitStatus; label: string; variant: "primary" | "secondary" | "danger" }>> = {
+  PENDING_SETUP: [
+    { target: "ACTIVE", label: "Approve / Activate", variant: "primary" },
+    { target: "REJECTED", label: "Reject", variant: "danger" },
+    { target: "SUSPENDED", label: "Suspend", variant: "secondary" },
+    { target: "ARCHIVED", label: "Archive", variant: "danger" },
+  ],
+  ACTIVE: [
+    { target: "SUSPENDED", label: "Suspend Unit", variant: "secondary" },
+    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
+  ],
+  SUSPENDED: [
+    { target: "ACTIVE", label: "Reactivate Unit", variant: "primary" },
+    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
+  ],
+  REJECTED: [
+    { target: "PENDING_SETUP", label: "Reopen Unit", variant: "secondary" },
+    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
+  ],
+  ARCHIVED: [],
+};
+
+function statusBadgeClass(status: UnitStatus): string {
+  if (status === "ACTIVE") return styles.badgeSuccess;
+  if (status === "PENDING_SETUP") return styles.badgeWarning;
+  if (status === "SUSPENDED" || status === "REJECTED") return styles.badgeDanger;
+  return styles.badgeNeutral;
+}
+
 export function UnitEditorForm({
   mode,
   actorRole,
@@ -124,6 +155,7 @@ export function UnitEditorForm({
 
   const [name, setName] = useState(initialUnit?.name ?? "");
   const [slug, setSlug] = useState(initialUnit?.slug ?? "");
+  const [description, setDescription] = useState(initialUnit?.description ?? "");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(mode === "edit");
   const [unitAdminEmails, setUnitAdminEmails] = useState<string[]>(
     initialUnit?.unitAdminEmails && initialUnit.unitAdminEmails.length > 0
@@ -142,6 +174,14 @@ export function UnitEditorForm({
   const [isValidatingPreview, setIsValidatingPreview] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [isUpdatingAdmins, setIsUpdatingAdmins] = useState(false);
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAdminDisplayName, setNewAdminDisplayName] = useState("");
+  const [newAdminYvUserId, setNewAdminYvUserId] = useState("");
+  const [editingAdminKey, setEditingAdminKey] = useState<string | null>(null);
+  const [editingAdminEmail, setEditingAdminEmail] = useState("");
+  const [editingAdminDisplayName, setEditingAdminDisplayName] = useState("");
   const [formError, setFormError] = useState("");
   const [recoverableUnit, setRecoverableUnit] = useState<{
     unitId: string;
@@ -388,6 +428,7 @@ export function UnitEditorForm({
       const payload: SaveUnitInput & { unitId?: string } = {
         name: name.trim(),
         slug: normalizedSlug,
+        ...(description.trim() || mode === "edit" ? { description: description.trim() } : {}),
         unitAdminEmails: normalizedEmails,
         unitAdminPhone: unitAdminPhone.trim(),
         brideImageAction: brideImage.action,
@@ -433,6 +474,7 @@ export function UnitEditorForm({
       setUnit(savedUnit);
       setName(savedUnit.name);
       setSlug(savedUnit.slug);
+      setDescription(savedUnit.description ?? "");
       setUnitAdminEmails(
         savedUnit.unitAdminEmails && savedUnit.unitAdminEmails.length > 0
           ? [...savedUnit.unitAdminEmails]
@@ -518,6 +560,153 @@ export function UnitEditorForm({
     }
   };
 
+  const syncUnitStateFromResponse = (nextUnit: UnitRecord) => {
+    setUnit(nextUnit);
+    setUnitAdminEmails(
+      nextUnit.unitAdminEmails && nextUnit.unitAdminEmails.length > 0
+        ? [...nextUnit.unitAdminEmails]
+        : [""]
+    );
+  };
+
+  const handleTransitionStatus = async (targetStatus: UnitStatus) => {
+    if (!unit?.unitId || isUpdatingStatus) return;
+    setIsUpdatingStatus(true);
+    setFormError("");
+    setFormSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/status`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: targetStatus }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Failed to transition status to ${targetStatus}.`);
+      }
+      if (data.unit) {
+        syncUnitStateFromResponse(data.unit as UnitRecord);
+      }
+      setFormSuccess(`Unit status updated to ${targetStatus}.`);
+      router.refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to update unit status.");
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleAddEmbeddedAdmin = async () => {
+    if (!unit?.unitId || isUpdatingAdmins) return;
+    setIsUpdatingAdmins(true);
+    setFormError("");
+    setFormSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: newAdminEmail.trim(),
+            displayName: newAdminDisplayName.trim() || undefined,
+            yvUserId: newAdminYvUserId.trim() || null,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to add UnitAdmin.");
+      }
+      if (data.unit) {
+        syncUnitStateFromResponse(data.unit as UnitRecord);
+      }
+      setNewAdminEmail("");
+      setNewAdminDisplayName("");
+      setNewAdminYvUserId("");
+      setFormSuccess("UnitAdmin assignment added.");
+      router.refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to add UnitAdmin.");
+    } finally {
+      setIsUpdatingAdmins(false);
+    }
+  };
+
+  const handleUpdateEmbeddedAdmin = async (
+    entry: EmbeddedUnitAdminRecord,
+    patch: { email?: string; displayName?: string; status?: EmbeddedUnitAdminRecord["status"] }
+  ) => {
+    if (!unit?.unitId || isUpdatingAdmins) return;
+    setIsUpdatingAdmins(true);
+    setFormError("");
+    setFormSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetYvUserId: entry.yvUserId,
+            targetEmail: entry.email,
+            ...patch,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to update UnitAdmin assignment.");
+      }
+      if (data.unit) {
+        syncUnitStateFromResponse(data.unit as UnitRecord);
+      }
+      setEditingAdminKey(null);
+      setFormSuccess("UnitAdmin assignment updated.");
+      router.refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to update UnitAdmin.");
+    } finally {
+      setIsUpdatingAdmins(false);
+    }
+  };
+
+  const handleRemoveEmbeddedAdmin = async (entry: EmbeddedUnitAdminRecord) => {
+    if (!unit?.unitId || isUpdatingAdmins) return;
+    setIsUpdatingAdmins(true);
+    setFormError("");
+    setFormSuccess("");
+    try {
+      const res = await fetch(
+        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetYvUserId: entry.yvUserId,
+            targetEmail: entry.email,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to remove UnitAdmin assignment.");
+      }
+      if (data.unit) {
+        syncUnitStateFromResponse(data.unit as UnitRecord);
+      }
+      setFormSuccess("UnitAdmin assignment removed.");
+      router.refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to remove UnitAdmin.");
+    } finally {
+      setIsUpdatingAdmins(false);
+    }
+  };
+
   const isPreview = step === "preview";
   const pageTitle = mode === "create" ? "Add Unit" : "Edit Unit";
 
@@ -568,6 +757,29 @@ export function UnitEditorForm({
               </Link>
             </div>
           )}
+        </div>
+      )}
+
+      {mode === "edit" && unit && (
+        <div className={styles.readonlyBadgeRow} role="region" aria-label="Unit identifiers and status">
+          <span>
+            <strong>Unit ID:</strong>{" "}
+            <code className={styles.monoCode}>{unit.unitId}</code>
+          </span>
+          <span>
+            <strong>Lifecycle Status:</strong>{" "}
+            <span className={`${styles.badge} ${statusBadgeClass(unit.status)}`}>
+              {unit.status}
+            </span>
+          </span>
+          <span>
+            <strong>Provisioning State:</strong>{" "}
+            <code className={styles.monoCode}>
+              {unit.provisioningState?.stage ||
+                unit.dataStoreConfig?.provisioningStatus ||
+                "UNKNOWN"}
+            </code>
+          </span>
         </div>
       )}
 
@@ -678,6 +890,27 @@ export function UnitEditorForm({
                 rotateIdempotencyKey();
               }}
               placeholder="e.g., +91 98765 43210"
+              disabled={isPreview || isSubmitting}
+            />
+          </div>
+
+          <div className={`${styles.fieldGroup} ${styles.fullWidth}`}>
+            <label htmlFor="unit-description" className={styles.fieldLabel}>
+              Description (optional)
+            </label>
+            <textarea
+              id="unit-description"
+              name="description"
+              className={styles.textarea}
+              value={description}
+              maxLength={500}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                setFormSuccess("");
+                setFormError("");
+                rotateIdempotencyKey();
+              }}
+              placeholder="Optional description of this unit"
               disabled={isPreview || isSubmitting}
             />
           </div>
@@ -922,6 +1155,252 @@ export function UnitEditorForm({
           )}
         </div>
       </form>
+
+      {mode === "edit" && actorRole === "VMV_ADMIN" && unit && (
+        <>
+          <section className={styles.panelCard} aria-label="Unit lifecycle management">
+            <div className={styles.panelHeader}>
+              <div>
+                <h2 className={styles.panelTitle}>Unit Lifecycle Status</h2>
+                <p className={styles.fieldHint}>
+                  Business lifecycle status is stored independently from technical provisioning state.
+                </p>
+              </div>
+              <span className={`${styles.badge} ${statusBadgeClass(unit.status)}`}>
+                {unit.status}
+              </span>
+            </div>
+
+            {ALLOWED_STATUS_TRANSITIONS[unit.status].length === 0 ? (
+              <p className={styles.emptyText}>
+                This unit is archived and no further status transitions are permitted.
+              </p>
+            ) : (
+              <div className={styles.statusControlsRow}>
+                {ALLOWED_STATUS_TRANSITIONS[unit.status].map((action) => (
+                  <button
+                    key={action.target}
+                    type="button"
+                    className={
+                      action.variant === "primary"
+                        ? styles.primaryBtn
+                        : action.variant === "danger"
+                          ? styles.dangerBtn
+                          : styles.secondaryBtn
+                    }
+                    disabled={isUpdatingStatus}
+                    onClick={() => void handleTransitionStatus(action.target)}
+                  >
+                    {isUpdatingStatus && <Loader2 size={14} />}
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className={styles.panelCard} aria-label="Embedded UnitAdmin assignments">
+            <div className={styles.panelHeader}>
+              <div>
+                <h2 className={styles.panelTitle}>UnitAdmin Assignments</h2>
+                <p className={styles.fieldHint}>
+                  Stored directly inside this unit document using verified Yet Vast Auth identities.
+                </p>
+              </div>
+            </div>
+
+            <div className={styles.listStack}>
+              {(unit.unitAdmins || []).length === 0 ? (
+                <p className={styles.emptyText}>No UnitAdmin assignments on this unit yet.</p>
+              ) : (
+                (unit.unitAdmins || []).map((entry) => {
+                  const key = entry.yvUserId
+                    ? `uid:${entry.yvUserId.toLowerCase()}`
+                    : `email:${entry.email.toLowerCase()}`;
+                  const isEditingThis = editingAdminKey === key;
+                  return (
+                    <div key={key} className={styles.listItem}>
+                      {isEditingThis ? (
+                        <div className={styles.formGrid} style={{ width: "100%" }}>
+                          <input
+                            type="text"
+                            aria-label="Edit UnitAdmin name"
+                            className={styles.input}
+                            value={editingAdminDisplayName}
+                            onChange={(e) => setEditingAdminDisplayName(e.target.value)}
+                            disabled={isUpdatingAdmins}
+                          />
+                          <input
+                            type="email"
+                            aria-label="Edit UnitAdmin email"
+                            className={styles.input}
+                            value={editingAdminEmail}
+                            onChange={(e) => setEditingAdminEmail(e.target.value)}
+                            disabled={isUpdatingAdmins}
+                          />
+                          <div className={styles.adminRowActions}>
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              disabled={isUpdatingAdmins}
+                              onClick={() =>
+                                void handleUpdateEmbeddedAdmin(entry, {
+                                  displayName: editingAdminDisplayName,
+                                  email: editingAdminEmail,
+                                })
+                              }
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.secondaryBtn}
+                              disabled={isUpdatingAdmins}
+                              onClick={() => setEditingAdminKey(null)}
+                            >
+                              Cancel Edit
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                              <strong>{entry.displayName || entry.email}</strong>
+                              <span
+                                className={`${styles.badge} ${
+                                  entry.status === "ACTIVE"
+                                    ? styles.badgeSuccess
+                                    : entry.status === "SUSPENDED"
+                                      ? styles.badgeWarning
+                                      : styles.badgeDanger
+                                }`}
+                              >
+                                {entry.status}
+                              </span>
+                            </div>
+                            <span className={styles.fieldHint}>
+                              {entry.email} ·{" "}
+                              {entry.yvUserId ? (
+                                <>
+                                  Yet Vast ID: <code className={styles.monoCode}>{entry.yvUserId}</code>
+                                </>
+                              ) : (
+                                "Pending first Yet Vast Auth sign-in"
+                              )}
+                            </span>
+                          </div>
+                          <div className={styles.adminRowActions}>
+                            <button
+                              type="button"
+                              className={styles.secondaryBtn}
+                              disabled={isUpdatingAdmins}
+                              onClick={() => {
+                                setEditingAdminKey(key);
+                                setEditingAdminDisplayName(entry.displayName || "");
+                                setEditingAdminEmail(entry.email || "");
+                              }}
+                            >
+                              Edit
+                            </button>
+                            {entry.status === "ACTIVE" ? (
+                              <button
+                                type="button"
+                                className={styles.secondaryBtn}
+                                disabled={isUpdatingAdmins}
+                                onClick={() =>
+                                  void handleUpdateEmbeddedAdmin(entry, { status: "SUSPENDED" })
+                                }
+                              >
+                                Suspend
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={styles.secondaryBtn}
+                                disabled={isUpdatingAdmins}
+                                onClick={() =>
+                                  void handleUpdateEmbeddedAdmin(entry, { status: "ACTIVE" })
+                                }
+                              >
+                                Reactivate
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={styles.dangerBtn}
+                              disabled={isUpdatingAdmins}
+                              onClick={() => void handleRemoveEmbeddedAdmin(entry)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className={styles.formGrid} style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--border)" }}>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="new-admin-email" className={styles.fieldLabel}>
+                  Add UnitAdmin Email *
+                </label>
+                <input
+                  id="new-admin-email"
+                  type="email"
+                  className={styles.input}
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  placeholder="coordinator@example.com"
+                  disabled={isUpdatingAdmins}
+                />
+              </div>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="new-admin-name" className={styles.fieldLabel}>
+                  Name (optional)
+                </label>
+                <input
+                  id="new-admin-name"
+                  type="text"
+                  className={styles.input}
+                  value={newAdminDisplayName}
+                  onChange={(e) => setNewAdminDisplayName(e.target.value)}
+                  placeholder="Coordinator name"
+                  disabled={isUpdatingAdmins}
+                />
+              </div>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="new-admin-yvuserid" className={styles.fieldLabel}>
+                  Verified Yet Vast User ID (optional)
+                </label>
+                <input
+                  id="new-admin-yvuserid"
+                  type="text"
+                  className={styles.input}
+                  value={newAdminYvUserId}
+                  onChange={(e) => setNewAdminYvUserId(e.target.value)}
+                  placeholder="Leave blank for email invite"
+                  disabled={isUpdatingAdmins}
+                />
+              </div>
+              <div className={styles.fieldGroup} style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={isUpdatingAdmins || !newAdminEmail.trim()}
+                  onClick={() => void handleAddEmbeddedAdmin()}
+                >
+                  <Plus size={15} />
+                  Add UnitAdmin
+                </button>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

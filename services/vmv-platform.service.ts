@@ -1,7 +1,6 @@
-import crypto from "crypto";
 import { getUnitDataPlane, getVmvControlPlaneStore } from "@/lib/db";
+import { toUnitAdminAssignmentRecord } from "@/lib/db/vmv-document-helpers";
 import { assertUnitAdminAccess, assertVmvAdmin } from "@/lib/auth/rbac";
-import { revokeAllUserSessionsBefore } from "@/lib/auth/revocation";
 import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/phoneNormalizer";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import {
@@ -11,6 +10,7 @@ import {
   syncUnitFolderAndAssetsToGitHub,
 } from "@/lib/github/github-storage";
 import { DEFAULT_LEGACY_UNIT_ID, validateUnitSlug } from "@/lib/vmv/slug";
+import { generateUnitId } from "@/lib/vmv/unit-id";
 import {
   DEFAULT_UNIT_FEATURES,
   resolveDefaultLegacyUnit,
@@ -18,15 +18,45 @@ import {
 } from "@/lib/vmv/unit-resolver";
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type {
+  AddUnitAdminInput,
   CreateUnitInput,
+  EmbeddedUnitAdminRecord,
   PublicUnitSummary,
   SaveUnitInput,
   UnitAdminAssignmentRecord,
+  UnitAdminAssignmentStatus,
   UnitRecord,
+  UnitStatus,
+  UpdateUnitAdminInput,
   UpdateUnitInput,
 } from "@/types/vmv";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const VALID_UNIT_STATUSES = new Set<UnitStatus>([
+  "PENDING_SETUP",
+  "ACTIVE",
+  "SUSPENDED",
+  "REJECTED",
+  "ARCHIVED",
+]);
+const VALID_UNIT_ADMIN_STATUSES = new Set<UnitAdminAssignmentStatus>([
+  "ACTIVE",
+  "SUSPENDED",
+  "REVOKED",
+]);
+
+/**
+ * Allowed business lifecycle transitions on `unit.status`.
+ * Technical `provisioningState` remains completely independent of these transitions.
+ */
+export const ALLOWED_UNIT_STATUS_TRANSITIONS: Record<UnitStatus, UnitStatus[]> = {
+  PENDING_SETUP: ["ACTIVE", "REJECTED", "SUSPENDED", "ARCHIVED"],
+  ACTIVE: ["SUSPENDED", "ARCHIVED"],
+  SUSPENDED: ["ACTIVE", "ARCHIVED"],
+  REJECTED: ["PENDING_SETUP", "ARCHIVED"],
+  ARCHIVED: [],
+};
+
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/jpeg",
   "image/jpg",
@@ -34,6 +64,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
   "image/webp",
 ]);
 const MAX_UNIT_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_DESCRIPTION_LENGTH = 500;
 
 function actorInfo(actor: VastSessionUser | ServerAuthorizationContext): {
   actorUserId: string;
@@ -126,6 +157,22 @@ function validateAndNormalizeEmails(rawEmails: unknown): string[] {
   return normalizedList;
 }
 
+function validateOptionalDescription(rawDescription: unknown): string | undefined {
+  if (rawDescription === undefined || rawDescription === null) return undefined;
+  if (typeof rawDescription !== "string") {
+    throw createHttpError("Unit description must be text.", 400);
+  }
+  const trimmed = rawDescription.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > MAX_DESCRIPTION_LENGTH) {
+    throw createHttpError(
+      `Unit description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`,
+      400
+    );
+  }
+  return trimmed;
+}
+
 function validateOptionalPhone(rawPhone: unknown): string | undefined {
   if (rawPhone === undefined || rawPhone === null) return undefined;
   if (typeof rawPhone !== "string") {
@@ -139,6 +186,19 @@ function validateOptionalPhone(rawPhone: unknown): string | undefined {
       "Please enter a valid UnitAdmin contact phone number (7–15 digits).",
       400
     );
+  }
+  return trimmed;
+}
+
+function validateOptionalYvUserId(rawYvUserId: unknown): string | null {
+  if (rawYvUserId === undefined || rawYvUserId === null) return null;
+  if (typeof rawYvUserId !== "string") {
+    throw createHttpError("Yet Vast User ID must be text.", 400);
+  }
+  const trimmed = rawYvUserId.trim();
+  if (!trimmed) return null;
+  if (/[\s,/\\[\]]/.test(trimmed) || trimmed.length > 128) {
+    throw createHttpError("Invalid Yet Vast User ID format.", 400);
   }
   return trimmed;
 }
@@ -161,17 +221,91 @@ function validateSelectionImageInput(
   return { base64Content: base64, mimeType };
 }
 
-function resolveEffectiveEmailsForUnit(
-  unit: UnitRecord,
-  assignments: UnitAdminAssignmentRecord[]
-): string[] {
-  const fromAssignments = assignments
+/**
+ * Pure helper that reconciles embedded `unitAdmins` on a single unit document
+ * with a desired normalized email list, preserving claimed `yvUserId` identities,
+ * keeping existing metadata intact, and marking removed entries `REVOKED`.
+ */
+function reconcileEmbeddedUnitAdmins(
+  existingAdmins: EmbeddedUnitAdminRecord[],
+  desiredEmails: string[],
+  actor: { actorUserId: string; actorName: string },
+  now: string
+): EmbeddedUnitAdminRecord[] {
+  const desiredSet = new Set(desiredEmails.map((e) => e.trim().toLowerCase()));
+  const byEmail = new Map<string, EmbeddedUnitAdminRecord>();
+  const nextEntries: EmbeddedUnitAdminRecord[] = [];
+  const handledEmails = new Set<string>();
+
+  for (const entry of existingAdmins || []) {
+    const emailKey = entry.email.trim().toLowerCase();
+    if (emailKey && !byEmail.has(emailKey)) {
+      byEmail.set(emailKey, entry);
+    }
+  }
+
+  for (const email of desiredEmails) {
+    const match = byEmail.get(email);
+    handledEmails.add(email);
+    if (match) {
+      const reactivated: EmbeddedUnitAdminRecord = {
+        ...match,
+        email,
+        displayName: match.displayName || email,
+        status: "ACTIVE",
+        updatedAt: now,
+      };
+      delete reactivated.revokedAt;
+      delete reactivated.revocationReason;
+      nextEntries.push(reactivated);
+    } else {
+      nextEntries.push({
+        yvUserId: null,
+        email,
+        displayName: email,
+        status: "ACTIVE",
+        assignedAt: now,
+        assignedByYvUserId: actor.actorUserId,
+        assignedByName: actor.actorName,
+        updatedAt: now,
+      });
+    }
+  }
+
+  for (const prev of existingAdmins || []) {
+    const prevEmail = prev.email.trim().toLowerCase();
+    if (prevEmail && handledEmails.has(prevEmail)) continue;
+    if (prev.status === "ACTIVE" && (!prevEmail || !desiredSet.has(prevEmail))) {
+      nextEntries.push({
+        ...prev,
+        status: "REVOKED",
+        revokedAt: now,
+        revocationReason: "Removed from unit UnitAdmin emails",
+        updatedAt: now,
+      });
+    } else {
+      // Preserve existing SUSPENDED / REVOKED history inside the same document.
+      nextEntries.push(prev);
+    }
+  }
+
+  return nextEntries;
+}
+
+function activeAssignmentViews(unit: UnitRecord): UnitAdminAssignmentRecord[] {
+  return (unit.unitAdmins || [])
+    .filter((entry) => entry.status === "ACTIVE")
+    .map((entry) => toUnitAdminAssignmentRecord(unit, entry));
+}
+
+function deriveEffectiveEmails(unit: UnitRecord): string[] {
+  const fromAdmins = (unit.unitAdmins || [])
     .filter((a) => a.status === "ACTIVE" && a.email)
     .map((a) => a.email.trim().toLowerCase());
   return Array.from(
     new Set([
+      ...fromAdmins,
       ...(unit.unitAdminEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean),
-      ...fromAssignments,
     ])
   );
 }
@@ -179,78 +313,6 @@ function resolveEffectiveEmailsForUnit(
 export class VmvPlatformService {
   private get store() {
     return getVmvControlPlaneStore();
-  }
-
-  private async syncUnitAdminsForUnit(
-    unit: UnitRecord,
-    desiredEmails: string[],
-    actor: VastSessionUser | ServerAuthorizationContext
-  ): Promise<UnitAdminAssignmentRecord[]> {
-    const existing = await this.store.listUnitAdminAssignments({ unitId: unit.unitId });
-    const existingByEmail = new Map<string, UnitAdminAssignmentRecord>();
-    for (const item of existing) {
-      if (item.email) {
-        existingByEmail.set(item.email.trim().toLowerCase(), item);
-      }
-    }
-
-    const desiredSet = new Set(desiredEmails);
-    const { actorUserId, actorName } = actorInfo(actor);
-    const now = new Date().toISOString();
-    const activeRecords: UnitAdminAssignmentRecord[] = [];
-
-    for (const email of desiredEmails) {
-      const match = existingByEmail.get(email);
-      const record: UnitAdminAssignmentRecord = match
-        ? {
-            ...match,
-            unitSlug: unit.slug,
-            email,
-            displayName: match.displayName || email,
-            status: "ACTIVE",
-            updatedAt: now,
-          }
-        : {
-            assignmentId: `UADM_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
-            unitId: unit.unitId,
-            unitSlug: unit.slug,
-            yvUserId: null,
-            email,
-            displayName: email,
-            status: "ACTIVE",
-            assignedByUserId: actorUserId,
-            assignedByName: actorName,
-            assignedAt: now,
-            updatedAt: now,
-          };
-
-      if (match) {
-        delete record.revokedAt;
-        delete record.revocationReason;
-      }
-
-      await this.store.saveUnitAdminAssignment(record);
-      activeRecords.push(record);
-    }
-
-    for (const prev of existing) {
-      const prevEmail = prev.email?.trim().toLowerCase();
-      if (prev.status === "ACTIVE" && prevEmail && !desiredSet.has(prevEmail)) {
-        const revoked: UnitAdminAssignmentRecord = {
-          ...prev,
-          status: "REVOKED",
-          revokedAt: now,
-          revocationReason: "Removed from unit UnitAdmin emails",
-          updatedAt: now,
-        };
-        await this.store.saveUnitAdminAssignment(revoked);
-        if (prev.yvUserId) {
-          await revokeAllUserSessionsBefore(prev.yvUserId, "unit_admin_removed");
-        }
-      }
-    }
-
-    return activeRecords;
   }
 
   private async syncUnitDataPlaneConfig(unit: UnitRecord, actorUserId: string): Promise<void> {
@@ -330,17 +392,10 @@ export class VmvPlatformService {
     adminActor: VastSessionUser | ServerAuthorizationContext
   ): Promise<UnitRecord[]> {
     assertVmvAdmin(adminActor);
-    const [units, allAssignments] = await Promise.all([
-      this.store.listUnits(),
-      this.store.listUnitAdminAssignments(),
-    ]);
-
+    const units = await this.store.listUnits();
     return units.map((unit) => ({
       ...unit,
-      unitAdminEmails: resolveEffectiveEmailsForUnit(
-        unit,
-        allAssignments.filter((a) => a.unitId === unit.unitId)
-      ),
+      unitAdminEmails: deriveEffectiveEmails(unit),
     }));
   }
 
@@ -350,11 +405,17 @@ export class VmvPlatformService {
     options?: { requireVmvAdmin?: boolean }
   ): Promise<UnitRecord> {
     if (!context.session.isValid) {
-      throw createHttpError("Session has been revoked or expired.", 401);
+      throw createHttpError("Session has expired.", 401);
     }
 
     const resolvedUnitId = safeDecodeUnitId(unitId);
-    if (!resolvedUnitId || resolvedUnitId.includes("/") || resolvedUnitId.includes("\\") || resolvedUnitId === ".." || resolvedUnitId === ".") {
+    if (
+      !resolvedUnitId ||
+      resolvedUnitId.includes("/") ||
+      resolvedUnitId.includes("\\") ||
+      resolvedUnitId === ".." ||
+      resolvedUnitId === "."
+    ) {
       throw createHttpError("Unit not found.", 404);
     }
 
@@ -382,10 +443,9 @@ export class VmvPlatformService {
       assertUnitAdminAccess(context, unit);
     }
 
-    const assignments = await this.store.listUnitAdminAssignments({ unitId: unit.unitId });
     return {
       ...unit,
-      unitAdminEmails: resolveEffectiveEmailsForUnit(unit, assignments),
+      unitAdminEmails: deriveEffectiveEmails(unit),
     };
   }
 
@@ -398,31 +458,37 @@ export class VmvPlatformService {
       groomImage?: { base64Content: string; mimeType: string };
     }
   ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[]; detailsUrl: string }> {
-    const { actorUserId } = actorInfo(adminActor);
+    const actor = actorInfo(adminActor);
+    const { actorUserId } = actor;
     const ghPaths = getUnitGitHubFolderPaths(persistedUnit.unitId);
     const previousAttempts = persistedUnit.provisioningState?.attempts ?? 0;
     const attemptNumber = Math.max(previousAttempts, 1);
 
-    // Stage 1: Sync UnitAdmin assignments (idempotent by unitId + normalized email).
-    const unitAdmins = await this.syncUnitAdminsForUnit(
-      persistedUnit,
-      persistedUnit.unitAdminEmails,
-      adminActor
-    );
+    // Stage 1: Reconcile embedded UnitAdmin assignments atomically inside `vmv_units/{unitId}`.
+    const stage1Now = new Date().toISOString();
     let currentUnit = await this.store.updateUnit(persistedUnit.unitId, (current) => ({
       updated: {
         ...current,
-        updatedAt: new Date().toISOString(),
+        unitAdmins: reconcileEmbeddedUnitAdmins(
+          current.unitAdmins || [],
+          current.unitAdminEmails || [],
+          actor,
+          stage1Now
+        ),
+        updatedAt: stage1Now,
+        updatedByYvUserId: actorUserId,
+        updatedByUserId: actorUserId,
         provisioningState: {
           stage: "ADMINS_SYNCED",
           attempts: attemptNumber,
-          updatedAt: new Date().toISOString(),
+          updatedAt: stage1Now,
         },
       },
     }));
+    const unitAdmins = activeAssignmentViews(currentUnit);
 
     // Stage 2: Initialize central storage folder structure through Yet Vast Auth.
-    // On failure, preserve the Firestore unit record and any already-created storage resources
+    // On failure, preserve the Firestore unit document and any already-created storage resources
     // so provisioning can resume safely without restarting from scratch.
     let ghResult: Awaited<ReturnType<typeof syncUnitFolderAndAssetsToGitHub>>;
     try {
@@ -438,7 +504,7 @@ export class VmvPlatformService {
           ...(currentUnit.unitAdminPhone ? { unitAdminPhone: currentUnit.unitAdminPhone } : {}),
           createdAt: currentUnit.createdAt,
           updatedAt: new Date().toISOString(),
-          createdByUserId: currentUnit.createdByUserId,
+          createdByUserId: currentUnit.createdByYvUserId,
         },
         brideImage: options?.brideImage,
         groomImage: options?.groomImage,
@@ -449,7 +515,8 @@ export class VmvPlatformService {
       const errMessage =
         err instanceof Error ? err.message : "Central storage folder initialization failed.";
       const errCode = (err as { code?: string })?.code;
-      const errStatus = (err as { httpStatus?: number; status?: number })?.httpStatus ||
+      const errStatus =
+        (err as { httpStatus?: number; status?: number })?.httpStatus ||
         (err as { status?: number })?.status ||
         502;
       const failNow = new Date().toISOString();
@@ -457,7 +524,7 @@ export class VmvPlatformService {
         .updateUnit(currentUnit.unitId, (current) => ({
           updated: {
             ...current,
-            status: current.status === "ACTIVE" ? current.status : "PENDING_SETUP",
+            status: current.status,
             updatedAt: failNow,
             dataStoreConfig: {
               ...current.dataStoreConfig,
@@ -489,7 +556,7 @@ export class VmvPlatformService {
       );
     }
 
-    // Stage 3: Persist resulting storage metadata in authoritative Firestore record.
+    // Stage 3: Persist resulting storage metadata in the same `vmv_units/{unitId}` document.
     const unitScope = {
       unitId: currentUnit.unitId,
       slug: currentUnit.slug,
@@ -531,6 +598,7 @@ export class VmvPlatformService {
           updatedAt: storageNow,
         },
         updatedAt: storageNow,
+        updatedByYvUserId: actorUserId,
         updatedByUserId: actorUserId,
       },
     }));
@@ -570,29 +638,32 @@ export class VmvPlatformService {
       );
     }
 
-    // Stage 5: Mark unit ACTIVE once all required steps succeed.
+    // Stage 5: Mark provisioning COMPLETED; activate only if still PENDING_SETUP so
+    // SUSPENDED / REJECTED / ARCHIVED lifecycle states are never silently overridden.
     const activatedNow = new Date().toISOString();
-    const activatedUnit = await this.store.updateUnit(currentUnit.unitId, (current) => ({
-      updated: {
-        ...current,
-        status: current.status === "SUSPENDED" || current.status === "ARCHIVED"
-          ? current.status
-          : "ACTIVE",
-        activatedAt: current.activatedAt || activatedNow,
-        updatedAt: activatedNow,
-        updatedByUserId: actorUserId,
-        dataStoreConfig: {
-          ...current.dataStoreConfig,
-          githubRepoName: DATA_REPO_NAME,
-          provisioningStatus: "READY",
-        },
-        provisioningState: {
-          stage: "COMPLETED",
-          attempts: attemptNumber,
+    const activatedUnit = await this.store.updateUnit(currentUnit.unitId, (current) => {
+      const shouldActivate = current.status === "PENDING_SETUP";
+      return {
+        updated: {
+          ...current,
+          status: shouldActivate ? "ACTIVE" : current.status,
+          activatedAt: shouldActivate ? current.activatedAt || activatedNow : current.activatedAt,
           updatedAt: activatedNow,
+          updatedByYvUserId: actorUserId,
+          updatedByUserId: actorUserId,
+          dataStoreConfig: {
+            ...current.dataStoreConfig,
+            githubRepoName: DATA_REPO_NAME,
+            provisioningStatus: "READY",
+          },
+          provisioningState: {
+            stage: "COMPLETED",
+            attempts: attemptNumber,
+            updatedAt: activatedNow,
+          },
         },
-      },
-    }));
+      };
+    });
 
     return {
       unit: activatedUnit,
@@ -669,19 +740,15 @@ export class VmvPlatformService {
           existingIdempotent.status === "ACTIVE" &&
           existingIdempotent.dataStoreConfig?.provisioningStatus === "READY"
         ) {
-          const unitAdmins = await this.store.listUnitAdminAssignments({
-            unitId: existingIdempotent.unitId,
-            status: "ACTIVE",
-          });
           return {
             unit: existingIdempotent,
-            unitAdmins,
+            unitAdmins: activeAssignmentViews(existingIdempotent),
             detailsUrl: getUnitDetailsUrl(existingIdempotent.unitId),
             deduplicated: true,
           };
         }
 
-        // Resume incomplete provisioning instead of creating a duplicate record.
+        // Resume incomplete provisioning instead of creating a duplicate unit document.
         const bumped = await this.store.updateUnit(existingIdempotent.unitId, (current) => ({
           updated: {
             ...current,
@@ -706,6 +773,8 @@ export class VmvPlatformService {
       throw createHttpError("Unit Name must be between 2 and 80 characters.", 400);
     }
 
+    const description = validateOptionalDescription(input.description);
+
     const slugCheck = await this.checkSlugAvailability(input.slug || name);
     if (!slugCheck.valid) {
       const status =
@@ -716,19 +785,36 @@ export class VmvPlatformService {
     const unitAdminEmails = validateAndNormalizeEmails(input.unitAdminEmails);
     const unitAdminPhone = validateOptionalPhone(input.unitAdminPhone);
 
-    const { actorUserId } = actorInfo(adminActor);
-    const now = new Date().toISOString();
-    const unitId = `unit_${slugCheck.slug}_${crypto.randomBytes(4).toString("hex")}`;
+    const actor = actorInfo(adminActor);
+    // Single UTC Date instance used for BOTH `unitId` and `createdAt` (mandatory invariant).
+    const creationDate = new Date();
+    const now = creationDate.toISOString();
+    // Never accept any client-supplied unitId; always generate server-side.
+    const unitId = generateUnitId(name, creationDate);
     const ghPaths = getUnitGitHubFolderPaths(unitId);
 
-    // Reserve slug and persist authoritative PENDING_SETUP record in Firestore FIRST.
+    const initialUnitAdmins: EmbeddedUnitAdminRecord[] = unitAdminEmails.map((email) => ({
+      yvUserId: null,
+      email,
+      displayName: email,
+      status: "ACTIVE",
+      assignedAt: now,
+      assignedByYvUserId: actor.actorUserId,
+      assignedByName: actor.actorName,
+      updatedAt: now,
+    }));
+
     const initialUnit: UnitRecord = {
       unitId,
       slug: slugCheck.slug,
       name,
       displayName: name,
+      ...(description ? { description } : {}),
+      unitAdmins: initialUnitAdmins,
       unitAdminEmails,
-      ...(unitAdminPhone ? { unitAdminPhone, contactPhone: unitAdminPhone } : {}),
+      ...(unitAdminPhone
+        ? { unitAdminPhone, contactPhone: unitAdminPhone, contact: { phone: unitAdminPhone } }
+        : {}),
       githubFolderPath: ghPaths.rootFolder,
       githubUnitDataPath: ghPaths.unitDataFilePath,
       githubBiodataFolderPath: ghPaths.biodataFolder,
@@ -748,7 +834,8 @@ export class VmvPlatformService {
       ...(idempotencyKey ? { idempotencyKey } : {}),
       createdAt: now,
       updatedAt: now,
-      createdByUserId: actorUserId,
+      createdByYvUserId: actor.actorUserId,
+      createdByUserId: actor.actorUserId,
     };
 
     const createdRes = await this.store.createUnitAtomic(initialUnit);
@@ -756,7 +843,7 @@ export class VmvPlatformService {
       throw createHttpError(
         createdRes.reason === "SLUG_TAKEN"
           ? `Unit slug "${slugCheck.slug}" is already allocated.`
-          : "Could not create unit due to an ID conflict.",
+          : "A unit with this normalized name was created within the same UTC second. Please retry to generate a new timestamped Unit ID.",
         409
       );
     }
@@ -766,6 +853,334 @@ export class VmvPlatformService {
       brideImage,
       groomImage,
     });
+  }
+
+  async transitionUnitStatus(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    targetStatus: unknown
+  ): Promise<UnitRecord> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    if (!resolvedUnitId) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    if (typeof targetStatus !== "string" || !VALID_UNIT_STATUSES.has(targetStatus as UnitStatus)) {
+      throw createHttpError(
+        "Invalid target unit status. Must be PENDING_SETUP, ACTIVE, SUSPENDED, REJECTED, or ARCHIVED.",
+        400
+      );
+    }
+    const nextStatus = targetStatus as UnitStatus;
+    const { actorUserId } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    return this.store.updateUnit(resolvedUnitId, (current) => {
+      if (current.status === nextStatus) {
+        return { updated: current };
+      }
+      const allowed = ALLOWED_UNIT_STATUS_TRANSITIONS[current.status] || [];
+      if (!allowed.includes(nextStatus)) {
+        throw createHttpError(
+          `Cannot transition unit status from "${current.status}" to "${nextStatus}".`,
+          409
+        );
+      }
+
+      // Strictly update lifecycle `status` without altering `provisioningState` or `storageConfig`.
+      return {
+        updated: {
+          ...current,
+          status: nextStatus,
+          ...(nextStatus === "ACTIVE" ? { activatedAt: current.activatedAt || now } : {}),
+          updatedAt: now,
+          updatedByYvUserId: actorUserId,
+          updatedByUserId: actorUserId,
+        },
+      };
+    });
+  }
+
+  async addUnitAdmin(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    input: AddUnitAdminInput
+  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[] }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    if (!resolvedUnitId) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+    if (!email || !EMAIL_REGEX.test(email)) {
+      throw createHttpError("A valid UnitAdmin email address is required.", 400);
+    }
+    const yvUserId = validateOptionalYvUserId(input.yvUserId);
+    const displayName =
+      typeof input.displayName === "string" && input.displayName.trim()
+        ? input.displayName.trim().slice(0, 120)
+        : email;
+
+    const actor = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    const updated = await this.store.updateUnit(resolvedUnitId, (current) => {
+      const admins = [...(current.unitAdmins || [])];
+
+      if (yvUserId) {
+        const uidIndex = admins.findIndex(
+          (a) => a.yvUserId && a.yvUserId.trim().toLowerCase() === yvUserId.toLowerCase()
+        );
+        if (uidIndex !== -1) {
+          if (admins[uidIndex].status !== "REVOKED") {
+            throw createHttpError(
+              `UnitAdmin with Yet Vast User ID "${yvUserId}" is already assigned to this unit.`,
+              409
+            );
+          }
+          // Reactivate previously revoked entry for same identity without duplicating.
+          const reactivated: EmbeddedUnitAdminRecord = {
+            ...admins[uidIndex],
+            email,
+            displayName,
+            status: "ACTIVE",
+            updatedAt: now,
+          };
+          delete reactivated.revokedAt;
+          delete reactivated.revocationReason;
+          admins[uidIndex] = reactivated;
+          return {
+            updated: {
+              ...current,
+              unitAdmins: admins,
+              updatedAt: now,
+              updatedByYvUserId: actor.actorUserId,
+              updatedByUserId: actor.actorUserId,
+            },
+          };
+        }
+      }
+
+      const emailIndex = admins.findIndex((a) => a.email.trim().toLowerCase() === email);
+      if (emailIndex !== -1) {
+        if (admins[emailIndex].status !== "REVOKED") {
+          throw createHttpError(
+            `UnitAdmin with email "${email}" is already assigned to this unit.`,
+            409
+          );
+        }
+        const reactivated: EmbeddedUnitAdminRecord = {
+          ...admins[emailIndex],
+          yvUserId: yvUserId ?? admins[emailIndex].yvUserId,
+          email,
+          displayName,
+          status: "ACTIVE",
+          updatedAt: now,
+        };
+        delete reactivated.revokedAt;
+        delete reactivated.revocationReason;
+        admins[emailIndex] = reactivated;
+      } else {
+        admins.push({
+          yvUserId,
+          email,
+          displayName,
+          status: "ACTIVE",
+          assignedAt: now,
+          assignedByYvUserId: actor.actorUserId,
+          assignedByName: actor.actorName,
+          updatedAt: now,
+        });
+      }
+
+      return {
+        updated: {
+          ...current,
+          unitAdmins: admins,
+          updatedAt: now,
+          updatedByYvUserId: actor.actorUserId,
+          updatedByUserId: actor.actorUserId,
+        },
+      };
+    });
+
+    return {
+      unit: updated,
+      unitAdmins: updated.unitAdmins.map((entry) => toUnitAdminAssignmentRecord(updated, entry)),
+    };
+  }
+
+  async updateUnitAdmin(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    input: UpdateUnitAdminInput
+  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[] }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    if (!resolvedUnitId) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const targetUid = validateOptionalYvUserId(input.targetYvUserId);
+    const targetEmail =
+      typeof input.targetEmail === "string" && input.targetEmail.trim()
+        ? input.targetEmail.trim().toLowerCase()
+        : null;
+
+    if (!targetUid && !targetEmail) {
+      throw createHttpError(
+        "Either targetYvUserId or targetEmail is required to identify the UnitAdmin.",
+        400
+      );
+    }
+
+    if (input.status !== undefined && !VALID_UNIT_ADMIN_STATUSES.has(input.status)) {
+      throw createHttpError(
+        "Invalid UnitAdmin status. Must be ACTIVE, SUSPENDED, or REVOKED.",
+        400
+      );
+    }
+
+    let nextEmail: string | undefined;
+    if (input.email !== undefined) {
+      const normalized = input.email.trim().toLowerCase();
+      if (!normalized || !EMAIL_REGEX.test(normalized)) {
+        throw createHttpError("Invalid UnitAdmin email address.", 400);
+      }
+      nextEmail = normalized;
+    }
+
+    const nextDisplayName =
+      typeof input.displayName === "string" && input.displayName.trim()
+        ? input.displayName.trim().slice(0, 120)
+        : undefined;
+
+    const { actorUserId } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    const updated = await this.store.updateUnit(resolvedUnitId, (current) => {
+      const admins = [...(current.unitAdmins || [])];
+      const idx = admins.findIndex((a) => {
+        if (targetUid && a.yvUserId) {
+          return a.yvUserId.trim().toLowerCase() === targetUid.toLowerCase();
+        }
+        return Boolean(targetEmail && a.email.trim().toLowerCase() === targetEmail);
+      });
+
+      if (idx === -1) {
+        throw createHttpError("UnitAdmin assignment not found on this unit.", 404);
+      }
+
+      if (nextEmail && nextEmail !== admins[idx].email.trim().toLowerCase()) {
+        const duplicateEmail = admins.some(
+          (a, i) => i !== idx && a.email.trim().toLowerCase() === nextEmail
+        );
+        if (duplicateEmail) {
+          throw createHttpError(
+            `Another UnitAdmin on this unit already uses "${nextEmail}".`,
+            409
+          );
+        }
+      }
+
+      const prev = admins[idx];
+      const nextStatus = input.status ?? prev.status;
+      const modified: EmbeddedUnitAdminRecord = {
+        ...prev,
+        ...(nextEmail ? { email: nextEmail } : {}),
+        ...(nextDisplayName ? { displayName: nextDisplayName } : {}),
+        status: nextStatus,
+        updatedAt: now,
+      };
+      if (nextStatus === "REVOKED") {
+        modified.revokedAt = now;
+        modified.revocationReason =
+          typeof input.revocationReason === "string" && input.revocationReason.trim()
+            ? input.revocationReason.trim()
+            : "Revoked by VMVAdmin";
+      } else if (nextStatus === "ACTIVE") {
+        delete modified.revokedAt;
+        delete modified.revocationReason;
+      }
+
+      admins[idx] = modified;
+
+      return {
+        updated: {
+          ...current,
+          unitAdmins: admins,
+          updatedAt: now,
+          updatedByYvUserId: actorUserId,
+          updatedByUserId: actorUserId,
+        },
+      };
+    });
+
+    return {
+      unit: updated,
+      unitAdmins: updated.unitAdmins.map((entry) => toUnitAdminAssignmentRecord(updated, entry)),
+    };
+  }
+
+  async removeUnitAdmin(
+    adminActor: VastSessionUser | ServerAuthorizationContext,
+    unitId: string,
+    target: { targetYvUserId?: string | null; targetEmail?: string | null }
+  ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[] }> {
+    assertVmvAdmin(adminActor);
+    const resolvedUnitId = safeDecodeUnitId(unitId);
+    if (!resolvedUnitId) {
+      throw createHttpError("Unit not found.", 404);
+    }
+
+    const targetUid = validateOptionalYvUserId(target.targetYvUserId);
+    const targetEmail =
+      typeof target.targetEmail === "string" && target.targetEmail.trim()
+        ? target.targetEmail.trim().toLowerCase()
+        : null;
+
+    if (!targetUid && !targetEmail) {
+      throw createHttpError(
+        "Either targetYvUserId or targetEmail is required to remove the UnitAdmin.",
+        400
+      );
+    }
+
+    const { actorUserId } = actorInfo(adminActor);
+    const now = new Date().toISOString();
+
+    const updated = await this.store.updateUnit(resolvedUnitId, (current) => {
+      const admins = [...(current.unitAdmins || [])];
+      const idx = admins.findIndex((a) => {
+        if (targetUid && a.yvUserId) {
+          return a.yvUserId.trim().toLowerCase() === targetUid.toLowerCase();
+        }
+        return Boolean(targetEmail && a.email.trim().toLowerCase() === targetEmail);
+      });
+
+      if (idx === -1) {
+        throw createHttpError("UnitAdmin assignment not found on this unit.", 404);
+      }
+
+      admins.splice(idx, 1);
+
+      return {
+        updated: {
+          ...current,
+          unitAdmins: admins,
+          updatedAt: now,
+          updatedByYvUserId: actorUserId,
+          updatedByUserId: actorUserId,
+        },
+      };
+    });
+
+    return {
+      unit: updated,
+      unitAdmins: updated.unitAdmins.map((entry) => toUnitAdminAssignmentRecord(updated, entry)),
+    };
   }
 
   async updateUnitByVmvAdmin(
@@ -790,7 +1205,7 @@ export class VmvPlatformService {
     rawBody: Record<string, unknown>
   ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[] }> {
     if (!context.session.isValid) {
-      throw createHttpError("Session has been revoked or expired.", 401);
+      throw createHttpError("Session has expired.", 401);
     }
 
     if (
@@ -814,10 +1229,18 @@ export class VmvPlatformService {
       rawBody.role !== undefined ||
       rawBody.platformRole !== undefined ||
       rawBody.assignedUnitIds !== undefined ||
-      rawBody.targetUnitId !== undefined
+      rawBody.targetUnitId !== undefined ||
+      rawBody.status !== undefined ||
+      rawBody.provisioningState !== undefined ||
+      rawBody.dataStoreConfig !== undefined ||
+      rawBody.storageConfig !== undefined ||
+      rawBody.unitAdmins !== undefined ||
+      rawBody.createdAt !== undefined ||
+      rawBody.createdByYvUserId !== undefined ||
+      rawBody.createdByUserId !== undefined
     ) {
       throw createHttpError(
-        "Forbidden: Role or cross-unit assignment fields cannot be modified.",
+        "Forbidden: Protected unit, lifecycle, storage, or role fields cannot be modified.",
         403
       );
     }
@@ -835,11 +1258,12 @@ export class VmvPlatformService {
     const input: UpdateUnitInput = {
       name: typeof rawBody.name === "string" ? rawBody.name : existing.name,
       slug: typeof rawBody.slug === "string" ? rawBody.slug : existing.slug,
+      description:
+        typeof rawBody.description === "string" ? rawBody.description : existing.description,
       unitAdminEmails: rawBody.unitAdminEmails as string[],
       unitAdminPhone:
         typeof rawBody.unitAdminPhone === "string" ? rawBody.unitAdminPhone : undefined,
-      brideImageAction:
-        rawBody.brideImageAction as UpdateUnitInput["brideImageAction"],
+      brideImageAction: rawBody.brideImageAction as UpdateUnitInput["brideImageAction"],
       brideSelectionImageBase64:
         typeof rawBody.brideSelectionImageBase64 === "string"
           ? rawBody.brideSelectionImageBase64
@@ -848,8 +1272,7 @@ export class VmvPlatformService {
         typeof rawBody.brideSelectionImageMimeType === "string"
           ? rawBody.brideSelectionImageMimeType
           : undefined,
-      groomImageAction:
-        rawBody.groomImageAction as UpdateUnitInput["groomImageAction"],
+      groomImageAction: rawBody.groomImageAction as UpdateUnitInput["groomImageAction"],
       groomSelectionImageBase64:
         typeof rawBody.groomSelectionImageBase64 === "string"
           ? rawBody.groomSelectionImageBase64
@@ -867,13 +1290,18 @@ export class VmvPlatformService {
 
   private async updateUnitInternal(
     existing: UnitRecord,
-    actor: VastSessionUser | ServerAuthorizationContext,
+    actorInput: VastSessionUser | ServerAuthorizationContext,
     input: SaveUnitInput
   ): Promise<{ unit: UnitRecord; unitAdmins: UnitAdminAssignmentRecord[] }> {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     if (name.length < 2 || name.length > 80) {
       throw createHttpError("Unit Name must be between 2 and 80 characters.", 400);
     }
+
+    const description =
+      input.description !== undefined
+        ? validateOptionalDescription(input.description)
+        : existing.description;
 
     const slugCandidate = input.slug?.trim() || existing.slug;
     const slugCheck = await this.checkSlugAvailability(slugCandidate, existing.unitId);
@@ -887,11 +1315,9 @@ export class VmvPlatformService {
     const unitAdminPhone = validateOptionalPhone(input.unitAdminPhone);
 
     const brideAction =
-      input.brideImageAction ??
-      (input.brideSelectionImageBase64 ? "UPLOAD" : "KEEP");
+      input.brideImageAction ?? (input.brideSelectionImageBase64 ? "UPLOAD" : "KEEP");
     const groomAction =
-      input.groomImageAction ??
-      (input.groomSelectionImageBase64 ? "UPLOAD" : "KEEP");
+      input.groomImageAction ?? (input.groomSelectionImageBase64 ? "UPLOAD" : "KEEP");
 
     const brideImage =
       brideAction === "UPLOAD"
@@ -929,7 +1355,8 @@ export class VmvPlatformService {
       deletePaths.push(existing.groomSelectionImagePath);
     }
 
-    const { actorUserId } = actorInfo(actor);
+    const actor = actorInfo(actorInput);
+    const { actorUserId } = actor;
     const now = new Date().toISOString();
     const ghPaths = getUnitGitHubFolderPaths(existing.unitId);
 
@@ -941,7 +1368,7 @@ export class VmvPlatformService {
       ...(unitAdminPhone ? { unitAdminPhone } : {}),
       createdAt: existing.createdAt,
       updatedAt: now,
-      createdByUserId: existing.createdByUserId,
+      createdByUserId: existing.createdByYvUserId,
       updatedByUserId: actorUserId,
     };
 
@@ -969,19 +1396,33 @@ export class VmvPlatformService {
         await this.store.createUnitAtomic(existing);
       }
 
+      // Single atomic update writes unit details AND embedded `unitAdmins` together.
       const updatedRecord = await this.store.updateUnit(existing.unitId, (current) => {
         const next: UnitRecord = {
           ...current,
           name,
           displayName: name,
           slug: slugCheck.slug,
+          unitAdmins: reconcileEmbeddedUnitAdmins(
+            current.unitAdmins || [],
+            unitAdminEmails,
+            actor,
+            now
+          ),
           unitAdminEmails,
           githubFolderPath: current.githubFolderPath || ghPaths.rootFolder,
           githubUnitDataPath: ghResult.unitDataFilePath,
           githubBiodataFolderPath: current.githubBiodataFolderPath || ghPaths.biodataFolder,
           updatedAt: now,
+          updatedByYvUserId: actorUserId,
           updatedByUserId: actorUserId,
         };
+
+        if (description) {
+          next.description = description;
+        } else if (input.description !== undefined) {
+          delete next.description;
+        }
 
         if (unitAdminPhone) {
           next.unitAdminPhone = unitAdminPhone;
@@ -1016,14 +1457,9 @@ export class VmvPlatformService {
         return { updated: next };
       });
 
-      const unitAdmins = await this.syncUnitAdminsForUnit(
-        updatedRecord,
-        unitAdminEmails,
-        actor
-      );
       await this.syncUnitDataPlaneConfig(updatedRecord, actorUserId);
 
-      return { unit: updatedRecord, unitAdmins };
+      return { unit: updatedRecord, unitAdmins: activeAssignmentViews(updatedRecord) };
     } catch (err) {
       await rollbackUnitGitHubPaths(ghResult.uploadedPaths);
       throw err;

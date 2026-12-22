@@ -1,4 +1,8 @@
-import { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } from "@/lib/db";
+import {
+  getConfiguredVmvAdminUserId,
+  isVmvAdminUserId,
+  resolveUserRole,
+} from "@/lib/auth/admin-identity";
 import {
   formatRoleLabel,
   isSeekerRole,
@@ -15,111 +19,92 @@ import type { UnitAdminAssignmentRecord, UnitRecord } from "@/types/vmv";
 
 export {
   formatRoleLabel,
+  getConfiguredVmvAdminUserId,
   isSeekerRole,
   isUnitAdminRole,
   isVmvAdminRole,
+  isVmvAdminUserId,
   normalizeRole,
+  resolveUserRole,
 };
 
-/**
- * Returns the single designated canonical Yet Vast user ID that holds VMV_ADMIN privileges.
- * Strictly reads ONLY `YETVAST_VMV_ADMIN_USER_ID` and fails closed (returns null) if missing,
- * blank, or formatted as a comma-separated list / array / multi-ID string.
- */
-export function getConfiguredVmvAdminUserId(): string | null {
-  const raw = process.env.YETVAST_VMV_ADMIN_USER_ID;
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/[,[\]\s]/.test(trimmed)) {
-    return null;
-  }
-  return trimmed.toLowerCase();
-}
-
-export function isVmvAdminUserId(yvUserId: string | null | undefined): boolean {
-  if (!yvUserId || typeof yvUserId !== "string") return false;
-  const configured = getConfiguredVmvAdminUserId();
-  if (!configured) return false;
-  return yvUserId.trim().toLowerCase() === configured;
-}
-
-/**
- * Synchronous role resolution from VMVAdmin allowlist.
- * For full live DB UnitAdmin assignment resolution, use resolvePlatformRoleAndUnits().
- */
-export function resolveUserRole(yvUserId: string): CanonicalVastRole {
-  if (!yvUserId) return "SEEKER";
-  return isVmvAdminUserId(yvUserId) ? "VMV_ADMIN" : "SEEKER";
-}
-
-/**
- * Authoritative live platform role and active unit assignments resolver.
- * Atomically claims pending email-invited UnitAdmin assignments matching verified email.
- */
-export async function resolvePlatformRoleAndUnits(
-  yvUserId: string,
-  email: string | null
-): Promise<{
+export interface PlatformRoleResolutionResult {
   platformRole: CanonicalVastRole;
   activeAssignments: UnitAdminAssignmentRecord[];
   assignedUnitIds: string[];
   hasStoredAssignments: boolean;
-}> {
-  const resolveWithoutControlPlane = (): {
-    platformRole: CanonicalVastRole;
-    activeAssignments: UnitAdminAssignmentRecord[];
-    assignedUnitIds: string[];
-    hasStoredAssignments: boolean;
-  } => ({
-    // Fail-closed: without VMV's control-plane assignment store, only the exact
-    // configured single canonical VMVAdmin ID receives VMV_ADMIN; all other
-    // authenticated Yet Vast Auth users resolve as SEEKER (never UNIT_ADMIN).
+  roleLookupUnavailable?: boolean;
+}
+
+/**
+ * Authoritative live platform role and active unit assignments resolver.
+ *
+ * Isolation & fail-closed invariants:
+ * - Dynamically imports `@/lib/db` only when VMV control-plane persistence is actually needed,
+ *   so importing auth modules never loads or initializes Firebase.
+ * - Reads embedded UnitAdmin assignments strictly from `vmv_units`.
+ * - If VMV Firestore is unconfigured or unavailable, NEVER corrupts the underlying Yet Vast Auth
+ *   session and NEVER elevates privileges: grants `VMV_ADMIN` solely for an exact match on
+ *   `YETVAST_VMV_ADMIN_USER_ID`, and `SEEKER` (`assignedUnitIds: []`) for everyone else.
+ * - Atomically claims pending email-invited UnitAdmin assignments matching verified email.
+ */
+export async function resolvePlatformRoleAndUnits(
+  yvUserId: string,
+  email: string | null,
+  displayName?: string | null
+): Promise<PlatformRoleResolutionResult> {
+  const resolveLeastPrivilege = (unavailable = false): PlatformRoleResolutionResult => ({
     platformRole: isVmvAdminUserId(yvUserId) ? "VMV_ADMIN" : "SEEKER",
     activeAssignments: [],
     assignedUnitIds: [],
     hasStoredAssignments: false,
+    ...(unavailable ? { roleLookupUnavailable: true } : {}),
   });
 
+  const { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } = await import(
+    "@/lib/db"
+  );
+
   if (!isVmvControlPlanePersistenceConfigured()) {
-    return resolveWithoutControlPlane();
+    return resolveLeastPrivilege(true);
   }
 
-  let store;
-  try {
-    store = getVmvControlPlaneStore();
-  } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === "FIRESTORE_UNAVAILABLE") {
-      console.warn(
-        "VMV control-plane persistence unavailable during role resolution; resolving least-privilege role from Yet Vast Auth identity:",
-        err instanceof Error ? err.message : String(err)
-      );
-      return resolveWithoutControlPlane();
-    }
-    throw err;
-  }
-
-  const rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
+  let rawAssignments: UnitAdminAssignmentRecord[];
   const claimedAssignments: UnitAdminAssignmentRecord[] = [];
+  try {
+    const store = getVmvControlPlaneStore();
+    rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
 
-  for (const item of rawAssignments) {
-    let resolved = item;
-    if (
-      !resolved.yvUserId &&
-      email &&
-      resolved.email.trim().toLowerCase() === email.trim().toLowerCase()
-    ) {
-      const claimed = await store.claimUnitAdminAssignment(
-        resolved.assignmentId,
-        yvUserId,
-        email.trim().toLowerCase()
-      );
-      if (claimed) resolved = claimed;
+    for (const item of rawAssignments) {
+      let resolved = item;
+      if (
+        resolved.status === "ACTIVE" &&
+        !resolved.yvUserId &&
+        email &&
+        resolved.email.trim().toLowerCase() === email.trim().toLowerCase()
+      ) {
+        const claimed = await store.claimUnitAdminInUnit(
+          resolved.unitId,
+          yvUserId,
+          email.trim().toLowerCase(),
+          displayName
+        );
+        if (claimed) resolved = claimed;
+      }
+      if (
+        resolved.status === "ACTIVE" &&
+        resolved.yvUserId &&
+        resolved.yvUserId.trim().toLowerCase() === yvUserId.trim().toLowerCase()
+      ) {
+        claimedAssignments.push(resolved);
+      }
     }
-    if (resolved.status === "ACTIVE") {
-      claimedAssignments.push(resolved);
-    }
+  } catch (err) {
+    console.warn(
+      "VMV control-plane persistence unavailable during role resolution; resolving least-privilege role without invalidating Yet Vast Auth session:",
+      err instanceof Error ? err.message : String(err)
+    );
+    return resolveLeastPrivilege(true);
   }
 
   const assignedUnitIds = Array.from(new Set(claimedAssignments.map((a) => a.unitId)));
@@ -177,7 +162,7 @@ export function assertVmvAdmin(
 
   if ("platformRole" in userOrContext) {
     if (!userOrContext.session.isValid) {
-      const error = new Error("Session has been revoked or expired.");
+      const error = new Error("Session has expired.");
       (error as unknown as { status: number }).status = 401;
       throw error;
     }
@@ -190,7 +175,7 @@ export function assertVmvAdmin(
   }
 
   assertAuthenticated(userOrContext);
-  if (userOrContext.role !== "VMV_ADMIN" && !isVmvAdminUserId(userOrContext.yvUserId)) {
+  if (!isVmvAdminUserId(userOrContext.yvUserId)) {
     const error = new Error("Forbidden: VMVAdmin privileges required.");
     (error as unknown as { status: number }).status = 403;
     throw error;
@@ -199,14 +184,14 @@ export function assertVmvAdmin(
 
 /**
  * Asserts UnitAdmin (or VMVAdmin) access to a specific Unit.
- * Strictly blocks Seekers and UnitAdmins assigned only to other units.
+ * Strictly blocks Seekers, suspended/rejected/archived units, and cross-unit UnitAdmins.
  */
 export function assertUnitAdminAccess(
   context: ServerAuthorizationContext,
   unit: Pick<UnitRecord, "unitId" | "slug" | "status" | "isLegacyDefaultUnit">
 ): void {
   if (!context.session.isValid) {
-    const error = new Error("Session has been revoked or expired.");
+    const error = new Error("Session has expired.");
     (error as unknown as { status: number }).status = 401;
     throw error;
   }
@@ -215,7 +200,11 @@ export function assertUnitAdminAccess(
     return;
   }
 
-  if (unit.status === "SUSPENDED" || unit.status === "ARCHIVED") {
+  if (
+    unit.status === "SUSPENDED" ||
+    unit.status === "REJECTED" ||
+    unit.status === "ARCHIVED"
+  ) {
     const error = new Error(`Unit "${unit.slug}" is currently ${unit.status.toLowerCase()}.`);
     (error as unknown as { status: number }).status = 403;
     throw error;
@@ -241,7 +230,7 @@ export function assertUnitAdminAccess(
  */
 export function assertAdmin(
   userOrContext: VastSessionUser | ServerAuthorizationContext | null
-): asserts userOrContext is (VastSessionUser & { role: "VMV_ADMIN" | "UNIT_ADMIN" | "ADMIN" }) {
+): asserts userOrContext is VastSessionUser & { role: "VMV_ADMIN" | "UNIT_ADMIN" | "ADMIN" } {
   if (!userOrContext) {
     const error = new Error("Authentication required.");
     (error as unknown as { status: number }).status = 401;
@@ -250,7 +239,7 @@ export function assertAdmin(
 
   if ("platformRole" in userOrContext) {
     if (!userOrContext.session.isValid) {
-      const error = new Error("Session has been revoked or expired.");
+      const error = new Error("Session has expired.");
       (error as unknown as { status: number }).status = 401;
       throw error;
     }

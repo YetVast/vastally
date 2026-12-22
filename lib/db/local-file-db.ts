@@ -32,8 +32,6 @@ import {
 } from "./in-memory-vmv-store";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 import type {
-  SessionRevocationRecord,
-  UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
@@ -685,20 +683,12 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withReadStore((s) => s.getUnitByIdempotencyKey(idempotencyKey));
   }
 
-  saveIdempotencyKey(idempotencyKey: string, unitId: string) {
-    return this.withMutateStore((s) => s.saveIdempotencyKey(idempotencyKey, unitId));
-  }
-
   listUnits() {
     return this.withReadStore((s) => s.listUnits());
   }
 
-  saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord) {
-    return this.withMutateStore((s) => s.saveUnitAdminAssignment(assignment));
-  }
-
-  getUnitAdminAssignmentById(assignmentId: string) {
-    return this.withReadStore((s) => s.getUnitAdminAssignmentById(assignmentId));
+  listUnitsForUser(yvUserId: string, email: string | null) {
+    return this.withReadStore((s) => s.listUnitsForUser(yvUserId, email));
   }
 
   listUnitAdminAssignments(filter?: {
@@ -712,16 +702,15 @@ export class LocalFileVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.withReadStore((s) => s.listAssignmentsForUser(yvUserId, email));
   }
 
-  claimUnitAdminAssignment(assignmentId: string, yvUserId: string, expectedEmail: string) {
-    return this.withMutateStore((s) => s.claimUnitAdminAssignment(assignmentId, yvUserId, expectedEmail));
-  }
-
-  saveSessionRevocation(record: SessionRevocationRecord) {
-    return this.withMutateStore((s) => s.saveSessionRevocation(record));
-  }
-
-  getSessionRevocation(key: string) {
-    return this.withReadStore((s) => s.getSessionRevocation(key));
+  claimUnitAdminInUnit(
+    unitId: string,
+    yvUserId: string,
+    expectedEmail: string,
+    displayName?: string | null
+  ) {
+    return this.withMutateStore((s) =>
+      s.claimUnitAdminInUnit(unitId, yvUserId, expectedEmail, displayName)
+    );
   }
 
   clearAll() {

@@ -1,25 +1,27 @@
 import type {
-  SessionRevocationRecord,
+  EmbeddedUnitAdminRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
+import {
+  normalizeLoadedUnit,
+  prepareUnitDocumentForWrite,
+  sortUnitsDeterministic,
+  toUnitAdminAssignmentRecord,
+} from "./vmv-document-helpers";
 import type { IVmvControlPlaneStore } from "./vmv-types";
 
 export interface VmvControlPlaneSnapshot {
   units: Record<string, UnitRecord>;
-  unitSlugIndex: Record<string, string>;
-  unitAdmins: Record<string, UnitAdminAssignmentRecord>;
-  sessionRevocations: Record<string, SessionRevocationRecord>;
-  idempotencyKeys?: Record<string, string>;
 }
 
+/**
+ * In-memory single-collection (`vmv_units`) mirror strictly for unit tests and
+ * non-production local runs. Never used as a production fallback.
+ */
 export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
   private units = new Map<string, UnitRecord>();
-  private unitSlugIndex = new Map<string, string>(); // slug -> unitId
-  private unitAdmins = new Map<string, UnitAdminAssignmentRecord>();
-  private sessionRevocations = new Map<string, SessionRevocationRecord>();
-  private idempotencyKeys = new Map<string, string>(); // key -> unitId
   private mutexChain: Promise<void> = Promise.resolve();
 
   private runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -36,41 +38,14 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
       units: Object.fromEntries(
         Array.from(this.units.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
       ),
-      unitSlugIndex: Object.fromEntries(this.unitSlugIndex.entries()),
-      unitAdmins: Object.fromEntries(
-        Array.from(this.unitAdmins.entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
-      ),
-      sessionRevocations: Object.fromEntries(
-        Array.from(this.sessionRevocations.entries()).map(([k, v]) => [
-          k,
-          JSON.parse(JSON.stringify(v)),
-        ])
-      ),
-      idempotencyKeys: Object.fromEntries(this.idempotencyKeys.entries()),
     };
   }
 
   importSnapshot(data?: Partial<VmvControlPlaneSnapshot> | null): void {
     this.units.clear();
-    this.unitSlugIndex.clear();
-    this.unitAdmins.clear();
-    this.sessionRevocations.clear();
-    this.idempotencyKeys.clear();
-
     for (const [k, v] of Object.entries(data?.units || {})) {
-      this.units.set(k, JSON.parse(JSON.stringify(v)));
-    }
-    for (const [k, v] of Object.entries(data?.unitSlugIndex || {})) {
-      this.unitSlugIndex.set(k, v);
-    }
-    for (const [k, v] of Object.entries(data?.unitAdmins || {})) {
-      this.unitAdmins.set(k, JSON.parse(JSON.stringify(v)));
-    }
-    for (const [k, v] of Object.entries(data?.sessionRevocations || {})) {
-      this.sessionRevocations.set(k, JSON.parse(JSON.stringify(v)));
-    }
-    for (const [k, v] of Object.entries(data?.idempotencyKeys || {})) {
-      this.idempotencyKeys.set(k, v);
+      const normalized = normalizeLoadedUnit(k, v);
+      this.units.set(normalized.unitId, JSON.parse(JSON.stringify(normalized)));
     }
   }
 
@@ -82,24 +57,19 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     return this.runSerialized(() => {
       const normalizedSlug = unit.slug.trim().toLowerCase();
       if (this.units.has(unit.unitId)) {
-        return { created: false, reason: "UNIT_EXISTS" };
-      }
-      const existingBySlug = this.unitSlugIndex.get(normalizedSlug);
-      if (existingBySlug && this.units.has(existingBySlug)) {
-        return { created: false, reason: "SLUG_TAKEN" };
+        return { created: false, reason: "UNIT_EXISTS" as const };
       }
       for (const existing of this.units.values()) {
         if ((existing.slug || "").trim().toLowerCase() === normalizedSlug) {
-          return { created: false, reason: "SLUG_TAKEN" };
+          return { created: false, reason: "SLUG_TAKEN" as const };
         }
       }
-      const cloned: UnitRecord = JSON.parse(JSON.stringify({ ...unit, slug: normalizedSlug }));
-      this.units.set(cloned.unitId, cloned);
-      this.unitSlugIndex.set(normalizedSlug, cloned.unitId);
-      if (cloned.idempotencyKey) {
-        this.idempotencyKeys.set(cloned.idempotencyKey, cloned.unitId);
-      }
-      return { created: true, unit: JSON.parse(JSON.stringify(cloned)) };
+      const clean = prepareUnitDocumentForWrite({ ...unit, slug: normalizedSlug });
+      this.units.set(clean.unitId, JSON.parse(JSON.stringify(clean)));
+      return {
+        created: true,
+        unit: JSON.parse(JSON.stringify(normalizeLoadedUnit(clean.unitId, clean))),
+      };
     });
   }
 
@@ -108,53 +78,53 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
     updater: (existing: UnitRecord) => { updated: UnitRecord }
   ): Promise<UnitRecord> {
     return this.runSerialized(() => {
-      const existing = this.units.get(unitId);
-      if (!existing) {
+      const existingRaw = this.units.get(unitId);
+      if (!existingRaw) {
         const err = new Error("Unit not found.") as Error & { status?: number };
         err.status = 404;
         throw err;
       }
 
+      const existing = normalizeLoadedUnit(unitId, JSON.parse(JSON.stringify(existingRaw)));
       const { updated } = updater(JSON.parse(JSON.stringify(existing)));
-      if (updated.slug !== existing.slug) {
-        const conflictId = this.unitSlugIndex.get(updated.slug);
-        if (conflictId && conflictId !== unitId) {
-          const err = new Error(`Slug "${updated.slug}" is already allocated to another unit.`) as Error & {
-            status?: number;
-          };
-          err.status = 409;
-          throw err;
-        }
-        this.unitSlugIndex.delete(existing.slug);
-        this.unitSlugIndex.set(updated.slug, unitId);
-        for (const [assignId, assign] of this.unitAdmins.entries()) {
-          if (assign.unitId === unitId) {
-            this.unitAdmins.set(assignId, { ...assign, unitSlug: updated.slug });
+      const normalizedUpdatedSlug = updated.slug.trim().toLowerCase();
+
+      if (normalizedUpdatedSlug !== existing.slug.trim().toLowerCase()) {
+        for (const [otherId, other] of this.units.entries()) {
+          if (otherId !== unitId && other.slug.trim().toLowerCase() === normalizedUpdatedSlug) {
+            const err = new Error(
+              `Slug "${normalizedUpdatedSlug}" is already allocated to another unit.`
+            ) as Error & { status?: number };
+            err.status = 409;
+            throw err;
           }
         }
       }
 
-      const cloned: UnitRecord = JSON.parse(JSON.stringify(updated));
-      this.units.set(unitId, cloned);
-      return JSON.parse(JSON.stringify(cloned));
+      const clean = prepareUnitDocumentForWrite({
+        ...updated,
+        unitId: existing.unitId,
+        slug: normalizedUpdatedSlug,
+        createdAt: existing.createdAt,
+        createdByYvUserId: existing.createdByYvUserId,
+        createdByUserId: existing.createdByYvUserId,
+      });
+      this.units.set(existing.unitId, JSON.parse(JSON.stringify(clean)));
+      return JSON.parse(JSON.stringify(normalizeLoadedUnit(existing.unitId, clean)));
     });
   }
 
   async getUnitById(unitId: string): Promise<UnitRecord | null> {
     const unit = this.units.get(unitId);
-    return unit ? JSON.parse(JSON.stringify(unit)) : null;
+    return unit ? JSON.parse(JSON.stringify(normalizeLoadedUnit(unitId, unit))) : null;
   }
 
   async getUnitBySlug(slug: string): Promise<UnitRecord | null> {
     const normalized = slug.trim().toLowerCase();
-    const unitId = this.unitSlugIndex.get(normalized);
-    if (unitId) {
-      const found = await this.getUnitById(unitId);
-      if (found) return found;
-    }
-    for (const unit of this.units.values()) {
+    if (!normalized) return null;
+    for (const [docId, unit] of this.units.entries()) {
       if ((unit.slug || "").trim().toLowerCase() === normalized) {
-        return JSON.parse(JSON.stringify(unit));
+        return JSON.parse(JSON.stringify(normalizeLoadedUnit(docId, unit)));
       }
     }
     return null;
@@ -162,102 +132,157 @@ export class InMemoryVmvControlPlaneStore implements IVmvControlPlaneStore {
 
   async getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null> {
     if (!idempotencyKey) return null;
-    const unitId = this.idempotencyKeys.get(idempotencyKey);
-    if (!unitId) return null;
-    return this.getUnitById(unitId);
-  }
-
-  async saveIdempotencyKey(idempotencyKey: string, unitId: string): Promise<void> {
-    if (!idempotencyKey) return;
-    this.idempotencyKeys.set(idempotencyKey, unitId);
+    for (const [docId, unit] of this.units.entries()) {
+      if (unit.idempotencyKey === idempotencyKey) {
+        return JSON.parse(JSON.stringify(normalizeLoadedUnit(docId, unit)));
+      }
+    }
+    return null;
   }
 
   async listUnits(): Promise<UnitRecord[]> {
-    return Array.from(this.units.values())
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .map((u) => JSON.parse(JSON.stringify(u)));
+    const loaded = Array.from(this.units.entries()).map(([docId, unit]) =>
+      JSON.parse(JSON.stringify(normalizeLoadedUnit(docId, unit))) as UnitRecord
+    );
+    return sortUnitsDeterministic(loaded);
   }
 
-  async saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void> {
-    this.unitAdmins.set(assignment.assignmentId, JSON.parse(JSON.stringify(assignment)));
-  }
+  async listUnitsForUser(yvUserId: string, email: string | null): Promise<UnitRecord[]> {
+    const normalizedUid = yvUserId.trim().toLowerCase();
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    if (!normalizedUid && !normalizedEmail) return [];
 
-  async getUnitAdminAssignmentById(
-    assignmentId: string
-  ): Promise<UnitAdminAssignmentRecord | null> {
-    const rec = this.unitAdmins.get(assignmentId);
-    return rec ? JSON.parse(JSON.stringify(rec)) : null;
+    const matched: UnitRecord[] = [];
+    for (const [docId, raw] of this.units.entries()) {
+      const unit = normalizeLoadedUnit(docId, raw);
+      const hasActiveUid =
+        Boolean(normalizedUid) &&
+        (unit.activeUnitAdminUserIds || []).includes(normalizedUid);
+      const hasPendingEmail =
+        normalizedEmail !== null &&
+        (unit.pendingUnitAdminEmails || []).includes(normalizedEmail);
+      if (hasActiveUid || hasPendingEmail) {
+        matched.push(JSON.parse(JSON.stringify(unit)) as UnitRecord);
+      }
+    }
+    return sortUnitsDeterministic(matched);
   }
 
   async listUnitAdminAssignments(filter?: {
     unitId?: string;
     status?: UnitAdminAssignmentStatus;
   }): Promise<UnitAdminAssignmentRecord[]> {
-    let list = Array.from(this.unitAdmins.values());
-    if (filter?.unitId) {
-      list = list.filter((a) => a.unitId === filter.unitId);
+    const units = filter?.unitId
+      ? (() => {
+          const raw = this.units.get(filter.unitId);
+          return raw ? [normalizeLoadedUnit(filter.unitId, raw)] : [];
+        })()
+      : await this.listUnits();
+
+    const records: UnitAdminAssignmentRecord[] = [];
+    for (const unit of units) {
+      for (const entry of unit.unitAdmins || []) {
+        if (filter?.status && entry.status !== filter.status) continue;
+        records.push(toUnitAdminAssignmentRecord(unit, entry));
+      }
     }
-    if (filter?.status) {
-      list = list.filter((a) => a.status === filter.status);
-    }
-    return list
-      .sort((a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime())
-      .map((a) => JSON.parse(JSON.stringify(a)));
+    return records.sort(
+      (a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime()
+    );
   }
 
   async listAssignmentsForUser(
     yvUserId: string,
     email: string | null
   ): Promise<UnitAdminAssignmentRecord[]> {
+    const normalizedUid = yvUserId.trim().toLowerCase();
     const normalizedEmail = email ? email.trim().toLowerCase() : null;
-    return Array.from(this.unitAdmins.values())
-      .filter((a) => {
-        if (a.yvUserId) {
-          return a.yvUserId.toLowerCase() === yvUserId.toLowerCase();
+    if (!normalizedUid && !normalizedEmail) return [];
+
+    const units = await this.listUnitsForUser(yvUserId, email);
+    const records: UnitAdminAssignmentRecord[] = [];
+    for (const unit of units) {
+      for (const entry of unit.unitAdmins || []) {
+        const matchesUid =
+          Boolean(entry.yvUserId) &&
+          entry.yvUserId!.trim().toLowerCase() === normalizedUid;
+        const matchesPendingEmail =
+          !entry.yvUserId &&
+          Boolean(normalizedEmail) &&
+          entry.email.trim().toLowerCase() === normalizedEmail;
+        if (matchesUid || matchesPendingEmail) {
+          records.push(toUnitAdminAssignmentRecord(unit, entry));
         }
-        return Boolean(normalizedEmail && a.email.trim().toLowerCase() === normalizedEmail);
-      })
-      .map((a) => JSON.parse(JSON.stringify(a)));
-  }
-
-  async claimUnitAdminAssignment(
-    assignmentId: string,
-    yvUserId: string,
-    expectedEmail: string
-  ): Promise<UnitAdminAssignmentRecord | null> {
-    return this.runSerialized(() => {
-      const rec = this.unitAdmins.get(assignmentId);
-      if (!rec) return null;
-      if (
-        !rec.yvUserId &&
-        rec.email.trim().toLowerCase() === expectedEmail.trim().toLowerCase()
-      ) {
-        const updated: UnitAdminAssignmentRecord = {
-          ...rec,
-          yvUserId,
-          updatedAt: new Date().toISOString(),
-        };
-        this.unitAdmins.set(assignmentId, JSON.parse(JSON.stringify(updated)));
-        return JSON.parse(JSON.stringify(updated));
       }
-      return JSON.parse(JSON.stringify(rec));
+    }
+    return records;
+  }
+
+  async claimUnitAdminInUnit(
+    unitId: string,
+    yvUserId: string,
+    expectedEmail: string,
+    displayName?: string | null
+  ): Promise<UnitAdminAssignmentRecord | null> {
+    const normalizedEmail = expectedEmail.trim().toLowerCase();
+    const trimmedUid = yvUserId.trim();
+    if (!unitId || !trimmedUid || !normalizedEmail) return null;
+
+    return this.runSerialized(() => {
+      const raw = this.units.get(unitId);
+      if (!raw) return null;
+      const unit = normalizeLoadedUnit(unitId, raw);
+
+      const idx = unit.unitAdmins.findIndex(
+        (entry) =>
+          entry.status === "ACTIVE" &&
+          !entry.yvUserId &&
+          entry.email.trim().toLowerCase() === normalizedEmail
+      );
+      if (idx === -1) {
+        const existingUid = unit.unitAdmins.find(
+          (entry) =>
+            entry.yvUserId &&
+            entry.yvUserId.trim().toLowerCase() === trimmedUid.toLowerCase()
+        );
+        return existingUid ? toUnitAdminAssignmentRecord(unit, existingUid) : null;
+      }
+
+      const existingUidEntry = unit.unitAdmins.find(
+        (entry, i) =>
+          i !== idx &&
+          entry.yvUserId &&
+          entry.yvUserId.trim().toLowerCase() === trimmedUid.toLowerCase()
+      );
+      if (existingUidEntry) {
+        return toUnitAdminAssignmentRecord(unit, existingUidEntry);
+      }
+
+      const now = new Date().toISOString();
+      const prev = unit.unitAdmins[idx];
+      const claimed: EmbeddedUnitAdminRecord = {
+        ...prev,
+        yvUserId: trimmedUid,
+        displayName:
+          displayName && displayName.trim()
+            ? displayName.trim()
+            : prev.displayName || normalizedEmail,
+        updatedAt: now,
+      };
+      const nextAdmins = [...unit.unitAdmins];
+      nextAdmins[idx] = claimed;
+
+      const nextUnit = prepareUnitDocumentForWrite({
+        ...unit,
+        unitAdmins: nextAdmins,
+        updatedAt: now,
+      });
+      this.units.set(unitId, JSON.parse(JSON.stringify(nextUnit)));
+      return toUnitAdminAssignmentRecord(nextUnit, claimed);
     });
-  }
-
-  async saveSessionRevocation(record: SessionRevocationRecord): Promise<void> {
-    this.sessionRevocations.set(record.key, JSON.parse(JSON.stringify(record)));
-  }
-
-  async getSessionRevocation(key: string): Promise<SessionRevocationRecord | null> {
-    const rec = this.sessionRevocations.get(key);
-    return rec ? JSON.parse(JSON.stringify(rec)) : null;
   }
 
   async clearAll(): Promise<void> {
     this.units.clear();
-    this.unitSlugIndex.clear();
-    this.unitAdmins.clear();
-    this.sessionRevocations.clear();
-    this.idempotencyKeys.clear();
   }
 }

@@ -1,133 +1,31 @@
-import { getVmvControlPlaneStore, isVmvControlPlanePersistenceConfigured } from "@/lib/db";
 import type { SessionValidityInfo, VastSessionUser } from "@/types/user";
 
-export async function revokeSessionById(
-  sessionId: string,
-  reason = "user_sign_out",
-  yvUserId?: string,
-  expiresAt?: string
-): Promise<void> {
-  if (!sessionId) return;
-  if (!isVmvControlPlanePersistenceConfigured()) {
-    console.warn(
-      "Skipping persistent session revocation write because VMV control-plane Firestore is not configured."
-    );
-    return;
-  }
-  const now = new Date().toISOString();
-  await getVmvControlPlaneStore().saveSessionRevocation({
-    key: `session:${sessionId}`,
-    kind: "SESSION",
-    sessionId,
-    ...(yvUserId ? { yvUserId } : {}),
-    revokedAt: now,
-    ...(expiresAt ? { expiresAt } : {}),
-    reason,
-  });
-}
-
-export async function revokeAllUserSessionsBefore(
-  yvUserId: string,
-  reason = "admin_revocation"
-): Promise<void> {
-  if (!yvUserId) return;
-  if (!isVmvControlPlanePersistenceConfigured()) {
-    console.warn(
-      "Skipping persistent user revocation write because VMV control-plane Firestore is not configured."
-    );
-    return;
-  }
-  const now = new Date().toISOString();
-  await getVmvControlPlaneStore().saveSessionRevocation({
-    key: `user:${yvUserId.toLowerCase()}`,
-    kind: "USER_BEFORE",
-    yvUserId,
-    revokedAt: now,
-    revokedBefore: now,
-    reason,
-  });
-}
-
+/**
+ * Pure, stateless Yet Vast Auth session claim evaluator.
+ *
+ * Architectural invariant:
+ * - VMV does NOT maintain a Firestore session-revocation or VMV Admin session collection.
+ * - Yet Vast Auth owns session issuance, expiry, logout, and multi-session/account-switching.
+ * - Zero database, Firestore, or Firebase Admin SDK imports.
+ */
 export async function evaluateSessionValidity(
   user: VastSessionUser & { iat?: number; exp?: number }
 ): Promise<SessionValidityInfo> {
   const sessionId = user.sessionId || user.assertionJti || "legacy-session";
-  const issuedAtMs = typeof user.iat === "number" ? user.iat * 1000 : Date.parse(user.authenticatedAt) || Date.now();
-  const expiresAtMs = typeof user.exp === "number" ? user.exp * 1000 : issuedAtMs + 7 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const issuedAtMs =
+    typeof user.iat === "number"
+      ? user.iat * 1000
+      : Date.parse(user.authenticatedAt) || nowMs;
+  const expiresAtMs =
+    typeof user.exp === "number"
+      ? user.exp * 1000
+      : issuedAtMs + 7 * 24 * 60 * 60 * 1000;
   const issuedAt = new Date(issuedAtMs).toISOString();
   const expiresAt = new Date(expiresAtMs).toISOString();
-
-  // Do not let absent VMV Firestore credentials invalidate an already-verified
-  // Yet Vast Auth session cookie. When VMV control-plane persistence IS configured,
-  // persistent session and user revocations are enforced strictly below.
-  if (!isVmvControlPlanePersistenceConfigured()) {
-    return {
-      sessionId,
-      assertionJti: user.assertionJti,
-      authKind: user.authKind,
-      issuedAt,
-      expiresAt,
-      isValid: true,
-      revoked: false,
-    };
-  }
-
-  let store;
-  try {
-    store = getVmvControlPlaneStore();
-  } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === "FIRESTORE_UNAVAILABLE") {
-      console.warn(
-        "VMV control-plane persistence unavailable during session revocation check; accepting verified signed session cookie:",
-        err instanceof Error ? err.message : String(err)
-      );
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: true,
-        revoked: false,
-      };
-    }
-    throw err;
-  }
-
-  if (user.sessionId) {
-    const sessionRec = await store.getSessionRevocation(`session:${user.sessionId}`);
-    if (sessionRec) {
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: false,
-        revoked: true,
-        revocationReason: sessionRec.reason || "session_revoked",
-      };
-    }
-  }
-
-  const userRec = await store.getSessionRevocation(`user:${user.yvUserId.toLowerCase()}`);
-  if (userRec?.revokedBefore) {
-    const revokedBeforeMs = Date.parse(userRec.revokedBefore);
-    const authTimeMs = Date.parse(user.authenticatedAt) || issuedAtMs;
-    if (!Number.isNaN(revokedBeforeMs) && authTimeMs <= revokedBeforeMs) {
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: false,
-        revoked: true,
-        revocationReason: userRec.reason || "user_access_revoked",
-      };
-    }
-  }
+  // Real signed session cookies always carry `exp` (also enforced in verifySessionToken).
+  // Only mark expired when an explicit numeric `exp` claim is present and elapsed.
+  const isExpired = typeof user.exp === "number" && user.exp * 1000 <= nowMs;
 
   return {
     sessionId,
@@ -135,7 +33,8 @@ export async function evaluateSessionValidity(
     authKind: user.authKind,
     issuedAt,
     expiresAt,
-    isValid: true,
+    isValid: !isExpired,
     revoked: false,
+    ...(isExpired ? { revocationReason: "session_expired" } : {}),
   };
 }

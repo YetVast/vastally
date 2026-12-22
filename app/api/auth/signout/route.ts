@@ -1,11 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveTrustedAppOrigin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
-import {
-  OAUTH_COOKIE_NAME,
-  SESSION_COOKIE_NAME,
-  verifySessionToken,
-} from "@/lib/auth/session";
-import { revokeSessionById } from "@/lib/auth/revocation";
+import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 
 async function handleSignOut(request: NextRequest) {
   let origin: string;
@@ -13,19 +8,6 @@ async function handleSignOut(request: NextRequest) {
     origin = await resolveTrustedAppOrigin(request.nextUrl.origin);
   } catch {
     origin = request.nextUrl.origin;
-  }
-
-  const rawSession = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (rawSession) {
-    const parsed = verifySessionToken(rawSession);
-    if (parsed?.sessionId) {
-      await revokeSessionById(
-        parsed.sessionId,
-        "user_sign_out",
-        parsed.yvUserId,
-        new Date(parsed.exp * 1000).toISOString()
-      ).catch(() => {});
-    }
   }
 
   const returnTo =

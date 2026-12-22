@@ -20,7 +20,6 @@ import {
 } from "@/lib/db";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import { revokeSessionById } from "@/lib/auth/revocation";
 import {
   OAUTH_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -46,6 +45,14 @@ vi.mock("@/lib/db/firebase-registry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/db/firebase-registry")>();
   return {
     ...actual,
+    getVmvFirebaseApp: vi.fn(() => {
+      firebaseInitSpy();
+      throw new Error("getVmvFirebaseApp must not be called during login");
+    }),
+    getVmvFirestore: vi.fn(() => {
+      firebaseInitSpy();
+      throw new Error("getVmvFirestore must not be called during login");
+    }),
     getDefaultFirestore: vi.fn(() => {
       firebaseInitSpy();
       throw new Error("getDefaultFirestore must not be called during login");
@@ -115,14 +122,14 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     const callbackRes = await callbackGet(
       new NextRequest(
         `${APP_ORIGIN}/api/auth/callback?code=${encodeURIComponent(rawCode)}&state=${encodeURIComponent(
-          authUrl.searchParams.get("state")!,
+          authUrl.searchParams.get("state")!
         )}`,
         {
           headers: {
             cookie: `${OAUTH_COOKIE_NAME}=${encodeURIComponent(oauthCookieRaw)}`,
           },
-        },
-      ),
+        }
+      )
     );
 
     const sessionCookieHeader = callbackRes.headers.get("set-cookie") ?? "";
@@ -145,6 +152,9 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       NEXT_PUBLIC_APP_ORIGIN: APP_ORIGIN,
       YETVAST_VMV_ADMIN_USER_ID: VMV_ADMIN_ID,
     };
+    delete process.env.VMV_FIREBASE_PROJECT_ID;
+    delete process.env.VMV_FIREBASE_CLIENT_EMAIL;
+    delete process.env.VMV_FIREBASE_PRIVATE_KEY;
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.FIREBASE_CLIENT_EMAIL;
     delete process.env.FIREBASE_PRIVATE_KEY;
@@ -174,7 +184,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
 
     const reg = await sessions.requestApplicationRegistration(
       { applicationName: "VMV Production", primaryUrl: APP_ORIGIN },
-      owner,
+      owner
     );
     await sessions.verifyDomainOwnership(reg.applicationId);
     const approved = await sessions.approveApplication(reg.applicationId, owner, "Approved");
@@ -199,7 +209,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
             enabledProviders: resolved.application.enabledProviders,
             status: resolved.application.status,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
+          { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
       if (url.pathname === "/api/token") {
@@ -239,8 +249,10 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
 
   it("completes first-time and returning VMVAdmin login, logout, and re-login with zero Firebase credentials or initialization", async () => {
     expect(isVmvControlPlanePersistenceConfigured()).toBe(false);
-    // Unit persistence itself MUST still fail closed in production without Firebase
-    expect(() => getVmvControlPlaneStore()).toThrow(/Production Firestore persistence is not configured/i);
+    // Unit persistence itself MUST still fail closed in production without VMV Firebase credentials
+    expect(() => getVmvControlPlaneStore()).toThrow(
+      /Production VMV Firestore persistence is not configured/i
+    );
     expect(firebaseInitSpy).not.toHaveBeenCalled();
 
     // 1. First-time login as VMVAdmin -> succeeds, sets secure cookie, redirects to /vmv-admin
@@ -270,7 +282,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     // 3. /vmv-admin renders cleanly with signed-in VMVAdmin and explicit persistence notice (no empty-state disguise, no auth redirect)
     const vmvHtml = renderToStaticMarkup(await VmvAdminUnitsPage());
     expect(vmvHtml).toContain("Unable to Load Units:");
-    expect(vmvHtml).toContain("Production Firestore persistence is not configured.");
+    expect(vmvHtml).toContain("Production VMV Firestore persistence is not configured.");
     expect(vmvHtml).not.toContain("No matrimony units configured yet.");
 
     // 4. Logout clears cookies cleanly without Firebase error
@@ -278,7 +290,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       new NextRequest(`${APP_ORIGIN}/api/auth/signout`, {
         method: "POST",
         headers: { cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(first.rawSessionToken!)}` },
-      }),
+      })
     );
     expect(signOutRes.status).toBe(307);
     expect(signOutRes.headers.get("location")).toBe(`${APP_ORIGIN}/`);
@@ -313,44 +325,69 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     expect(firebaseInitSpy).not.toHaveBeenCalled();
   });
 
-  it("preserves UnitAdmin resolution and strict session revocation when VMV control-plane store IS configured", async () => {
+  it("completes OAuth callback without touching VMV persistence, then resolves embedded UnitAdmin role independently", async () => {
     const vmvStore = new InMemoryVmvControlPlaneStore();
-    await vmvStore.saveUnitAdminAssignment({
-      assignmentId: "UADM_TEST_1",
-      unitId: "unit_demo_1",
-      unitSlug: "demo-1",
-      yvUserId: null,
-      email: "unitadmin@example.test",
-      displayName: "Unit Admin",
+    await vmvStore.createUnitAtomic({
+      unitId: "demo_one_unit2026Dec22100000",
+      slug: "demo-1",
+      name: "Demo One",
+      displayName: "Demo One",
+      unitAdmins: [
+        {
+          yvUserId: null,
+          email: "unitadmin@example.test",
+          displayName: "Unit Admin",
+          status: "ACTIVE",
+          assignedAt: "2026-12-22T10:00:00.000Z",
+          assignedByYvUserId: VMV_ADMIN_ID,
+          updatedAt: "2026-12-22T10:00:00.000Z",
+        },
+      ],
+      unitAdminEmails: ["unitadmin@example.test"],
       status: "ACTIVE",
-      assignedByUserId: VMV_ADMIN_ID,
-      assignedByName: "Primary Admin",
-      assignedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      theme: {},
+      features: {
+        publicFeedEnabled: true,
+        seekerOnboardingEnabled: true,
+        addProfileEnabled: true,
+        documentSubmissionsEnabled: true,
+        githubStorageEnabled: true,
+      },
+      dataStoreConfig: {
+        mode: "unit_scoped_firestore",
+        provisioningStatus: "READY",
+      },
+      createdAt: "2026-12-22T10:00:00.000Z",
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      createdByYvUserId: VMV_ADMIN_ID,
+      createdByUserId: VMV_ADMIN_ID,
     });
     setVmvControlPlaneStoreForTesting(vmvStore);
+    const listSpy = vi.spyOn(vmvStore, "listAssignmentsForUser");
     expect(isVmvControlPlanePersistenceConfigured()).toBe(true);
 
+    // OAuth callback must NOT query VMV persistence even when configured
     const res = await runFullLogin({
       yvUserId: "yv_unit_admin_01",
       email: "unitadmin@example.test",
       displayName: "Unit Admin",
     });
     expect(res.callbackRes.status).toBe(307);
-    expect(res.callbackRes.headers.get("location")).toBe(`${APP_ORIGIN}/unitadmin`);
+    expect(res.callbackRes.headers.get("location")).toBe(`${APP_ORIGIN}/`);
+    expect(listSpy).not.toHaveBeenCalled();
 
     const parsed = verifySessionToken(res.rawSessionToken!);
-    expect(parsed?.role).toBe("UNIT_ADMIN");
+    expect(parsed?.role).toBe("SEEKER");
 
+    // Subsequent VMV app context resolution independently claims & resolves UnitAdmin role
     mockCookieSession.user = parsed;
     const activeCtx = await resolveServerAuthContext();
+    expect(listSpy).toHaveBeenCalledTimes(1);
     expect(activeCtx.context?.platformRole).toBe("UNIT_ADMIN");
-    expect(activeCtx.context?.assignedUnitIds).toEqual(["unit_demo_1"]);
+    expect(activeCtx.context?.assignedUnitIds).toEqual(["demo_one_unit2026Dec22100000"]);
 
-    // Revoking session MUST immediately invalidate session when store IS configured
-    await revokeSessionById(parsed!.sessionId!, "user_sign_out", parsed!.yvUserId);
-    const revokedCtx = await resolveServerAuthContext();
-    expect(revokedCtx.sessionRevoked).toBe(true);
-    expect(revokedCtx.context).toBeNull();
+    // Verify embedded UnitAdmin record claimed the verified yvUserId inside the same unit doc
+    const updatedUnit = await vmvStore.getUnitById("demo_one_unit2026Dec22100000");
+    expect(updatedUnit?.unitAdmins[0]?.yvUserId).toBe("yv_unit_admin_01");
   });
 });

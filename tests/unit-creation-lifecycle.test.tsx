@@ -273,22 +273,24 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     expect(await vmvStore.listUnits()).toHaveLength(2);
   });
 
-  it("reclaims orphaned slug index entries cleanly inside createUnitAtomic", async () => {
-    const orphanSlug = "orphaned-slug-entry";
-    // Simulate orphaned slug index entry pointing to a nonexistent unitId
-    vmvStore.importSnapshot({
-      units: {},
-      unitSlugIndex: { [orphanSlug]: "unit_deleted_ghost_123" },
-      unitAdmins: {},
-      sessionRevocations: {},
-    });
-
-    const created = await vmvStore.createUnitAtomic({
-      unitId: "unit_reclaimed_456",
-      slug: orphanSlug,
-      name: "Reclaimed Unit",
-      displayName: "Reclaimed Unit",
-      unitAdminEmails: ["reclaimed@example.test"],
+  it("enforces atomic slug uniqueness directly on vmv_units without a separate slug-index collection", async () => {
+    const firstUnit = await vmvStore.createUnitAtomic({
+      unitId: "unique_alpha_unit2026Dec22100000",
+      slug: "unique-alpha-slug",
+      name: "Unique Alpha",
+      displayName: "Unique Alpha",
+      unitAdmins: [
+        {
+          yvUserId: null,
+          email: "alpha@example.test",
+          displayName: "Alpha",
+          status: "ACTIVE",
+          assignedAt: "2026-12-22T10:00:00.000Z",
+          assignedByYvUserId: "yv_lifecycle_admin",
+          updatedAt: "2026-12-22T10:00:00.000Z",
+        },
+      ],
+      unitAdminEmails: ["alpha@example.test"],
       status: "PENDING_SETUP",
       theme: {},
       features: {
@@ -303,13 +305,74 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
         githubRepoName: DATA_REPO_NAME,
         provisioningStatus: "PROVISIONING_PENDING",
       },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: "2026-12-22T10:00:00.000Z",
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      createdByYvUserId: "yv_lifecycle_admin",
       createdByUserId: "yv_lifecycle_admin",
     });
+    expect(firstUnit.created).toBe(true);
 
-    expect(created.created).toBe(true);
-    expect((await vmvStore.getUnitBySlug(orphanSlug))?.unitId).toBe("unit_reclaimed_456");
+    const dupSlug = await vmvStore.createUnitAtomic({
+      unitId: "unique_beta_unit2026Dec22100001",
+      slug: "unique-alpha-slug",
+      name: "Unique Beta",
+      displayName: "Unique Beta",
+      unitAdmins: [],
+      unitAdminEmails: [],
+      status: "PENDING_SETUP",
+      theme: {},
+      features: {
+        publicFeedEnabled: true,
+        seekerOnboardingEnabled: true,
+        addProfileEnabled: true,
+        documentSubmissionsEnabled: true,
+        githubStorageEnabled: true,
+      },
+      dataStoreConfig: {
+        mode: "unit_scoped_firestore",
+        githubRepoName: DATA_REPO_NAME,
+        provisioningStatus: "PROVISIONING_PENDING",
+      },
+      createdAt: "2026-12-22T10:00:01.000Z",
+      updatedAt: "2026-12-22T10:00:01.000Z",
+      createdByYvUserId: "yv_lifecycle_admin",
+      createdByUserId: "yv_lifecycle_admin",
+    });
+    expect(dupSlug.created).toBe(false);
+    expect(dupSlug.reason).toBe("SLUG_TAKEN");
+
+    // Same unitId collision must never overwrite existing document
+    const dupId = await vmvStore.createUnitAtomic({
+      unitId: "unique_alpha_unit2026Dec22100000",
+      slug: "different-slug",
+      name: "Overwrite Attempt",
+      displayName: "Overwrite Attempt",
+      unitAdmins: [],
+      unitAdminEmails: [],
+      status: "PENDING_SETUP",
+      theme: {},
+      features: {
+        publicFeedEnabled: true,
+        seekerOnboardingEnabled: true,
+        addProfileEnabled: true,
+        documentSubmissionsEnabled: true,
+        githubStorageEnabled: true,
+      },
+      dataStoreConfig: {
+        mode: "unit_scoped_firestore",
+        githubRepoName: DATA_REPO_NAME,
+        provisioningStatus: "PROVISIONING_PENDING",
+      },
+      createdAt: "2026-12-22T10:00:00.000Z",
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      createdByYvUserId: "yv_lifecycle_admin",
+      createdByUserId: "yv_lifecycle_admin",
+    });
+    expect(dupId.created).toBe(false);
+    expect(dupId.reason).toBe("UNIT_EXISTS");
+    expect((await vmvStore.getUnitById("unique_alpha_unit2026Dec22100000"))?.name).toBe(
+      "Unique Alpha"
+    );
   });
 
   it("resumes partial-failure unit via same idempotencyKey without losing persisted work", async () => {
@@ -396,13 +459,18 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     resetAllStoresForTesting();
     const { getVmvControlPlaneStore } = await import("@/lib/db");
     const prevNodeEnv = process.env.NODE_ENV;
+    delete process.env.VMV_FIREBASE_PROJECT_ID;
+    delete process.env.VMV_FIREBASE_CLIENT_EMAIL;
+    delete process.env.VMV_FIREBASE_PRIVATE_KEY;
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.FIREBASE_CLIENT_EMAIL;
     delete process.env.FIREBASE_PRIVATE_KEY;
     delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
     (process.env as Record<string, string | undefined>).NODE_ENV = "production";
     try {
-      expect(() => getVmvControlPlaneStore()).toThrow(/Production Firestore persistence is not configured/i);
+      expect(() => getVmvControlPlaneStore()).toThrow(
+        /Production VMV Firestore persistence is not configured/i
+      );
     } finally {
       (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
     }

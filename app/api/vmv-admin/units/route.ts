@@ -34,7 +34,11 @@ export async function POST(request: NextRequest) {
 
   let body: CreateUnitInput;
   try {
-    body = (await request.json()) as CreateUnitInput;
+    const rawBody = (await request.json()) as CreateUnitInput & { unitId?: unknown };
+    // Never accept a client-supplied unitId on unit creation.
+    const { unitId: _ignoredClientUnitId, ...sanitizedInput } = rawBody;
+    void _ignoredClientUnitId;
+    body = sanitizedInput;
   } catch {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }

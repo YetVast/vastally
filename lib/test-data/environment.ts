@@ -123,13 +123,22 @@ export function inspectTestDataEnvironment(): TestDataEnvironmentStatus {
   }
 
   const firebaseProjectId = (
+    process.env.VMV_FIREBASE_PROJECT_ID ||
     process.env.FIREBASE_PROJECT_ID ||
     process.env.GOOGLE_CLOUD_PROJECT ||
     process.env.GCLOUD_PROJECT ||
     ""
   ).trim();
-  const firebaseClientEmail = (process.env.FIREBASE_CLIENT_EMAIL || "").trim();
-  const firebasePrivateKey = (process.env.FIREBASE_PRIVATE_KEY || "").trim();
+  const firebaseClientEmail = (
+    process.env.VMV_FIREBASE_CLIENT_EMAIL ||
+    process.env.FIREBASE_CLIENT_EMAIL ||
+    ""
+  ).trim();
+  const firebasePrivateKey = (
+    process.env.VMV_FIREBASE_PRIVATE_KEY ||
+    process.env.FIREBASE_PRIVATE_KEY ||
+    ""
+  ).trim();
   const googleAppCreds = (process.env.GOOGLE_APPLICATION_CREDENTIALS || "").trim();
   const firebaseStorageBucket = (process.env.FIREBASE_STORAGE_BUCKET || "").trim();
   const emulatorHost = (process.env.FIRESTORE_EMULATOR_HOST || "").trim();

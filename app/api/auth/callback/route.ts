@@ -4,7 +4,7 @@ import {
   resolveTrustedAppOrigin,
   sanitizeRelativeReturnTo,
 } from "@/lib/auth/oauth";
-import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
+import { resolveUserRole } from "@/lib/auth/admin-identity";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
 import crypto from "crypto";
 
@@ -113,10 +113,10 @@ export async function GET(request: NextRequest) {
       return redirectWithError("Only Google authentication is supported.");
     }
 
-    const { platformRole, activeAssignments } = await resolvePlatformRoleAndUnits(
-      assertion.yvUserId,
-      assertion.email ?? null
-    );
+    // Resolve only the pure env-configured VMV Admin identity during OAuth callback.
+    // Never initialize Firebase or query `vmv_units` inside the Yet Vast Auth login flow;
+    // UnitAdmin assignments are resolved independently when VMV application data is needed.
+    const platformRole = resolveUserRole(assertion.yvUserId);
     const sessionId = crypto.randomBytes(16).toString("hex");
     const sessionToken = signSessionToken({
       yvUserId: assertion.yvUserId,
@@ -136,12 +136,8 @@ export async function GET(request: NextRequest) {
         : null;
 
     let targetUrl = safeReturnTo || "/";
-    if (!safeReturnTo) {
-      if (platformRole === "VMV_ADMIN") {
-        targetUrl = "/vmv-admin";
-      } else if (platformRole === "UNIT_ADMIN" && activeAssignments[0]?.unitId) {
-        targetUrl = "/unitadmin";
-      }
+    if (!safeReturnTo && platformRole === "VMV_ADMIN") {
+      targetUrl = "/vmv-admin";
     }
     const response = NextResponse.redirect(new URL(targetUrl, origin));
 

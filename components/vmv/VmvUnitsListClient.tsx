@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -13,7 +13,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { GitHubConnectionStatusDto } from "@/types/seeker";
-import type { UnitRecord } from "@/types/vmv";
+import type { UnitRecord, UnitStatus } from "@/types/vmv";
 import styles from "./VmvAdmin.module.css";
 
 interface VmvUnitsListClientProps {
@@ -27,7 +27,7 @@ interface VmvUnitsListClientProps {
 function badgeClassForStatus(status: UnitRecord["status"]): string {
   if (status === "ACTIVE") return styles.badgeSuccess;
   if (status === "PENDING_SETUP") return styles.badgeWarning;
-  if (status === "SUSPENDED") return styles.badgeDanger;
+  if (status === "SUSPENDED" || status === "REJECTED") return styles.badgeDanger;
   return styles.badgeNeutral;
 }
 
@@ -67,6 +67,8 @@ export function VmvUnitsListClient({
   const [unitsError, setUnitsError] = useState(initialUnitsError);
   const [isLoadingUnits, setIsLoadingUnits] = useState(false);
   const [resumingUnitId, setResumingUnitId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | UnitStatus>("ALL");
 
   const [storageStatus, setStorageStatus] =
     useState<GitHubConnectionStatusDto>(initialGitHubStatus);
@@ -78,6 +80,26 @@ export function VmvUnitsListClient({
   const canInitializeStorage =
     storageStatus.connectionStatus === "REPO_MISSING" &&
     Boolean(storageStatus.policy?.requiredCapabilities.repositoryCreate);
+
+  const filteredUnits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return units.filter((unit) => {
+      if (statusFilter !== "ALL" && unit.status !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const inName = unit.name.toLowerCase().includes(q);
+      const inSlug = unit.slug.toLowerCase().includes(q);
+      const inId = unit.unitId.toLowerCase().includes(q);
+      const inEmails = (unit.unitAdminEmails || []).some((e) => e.toLowerCase().includes(q));
+      const inAdminIds = (unit.unitAdmins || []).some(
+        (a) =>
+          (a.yvUserId && a.yvUserId.toLowerCase().includes(q)) ||
+          a.email.toLowerCase().includes(q)
+      );
+      return inName || inSlug || inId || inEmails || inAdminIds;
+    });
+  }, [units, searchQuery, statusFilter]);
 
   const handleRefreshUnits = async () => {
     if (isLoadingUnits) return;
@@ -122,7 +144,7 @@ export function VmvUnitsListClient({
           prev.map((u) => (u.unitId === unitId ? (data.unit as UnitRecord) : u))
         );
       }
-      setActionSuccess("Unit provisioning completed and unit is now active.");
+      setActionSuccess("Unit provisioning completed.");
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "Failed to resume unit provisioning."
@@ -249,6 +271,34 @@ export function VmvUnitsListClient({
         </div>
       )}
 
+      {units.length > 0 && !unitsError && (
+        <div className={styles.toolbar} role="search" aria-label="Filter units">
+          <div className={styles.searchInputWrap}>
+            <input
+              type="search"
+              aria-label="Search units by name, slug, Unit ID, or UnitAdmin"
+              className={styles.input}
+              placeholder="Search by unit name, slug, Unit ID, or UnitAdmin..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <select
+            aria-label="Filter by unit status"
+            className={`${styles.select} ${styles.selectFilter}`}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as "ALL" | UnitStatus)}
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="PENDING_SETUP">PENDING_SETUP</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="SUSPENDED">SUSPENDED</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="ARCHIVED">ARCHIVED</option>
+          </select>
+        </div>
+      )}
+
       {isLoadingUnits ? (
         <section className={styles.card} aria-busy="true">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
@@ -284,13 +334,24 @@ export function VmvUnitsListClient({
             </p>
           </div>
         </section>
+      ) : filteredUnits.length === 0 ? (
+        <section className={styles.card}>
+          <p className={styles.emptyText}>
+            No units match the current search or status filter.
+          </p>
+        </section>
       ) : (
         <section className={styles.unitListGrid} aria-label="Matrimony units">
-          {units.map((unit) => {
+          {filteredUnits.map((unit) => {
             const needsResume =
               unit.status === "PENDING_SETUP" ||
               unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING";
             const detailsHref = `/vmv-admin/editunit/${encodeURIComponent(unit.unitId)}`;
+            const adminCount = (unit.unitAdmins || []).filter((a) => a.status === "ACTIVE").length;
+            const provisioningStage =
+              unit.provisioningState?.stage ||
+              unit.dataStoreConfig?.provisioningStatus ||
+              "UNKNOWN";
             return (
               <div key={unit.unitId} className={styles.unitCardLink}>
                 <Link
@@ -305,15 +366,28 @@ export function VmvUnitsListClient({
                       {unit.status}
                     </span>
                   </div>
+                  <div className={styles.unitMetaRow}>
+                    <span>
+                      <strong>Unit ID:</strong>{" "}
+                      <code className={styles.monoCode}>{unit.unitId}</code>
+                    </span>
+                    <span>
+                      <strong>Provisioning:</strong>{" "}
+                      <code className={styles.monoCode}>{provisioningStage}</code>
+                    </span>
+                    <span>
+                      <strong>Active UnitAdmins:</strong> {adminCount}
+                    </span>
+                  </div>
                   <p className={styles.unitCardEmails}>
                     <strong>UnitAdmins:</strong>{" "}
                     {unit.unitAdminEmails && unit.unitAdminEmails.length > 0
                       ? unit.unitAdminEmails.join(", ")
-                      : "No UnitAdmin email configured"}
+                      : "No active UnitAdmin configured"}
                     {unit.unitAdminPhone ? ` · Phone: ${unit.unitAdminPhone}` : ""}
                   </p>
                   {needsResume && unit.provisioningState?.lastError && (
-                    <p style={{ margin: "0.25rem 0 0", fontSize: "0.8rem", color: "var(--danger)" }}>
+                    <p style={{ margin: "0.25rem 0 0", fontSize: "0.8rem", color: "var(--destructive)" }}>
                       Provisioning pending: {unit.provisioningState.lastError}
                     </p>
                   )}

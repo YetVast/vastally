@@ -1,38 +1,70 @@
 import type {
-  SessionRevocationRecord,
+  EmbeddedUnitAdminRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
+import { getVmvFirestore } from "./firebase-registry";
+import {
+  normalizeLoadedUnit,
+  prepareUnitDocumentForWrite,
+  sortUnitsDeterministic,
+  toUnitAdminAssignmentRecord,
+} from "./vmv-document-helpers";
 import type { IVmvControlPlaneStore } from "./vmv-types";
-import { getDefaultFirestore } from "./firebase-registry";
 
-function stripUndefinedDeep<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
+export const VMV_UNITS_COLLECTION = "vmv_units" as const;
+
+function wrapFirestoreError(err: unknown): Error {
+  if (err && typeof err === "object") {
+    const status = (err as { status?: number }).status;
+    const code = (err as { code?: string | number }).code;
+    if (status === 400 || status === 403 || status === 404 || status === 409 || status === 503) {
+      return err instanceof Error ? err : new Error(String(err));
     }
-    return out as T;
+    // Common gRPC/Firestore unavailability & credential codes
+    const unavailableCodes = new Set<string | number>([
+      2, // UNKNOWN
+      4, // DEADLINE_EXCEEDED
+      7, // PERMISSION_DENIED
+      8, // RESOURCE_EXHAUSTED
+      13, // INTERNAL
+      14, // UNAVAILABLE
+      16, // UNAUTHENTICATED
+      "UNAVAILABLE",
+      "DEADLINE_EXCEEDED",
+      "PERMISSION_DENIED",
+      "UNAUTHENTICATED",
+      "RESOURCE_EXHAUSTED",
+      "FIRESTORE_UNAVAILABLE",
+    ]);
+    if (code !== undefined && unavailableCodes.has(code)) {
+      const wrapped = new Error(
+        `VMV Firestore is currently unavailable: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        { cause: err }
+      ) as Error & { status?: number; code?: string };
+      wrapped.status = 503;
+      wrapped.code = "FIRESTORE_UNAVAILABLE";
+      return wrapped;
+    }
   }
-  return value;
+  return err instanceof Error ? err : new Error(String(err));
 }
 
+/**
+ * Single-collection Firestore control-plane store for VMV.
+ *
+ * Uses EXCLUSIVELY the `vmv_units` collection with exactly one document per unit.
+ * Firebase Admin initialization is deferred until an actual persistence operation executes
+ * — constructing this class never initializes Firebase.
+ */
 export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
-  private db: FirebaseFirestore.Firestore;
-  private readonly unitsCol = "vmv_units";
-  private readonly slugIndexCol = "vmv_unit_slug_index";
-  private readonly unitAdminsCol = "vmv_unit_admins";
-  private readonly revocationsCol = "vmv_revoked_sessions";
-  private readonly idempotencyCol = "vmv_unit_idempotency";
+  private readonly unitsCol = VMV_UNITS_COLLECTION;
 
-  constructor() {
-    this.db = getDefaultFirestore();
+  private getDb(): FirebaseFirestore.Firestore {
+    return getVmvFirestore();
   }
 
   async createUnitAtomic(unit: UnitRecord): Promise<{
@@ -40,274 +72,306 @@ export class FirestoreVmvControlPlaneStore implements IVmvControlPlaneStore {
     reason?: "SLUG_TAKEN" | "UNIT_EXISTS";
     unit?: UnitRecord;
   }> {
-    return this.db.runTransaction(async (tx) => {
-      const normalizedSlug = unit.slug.trim().toLowerCase();
-      const unitRef = this.db.collection(this.unitsCol).doc(unit.unitId);
-      const slugRef = this.db.collection(this.slugIndexCol).doc(normalizedSlug);
-      const slugQuery = this.db
-        .collection(this.unitsCol)
-        .where("slug", "==", normalizedSlug)
-        .limit(1);
+    try {
+      const db = this.getDb();
+      return await db.runTransaction(async (tx) => {
+        const normalizedSlug = unit.slug.trim().toLowerCase();
+        const unitRef = db.collection(this.unitsCol).doc(unit.unitId);
+        const slugQuery = db
+          .collection(this.unitsCol)
+          .where("slug", "==", normalizedSlug)
+          .limit(1);
 
-      const [unitSnap, slugSnap, slugQuerySnap] = await Promise.all([
-        tx.get(unitRef),
-        tx.get(slugRef),
-        tx.get(slugQuery),
-      ]);
+        const [unitSnap, slugQuerySnap] = await Promise.all([
+          tx.get(unitRef),
+          tx.get(slugQuery),
+        ]);
 
-      if (unitSnap.exists) {
-        return { created: false, reason: "UNIT_EXISTS" };
-      }
-
-      if (!slugQuerySnap.empty) {
-        return { created: false, reason: "SLUG_TAKEN" };
-      }
-
-      if (slugSnap.exists) {
-        // Guard against orphaned slug index entries pointing to a deleted/missing unit doc.
-        const indexedUnitId = slugSnap.data()?.unitId as string | undefined;
-        if (indexedUnitId) {
-          const indexedUnitSnap = await tx.get(
-            this.db.collection(this.unitsCol).doc(indexedUnitId)
-          );
-          if (indexedUnitSnap.exists) {
-            return { created: false, reason: "SLUG_TAKEN" };
-          }
+        if (unitSnap.exists) {
+          return { created: false, reason: "UNIT_EXISTS" as const };
         }
-        // Orphaned index entry — reclaim atomically inside this transaction.
-      }
 
-      const cleanUnit = stripUndefinedDeep({ ...unit, slug: normalizedSlug });
-      tx.create(unitRef, cleanUnit);
-      tx.set(slugRef, {
-        unitId: cleanUnit.unitId,
-        slug: normalizedSlug,
-        updatedAt: cleanUnit.updatedAt,
+        if (!slugQuerySnap.empty) {
+          return { created: false, reason: "SLUG_TAKEN" as const };
+        }
+
+        const cleanUnit = prepareUnitDocumentForWrite({
+          ...unit,
+          slug: normalizedSlug,
+        });
+        tx.create(unitRef, cleanUnit);
+        return {
+          created: true,
+          unit: normalizeLoadedUnit(cleanUnit.unitId, cleanUnit),
+        };
       });
-      if (cleanUnit.idempotencyKey) {
-        tx.set(
-          this.db
-            .collection(this.idempotencyCol)
-            .doc(encodeURIComponent(cleanUnit.idempotencyKey)),
-          {
-            unitId: cleanUnit.unitId,
-            createdAt: cleanUnit.createdAt,
-          }
-        );
-      }
-      return { created: true, unit: cleanUnit };
-    });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
   async updateUnit(
     unitId: string,
     updater: (existing: UnitRecord) => { updated: UnitRecord }
   ): Promise<UnitRecord> {
-    return this.db.runTransaction(async (tx) => {
-      const unitRef = this.db.collection(this.unitsCol).doc(unitId);
-      const unitSnap = await tx.get(unitRef);
-      if (!unitSnap.exists) {
-        const err = new Error("Unit not found.") as Error & { status?: number };
-        err.status = 404;
-        throw err;
-      }
-
-      const existing = unitSnap.data() as UnitRecord;
-      const { updated } = updater(existing);
-
-      if (updated.slug !== existing.slug) {
-        const newSlugRef = this.db.collection(this.slugIndexCol).doc(updated.slug);
-        const newSlugSnap = await tx.get(newSlugRef);
-        if (newSlugSnap.exists && newSlugSnap.data()?.unitId !== unitId) {
-          const err = new Error(`Slug "${updated.slug}" is already allocated to another unit.`) as Error & {
-            status?: number;
-          };
-          err.status = 409;
+    try {
+      const db = this.getDb();
+      return await db.runTransaction(async (tx) => {
+        const unitRef = db.collection(this.unitsCol).doc(unitId);
+        const unitSnap = await tx.get(unitRef);
+        if (!unitSnap.exists) {
+          const err = new Error("Unit not found.") as Error & { status?: number };
+          err.status = 404;
           throw err;
         }
-        const oldSlugRef = this.db.collection(this.slugIndexCol).doc(existing.slug);
-        tx.delete(oldSlugRef);
-        tx.set(newSlugRef, {
-          unitId,
-          slug: updated.slug,
-          updatedAt: updated.updatedAt,
-        });
-      }
 
-      const cleanUpdated = stripUndefinedDeep(updated);
-      tx.set(unitRef, cleanUpdated);
-      return cleanUpdated;
-    });
+        const existing = normalizeLoadedUnit(unitId, unitSnap.data() as Partial<UnitRecord>);
+        const { updated } = updater(JSON.parse(JSON.stringify(existing)) as UnitRecord);
+
+        const normalizedUpdatedSlug = updated.slug.trim().toLowerCase();
+        if (normalizedUpdatedSlug !== existing.slug.trim().toLowerCase()) {
+          const slugQuery = db
+            .collection(this.unitsCol)
+            .where("slug", "==", normalizedUpdatedSlug)
+            .limit(2);
+          const slugSnap = await tx.get(slugQuery);
+          const conflict = slugSnap.docs.find((d) => d.id !== unitId);
+          if (conflict) {
+            const err = new Error(
+              `Slug "${normalizedUpdatedSlug}" is already allocated to another unit.`
+            ) as Error & { status?: number };
+            err.status = 409;
+            throw err;
+          }
+        }
+
+        // Preserve immutable identifiers regardless of updater output.
+        const cleanUpdated = prepareUnitDocumentForWrite({
+          ...updated,
+          unitId: existing.unitId,
+          slug: normalizedUpdatedSlug,
+          createdAt: existing.createdAt,
+          createdByYvUserId: existing.createdByYvUserId,
+          createdByUserId: existing.createdByYvUserId,
+        });
+        tx.set(unitRef, cleanUpdated);
+        return normalizeLoadedUnit(existing.unitId, cleanUpdated);
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
   async getUnitById(unitId: string): Promise<UnitRecord | null> {
-    const snap = await this.db.collection(this.unitsCol).doc(unitId).get();
-    return snap.exists ? (snap.data() as UnitRecord) : null;
+    try {
+      const snap = await this.getDb().collection(this.unitsCol).doc(unitId).get();
+      if (!snap.exists) return null;
+      return normalizeLoadedUnit(snap.id, snap.data() as Partial<UnitRecord>);
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
   async getUnitBySlug(slug: string): Promise<UnitRecord | null> {
-    const normalized = slug.trim().toLowerCase();
-    const indexSnap = await this.db.collection(this.slugIndexCol).doc(normalized).get();
-    if (indexSnap.exists) {
-      const unitId = indexSnap.data()?.unitId as string | undefined;
-      if (unitId) {
-        return this.getUnitById(unitId);
-      }
+    try {
+      const normalized = slug.trim().toLowerCase();
+      if (!normalized) return null;
+      const qSnap = await this.getDb()
+        .collection(this.unitsCol)
+        .where("slug", "==", normalized)
+        .limit(1)
+        .get();
+      if (qSnap.empty) return null;
+      const doc = qSnap.docs[0];
+      return normalizeLoadedUnit(doc.id, doc.data() as Partial<UnitRecord>);
+    } catch (err) {
+      throw wrapFirestoreError(err);
     }
-    const qSnap = await this.db
-      .collection(this.unitsCol)
-      .where("slug", "==", normalized)
-      .limit(1)
-      .get();
-    if (qSnap.empty) return null;
-    return qSnap.docs[0].data() as UnitRecord;
   }
 
   async getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null> {
     if (!idempotencyKey) return null;
-    const snap = await this.db
-      .collection(this.idempotencyCol)
-      .doc(encodeURIComponent(idempotencyKey))
-      .get();
-    if (!snap.exists) return null;
-    const unitId = snap.data()?.unitId as string | undefined;
-    return unitId ? this.getUnitById(unitId) : null;
-  }
-
-  async saveIdempotencyKey(idempotencyKey: string, unitId: string): Promise<void> {
-    if (!idempotencyKey) return;
-    await this.db
-      .collection(this.idempotencyCol)
-      .doc(encodeURIComponent(idempotencyKey))
-      .set({ unitId, createdAt: new Date().toISOString() });
+    try {
+      const qSnap = await this.getDb()
+        .collection(this.unitsCol)
+        .where("idempotencyKey", "==", idempotencyKey)
+        .limit(1)
+        .get();
+      if (qSnap.empty) return null;
+      const doc = qSnap.docs[0];
+      return normalizeLoadedUnit(doc.id, doc.data() as Partial<UnitRecord>);
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
   async listUnits(): Promise<UnitRecord[]> {
-    // Do NOT use Firestore orderBy("createdAt"), which silently omits any document
-    // missing a createdAt field. Read all unit docs from the authoritative collection
-    // and sort deterministically in memory.
-    const snap = await this.db.collection(this.unitsCol).get();
-    return snap.docs
-      .map((d) => {
-        const raw = d.data() as Partial<UnitRecord>;
-        return {
-          ...raw,
-          unitId: raw.unitId || d.id,
-          slug: typeof raw.slug === "string" ? raw.slug.trim().toLowerCase() : "",
-          name: raw.name || raw.displayName || d.id,
-          displayName: raw.displayName || raw.name || d.id,
-          unitAdminEmails: Array.isArray(raw.unitAdminEmails) ? raw.unitAdminEmails : [],
-        } as UnitRecord;
-      })
-      .sort((a, b) => {
-        const aTime = Date.parse(a.createdAt || a.updatedAt || "") || 0;
-        const bTime = Date.parse(b.createdAt || b.updatedAt || "") || 0;
-        if (bTime !== aTime) return bTime - aTime;
-        return a.unitId.localeCompare(b.unitId);
-      });
+    try {
+      // Avoid Firestore orderBy("createdAt"), which silently excludes documents missing createdAt.
+      const snap = await this.getDb().collection(this.unitsCol).get();
+      const loaded = snap.docs.map((d) =>
+        normalizeLoadedUnit(d.id, d.data() as Partial<UnitRecord>)
+      );
+      return sortUnitsDeterministic(loaded);
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
-  async saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void> {
-    await this.db
-      .collection(this.unitAdminsCol)
-      .doc(assignment.assignmentId)
-      .set(stripUndefinedDeep(assignment));
-  }
+  async listUnitsForUser(yvUserId: string, email: string | null): Promise<UnitRecord[]> {
+    const normalizedUid = yvUserId.trim().toLowerCase();
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    if (!normalizedUid && !normalizedEmail) return [];
 
-  async getUnitAdminAssignmentById(
-    assignmentId: string
-  ): Promise<UnitAdminAssignmentRecord | null> {
-    const snap = await this.db.collection(this.unitAdminsCol).doc(assignmentId).get();
-    return snap.exists ? (snap.data() as UnitAdminAssignmentRecord) : null;
+    try {
+      const db = this.getDb();
+      const unitsMap = new Map<string, UnitRecord>();
+
+      if (normalizedUid) {
+        const byUidSnap = await db
+          .collection(this.unitsCol)
+          .where("activeUnitAdminUserIds", "array-contains", normalizedUid)
+          .get();
+        for (const doc of byUidSnap.docs) {
+          unitsMap.set(doc.id, normalizeLoadedUnit(doc.id, doc.data() as Partial<UnitRecord>));
+        }
+      }
+
+      if (normalizedEmail) {
+        const byPendingEmailSnap = await db
+          .collection(this.unitsCol)
+          .where("pendingUnitAdminEmails", "array-contains", normalizedEmail)
+          .get();
+        for (const doc of byPendingEmailSnap.docs) {
+          if (!unitsMap.has(doc.id)) {
+            unitsMap.set(doc.id, normalizeLoadedUnit(doc.id, doc.data() as Partial<UnitRecord>));
+          }
+        }
+      }
+
+      return sortUnitsDeterministic(Array.from(unitsMap.values()));
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 
   async listUnitAdminAssignments(filter?: {
     unitId?: string;
     status?: UnitAdminAssignmentStatus;
   }): Promise<UnitAdminAssignmentRecord[]> {
-    let q: FirebaseFirestore.Query = this.db.collection(this.unitAdminsCol);
-    if (filter?.unitId) {
-      q = q.where("unitId", "==", filter.unitId);
+    const units = filter?.unitId
+      ? (() => this.getUnitById(filter.unitId).then((u) => (u ? [u] : [])))()
+      : this.listUnits();
+
+    const resolvedUnits = await units;
+    const records: UnitAdminAssignmentRecord[] = [];
+    for (const unit of resolvedUnits) {
+      for (const entry of unit.unitAdmins || []) {
+        if (filter?.status && entry.status !== filter.status) continue;
+        records.push(toUnitAdminAssignmentRecord(unit, entry));
+      }
     }
-    if (filter?.status) {
-      q = q.where("status", "==", filter.status);
-    }
-    const snap = await q.get();
-    return snap.docs
-      .map((d) => d.data() as UnitAdminAssignmentRecord)
-      .sort((a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime());
+
+    return records.sort(
+      (a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime()
+    );
   }
 
   async listAssignmentsForUser(
     yvUserId: string,
     email: string | null
   ): Promise<UnitAdminAssignmentRecord[]> {
-    const byUidSnap = await this.db
-      .collection(this.unitAdminsCol)
-      .where("yvUserId", "==", yvUserId)
-      .get();
+    const normalizedUid = yvUserId.trim().toLowerCase();
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    if (!normalizedUid && !normalizedEmail) return [];
 
-    const map = new Map<string, UnitAdminAssignmentRecord>();
-    for (const d of byUidSnap.docs) {
-      const rec = d.data() as UnitAdminAssignmentRecord;
-      map.set(rec.assignmentId, rec);
-    }
-
-    if (email) {
-      const normalized = email.trim().toLowerCase();
-      const byEmailSnap = await this.db
-        .collection(this.unitAdminsCol)
-        .where("email", "==", normalized)
-        .get();
-      for (const d of byEmailSnap.docs) {
-        const rec = d.data() as UnitAdminAssignmentRecord;
-        if (!rec.yvUserId || rec.yvUserId.toLowerCase() === yvUserId.toLowerCase()) {
-          map.set(rec.assignmentId, rec);
+    const units = await this.listUnitsForUser(yvUserId, email);
+    const records: UnitAdminAssignmentRecord[] = [];
+    for (const unit of units) {
+      for (const entry of unit.unitAdmins || []) {
+        const matchesUid =
+          Boolean(entry.yvUserId) &&
+          entry.yvUserId!.trim().toLowerCase() === normalizedUid;
+        const matchesPendingEmail =
+          !entry.yvUserId &&
+          Boolean(normalizedEmail) &&
+          entry.email.trim().toLowerCase() === normalizedEmail;
+        if (matchesUid || matchesPendingEmail) {
+          records.push(toUnitAdminAssignmentRecord(unit, entry));
         }
       }
     }
-
-    return Array.from(map.values());
+    return records;
   }
 
-  async claimUnitAdminAssignment(
-    assignmentId: string,
+  async claimUnitAdminInUnit(
+    unitId: string,
     yvUserId: string,
-    expectedEmail: string
+    expectedEmail: string,
+    displayName?: string | null
   ): Promise<UnitAdminAssignmentRecord | null> {
-    const docRef = this.db.collection(this.unitAdminsCol).doc(assignmentId);
-    return this.db.runTransaction(async (tx) => {
-      const snap = await tx.get(docRef);
-      if (!snap.exists) return null;
-      const rec = snap.data() as UnitAdminAssignmentRecord;
-      if (
-        !rec.yvUserId &&
-        rec.email.trim().toLowerCase() === expectedEmail.trim().toLowerCase()
-      ) {
-        const updated: UnitAdminAssignmentRecord = {
-          ...rec,
-          yvUserId,
-          updatedAt: new Date().toISOString(),
+    const normalizedEmail = expectedEmail.trim().toLowerCase();
+    const trimmedUid = yvUserId.trim();
+    if (!unitId || !trimmedUid || !normalizedEmail) return null;
+
+    try {
+      const db = this.getDb();
+      return await db.runTransaction(async (tx) => {
+        const unitRef = db.collection(this.unitsCol).doc(unitId);
+        const snap = await tx.get(unitRef);
+        if (!snap.exists) return null;
+
+        const unit = normalizeLoadedUnit(snap.id, snap.data() as Partial<UnitRecord>);
+        const idx = unit.unitAdmins.findIndex(
+          (entry) =>
+            entry.status === "ACTIVE" &&
+            !entry.yvUserId &&
+            entry.email.trim().toLowerCase() === normalizedEmail
+        );
+        if (idx === -1) {
+          const alreadyClaimed = unit.unitAdmins.find(
+            (entry) =>
+              entry.yvUserId &&
+              entry.yvUserId.trim().toLowerCase() === trimmedUid.toLowerCase()
+          );
+          return alreadyClaimed ? toUnitAdminAssignmentRecord(unit, alreadyClaimed) : null;
+        }
+
+        // Prevent duplicate assignment if the same yvUserId is already embedded under another entry.
+        const existingUidEntry = unit.unitAdmins.find(
+          (entry, i) =>
+            i !== idx &&
+            entry.yvUserId &&
+            entry.yvUserId.trim().toLowerCase() === trimmedUid.toLowerCase()
+        );
+        if (existingUidEntry) {
+          return toUnitAdminAssignmentRecord(unit, existingUidEntry);
+        }
+
+        const now = new Date().toISOString();
+        const prev = unit.unitAdmins[idx];
+        const claimed: EmbeddedUnitAdminRecord = {
+          ...prev,
+          yvUserId: trimmedUid,
+          displayName:
+            displayName && displayName.trim()
+              ? displayName.trim()
+              : prev.displayName || normalizedEmail,
+          updatedAt: now,
         };
-        tx.set(docRef, stripUndefinedDeep(updated));
-        return updated;
-      }
-      return rec;
-    });
-  }
+        const nextAdmins = [...unit.unitAdmins];
+        nextAdmins[idx] = claimed;
 
-  async saveSessionRevocation(record: SessionRevocationRecord): Promise<void> {
-    await this.db
-      .collection(this.revocationsCol)
-      .doc(encodeURIComponent(record.key))
-      .set(stripUndefinedDeep(record));
-  }
-
-  async getSessionRevocation(key: string): Promise<SessionRevocationRecord | null> {
-    const snap = await this.db
-      .collection(this.revocationsCol)
-      .doc(encodeURIComponent(key))
-      .get();
-    return snap.exists ? (snap.data() as SessionRevocationRecord) : null;
+        const nextUnit = prepareUnitDocumentForWrite({
+          ...unit,
+          unitAdmins: nextAdmins,
+          updatedAt: now,
+        });
+        tx.set(unitRef, nextUnit);
+        return toUnitAdminAssignmentRecord(nextUnit, claimed);
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
   }
 }

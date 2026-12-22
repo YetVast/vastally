@@ -22,6 +22,11 @@ export interface ResolveAuthContextOptions {
   unitSlug?: string | null;
   unit?: UnitRecord | null;
   defaultToLegacyUnit?: boolean;
+  /**
+   * When false, validates strictly the Yet Vast Auth session cookie and env-configured
+   * VMV Admin identity without touching VMV Firestore.
+   */
+  resolveUnitRoles?: boolean;
 }
 
 export interface ResolvedServerAuthResult {
@@ -29,19 +34,25 @@ export interface ResolvedServerAuthResult {
   unit: UnitRecord | null;
   unitNotFound: boolean;
   sessionRevoked: boolean;
+  roleLookupUnavailable?: boolean;
 }
 
 /**
  * Authoritative server-side identity, role, session-validity, and unit-context resolver.
  *
- * Security invariants:
+ * Security & isolation invariants:
  * - Never trusts client-supplied unitId or role claims without validating against server state.
- * - Evaluates live session revocation and live UnitAdmin assignments from the central VMV DB.
- * - Derives unit-specific role strictly for the resolved active unit.
+ * - Validates the signed Yet Vast Auth session cookie first with zero database access.
+ * - Evaluates live UnitAdmin assignments from `vmv_units` only when requested and available;
+ *   a VMV Firestore outage never invalidates the underlying Yet Vast Auth session.
  */
 export async function resolveServerAuthContext(
   options?: ResolveAuthContextOptions
 ): Promise<ResolvedServerAuthResult> {
+  const rawUser = (await getSessionUser()) as
+    | (VastSessionUser & { iat?: number; exp?: number })
+    | null;
+
   let unit: UnitRecord | null = options?.unit ?? null;
   let unitNotFound = false;
 
@@ -53,10 +64,6 @@ export async function resolveServerAuthContext(
   } else if (!unit && options?.defaultToLegacyUnit) {
     unit = await resolveDefaultLegacyUnit();
   }
-
-  const rawUser = (await getSessionUser()) as
-    | (VastSessionUser & { iat?: number; exp?: number })
-    | null;
 
   if (!rawUser || !rawUser.yvUserId) {
     return {
@@ -77,7 +84,18 @@ export async function resolveServerAuthContext(
     };
   }
 
-  const live = await resolvePlatformRoleAndUnits(rawUser.yvUserId, rawUser.email);
+  const shouldResolveUnitRoles = options?.resolveUnitRoles !== false;
+  const live = shouldResolveUnitRoles
+    ? await resolvePlatformRoleAndUnits(rawUser.yvUserId, rawUser.email, rawUser.displayName)
+    : {
+        platformRole: isVmvAdminUserId(rawUser.yvUserId)
+          ? ("VMV_ADMIN" as CanonicalVastRole)
+          : ("SEEKER" as CanonicalVastRole),
+        activeAssignments: [],
+        assignedUnitIds: [] as string[],
+        hasStoredAssignments: false,
+        roleLookupUnavailable: false,
+      };
 
   let platformRole: CanonicalVastRole = live.platformRole;
   let assignedUnitIds = [...live.assignedUnitIds];
@@ -146,5 +164,6 @@ export async function resolveServerAuthContext(
     unit,
     unitNotFound,
     sessionRevoked: false,
+    ...(live.roleLookupUnavailable ? { roleLookupUnavailable: true } : {}),
   };
 }

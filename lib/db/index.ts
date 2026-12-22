@@ -22,7 +22,10 @@ import { FirestoreSeekerStore } from "./firestore-seeker-store";
 import { IVmvControlPlaneStore } from "./vmv-types";
 import { InMemoryVmvControlPlaneStore } from "./in-memory-vmv-store";
 import { FirestoreVmvControlPlaneStore } from "./firestore-vmv-store";
-import { resolveUnitFirestoreBinding } from "./firebase-registry";
+import {
+  hasVmvFirebaseConfig,
+  resolveUnitFirestoreBinding,
+} from "./firebase-registry";
 import {
   LocalFileConfigStore,
   LocalFileGitHubConnectionStore,
@@ -138,27 +141,27 @@ export function isVmvControlPlanePersistenceConfigured(): boolean {
     return true;
   }
   if (process.env.NODE_ENV === "production") {
-    return hasFirebase();
+    return hasVmvFirebaseConfig();
   }
   return true;
 }
 
 export function getVmvControlPlaneStore(): IVmvControlPlaneStore {
   if (!currentVmvControlPlaneStore) {
-    // Production control plane MUST use authoritative Firestore persistence — never silently
-    // fall back to ephemeral per-instance memory on serverless deployments, which causes
-    // slug collisions, missing units in the listing, and 404s on subsequent navigations.
+    // Production control plane MUST use authoritative VMV Firestore persistence — never silently
+    // fall back to ephemeral per-instance memory on serverless deployments, and never read
+    // generic FIREBASE_* variables belonging to other applications.
     if (process.env.NODE_ENV === "production") {
-      if (!hasFirebase()) {
+      if (!hasVmvFirebaseConfig()) {
         throw createProductionPersistenceError(
-          "Production Firestore persistence is not configured. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or GOOGLE_APPLICATION_CREDENTIALS)."
+          "Production VMV Firestore persistence is not configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY (or VMV_FIREBASE_PROJECT_ID with GOOGLE_APPLICATION_CREDENTIALS)."
         );
       }
       try {
         currentVmvControlPlaneStore = new FirestoreVmvControlPlaneStore();
       } catch (err) {
         throw createProductionPersistenceError(
-          `Failed to initialize production Firestore control plane: ${
+          `Failed to initialize production VMV Firestore control plane: ${
             err instanceof Error ? err.message : String(err)
           }`,
           err

@@ -1,10 +1,17 @@
 import type {
-  SessionRevocationRecord,
   UnitAdminAssignmentRecord,
   UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
 
+/**
+ * Single-collection (`vmv_units`) persistence contract for the VMV central control plane.
+ *
+ * Architectural invariants:
+ * - Exactly ONE Firestore collection (`vmv_units`) and ONE document per unit.
+ * - All UnitAdmin assignments live embedded inside `vmv_units/{unitId}.unitAdmins`.
+ * - No slug-index, UnitAdmin, idempotency, settings, audit, or session-revocation collections.
+ */
 export interface IVmvControlPlaneStore {
   createUnitAtomic(unit: UnitRecord): Promise<{
     created: boolean;
@@ -18,11 +25,9 @@ export interface IVmvControlPlaneStore {
   getUnitById(unitId: string): Promise<UnitRecord | null>;
   getUnitBySlug(slug: string): Promise<UnitRecord | null>;
   getUnitByIdempotencyKey(idempotencyKey: string): Promise<UnitRecord | null>;
-  saveIdempotencyKey?(idempotencyKey: string, unitId: string): Promise<void>;
   listUnits(): Promise<UnitRecord[]>;
 
-  saveUnitAdminAssignment(assignment: UnitAdminAssignmentRecord): Promise<void>;
-  getUnitAdminAssignmentById(assignmentId: string): Promise<UnitAdminAssignmentRecord | null>;
+  listUnitsForUser(yvUserId: string, email: string | null): Promise<UnitRecord[]>;
   listUnitAdminAssignments(filter?: {
     unitId?: string;
     status?: UnitAdminAssignmentStatus;
@@ -31,14 +36,12 @@ export interface IVmvControlPlaneStore {
     yvUserId: string,
     email: string | null
   ): Promise<UnitAdminAssignmentRecord[]>;
-  claimUnitAdminAssignment(
-    assignmentId: string,
+  claimUnitAdminInUnit(
+    unitId: string,
     yvUserId: string,
-    expectedEmail: string
+    expectedEmail: string,
+    displayName?: string | null
   ): Promise<UnitAdminAssignmentRecord | null>;
-
-  saveSessionRevocation(record: SessionRevocationRecord): Promise<void>;
-  getSessionRevocation(key: string): Promise<SessionRevocationRecord | null>;
 
   clearAll?(): Promise<void>;
 }

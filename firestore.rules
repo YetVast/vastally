@@ -7,6 +7,12 @@ service cloud.firestore {
     // including `seekers` and `seeker_name_index`.
     // All profile, seeker, configuration, and moderation reads/writes are executed strictly
     // via Firebase Admin SDK on the trusted Next.js server authority.
+    match /vmv_units/{unitId} {
+      // Single-collection VMV central control plane.
+      // All reads/writes execute exclusively server-side via Firebase Admin SDK.
+      allow read, write: if false;
+    }
+
     match /seekers/{seekerId} {
       allow read, write: if false;
     }
