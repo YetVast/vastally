@@ -394,15 +394,45 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     // Uploaded Files dropdown hidden before any upload
     expect(brideHtml).not.toContain('data-testid="uploaded-files-dropdown"');
 
-    // Bottom Add Detail button still present in Bride Details before Employment Details
+    // Redundant top Edit Bio-Data header row removed; profile identification banner kept
     const sBrideDetails = brideHtml.indexOf("Bride Details");
-    const sEmployment = brideHtml.indexOf("Employment Details");
+    expect(brideHtml).toContain(legacyBride.seekerUniqueId);
+    expect(brideHtml).not.toContain(">Edit Bio-Data<");
+    expect(brideHtml).not.toContain("Long-press drag handles to reorder");
+
+    // Compact 5-button horizontal action row rendered below Date of Birth / Birth Time
+    const actionsRowIdx = brideHtml.indexOf('data-testid="quick-section-actions"');
+    expect(actionsRowIdx).toBeGreaterThan(sBrideDetails);
     const uploadBtnIdx = brideHtml.indexOf("Upload Photos / Bio-Data", sBrideDetails);
-    const bottomAddDetailIdx = brideHtml.indexOf("Add Detail<", sBrideDetails);
+    const dobIdx = brideHtml.indexOf('value="Date of Birth"', sBrideDetails);
     expect(uploadBtnIdx).toBeGreaterThan(sBrideDetails);
-    expect(uploadBtnIdx).toBeLessThan(sEmployment);
-    expect(bottomAddDetailIdx).toBeGreaterThan(uploadBtnIdx);
-    expect(bottomAddDetailIdx).toBeLessThan(sEmployment);
+    expect(uploadBtnIdx).toBeLessThan(actionsRowIdx);
+    if (dobIdx > -1) {
+      expect(actionsRowIdx).toBeGreaterThan(dobIdx);
+    }
+
+    const actionsEndIdx = brideHtml.indexOf("</div>", actionsRowIdx);
+    const actionsMarkup = brideHtml.slice(actionsRowIdx, actionsEndIdx);
+    expect(actionsMarkup).toContain("Add Detail<");
+    expect(actionsMarkup).toContain("Employment Details<");
+    expect(actionsMarkup).toContain("Education Details<");
+    expect(actionsMarkup).toContain("Family Details<");
+    expect(actionsMarkup).toContain("Contact Details<");
+
+    // All four expandable sections are initially collapsed
+    expect(actionsMarkup.match(/aria-expanded="false"/g)?.length).toBe(4);
+    expect(brideHtml).not.toContain('id="section-employment-details"');
+    expect(brideHtml).not.toContain('id="section-education-details"');
+    expect(brideHtml).not.toContain('id="section-family-details"');
+    expect(brideHtml).not.toContain('id="section-contact-details"');
+
+    // Preview, Inspect JSON, and Save Bio-Data preserved in compact footer
+    const saveIdx = brideHtml.indexOf("Save Bio-Data<");
+    const previewIdx = brideHtml.indexOf("Preview<");
+    const inspectJsonIdx = brideHtml.indexOf("Inspect JSON<");
+    expect(saveIdx).toBeGreaterThan(actionsRowIdx);
+    expect(previewIdx).toBeGreaterThan(actionsRowIdx);
+    expect(inspectJsonIdx).toBeGreaterThan(actionsRowIdx);
 
     // Groom terminology check + Preview + ProfileView + Validation messages
     const groom = await seekerService.createSeeker(

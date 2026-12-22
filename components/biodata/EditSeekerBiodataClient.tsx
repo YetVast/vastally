@@ -413,13 +413,13 @@ export function EditSeekerBiodataClient({
       <BiodataReviewEditor
         initialBiodata={seeker.biodata}
         documentFileName={seeker.seekerUniqueId}
-        editorTitle="Edit Bio-Data"
-        editorSubtitle={`Profile ID: ${seeker.seekerUniqueId} (${terminology.subjectLabel}) • Long-press drag handles to reorder, or click a handle to delete.`}
         submitLabel="Save Bio-Data"
         isSubmitting={isSaving}
         profileType={selectedProfileType}
         showProfileTypeDropdown={true}
         hideGenderField={true}
+        hideEditorHeader={true}
+        collapsibleSections={true}
         onProfileTypeChange={(nextType) => setSelectedProfileType(nextType)}
         onUploadClick={handleTriggerUpload}
         uploadDisabled={isUploadingFiles || atLimit}

@@ -327,6 +327,51 @@
   padding-top: 0.15rem;
 }
 
+.quickSectionActionsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+  padding-top: 0.25rem;
+}
+
+.quickSectionActionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.42rem 0.72rem;
+  background-color: var(--secondary);
+  color: var(--primary);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.quickSectionActionButton:hover:not(:disabled) {
+  background-color: rgba(75, 0, 132, 0.12);
+  border-color: var(--primary);
+}
+
+.quickSectionActionButtonActive {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.quickSectionActionButtonActive:hover:not(:disabled) {
+  background-color: var(--primary);
+  opacity: 0.92;
+}
+
 .provenanceBadge {
   font-size: 0.7rem;
   padding: 0.15rem 0.45rem;
@@ -1091,6 +1136,15 @@
 
   .footerActions > button {
     flex: 1 1 calc(50% - 0.4rem);
+  }
+
+  .quickSectionActionsRow {
+    gap: 0.45rem;
+  }
+
+  .quickSectionActionButton {
+    flex: 1 1 calc(50% - 0.25rem);
+    min-height: 38px;
   }
 
   .previewDocument {

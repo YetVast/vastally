@@ -82,6 +82,10 @@ interface BiodataReviewEditorProps {
   uploadDisabledReason?: string;
   /** Optional slot rendered directly inside the Bride/Groom/Candidate Details section */
   headerUploadSlot?: React.ReactNode;
+  /** Hides the top editor header row and moves Preview + Inspect JSON to the compact footer */
+  hideEditorHeader?: boolean;
+  /** Collapses Employment, Education, Family, and Contact Details behind a 5-button action bar */
+  collapsibleSections?: boolean;
   onSubmit: (
     reviewedBiodata: StructuredBiodata,
     meta?: { profileType: SeekerProfileType | null }
@@ -116,6 +120,8 @@ export function BiodataReviewEditor({
   uploadDisabled = false,
   uploadDisabledReason,
   headerUploadSlot,
+  hideEditorHeader = false,
+  collapsibleSections = false,
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
@@ -136,11 +142,29 @@ export function BiodataReviewEditor({
 
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [showJsonInspector, setShowJsonInspector] = useState(false);
+  const [expandedSections, setExpandedSections] = useState<{
+    employment: boolean;
+    education: boolean;
+    family: boolean;
+    contact: boolean;
+  }>({
+    employment: !collapsibleSections,
+    education: !collapsibleSections,
+    family: !collapsibleSections,
+    contact: !collapsibleSections,
+  });
   const [nameError, setNameError] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
   const wasDraggingRef = useRef(false);
+
+  const toggleSection = (section: "employment" | "education" | "family" | "contact") => {
+    setExpandedSections((prev) => ({
+      ...prev,
+      [section]: !prev[section],
+    }));
+  };
 
   const handleProfileTypeSelect = (nextValue: string) => {
     const normalized = normalizeProfileTypeValue(nextValue);
@@ -640,61 +664,70 @@ export function BiodataReviewEditor({
     );
   }
 
+  const renderJsonInspector = () => (
+    <div className={styles.jsonInspectorBox} data-testid="json-inspector-drawer">
+      <div className={styles.jsonInspectorHeader}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>
+          Authoritative Biodata JSON State
+        </span>
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          style={{ padding: "0.3rem 0.65rem", fontSize: "0.8rem", minHeight: "32px" }}
+          onClick={copyJson}
+        >
+          <Copy size={14} /> {copiedJson ? "Copied!" : "Copy JSON"}
+        </button>
+      </div>
+      <pre className={styles.jsonViewer}>{JSON.stringify(biodata, null, 2)}</pre>
+    </div>
+  );
+
+  const showEmployment = !collapsibleSections || expandedSections.employment;
+  const showEducation = !collapsibleSections || expandedSections.education;
+  const showFamily = !collapsibleSections || expandedSections.family;
+  const showContact = !collapsibleSections || expandedSections.contact;
+
   return (
     <div className={styles.editorCard}>
       {/* Editor Header */}
-      <div className={styles.editorHeader}>
-        <div className={styles.editorHeaderText}>
-          <h2 className={styles.editorTitle}>{editorTitle}</h2>
-          <p className={styles.editorSubtitle}>
-            {editorSubtitle ? (
-              editorSubtitle
-            ) : (
-              <>
-                Source: <strong>{documentFileName}</strong> • Long-press drag handles to reorder, or click a handle to delete.
-              </>
-            )}
-          </p>
-        </div>
+      {!hideEditorHeader && (
+        <div className={styles.editorHeader}>
+          <div className={styles.editorHeaderText}>
+            <h2 className={styles.editorTitle}>{editorTitle}</h2>
+            <p className={styles.editorSubtitle}>
+              {editorSubtitle ? (
+                editorSubtitle
+              ) : (
+                <>
+                  Source: <strong>{documentFileName}</strong> • Long-press drag handles to reorder, or click a handle to delete.
+                </>
+              )}
+            </p>
+          </div>
 
-        <div className={styles.toolbarActions}>
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            onClick={() => setIsPreviewMode(true)}
-          >
-            <Eye size={16} /> Preview
-          </button>
-
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            onClick={() => setShowJsonInspector((prev) => !prev)}
-          >
-            <Code size={16} /> {showJsonInspector ? "Hide JSON" : "Inspect JSON"}
-          </button>
-        </div>
-      </div>
-
-      {/* JSON Inspection Drawer */}
-      {showJsonInspector && (
-        <div className={styles.jsonInspectorBox}>
-          <div className={styles.jsonInspectorHeader}>
-            <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>
-              Authoritative Biodata JSON State
-            </span>
+          <div className={styles.toolbarActions}>
             <button
               type="button"
               className={styles.secondaryButton}
-              style={{ padding: "0.3rem 0.65rem", fontSize: "0.8rem", minHeight: "32px" }}
-              onClick={copyJson}
+              onClick={() => setIsPreviewMode(true)}
             >
-              <Copy size={14} /> {copiedJson ? "Copied!" : "Copy JSON"}
+              <Eye size={16} /> Preview
+            </button>
+
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setShowJsonInspector((prev) => !prev)}
+            >
+              <Code size={16} /> {showJsonInspector ? "Hide JSON" : "Inspect JSON"}
             </button>
           </div>
-          <pre className={styles.jsonViewer}>{JSON.stringify(biodata, null, 2)}</pre>
         </div>
       )}
+
+      {/* JSON Inspection Drawer (header position when header is visible) */}
+      {!hideEditorHeader && showJsonInspector && renderJsonInspector()}
 
       {/* Missing Name Mandatory Notice */}
       {isNameMissing && (
@@ -1083,20 +1116,86 @@ export function BiodataReviewEditor({
             </div>
           )}
 
-          {/* Bottom convenient Add Detail action inside Bride/Groom/Candidate Details */}
-          <div className={styles.sectionBottomAction}>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={() => handleAddCandidateDetail(false)}
+          {/* Compact 5-button action bar or bottom Add Detail action */}
+          {collapsibleSections ? (
+            <div
+              className={styles.quickSectionActionsRow}
+              role="group"
+              aria-label="Biodata detail actions"
+              data-testid="quick-section-actions"
             >
-              <Plus size={14} /> Add Detail
-            </button>
-          </div>
+              <button
+                type="button"
+                className={styles.quickSectionActionButton}
+                onClick={() => handleAddCandidateDetail(true)}
+              >
+                <Plus size={14} /> Add Detail
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.quickSectionActionButton} ${
+                  expandedSections.employment ? styles.quickSectionActionButtonActive : ""
+                }`}
+                aria-expanded={expandedSections.employment}
+                aria-controls="section-employment-details"
+                onClick={() => toggleSection("employment")}
+              >
+                <Plus size={14} /> Employment Details
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.quickSectionActionButton} ${
+                  expandedSections.education ? styles.quickSectionActionButtonActive : ""
+                }`}
+                aria-expanded={expandedSections.education}
+                aria-controls="section-education-details"
+                onClick={() => toggleSection("education")}
+              >
+                <Plus size={14} /> Education Details
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.quickSectionActionButton} ${
+                  expandedSections.family ? styles.quickSectionActionButtonActive : ""
+                }`}
+                aria-expanded={expandedSections.family}
+                aria-controls="section-family-details"
+                onClick={() => toggleSection("family")}
+              >
+                <Plus size={14} /> Family Details
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.quickSectionActionButton} ${
+                  expandedSections.contact ? styles.quickSectionActionButtonActive : ""
+                }`}
+                aria-expanded={expandedSections.contact}
+                aria-controls="section-contact-details"
+                onClick={() => toggleSection("contact")}
+              >
+                <Plus size={14} /> Contact Details
+              </button>
+            </div>
+          ) : (
+            <div className={styles.sectionBottomAction}>
+              <button
+                type="button"
+                className={styles.addItemButton}
+                onClick={() => handleAddCandidateDetail(false)}
+              >
+                <Plus size={14} /> Add Detail
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Employment Details */}
-        <div className={styles.section}>
+        {showEmployment && (
+        <div id="section-employment-details" className={styles.section}>
           <div className={styles.sectionTitle}>
             <span>Employment Details</span>
             <button
@@ -1223,9 +1322,11 @@ export function BiodataReviewEditor({
             </DndContext>
           )}
         </div>
+        )}
 
         {/* Education Details */}
-        <div className={styles.section}>
+        {showEducation && (
+        <div id="section-education-details" className={styles.section}>
           <div className={styles.sectionTitle}>
             <span>Education Details</span>
             <button
@@ -1352,9 +1453,11 @@ export function BiodataReviewEditor({
             </DndContext>
           )}
         </div>
+        )}
 
         {/* Family Details */}
-        <div className={styles.section}>
+        {showFamily && (
+        <div id="section-family-details" className={styles.section}>
           <div className={styles.sectionTitle}>
             <span>Family Details</span>
             <button
@@ -1441,9 +1544,11 @@ export function BiodataReviewEditor({
             </DndContext>
           )}
         </div>
+        )}
 
         {/* Contact Details (Flexible label-value entries, empty permitted) */}
-        <div className={styles.section}>
+        {showContact && (
+        <div id="section-contact-details" className={styles.section}>
           <div className={styles.sectionTitle}>
             <span>Contact Details</span>
             <button
@@ -1539,17 +1644,23 @@ export function BiodataReviewEditor({
             </DndContext>
           )}
         </div>
+        )}
+
+        {/* JSON Inspection Drawer (compact footer position when header is hidden) */}
+        {hideEditorHeader && showJsonInspector && renderJsonInspector()}
 
         {/* Footer Actions */}
         <div className={styles.footerActions}>
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            disabled={isSubmitting}
-            onClick={() => handleAddCandidateDetail(true)}
-          >
-            <Plus size={16} /> Add Detail
-          </button>
+          {!collapsibleSections && (
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              disabled={isSubmitting}
+              onClick={() => handleAddCandidateDetail(true)}
+            >
+              <Plus size={16} /> Add Detail
+            </button>
+          )}
 
           {onCancel && (
             <button
@@ -1559,6 +1670,17 @@ export function BiodataReviewEditor({
               onClick={onCancel}
             >
               Cancel
+            </button>
+          )}
+
+          {hideEditorHeader && (
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              disabled={isSubmitting}
+              onClick={() => setShowJsonInspector((prev) => !prev)}
+            >
+              <Code size={16} /> {showJsonInspector ? "Hide JSON" : "Inspect JSON"}
             </button>
           )}
 
