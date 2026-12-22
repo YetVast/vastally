@@ -88,16 +88,47 @@ async function postExclusiveSession<T>(
 
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    const message =
+    const payloadMessage =
       typeof payload.safeMessage === "string"
         ? payload.safeMessage
         : typeof payload.message === "string"
           ? payload.message
-          : `Yet Vast Auth exclusive session request failed (HTTP ${response.status}).`;
-    const err = new Error(message) as Error & { status?: number; code?: string };
+          : null;
+    const payloadCode = typeof payload.error === "string" ? payload.error : undefined;
+
+    let message: string;
+    let code: string | undefined = payloadCode;
+
+    if (response.status === 404) {
+      code = payloadCode ?? "EXCLUSIVE_SESSION_ENDPOINT_NOT_FOUND";
+      message = payloadMessage
+        ? `${payloadMessage} (POST ${endpoint}, HTTP 404).`
+        : `Yet Vast Auth exclusive session endpoint not found (POST ${endpoint} returned HTTP 404). Verify that Yet Vast Auth has /api/sessions/exclusive deployed at ${client.authServerOrigin}.`;
+    } else if (response.status === 401 || response.status === 403) {
+      code = payloadCode ?? "EXCLUSIVE_SESSION_AUTH_FAILED";
+      message =
+        payloadMessage ??
+        `Yet Vast Auth exclusive session authentication failed (POST ${endpoint}, HTTP ${response.status}).`;
+    } else if (response.status >= 500) {
+      code = payloadCode ?? "EXCLUSIVE_SESSION_SERVER_ERROR";
+      message =
+        payloadMessage ??
+        `Yet Vast Auth exclusive session server error (POST ${endpoint}, HTTP ${response.status}).`;
+    } else {
+      message =
+        payloadMessage ??
+        `Yet Vast Auth exclusive session request failed (POST ${endpoint}, HTTP ${response.status}).`;
+    }
+
+    const err = new Error(message) as Error & {
+      status?: number;
+      code?: string;
+      endpoint?: string;
+    };
     err.status = response.status;
-    if (typeof payload.error === "string") {
-      err.code = payload.error;
+    err.endpoint = endpoint;
+    if (code) {
+      err.code = code;
     }
     throw err;
   }

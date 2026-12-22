@@ -23,6 +23,7 @@ import {
   type VerifiedSessionUserWithClaims,
 } from "@/lib/auth/session";
 import {
+  clearActiveVmvAdminSessionIfMatches,
   clearVmvAdminSessionDiscoveryCache,
   hashVmvAdminSessionId,
   registerActiveVmvAdminSession,
@@ -385,6 +386,203 @@ describe("Single Active VMV Admin Session via Central Yet Vast Auth (Zero VMV Fi
       ),
     );
     expect(checks.filter((c) => c.valid)).toHaveLength(1);
+    expect(firebaseInitSpy).not.toHaveBeenCalled();
+  });
+
+  it("targets POST https://auth.yetvast.com/api/sessions/exclusive for register/validate/clear and distinguishes 404 from auth and server errors", async () => {
+    const PROD_AUTH_ORIGIN = "https://auth.yetvast.com";
+    const PROD_APP_ORIGIN = "https://vmv.yetvast.com";
+    process.env.YETVAST_AUTH_ORIGIN = `${PROD_AUTH_ORIGIN}/`; // trailing slash normalized
+    process.env.NEXT_PUBLIC_APP_ORIGIN = PROD_APP_ORIGIN;
+    process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
+    process.env.VMV_FIREBASE_PROJECT_ID = "broken-vmv-project";
+    process.env.VMV_FIREBASE_CLIENT_EMAIL = "sa@broken-vmv-project.iam.gserviceaccount.com";
+    process.env.VMV_FIREBASE_PRIVATE_KEY = "INVALID_PEM_SHOULD_NOT_BE_READ";
+    clearVmvAdminSessionDiscoveryCache();
+
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    const expectedEndpoint = `${PROD_AUTH_ORIGIN}/api/sessions/exclusive`;
+
+    let nextExclusiveResponse: () => Response = () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          applicationId: "vmv-yetvast-com",
+          slotKey: "admin_session",
+          yvUserId: VMV_ADMIN_ID,
+          issuedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          replacedPrevious: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ url, method, body });
+
+      if (url === `${PROD_AUTH_ORIGIN}/api/applications/discover`) {
+        return new Response(
+          JSON.stringify({
+            applicationId: "vmv-yetvast-com",
+            name: "VMV",
+            primaryOrigin: PROD_APP_ORIGIN,
+            callbackUrl: `${PROD_APP_ORIGIN}/api/auth/callback`,
+            status: "APPROVED",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url === expectedEndpoint) {
+        return nextExclusiveResponse();
+      }
+
+      return new Response("Unexpected URL", { status: 500 });
+    }) as typeof fetch;
+
+    // 1–3. Register calls the exact production URL and succeeds without touching Firebase
+    const regResult = await registerActiveVmvAdminSession({
+      sessionId: "prod_sess_1",
+      yvUserId: VMV_ADMIN_ID,
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      requestOrigin: PROD_APP_ORIGIN,
+    });
+    expect(regResult.ok).toBe(true);
+    expect(calls.at(-1)).toMatchObject({
+      url: expectedEndpoint,
+      method: "POST",
+      body: { action: "register", app_id: "vmv-yetvast-com", slot_key: "admin_session" },
+    });
+
+    // 4. Validate calls the same exact production URL
+    nextExclusiveResponse = () =>
+      new Response(JSON.stringify({ valid: true, expiresAt: new Date(Date.now() + 3600_000).toISOString() }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const valResult = await validateActiveVmvAdminSession({
+      yvUserId: VMV_ADMIN_ID,
+      sessionId: "prod_sess_1",
+      requestOrigin: PROD_APP_ORIGIN,
+    });
+    expect(valResult).toEqual({ valid: true });
+    expect(calls.at(-1)).toMatchObject({
+      url: expectedEndpoint,
+      method: "POST",
+      body: { action: "validate", app_id: "vmv-yetvast-com", slot_key: "admin_session" },
+    });
+
+    // 5. Clear calls the same exact production URL
+    nextExclusiveResponse = () =>
+      new Response(JSON.stringify({ ok: true, cleared: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const cleared = await clearActiveVmvAdminSessionIfMatches(
+      "prod_sess_1",
+      "user_sign_out",
+      PROD_APP_ORIGIN,
+    );
+    expect(cleared).toBe(true);
+    expect(calls.at(-1)).toMatchObject({
+      url: expectedEndpoint,
+      method: "POST",
+      body: { action: "clear", app_id: "vmv-yetvast-com", slot_key: "admin_session" },
+    });
+
+    // 6. Genuine HTML 404 (matching Vercel static /404) identifies endpoint and never leaks secret/raw sessionId
+    nextExclusiveResponse = () =>
+      new Response("<!DOCTYPE html><html><body>404</body></html>", {
+        status: 404,
+        headers: { "Content-Type": "text/html; charset=utf-8", "X-Matched-Path": "/404" },
+      });
+    let err404: (Error & { status?: number; code?: string; endpoint?: string }) | undefined;
+    try {
+      await registerActiveVmvAdminSession({
+        sessionId: "raw_secret_session_id_xyz",
+        yvUserId: VMV_ADMIN_ID,
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        requestOrigin: PROD_APP_ORIGIN,
+      });
+    } catch (e) {
+      err404 = e as Error & { status?: number; code?: string; endpoint?: string };
+    }
+    expect(err404?.status).toBe(404);
+    expect(err404?.code).toBe("EXCLUSIVE_SESSION_ENDPOINT_NOT_FOUND");
+    expect(err404?.endpoint).toBe(expectedEndpoint);
+    expect(err404?.message).toContain(`POST ${expectedEndpoint}`);
+    expect(err404?.message).toContain("/api/sessions/exclusive");
+    expect(err404?.message).not.toContain(CLIENT_SECRET);
+    expect(err404?.message).not.toContain("raw_secret_session_id_xyz");
+
+    // 7. Auth (401/403) and server (500/503) errors are NOT misreported as 404
+    nextExclusiveResponse = () =>
+      new Response(
+        JSON.stringify({
+          error: "INVALID_CLIENT_CREDENTIALS",
+          message: "Invalid application credentials.",
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    await expect(
+      registerActiveVmvAdminSession({
+        sessionId: "prod_sess_401",
+        yvUserId: VMV_ADMIN_ID,
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        requestOrigin: PROD_APP_ORIGIN,
+      }),
+    ).rejects.toMatchObject({
+      status: 401,
+      code: "INVALID_CLIENT_CREDENTIALS",
+      endpoint: expectedEndpoint,
+    });
+
+    nextExclusiveResponse = () =>
+      new Response(JSON.stringify({ error: "FORBIDDEN", message: "Application not approved." }), {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      });
+    await expect(
+      registerActiveVmvAdminSession({
+        sessionId: "prod_sess_403",
+        yvUserId: VMV_ADMIN_ID,
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        requestOrigin: PROD_APP_ORIGIN,
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+      endpoint: expectedEndpoint,
+    });
+
+    nextExclusiveResponse = () =>
+      new Response("Internal Server Error", {
+        status: 500,
+        headers: { "Content-Type": "text/plain" },
+      });
+    await expect(
+      registerActiveVmvAdminSession({
+        sessionId: "prod_sess_500",
+        yvUserId: VMV_ADMIN_ID,
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        requestOrigin: PROD_APP_ORIGIN,
+      }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: "EXCLUSIVE_SESSION_SERVER_ERROR",
+      endpoint: expectedEndpoint,
+    });
+
+    // 8. Firebase config/availability never affected any exclusive-session call
     expect(firebaseInitSpy).not.toHaveBeenCalled();
   });
 });
