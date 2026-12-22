@@ -72,6 +72,21 @@ export async function resolveUnitSeekerApi(
     unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
   );
 
+  if (resolved.unitLookupUnavailable) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            resolved.unitLookupErrorMessage ||
+            "Unit persistence is temporarily unavailable.",
+          code: "FIRESTORE_UNAVAILABLE",
+        },
+        { status: 503 }
+      ),
+    };
+  }
+
   if (resolved.unitNotFound || !resolved.unit) {
     return {
       ok: false,
@@ -117,6 +132,21 @@ export async function resolveUnitAdminApi(
   const resolved = await resolveServerAuthContext(
     unitSlug ? { unitSlug } : { defaultToLegacyUnit: true }
   );
+
+  if (resolved.unitLookupUnavailable) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error:
+            resolved.unitLookupErrorMessage ||
+            "Unit persistence is temporarily unavailable.",
+          code: "FIRESTORE_UNAVAILABLE",
+        },
+        { status: 503 }
+      ),
+    };
+  }
 
   if (resolved.unitNotFound || !resolved.unit) {
     return {

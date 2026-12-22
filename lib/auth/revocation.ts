@@ -3,6 +3,15 @@ import { isVmvAdminUserId } from "@/lib/auth/rbac";
 import { validateActiveVmvAdminSession } from "@/lib/auth/vmv-admin-session";
 import type { SessionValidityInfo, VastSessionUser } from "@/types/user";
 
+function formatControlPlaneErrorSummary(err: unknown): string {
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+  const message = err instanceof Error ? err.message : String(err);
+  return code !== undefined ? `[code=${String(code)}] ${message}` : message;
+}
+
 export async function revokeSessionById(
   sessionId: string,
   reason = "user_sign_out",
@@ -17,15 +26,22 @@ export async function revokeSessionById(
     return;
   }
   const now = new Date().toISOString();
-  await getVmvControlPlaneStore().saveSessionRevocation({
-    key: `session:${sessionId}`,
-    kind: "SESSION",
-    sessionId,
-    ...(yvUserId ? { yvUserId } : {}),
-    revokedAt: now,
-    ...(expiresAt ? { expiresAt } : {}),
-    reason,
-  });
+  try {
+    await getVmvControlPlaneStore().saveSessionRevocation({
+      key: `session:${sessionId}`,
+      kind: "SESSION",
+      sessionId,
+      ...(yvUserId ? { yvUserId } : {}),
+      revokedAt: now,
+      ...(expiresAt ? { expiresAt } : {}),
+      reason,
+    });
+  } catch (err) {
+    console.warn(
+      "VMV control-plane persistence unavailable while recording session revocation:",
+      formatControlPlaneErrorSummary(err)
+    );
+  }
 }
 
 export async function revokeAllUserSessionsBefore(
@@ -40,14 +56,21 @@ export async function revokeAllUserSessionsBefore(
     return;
   }
   const now = new Date().toISOString();
-  await getVmvControlPlaneStore().saveSessionRevocation({
-    key: `user:${yvUserId.toLowerCase()}`,
-    kind: "USER_BEFORE",
-    yvUserId,
-    revokedAt: now,
-    revokedBefore: now,
-    reason,
-  });
+  try {
+    await getVmvControlPlaneStore().saveSessionRevocation({
+      key: `user:${yvUserId.toLowerCase()}`,
+      kind: "USER_BEFORE",
+      yvUserId,
+      revokedAt: now,
+      revokedBefore: now,
+      reason,
+    });
+  } catch (err) {
+    console.warn(
+      "VMV control-plane persistence unavailable while recording user session revocation:",
+      formatControlPlaneErrorSummary(err)
+    );
+  }
 }
 
 export async function evaluateSessionValidity(
@@ -108,46 +131,43 @@ export async function evaluateSessionValidity(
     };
   }
 
-  let store;
+  let sessionRec;
+  let userRec;
   try {
-    store = getVmvControlPlaneStore();
+    const store = getVmvControlPlaneStore();
+    sessionRec = user.sessionId
+      ? await store.getSessionRevocation(`session:${user.sessionId}`)
+      : null;
+    userRec = await store.getSessionRevocation(`user:${user.yvUserId.toLowerCase()}`);
   } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === "FIRESTORE_UNAVAILABLE") {
-      console.warn(
-        "VMV control-plane persistence unavailable during session revocation check; accepting verified signed session cookie:",
-        err instanceof Error ? err.message : String(err)
-      );
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: true,
-        revoked: false,
-      };
-    }
-    throw err;
+    console.warn(
+      "VMV control-plane persistence unavailable during session revocation check; accepting verified signed session cookie:",
+      formatControlPlaneErrorSummary(err)
+    );
+    return {
+      sessionId,
+      assertionJti: user.assertionJti,
+      authKind: user.authKind,
+      issuedAt,
+      expiresAt,
+      isValid: true,
+      revoked: false,
+    };
   }
 
-  if (user.sessionId) {
-    const sessionRec = await store.getSessionRevocation(`session:${user.sessionId}`);
-    if (sessionRec) {
-      return {
-        sessionId,
-        assertionJti: user.assertionJti,
-        authKind: user.authKind,
-        issuedAt,
-        expiresAt,
-        isValid: false,
-        revoked: true,
-        revocationReason: sessionRec.reason || "session_revoked",
-      };
-    }
+  if (sessionRec) {
+    return {
+      sessionId,
+      assertionJti: user.assertionJti,
+      authKind: user.authKind,
+      issuedAt,
+      expiresAt,
+      isValid: false,
+      revoked: true,
+      revocationReason: sessionRec.reason || "session_revoked",
+    };
   }
 
-  const userRec = await store.getSessionRevocation(`user:${user.yvUserId.toLowerCase()}`);
   if (userRec?.revokedBefore) {
     const revokedBeforeMs = Date.parse(userRec.revokedBefore);
     const authTimeMs = Date.parse(user.authenticatedAt) || issuedAtMs;

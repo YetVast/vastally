@@ -47,6 +47,14 @@ vi.mock("@/lib/db/firebase-registry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/db/firebase-registry")>();
   return {
     ...actual,
+    getVmvControlPlaneApp: vi.fn(() => {
+      firebaseInitSpy();
+      throw new Error("getVmvControlPlaneApp must not be called during login");
+    }),
+    getVmvFirestore: vi.fn(() => {
+      firebaseInitSpy();
+      throw new Error("getVmvFirestore must not be called during login");
+    }),
     getDefaultFirestore: vi.fn(() => {
       firebaseInitSpy();
       throw new Error("getDefaultFirestore must not be called during login");

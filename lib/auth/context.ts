@@ -28,6 +28,8 @@ export interface ResolvedServerAuthResult {
   context: ServerAuthorizationContext | null;
   unit: UnitRecord | null;
   unitNotFound: boolean;
+  unitLookupUnavailable?: boolean;
+  unitLookupErrorMessage?: string;
   sessionRevoked: boolean;
   revocationReason?: string;
 }
@@ -39,20 +41,42 @@ export interface ResolvedServerAuthResult {
  * - Never trusts client-supplied unitId or role claims without validating against server state.
  * - Evaluates live session revocation and live UnitAdmin assignments from the central VMV DB.
  * - Derives unit-specific role strictly for the resolved active unit.
+ * - Never allows VMV Firebase/Firestore unavailability to invalidate an authenticated
+ *   Yet Vast Auth session or masquerade as `unitNotFound`.
  */
 export async function resolveServerAuthContext(
   options?: ResolveAuthContextOptions
 ): Promise<ResolvedServerAuthResult> {
   let unit: UnitRecord | null = options?.unit ?? null;
   let unitNotFound = false;
+  let unitLookupUnavailable = false;
+  let unitLookupErrorMessage: string | undefined;
 
   if (!unit && options?.unitSlug) {
-    unit = await resolveUnitBySlug(options.unitSlug);
-    if (!unit) {
-      unitNotFound = true;
+    try {
+      unit = await resolveUnitBySlug(options.unitSlug);
+      if (!unit) {
+        unitNotFound = true;
+      }
+    } catch (err) {
+      unitLookupUnavailable = true;
+      unitLookupErrorMessage = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `VMV control-plane persistence unavailable while resolving unit slug "${options.unitSlug}":`,
+        unitLookupErrorMessage
+      );
     }
   } else if (!unit && options?.defaultToLegacyUnit) {
-    unit = await resolveDefaultLegacyUnit();
+    try {
+      unit = await resolveDefaultLegacyUnit();
+    } catch (err) {
+      unitLookupUnavailable = true;
+      unitLookupErrorMessage = err instanceof Error ? err.message : String(err);
+      console.warn(
+        "VMV control-plane persistence unavailable while resolving default legacy unit:",
+        unitLookupErrorMessage
+      );
+    }
   }
 
   const rawUser = (await getSessionUser()) as
@@ -64,6 +88,9 @@ export async function resolveServerAuthContext(
       context: null,
       unit,
       unitNotFound,
+      ...(unitLookupUnavailable
+        ? { unitLookupUnavailable: true, unitLookupErrorMessage }
+        : {}),
       sessionRevoked: false,
     };
   }
@@ -74,6 +101,9 @@ export async function resolveServerAuthContext(
       context: null,
       unit,
       unitNotFound,
+      ...(unitLookupUnavailable
+        ? { unitLookupUnavailable: true, unitLookupErrorMessage }
+        : {}),
       sessionRevoked: true,
       ...(sessionValidity.revocationReason
         ? { revocationReason: sessionValidity.revocationReason }
@@ -149,6 +179,9 @@ export async function resolveServerAuthContext(
     },
     unit,
     unitNotFound,
+    ...(unitLookupUnavailable
+      ? { unitLookupUnavailable: true, unitLookupErrorMessage }
+      : {}),
     sessionRevoked: false,
   };
 }

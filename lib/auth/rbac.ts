@@ -53,9 +53,25 @@ export function resolveUserRole(yvUserId: string): CanonicalVastRole {
   return isVmvAdminUserId(yvUserId) ? "VMV_ADMIN" : "SEEKER";
 }
 
+function formatControlPlaneErrorSummary(err: unknown): string {
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+  const message = err instanceof Error ? err.message : String(err);
+  return code !== undefined ? `[code=${String(code)}] ${message}` : message;
+}
+
 /**
  * Authoritative live platform role and active unit assignments resolver.
  * Atomically claims pending email-invited UnitAdmin assignments matching verified email.
+ *
+ * Isolation invariant:
+ * VMV Firebase initialization errors and Firestore runtime errors (e.g. gRPC `5 NOT_FOUND`,
+ * `PERMISSION_DENIED`, `UNAVAILABLE`, or missing credentials) MUST NEVER propagate into the
+ * Yet Vast Auth authentication lifecycle or invalidate an established session. On failure,
+ * resolution fails closed to least-privilege: `VMV_ADMIN` strictly for the configured
+ * `YETVAST_VMV_ADMIN_USER_ID`, otherwise `SEEKER` (never `UNIT_ADMIN`).
  */
 export async function resolvePlatformRoleAndUnits(
   yvUserId: string,
@@ -65,12 +81,16 @@ export async function resolvePlatformRoleAndUnits(
   activeAssignments: UnitAdminAssignmentRecord[];
   assignedUnitIds: string[];
   hasStoredAssignments: boolean;
+  controlPlaneUnavailable?: boolean;
 }> {
-  const resolveWithoutControlPlane = (): {
+  const resolveWithoutControlPlane = (
+    controlPlaneUnavailable: boolean
+  ): {
     platformRole: CanonicalVastRole;
     activeAssignments: UnitAdminAssignmentRecord[];
     assignedUnitIds: string[];
     hasStoredAssignments: boolean;
+    controlPlaneUnavailable?: boolean;
   } => ({
     // Fail-closed: without VMV's control-plane assignment store, only the exact
     // configured single canonical VMVAdmin ID receives VMV_ADMIN; all other
@@ -79,46 +99,55 @@ export async function resolvePlatformRoleAndUnits(
     activeAssignments: [],
     assignedUnitIds: [],
     hasStoredAssignments: false,
+    ...(controlPlaneUnavailable ? { controlPlaneUnavailable: true } : {}),
   });
 
   if (!isVmvControlPlanePersistenceConfigured()) {
-    return resolveWithoutControlPlane();
+    return resolveWithoutControlPlane(true);
   }
 
   let store;
+  let rawAssignments: UnitAdminAssignmentRecord[];
   try {
     store = getVmvControlPlaneStore();
+    rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
   } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === "FIRESTORE_UNAVAILABLE") {
-      console.warn(
-        "VMV control-plane persistence unavailable during role resolution; resolving least-privilege role from Yet Vast Auth identity:",
-        err instanceof Error ? err.message : String(err)
-      );
-      return resolveWithoutControlPlane();
-    }
-    throw err;
+    console.warn(
+      "VMV control-plane persistence unavailable during role resolution; resolving least-privilege role from Yet Vast Auth identity:",
+      formatControlPlaneErrorSummary(err)
+    );
+    return resolveWithoutControlPlane(true);
   }
 
-  const rawAssignments = await store.listAssignmentsForUser(yvUserId, email);
   const claimedAssignments: UnitAdminAssignmentRecord[] = [];
+  let controlPlaneUnavailable = false;
 
   for (const item of rawAssignments) {
     let resolved = item;
+    let claimFailed = false;
     if (
       !resolved.yvUserId &&
       email &&
       resolved.email.trim().toLowerCase() === email.trim().toLowerCase()
     ) {
-      const claimed = await store.claimUnitAdminAssignment(
-        resolved.assignmentId,
-        yvUserId,
-        email.trim().toLowerCase(),
-        resolved.unitId
-      );
-      if (claimed) resolved = claimed;
+      try {
+        const claimed = await store.claimUnitAdminAssignment(
+          resolved.assignmentId,
+          yvUserId,
+          email.trim().toLowerCase(),
+          resolved.unitId
+        );
+        if (claimed) resolved = claimed;
+      } catch (err) {
+        claimFailed = true;
+        controlPlaneUnavailable = true;
+        console.warn(
+          "VMV control-plane persistence unavailable while claiming UnitAdmin assignment; skipping unclaimed assignment:",
+          formatControlPlaneErrorSummary(err)
+        );
+      }
     }
-    if (resolved.status === "ACTIVE") {
+    if (!claimFailed && resolved.status === "ACTIVE") {
       claimedAssignments.push(resolved);
     }
   }
@@ -131,6 +160,7 @@ export async function resolvePlatformRoleAndUnits(
       activeAssignments: claimedAssignments,
       assignedUnitIds,
       hasStoredAssignments: rawAssignments.length > 0,
+      ...(controlPlaneUnavailable ? { controlPlaneUnavailable: true } : {}),
     };
   }
 
@@ -140,6 +170,7 @@ export async function resolvePlatformRoleAndUnits(
       activeAssignments: claimedAssignments,
       assignedUnitIds,
       hasStoredAssignments: rawAssignments.length > 0,
+      ...(controlPlaneUnavailable ? { controlPlaneUnavailable: true } : {}),
     };
   }
 
@@ -148,6 +179,7 @@ export async function resolvePlatformRoleAndUnits(
     activeAssignments: [],
     assignedUnitIds: [],
     hasStoredAssignments: rawAssignments.length > 0,
+    ...(controlPlaneUnavailable ? { controlPlaneUnavailable: true } : {}),
   };
 }
 
