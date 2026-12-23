@@ -509,7 +509,8 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
         params: Promise.resolve({ seekerUniqueId: adminCreated.seekerUniqueId }),
       })
     );
-    expect(ownerHtml).toContain("Edit Bio-Data");
+    expect(ownerHtml).toContain("Save Bio-Data");
+    expect(ownerHtml).not.toContain("Back to Bride Profile");
     expect(ownerHtml).toContain("Meera Joshi");
     expect(ownerHtml).toContain(adminCreated.seekerUniqueId);
 
@@ -763,8 +764,8 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
         currentUser: adminUser,
       })
     );
-    expect(editHtml).toContain("Edit Bio-Data");
-    expect(editHtml).toContain("Groom Details");
+    expect(editHtml).toContain("Save Bio-Data");
+    expect(editHtml).not.toContain(">Groom Details<");
     expect(editHtml).not.toContain("Candidate Details");
     expect(editHtml).toContain("Upload Photos / Bio-Data");
     expect(editHtml).toContain("Groom Name");
@@ -777,5 +778,6 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(editHtml).toContain('value="Rohan Sharma"');
     expect(editHtml).toContain('value="1991-01-01"');
     expect(editHtml).toContain('value="07:47"');
+    expect(editHtml).toContain("1991-Jan-01 07:47 AM");
   });
 });

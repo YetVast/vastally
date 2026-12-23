@@ -1,0 +1,456 @@
+/* Shared 4-row Seeker Profile View — Pure CSS Modules + VMV Design Tokens */
+
+.card {
+  width: 100%;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.card *,
+.card *::before,
+.card *::after {
+  box-sizing: border-box;
+}
+
+.cardPrimary {
+  border-color: var(--brand-border);
+  box-shadow: 0 0 0 1px var(--brand-border), var(--shadow-sm);
+}
+
+/* ROW 1 — CANDIDATE IDENTITY (70% Name / 30% Birth YYYY-Mmm, no scrollbar, no wrap) */
+.identityRowButton {
+  width: 100%;
+  border: none;
+  background-color: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background-color 0.15s ease;
+}
+
+.identityRowButton:hover {
+  background-color: var(--secondary);
+}
+
+.identityRowButton:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.identityRow {
+  display: grid;
+  grid-template-columns: 70% 30%;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background-color: transparent;
+}
+
+.identityRowCompactOnly {
+  border-bottom: none;
+}
+
+.nameCol {
+  padding: 0.85rem 1rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nameCol::-webkit-scrollbar {
+  display: none;
+}
+
+.fullName {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.profileTypeChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background-color: var(--secondary);
+  color: var(--primary);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.primaryBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.birthCol {
+  padding: 0.85rem 1rem 0.85rem 0.5rem;
+  min-width: 0;
+  text-align: right;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.birthCol::-webkit-scrollbar {
+  display: none;
+}
+
+.birthText {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.compactChevron {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+/* ROW 2 — PHOTOS (Horizontal scrolling, no auto-scroll, compact height) */
+.photosRow {
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--muted);
+}
+
+.photosRail {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.6rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: auto;
+  padding-bottom: 0.15rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.photoThumbButton {
+  flex: 0 0 auto;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--card);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease;
+}
+
+.photoThumbButton:hover {
+  border-color: var(--brand-border);
+}
+
+.photoThumbButton:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.photoThumbImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photoEmptyState {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted-foreground);
+  padding: 0.25rem 0;
+}
+
+/* ROW 3 — MORE DETAILS (Expandable dropdown, collapsed by default) */
+.detailsRow {
+  border-bottom: 1px solid var(--border);
+}
+
+.detailsToggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 1rem;
+  border: none;
+  background-color: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.detailsToggle:hover {
+  background-color: var(--secondary);
+}
+
+.detailsToggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.detailsToggleLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.detailsCountBadge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.detailsPanel {
+  padding: 0.85rem 1rem 1rem;
+  border-top: 1px solid var(--border);
+  background-color: var(--background);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.detailsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.detailsSectionTitle {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--primary);
+  margin: 0;
+}
+
+.detailsList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.detailItemRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 34%) minmax(0, 1fr);
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  padding: 0.28rem 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.detailItemRow:last-child {
+  border-bottom: none;
+}
+
+.detailLabel {
+  color: var(--muted-foreground);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.detailValue {
+  margin: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.structuredCard {
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.84rem;
+}
+
+.structuredCardTitle {
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.structuredCardMeta {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.noDetailsNote {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted-foreground);
+}
+
+/* ROW 4 — CONTEXTUAL ACTIONS */
+.actionsRow {
+  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  background-color: var(--card);
+}
+
+.expandedFooter {
+  border-top: 1px solid var(--border);
+  background-color: var(--muted);
+}
+
+/* Lightbox modal for viewing Row 2 photo at full size */
+.lightboxBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background-color: rgba(16, 11, 22, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.lightboxDialog {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  max-width: 90vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.lightboxHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.lightboxTitle {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightboxCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--secondary);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  gap: 0.3rem;
+}
+
+.lightboxBody {
+  padding: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background-color: var(--background);
+}
+
+.lightboxImg {
+  max-width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 480px) {
+  .nameCol {
+    padding: 0.7rem 0.55rem 0.7rem 0.75rem;
+  }
+
+  .birthCol {
+    padding: 0.7rem 0.75rem 0.7rem 0.35rem;
+  }
+
+  .fullName {
+    font-size: 0.96rem;
+  }
+
+  .birthText {
+    font-size: 0.8rem;
+  }
+
+  .photoThumbButton {
+    width: 80px;
+    height: 80px;
+  }
+
+  .detailItemRow {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+}

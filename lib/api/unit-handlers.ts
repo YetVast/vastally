@@ -430,6 +430,8 @@ export async function handleSeekerByIdPut(
   let body: {
     biodata?: Parameters<typeof seekerService.updateSeekerBiodata>[2];
     profileType?: unknown;
+    dateOfBirth?: unknown;
+    timeOfBirth?: unknown;
   };
   try {
     body = await request.json();
@@ -447,9 +449,81 @@ export async function handleSeekerByIdPut(
       resolved.ctx.user,
       body.biodata,
       resolved.unit,
-      body.profileType !== undefined ? { profileType: body.profileType } : undefined
+      {
+        ...(body.profileType !== undefined ? { profileType: body.profileType } : {}),
+        ...(body.dateOfBirth !== undefined ? { dateOfBirth: body.dateOfBirth } : {}),
+        ...(body.timeOfBirth !== undefined ? { timeOfBirth: body.timeOfBirth } : {}),
+      }
     );
     return NextResponse.json({ seeker }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerByIdPatch(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  let body: { status?: unknown; csrfToken?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  try {
+    assertProtectedMutation(
+      request,
+      resolved.ctx.user,
+      "seeker-profile-status",
+      typeof body?.csrfToken === "string" ? body.csrfToken : null
+    );
+    const statusVal = body?.status;
+    if (statusVal !== "PENDING" && statusVal !== "VERIFIED" && statusVal !== "IGNORED") {
+      return NextResponse.json(
+        { error: 'status must be "PENDING", "VERIFIED", or "IGNORED".' },
+        { status: 400 }
+      );
+    }
+    const result = await seekerService.updateSeekerStatus(
+      seekerUniqueId,
+      resolved.ctx.user,
+      statusVal,
+      resolved.unit
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleSeekerByIdDelete(
+  request: NextRequest,
+  unitSlug: string | null,
+  seekerUniqueId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  try {
+    assertProtectedMutation(request, resolved.ctx.user, "seeker-profile-status");
+    const result = await seekerService.softDeleteSeeker(
+      seekerUniqueId,
+      resolved.ctx.user,
+      resolved.unit
+    );
+    return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },

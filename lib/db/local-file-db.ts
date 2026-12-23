@@ -48,12 +48,16 @@ import type {
   UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
+import type { AllianceRecord } from "@/types/alliance";
+import type { AllianceMutationOutcome, IAllianceStore } from "./alliance-types";
+import { InMemoryAllianceStore } from "./in-memory-alliance-store";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
 export interface UnitLocalPartitionSnapshot {
   profiles: Record<string, ProfileRecord>;
   seekers: Record<string, SeekerRecord>;
   seekerNameIndex: Record<string, string>;
+  alliances: Record<string, AllianceRecord>;
   documentSubmissions: Record<string, DocumentSubmissionRecord>;
   seekerSubmissions: Record<string, SeekerSubmissionRecord>;
   adminNotifications: Record<string, AdminNotification>;
@@ -76,6 +80,7 @@ function createEmptyUnitPartition(): UnitLocalPartitionSnapshot {
     profiles: {},
     seekers: {},
     seekerNameIndex: {},
+    alliances: {},
     documentSubmissions: {},
     seekerSubmissions: {},
     adminNotifications: {},
@@ -140,6 +145,7 @@ function normalizeSnapshot(raw: unknown): LocalTestDatabaseSnapshot {
     profiles: obj.profiles ?? {},
     seekers: obj.seekers ?? {},
     seekerNameIndex: obj.seekerNameIndex ?? {},
+    alliances: obj.alliances ?? {},
     documentSubmissions: obj.documentSubmissions ?? {},
     seekerSubmissions: obj.seekerSubmissions ?? {},
     adminNotifications: obj.adminNotifications ?? {},
@@ -841,7 +847,79 @@ export class LocalFileVmvSeekerStore implements IVmvSeekerStore {
     return this.withMutateStore((s) => s.updateProfileInUnitAtomic(params));
   }
 
+  setPrimaryProfileInUnitAtomic(params: Parameters<IVmvSeekerStore["setPrimaryProfileInUnitAtomic"]>[0]) {
+    return this.withMutateStore((s) => s.setPrimaryProfileInUnitAtomic(params));
+  }
+
   clearAll() {
+    return this.withMutateStore((s) => s.clearAll());
+  }
+}
+
+export class LocalFileAllianceStore implements IAllianceStore {
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
+
+  private withReadStore<T>(fn: (store: InMemoryAllianceStore) => Promise<T>): Promise<T> {
+    return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
+      const mem = new InMemoryAllianceStore();
+      mem.importSnapshot(part.alliances);
+      return fn(mem);
+    });
+  }
+
+  private withMutateStore<T>(fn: (store: InMemoryAllianceStore) => Promise<T>): Promise<T> {
+    return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
+      const mem = new InMemoryAllianceStore();
+      mem.importSnapshot(part.alliances);
+      const res = await fn(mem);
+      part.alliances = mem.exportSnapshot();
+      return res;
+    });
+  }
+
+  getAllianceById(allianceId: string): Promise<AllianceRecord | null> {
+    return this.withReadStore((s) => s.getAllianceById(allianceId));
+  }
+
+  getAllianceByProfilePair(
+    unitId: string,
+    profileIdA: string,
+    profileIdB: string
+  ): Promise<AllianceRecord | null> {
+    return this.withReadStore((s) => s.getAllianceByProfilePair(unitId, profileIdA, profileIdB));
+  }
+
+  listAlliancesForProfile(profileId: string): Promise<AllianceRecord[]> {
+    return this.withReadStore((s) => s.listAlliancesForProfile(profileId));
+  }
+
+  listAlliancesForUser(userId: string): Promise<AllianceRecord[]> {
+    return this.withReadStore((s) => s.listAlliancesForUser(userId));
+  }
+
+  upsertAllianceAtomic<T = void>(params: {
+    allianceId: string;
+    unitId: string;
+    profileIdA: string;
+    profileIdB: string;
+    mutate: (existing: AllianceRecord | null) => AllianceMutationOutcome<T>;
+  }): Promise<AllianceMutationOutcome<T>> {
+    return this.withMutateStore((s) => s.upsertAllianceAtomic(params));
+  }
+
+  updateAllianceByIdAtomic<T = void>(params: {
+    allianceId: string;
+    mutate: (existing: AllianceRecord) => AllianceMutationOutcome<T>;
+  }): Promise<AllianceMutationOutcome<T> | null> {
+    return this.withMutateStore((s) => s.updateAllianceByIdAtomic(params));
+  }
+
+  clearAll(): Promise<void> {
     return this.withMutateStore((s) => s.clearAll());
   }
 }

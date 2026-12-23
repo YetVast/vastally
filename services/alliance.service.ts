@@ -1,0 +1,1352 @@
+import { getUnitDataPlane, getVmvSeekerStore, isVmvSeekerPersistenceConfigured } from "@/lib/db";
+import {
+  buildAlliancePairKey,
+  buildDeterministicAllianceId,
+  canonicalizeProfilePair,
+  isUserParticipantInAlliance,
+  projectPrivateEntriesForAuthor,
+  projectSharedEvents,
+  toAllianceViewerDto,
+} from "@/lib/db/alliance-helpers";
+import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import {
+  fetchGitHubFileContent,
+  isPathWithinSeekerFolder,
+  isPathWithinUnitBoundary,
+} from "@/lib/github/github-storage";
+import { isImageUpload } from "@/lib/seeker/file-validation";
+import {
+  deriveDefaultBirthFilter,
+  formatBirthDateTimeDisplay,
+  formatBirthYearMonth,
+  matchesBirthYearMonthFilter,
+  parseBirthYearMonth,
+  validateBirthYearMonthFilter,
+} from "@/lib/seeker/match-filters";
+import {
+  isEligiblePrimaryProfile,
+  resolveEffectivePrimaryProfileId,
+} from "@/lib/seeker/primary-profile";
+import { isGenderEntry, isProfileTypeEntry } from "@/lib/seeker/terminology";
+import { generatePrefixedId } from "@/lib/utils/uuid";
+import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
+import type {
+  AllianceActionType,
+  AllianceEventType,
+  AllianceRecord,
+  AllianceTimelineEntry,
+  AllianceViewerDto,
+  BirthYearMonthFilter,
+  CandidateProfileCardDto,
+  MatchesResponseDto,
+  MatchListItemDto,
+  MatchPhotoDto,
+  MatchSectionTab,
+  MatchTabCountsDto,
+} from "@/types/alliance";
+import type { SeekerRecord, SeekerUploadedFile } from "@/types/seeker";
+import type { ServerAuthorizationContext } from "@/types/user";
+import type { UnitRecord } from "@/types/vmv";
+
+const MAX_PRIVATE_COMMENT_LENGTH = 1000;
+
+function createHttpError(message: string, status: number, code?: string): Error {
+  const err = new Error(message) as Error & { status?: number; code?: string };
+  err.status = status;
+  if (code) err.code = code;
+  return err;
+}
+
+function buildApiBasePath(unit: Pick<UnitRecord, "unitId" | "slug" | "isLegacyDefaultUnit">): string {
+  if (unit.unitId === DEFAULT_LEGACY_UNIT_ID || unit.isLegacyDefaultUnit) {
+    return "/api";
+  }
+  return `/api/units/${encodeURIComponent(unit.slug)}`;
+}
+
+function isOwnedByAccount(
+  record: SeekerRecord,
+  userId: string,
+  email: string | null
+): boolean {
+  if (record.ownerUserId) {
+    return record.ownerUserId === userId;
+  }
+  if (record.ownerEmail && email) {
+    return record.ownerEmail.trim().toLowerCase() === email.trim().toLowerCase();
+  }
+  return false;
+}
+
+function isInUnit(record: SeekerRecord, unitId: string): boolean {
+  if (record.unitId && record.unitId !== unitId) return false;
+  return true;
+}
+
+function projectPhotos(
+  record: SeekerRecord,
+  unit: Pick<UnitRecord, "unitId" | "slug" | "isLegacyDefaultUnit">,
+  audience: "owner" | "match"
+): MatchPhotoDto[] {
+  const apiBase = buildApiBasePath(unit);
+  return [...(record.uploadedFiles || [])]
+    // STRICT: Only validated images appear in Row 2 Photos. PDFs / source docs stay private!
+    .filter((f) => isImageUpload(f.mimeType))
+    .sort((a, b) => a.fileIndex - b.fileIndex)
+    .map((f: SeekerUploadedFile) => ({
+      fileId: f.fileId,
+      originalFileName: f.originalFileName,
+      mimeType: f.mimeType,
+      previewUrl:
+        audience === "owner"
+          ? `${apiBase}/seekers/${encodeURIComponent(record.seekerUniqueId)}/files/${encodeURIComponent(f.fileId)}`
+          : `${apiBase}/matches/photos/${encodeURIComponent(record.seekerUniqueId)}/${encodeURIComponent(f.fileId)}`,
+    }));
+}
+
+function isHiddenBirthRowLabel(label: string): boolean {
+  const norm = label.trim().toLowerCase();
+  return (
+    norm === "date of birth" ||
+    norm === "birth time" ||
+    norm === "date & time of birth" ||
+    norm === "date and time of birth"
+  );
+}
+
+/**
+ * Shared Profile View DTO projection for My Profile and all five Matches sections.
+ * Never exposes GitHub storage paths, internal upload reservations, or unauthorized contact details.
+ */
+export function toCandidateProfileCardDto(
+  record: SeekerRecord,
+  unit: Pick<UnitRecord, "unitId" | "slug" | "isLegacyDefaultUnit">,
+  options: {
+    audience: "owner" | "match";
+    isPrimary?: boolean;
+    contactDetailsVisible: boolean;
+  }
+): CandidateProfileCardDto {
+  const sections = normalizeBiodataSections(record.biodata);
+  const parsedYm = parseBirthYearMonth(record.dateOfBirth);
+
+  const candidateDetails = sections.candidateDetails
+    .filter(
+      (d) =>
+        d.label.trim() &&
+        d.value.trim() &&
+        !isProfileTypeEntry(d) &&
+        !isGenderEntry(d) &&
+        !isHiddenBirthRowLabel(d.label)
+    )
+    .map((d) => ({ id: d.id, label: d.label.trim(), value: d.value.trim() }));
+
+  const familyDetails = sections.familyDetails
+    .filter((f) => f.label.trim() && f.value.trim())
+    .map((f) => ({ id: f.id, label: f.label.trim(), value: f.value.trim() }));
+
+  const contactDetails = options.contactDetailsVisible
+    ? sections.contactDetails
+        .filter((c) => c.label.trim() && c.value.trim())
+        .map((c) => ({ id: c.id, label: c.label.trim(), value: c.value.trim() }))
+    : [];
+
+  return {
+    profileId: record.seekerUniqueId,
+    profileType: record.profileType,
+    candidateIdentity: record.candidateIdentity,
+    fullName: record.fullName,
+    dateOfBirth: options.audience === "owner" ? record.dateOfBirth : parsedYm?.isoKey || "",
+    ...(options.audience === "owner" ? { timeOfBirth: record.timeOfBirth } : {}),
+    ...(options.audience === "owner"
+      ? {
+          formattedBirthDateTime: formatBirthDateTimeDisplay(
+            record.dateOfBirth,
+            record.timeOfBirth
+          ),
+        }
+      : {}),
+    birthYearMonthDisplay: formatBirthYearMonth(record.dateOfBirth),
+    birthYearMonthKey: parsedYm?.isoKey || "",
+    status: record.status,
+    ...(typeof options.isPrimary === "boolean" ? { isPrimary: options.isPrimary } : {}),
+    photos: projectPhotos(record, unit, options.audience),
+    candidateDetails,
+    employment: sections.employment.filter(
+      (e) =>
+        e.designation.trim() ||
+        e.employer?.trim() ||
+        e.location?.trim() ||
+        e.duration?.trim()
+    ),
+    education: sections.education.filter(
+      (e) =>
+        e.qualification.trim() ||
+        e.specialization?.trim() ||
+        e.institution?.trim() ||
+        e.graduationYear?.trim()
+    ),
+    familyDetails,
+    contactDetails,
+    contactDetailsVisible: options.contactDetailsVisible,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function makeTimelineEntry(params: {
+  authorId: string;
+  authorProfileId: string | null;
+  visibility: "SHARED" | "PRIVATE";
+  eventType: AllianceEventType;
+  message: string;
+  nowIso: string;
+  metadata?: Record<string, string | number | boolean | null>;
+}): AllianceTimelineEntry {
+  return {
+    entryId: generatePrefixedId(params.visibility === "SHARED" ? "evt" : "note"),
+    authorId: params.authorId,
+    authorProfileId: params.authorProfileId,
+    visibility: params.visibility,
+    eventType: params.eventType,
+    message: params.message,
+    ...(params.metadata ? { metadata: params.metadata } : {}),
+    createdAt: params.nowIso,
+  };
+}
+
+function createInitialAlliance(params: {
+  allianceId: string;
+  unitId: string;
+  senderId: string;
+  senderProfileId: string;
+  receiverId: string;
+  receiverProfileId: string;
+  orientationInitialized: boolean;
+  nowIso: string;
+}): AllianceRecord {
+  const pair = canonicalizeProfilePair(params.senderProfileId, params.receiverProfileId);
+  return {
+    allianceId: params.allianceId,
+    unitId: params.unitId,
+    pairKey: buildAlliancePairKey(pair[0], pair[1]),
+    participantProfileIds: pair,
+    participantUserIds: Array.from(new Set([params.senderId, params.receiverId])),
+    orientationInitialized: params.orientationInitialized,
+    senderId: params.senderId,
+    receiverId: params.receiverId,
+    senderProfileId: params.senderProfileId,
+    receiverProfileId: params.receiverProfileId,
+    interestState: "NONE",
+    contactEnabled: false,
+    contactEnabledAt: null,
+    contacted: false,
+    contactedAt: null,
+    contactedByUserId: null,
+    contactedByProfileId: null,
+    interestSentAt: null,
+    interestAcceptedAt: null,
+    interestCancelledAt: null,
+    senderState: {
+      userId: params.senderId,
+      profileId: params.senderProfileId,
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    receiverState: {
+      userId: params.receiverId,
+      profileId: params.receiverProfileId,
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    sharedEvents: [],
+    privateEntries: [],
+    createdAt: params.nowIso,
+    updatedAt: params.nowIso,
+  };
+}
+
+function resolveParticipantRoleOrSwapIfUninitialized(
+  existing: AllianceRecord,
+  actorUserId: string,
+  actorProfileId: string,
+  swapForInterestInit: boolean
+): { record: AllianceRecord; role: "sender" | "receiver" } {
+  if (existing.senderId === actorUserId && existing.senderProfileId === actorProfileId) {
+    return { record: existing, role: "sender" };
+  }
+  if (existing.receiverId === actorUserId && existing.receiverProfileId === actorProfileId) {
+    if (swapForInterestInit && !existing.orientationInitialized) {
+      // Lock the original initiating interest sender orientation while preserving
+      // each participant's prior private save/hide state with that participant!
+      const swapped: AllianceRecord = {
+        ...existing,
+        orientationInitialized: true,
+        senderId: existing.receiverId,
+        receiverId: existing.senderId,
+        senderProfileId: existing.receiverProfileId,
+        receiverProfileId: existing.senderProfileId,
+        senderState: { ...existing.receiverState },
+        receiverState: { ...existing.senderState },
+      };
+      return { record: swapped, role: "sender" };
+    }
+    return { record: existing, role: "receiver" };
+  }
+
+  throw createHttpError(
+    "Forbidden: You do not participate in this Alliance with the specified profile.",
+    403,
+    "ALLIANCE_PARTICIPANT_MISMATCH"
+  );
+}
+
+export class AllianceService {
+  private async resolveRegistrationForAccount(userId: string, unitId: string) {
+    if (!isVmvSeekerPersistenceConfigured()) return null;
+    try {
+      return await getVmvSeekerStore().getSeekerByUserAndUnit(userId, unitId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Resolves all candidate profiles owned by the authenticated account in the unit,
+   * guarantees a valid `primaryProfileId` whenever >= 1 eligible profile exists (persisting
+   * safe replacements server-side via atomic CAS), and projects owner DTOs.
+   */
+  async getOwnProfilesWithPrimary(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord
+  ): Promise<{
+    profiles: CandidateProfileCardDto[];
+    rawProfiles: SeekerRecord[];
+    primaryProfileId: string | null;
+    primaryProfile: CandidateProfileCardDto | null;
+    defaultFilter: BirthYearMonthFilter | null;
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+
+    const seekerStore = getUnitDataPlane(unit).seekers;
+    const rawList = await seekerStore.listSeekersByOwner(ctx.userId, ctx.user.email);
+    const ownedInUnit = rawList.filter((r) => isInUnit(r, unit.unitId) && !r.isDeleted);
+
+    const registration = await this.resolveRegistrationForAccount(ctx.userId, unit.unitId);
+    const storedPrimary = registration?.primaryProfileId ?? null;
+    const { primaryProfileId, needsPersistenceSync } = resolveEffectivePrimaryProfileId(
+      ownedInUnit,
+      storedPrimary
+    );
+
+    if (
+      needsPersistenceSync &&
+      registration &&
+      registration.status === "ACTIVE" &&
+      isVmvSeekerPersistenceConfigured()
+    ) {
+      await getVmvSeekerStore()
+        .setPrimaryProfileInUnitAtomic({
+          seekerId: registration.seekerId,
+          unitId: unit.unitId,
+          yvUserId: ctx.userId,
+          primaryProfileId,
+          onlyIfCurrentMatches: storedPrimary,
+          now: new Date(),
+        })
+        .catch(() => {});
+    }
+
+    const profiles = ownedInUnit.map((rec) =>
+      toCandidateProfileCardDto(rec, unit, {
+        audience: "owner",
+        isPrimary: rec.seekerUniqueId === primaryProfileId,
+        contactDetailsVisible: true,
+      })
+    );
+    const primaryProfile =
+      profiles.find((p) => p.profileId === primaryProfileId) ?? null;
+
+    return {
+      profiles,
+      rawProfiles: ownedInUnit,
+      primaryProfileId,
+      primaryProfile,
+      defaultFilter: deriveDefaultBirthFilter(primaryProfile),
+    };
+  }
+
+  /**
+   * Atomically designates one owned active candidate profile as the account's primary profile.
+   * Never mutates any Alliance records or their candidate profile IDs.
+   */
+  async setPrimaryProfile(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    profileId: string,
+    now: Date = new Date()
+  ): Promise<{
+    primaryProfileId: string;
+    primaryProfile: CandidateProfileCardDto;
+    defaultFilter: BirthYearMonthFilter | null;
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const cleanProfileId = (profileId || "").trim();
+    if (!cleanProfileId) {
+      throw createHttpError("profileId is required.", 400, "INVALID_PROFILE_ID");
+    }
+
+    const seekerStore = getUnitDataPlane(unit).seekers;
+    const target = await seekerStore.getSeekerById(cleanProfileId);
+    if (!target || !isInUnit(target, unit.unitId) || target.isDeleted) {
+      throw createHttpError("Candidate profile not found.", 404, "PROFILE_NOT_FOUND");
+    }
+
+    if (!isOwnedByAccount(target, ctx.userId, ctx.user.email)) {
+      throw createHttpError(
+        "Forbidden: You can only designate a profile owned by your account as primary.",
+        403,
+        "PROFILE_OWNERSHIP_REQUIRED"
+      );
+    }
+
+    if (!isEligiblePrimaryProfile(target)) {
+      throw createHttpError(
+        "Deleted or deactivated profiles cannot be designated as primary.",
+        409,
+        "PROFILE_NOT_ELIGIBLE_PRIMARY"
+      );
+    }
+
+    // Bind ownerUserId if pre-created by admin for this verified email
+    if (!target.ownerUserId && target.ownerEmail && ctx.user.email) {
+      await seekerStore.claimOwnerUserId(
+        target.seekerUniqueId,
+        ctx.userId,
+        ctx.user.email.trim().toLowerCase()
+      );
+    }
+
+    const registration = await this.resolveRegistrationForAccount(ctx.userId, unit.unitId);
+    if (!registration) {
+      throw createHttpError(
+        "Active Seeker registration required to persist primary profile designation.",
+        403,
+        "SEEKER_REGISTRATION_REQUIRED"
+      );
+    }
+
+    const updateRes = await getVmvSeekerStore().setPrimaryProfileInUnitAtomic({
+      seekerId: registration.seekerId,
+      unitId: unit.unitId,
+      yvUserId: ctx.userId,
+      primaryProfileId: target.seekerUniqueId,
+      now,
+    });
+
+    if (!updateRes.ok) {
+      throw createHttpError(updateRes.message, updateRes.status, updateRes.code);
+    }
+
+    const primaryProfile = toCandidateProfileCardDto(target, unit, {
+      audience: "owner",
+      isPrimary: true,
+      contactDetailsVisible: true,
+    });
+
+    return {
+      primaryProfileId: target.seekerUniqueId,
+      primaryProfile,
+      defaultFilter: deriveDefaultBirthFilter(primaryProfile),
+    };
+  }
+
+  /**
+   * Lists candidate-profile matches for ONE of the five Matches sections using the
+   * account's designated primary profile as the matching context.
+   */
+  async listMatches(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    options: {
+      tab: MatchSectionTab;
+      filter?: Partial<BirthYearMonthFilter> | null;
+    }
+  ): Promise<MatchesResponseDto> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+
+    const own = await this.getOwnProfilesWithPrimary(ctx, unit);
+    const defaultFilter = own.defaultFilter;
+    const filterValidation = validateBirthYearMonthFilter(options.filter, defaultFilter);
+    const appliedFilter = filterValidation.normalized;
+
+    const emptyCounts: MatchTabCountsDto = {
+      open: 0,
+      received: 0,
+      contacted: 0,
+      sent: 0,
+      saved: 0,
+    };
+
+    if (!own.primaryProfile || !own.primaryProfileId) {
+      return {
+        tab: options.tab,
+        primaryProfile: null,
+        allOwnProfilesCount: own.profiles.length,
+        defaultFilter: null,
+        appliedFilter: { mode: "all" },
+        items: [],
+        counts: emptyCounts,
+        ...(!filterValidation.valid && filterValidation.error
+          ? { filterError: filterValidation.error }
+          : {}),
+      };
+    }
+
+    const primaryProfileId = own.primaryProfileId;
+    const primaryType = own.primaryProfile.profileType;
+    const oppositeType = primaryType === "BRIDE" ? "GROOM" : "BRIDE";
+    const ownProfileIdSet = new Set(own.rawProfiles.map((r) => r.seekerUniqueId));
+
+    const dataPlane = getUnitDataPlane(unit);
+    const [allCandidatesRaw, alliancesForPrimary] = await Promise.all([
+      dataPlane.seekers.listSeekers(),
+      dataPlane.alliances.listAlliancesForProfile(primaryProfileId),
+    ]);
+
+    const candidateById = new Map<string, SeekerRecord>();
+    for (const rec of allCandidatesRaw) {
+      if (!isInUnit(rec, unit.unitId) || rec.isDeleted || rec.status === "IGNORED") {
+        continue;
+      }
+      candidateById.set(rec.seekerUniqueId, rec);
+    }
+
+    const allianceByOtherProfileId = new Map<string, AllianceRecord>();
+    for (const al of alliancesForPrimary) {
+      if (al.unitId !== unit.unitId) continue;
+      if (!isUserParticipantInAlliance(al, ctx.userId)) continue;
+      const otherProfileId =
+        al.senderProfileId === primaryProfileId
+          ? al.receiverProfileId
+          : al.senderProfileId;
+      allianceByOtherProfileId.set(otherProfileId, al);
+    }
+
+    const openItems: MatchListItemDto[] = [];
+    const receivedItems: MatchListItemDto[] = [];
+    const contactedItems: MatchListItemDto[] = [];
+    const sentItems: MatchListItemDto[] = [];
+    const savedItems: MatchListItemDto[] = [];
+
+    for (const candidate of candidateById.values()) {
+      // Never show the account's own candidate profiles as external matches!
+      if (ownProfileIdSet.has(candidate.seekerUniqueId)) continue;
+      if (isOwnedByAccount(candidate, ctx.userId, ctx.user.email)) continue;
+
+      // Apply birth year/month filter uniformly across all 5 Matches sections
+      if (!matchesBirthYearMonthFilter(candidate.dateOfBirth, appliedFilter)) {
+        continue;
+      }
+
+      const rawAlliance = allianceByOtherProfileId.get(candidate.seekerUniqueId) ?? null;
+      const viewerAlliance: AllianceViewerDto | null = rawAlliance
+        ? toAllianceViewerDto(rawAlliance, ctx.userId, primaryProfileId)
+        : null;
+
+      // Private Hide unilaterally suppresses this candidate from ALL of the viewer's lists
+      if (viewerAlliance?.myHidden) continue;
+
+      const contactVisible = Boolean(
+        viewerAlliance &&
+          (viewerAlliance.contactEnabled || viewerAlliance.contacted)
+      );
+      const profileDto = toCandidateProfileCardDto(candidate, unit, {
+        audience: "match",
+        contactDetailsVisible: contactVisible,
+      });
+
+      // Saved Matches (private to the acting participant)
+      if (viewerAlliance?.mySaved) {
+        savedItems.push({ profile: profileDto, alliance: viewerAlliance });
+      }
+
+      // Contacted
+      if (viewerAlliance?.contacted) {
+        contactedItems.push({ profile: profileDto, alliance: viewerAlliance });
+        continue;
+      }
+
+      // Received Interest (incoming interest SENT or ACCEPTED awaiting contact)
+      if (
+        viewerAlliance &&
+        viewerAlliance.role === "receiver" &&
+        (viewerAlliance.interestState === "SENT" ||
+          viewerAlliance.interestState === "ACCEPTED")
+      ) {
+        receivedItems.push({ profile: profileDto, alliance: viewerAlliance });
+        continue;
+      }
+
+      // Sent Interest (outgoing interest SENT or ACCEPTED awaiting contact)
+      if (
+        viewerAlliance &&
+        viewerAlliance.role === "sender" &&
+        (viewerAlliance.interestState === "SENT" ||
+          viewerAlliance.interestState === "ACCEPTED")
+      ) {
+        sentItems.push({ profile: profileDto, alliance: viewerAlliance });
+        continue;
+      }
+
+      // Open Matches: eligible opposite-profile-type candidates without active interest
+      if (candidate.profileType === oppositeType) {
+        openItems.push({ profile: profileDto, alliance: viewerAlliance });
+      }
+    }
+
+    const byName = (a: MatchListItemDto, b: MatchListItemDto) =>
+      a.profile.fullName.localeCompare(b.profile.fullName);
+    const byUpdatedDesc = (a: MatchListItemDto, b: MatchListItemDto) =>
+      (Date.parse(b.alliance?.updatedAt || b.profile.updatedAt) || 0) -
+      (Date.parse(a.alliance?.updatedAt || a.profile.updatedAt) || 0);
+
+    openItems.sort(byName);
+    receivedItems.sort(byUpdatedDesc);
+    sentItems.sort(byUpdatedDesc);
+    savedItems.sort(byUpdatedDesc);
+    contactedItems.sort(byUpdatedDesc);
+
+    const bucketMap: Record<MatchSectionTab, MatchListItemDto[]> = {
+      open: openItems,
+      received: receivedItems,
+      contacted: contactedItems,
+      sent: sentItems,
+      saved: savedItems,
+    };
+
+    return {
+      tab: options.tab,
+      primaryProfile: own.primaryProfile,
+      allOwnProfilesCount: own.profiles.length,
+      defaultFilter,
+      appliedFilter,
+      items: bucketMap[options.tab],
+      counts: {
+        open: openItems.length,
+        received: receivedItems.length,
+        contacted: contactedItems.length,
+        sent: sentItems.length,
+        saved: savedItems.length,
+      },
+      ...(!filterValidation.valid && filterValidation.error
+        ? { filterError: filterValidation.error }
+        : {}),
+    };
+  }
+
+  private async resolveTargetAccountUserId(
+    target: SeekerRecord,
+    unitId: string
+  ): Promise<string> {
+    if (target.ownerUserId && target.ownerUserId.trim()) {
+      return target.ownerUserId.trim();
+    }
+    if (target.ownerEmail && isVmvSeekerPersistenceConfigured()) {
+      const reg = await getVmvSeekerStore()
+        .getSeekerByEmailAndUnit(target.ownerEmail.trim().toLowerCase(), unitId)
+        .catch(() => null);
+      if (reg?.yvUserId) {
+        return reg.yvUserId;
+      }
+    }
+    throw createHttpError(
+      "This candidate profile is not yet linked to an active Yet Vast account.",
+      409,
+      "TARGET_ACCOUNT_UNLINKED"
+    );
+  }
+
+  /**
+   * Executes a validated, atomic Alliance state-machine mutation.
+   * Never trusts client-supplied `senderId` / `receiverId`. Verifies ownership of
+   * `actorProfileId`, eligibility of `targetProfileId`, and participant identity server-side.
+   */
+  async performAction(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    params: {
+      action: AllianceActionType;
+      actorProfileId: string;
+      targetProfileId: string;
+      now?: Date;
+    }
+  ): Promise<{
+    alliance: AllianceViewerDto;
+    targetProfile: CandidateProfileCardDto;
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+
+    const actorProfileId = (params.actorProfileId || "").trim();
+    const targetProfileId = (params.targetProfileId || "").trim();
+    if (!actorProfileId || !targetProfileId) {
+      throw createHttpError(
+        "actorProfileId and targetProfileId are required.",
+        400,
+        "INVALID_PROFILE_IDS"
+      );
+    }
+    if (actorProfileId === targetProfileId) {
+      throw createHttpError(
+        "Cannot create an Alliance between a profile and itself.",
+        400,
+        "SELF_ALLIANCE_FORBIDDEN"
+      );
+    }
+
+    const dataPlane = getUnitDataPlane(unit);
+    const [actorProfile, targetProfile] = await Promise.all([
+      dataPlane.seekers.getSeekerById(actorProfileId),
+      dataPlane.seekers.getSeekerById(targetProfileId),
+    ]);
+
+    if (!actorProfile || !isInUnit(actorProfile, unit.unitId) || actorProfile.isDeleted) {
+      throw createHttpError("Actor candidate profile not found.", 404, "ACTOR_PROFILE_NOT_FOUND");
+    }
+    if (!isOwnedByAccount(actorProfile, ctx.userId, ctx.user.email)) {
+      throw createHttpError(
+        "Forbidden: You do not own the acting candidate profile.",
+        403,
+        "ACTOR_PROFILE_OWNERSHIP_DENIED"
+      );
+    }
+    if (actorProfile.status === "IGNORED") {
+      throw createHttpError(
+        "Deactivated profiles cannot participate in Alliance actions.",
+        409,
+        "ACTOR_PROFILE_INACTIVE"
+      );
+    }
+
+    if (!targetProfile || !isInUnit(targetProfile, unit.unitId) || targetProfile.isDeleted) {
+      throw createHttpError("Target candidate profile not found.", 404, "TARGET_PROFILE_NOT_FOUND");
+    }
+    if (isOwnedByAccount(targetProfile, ctx.userId, ctx.user.email)) {
+      throw createHttpError(
+        "Cannot perform match actions against your own account's candidate profile.",
+        400,
+        "OWN_PROFILE_MATCH_FORBIDDEN"
+      );
+    }
+    if (targetProfile.status === "IGNORED") {
+      throw createHttpError(
+        "Target candidate profile is no longer active.",
+        409,
+        "TARGET_PROFILE_INACTIVE"
+      );
+    }
+
+    const targetOwnerUserId = await this.resolveTargetAccountUserId(
+      targetProfile,
+      unit.unitId
+    );
+    if (targetOwnerUserId === ctx.userId) {
+      throw createHttpError(
+        "Cannot perform match actions against your own account's candidate profile.",
+        400,
+        "OWN_PROFILE_MATCH_FORBIDDEN"
+      );
+    }
+
+    // For initiating interest, strictly require opposite profile types
+    if (
+      params.action === "SEND_INTEREST" &&
+      actorProfile.profileType === targetProfile.profileType
+    ) {
+      throw createHttpError(
+        "Interest can only be sent to an opposite profile type.",
+        400,
+        "PROFILE_TYPE_MISMATCH"
+      );
+    }
+
+    const allianceId = buildDeterministicAllianceId(
+      unit.unitId,
+      actorProfileId,
+      targetProfileId
+    );
+    const nowIso = (params.now ?? new Date()).toISOString();
+
+    const outcome = await dataPlane.alliances.upsertAllianceAtomic({
+      allianceId,
+      unitId: unit.unitId,
+      profileIdA: actorProfileId,
+      profileIdB: targetProfileId,
+      mutate: (existing) => {
+        const base =
+          existing ??
+          createInitialAlliance({
+            allianceId,
+            unitId: unit.unitId,
+            senderId: ctx.userId,
+            senderProfileId: actorProfileId,
+            receiverId: targetOwnerUserId,
+            receiverProfileId: targetProfileId,
+            orientationInitialized: params.action === "SEND_INTEREST",
+            nowIso,
+          });
+
+        const swapNeeded = params.action === "SEND_INTEREST";
+        const { record, role } = resolveParticipantRoleOrSwapIfUninitialized(
+          base,
+          ctx.userId,
+          actorProfileId,
+          swapNeeded
+        );
+
+        const next: AllianceRecord = {
+          ...record,
+          senderState: { ...record.senderState },
+          receiverState: { ...record.receiverState },
+          sharedEvents: [...record.sharedEvents],
+          privateEntries: [...record.privateEntries],
+          updatedAt: nowIso,
+        };
+        const myState = role === "sender" ? next.senderState : next.receiverState;
+
+        switch (params.action) {
+          case "SEND_INTEREST": {
+            if (next.interestState === "ACCEPTED") {
+              throw createHttpError(
+                "Interest has already been accepted for this pair.",
+                409,
+                "INTEREST_ALREADY_ACCEPTED"
+              );
+            }
+            if (next.interestState === "SENT") {
+              if (role === "sender") {
+                // Idempotent retry by sender
+                return { alliance: existing ? existing : next };
+              }
+              throw createHttpError(
+                "Interest was already received from this profile. Accept it instead.",
+                409,
+                "INTEREST_ALREADY_RECEIVED"
+              );
+            }
+            // NONE or CANCELLED -> SENT (preserves original orientation once locked!)
+            if (next.orientationInitialized && role !== "sender") {
+              throw createHttpError(
+                "Cannot re-initiate interest from the receiving side of an existing relationship.",
+                409,
+                "ORIENTATION_LOCKED"
+              );
+            }
+            next.orientationInitialized = true;
+            next.interestState = "SENT";
+            next.interestSentAt = nowIso;
+            next.sharedEvents.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "SHARED",
+                eventType: "INTEREST_SENT",
+                message: `${actorProfile.fullName} sent interest to ${targetProfile.fullName}.`,
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "ACCEPT_INTEREST": {
+            if (role !== "receiver") {
+              throw createHttpError(
+                "Only the receiving participant can accept interest.",
+                403,
+                "ACCEPT_RECEIVER_ONLY"
+              );
+            }
+            if (next.interestState === "ACCEPTED") {
+              // Idempotent repeat acceptance
+              return { alliance: existing ?? next };
+            }
+            if (next.interestState !== "SENT") {
+              throw createHttpError(
+                "There is no pending interest to accept.",
+                409,
+                "NO_PENDING_INTEREST"
+              );
+            }
+            next.interestState = "ACCEPTED";
+            next.interestAcceptedAt = nowIso;
+            next.contactEnabled = true;
+            next.contactEnabledAt = next.contactEnabledAt || nowIso;
+            next.sharedEvents.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "SHARED",
+                eventType: "INTEREST_ACCEPTED",
+                message: `${actorProfile.fullName} accepted interest from ${targetProfile.fullName}. Contact is now enabled.`,
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "CANCEL_INTEREST": {
+            if (role !== "sender") {
+              throw createHttpError(
+                "Only the initiating sender can cancel pending interest.",
+                403,
+                "CANCEL_SENDER_ONLY"
+              );
+            }
+            if (next.interestState === "CANCELLED") {
+              // Idempotent repeat cancellation
+              return { alliance: existing ?? next };
+            }
+            if (next.interestState !== "SENT") {
+              throw createHttpError(
+                "Only pending sent interest can be cancelled.",
+                409,
+                "CANNOT_CANCEL_INTEREST"
+              );
+            }
+            next.interestState = "CANCELLED";
+            next.interestCancelledAt = nowIso;
+            next.sharedEvents.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "SHARED",
+                eventType: "INTEREST_CANCELLED",
+                message: `${actorProfile.fullName} cancelled the pending interest.`,
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "SAVE": {
+            if (myState.saved) {
+              return { alliance: existing ?? next };
+            }
+            myState.saved = true;
+            myState.savedAt = nowIso;
+            next.privateEntries.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "PRIVATE",
+                eventType: "PROFILE_SAVED",
+                message: "Saved this profile.",
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "UNSAVE": {
+            if (!myState.saved) {
+              return { alliance: existing ?? next };
+            }
+            myState.saved = false;
+            myState.savedAt = null;
+            next.privateEntries.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "PRIVATE",
+                eventType: "PROFILE_UNSAVED",
+                message: "Removed this profile from Saved Matches.",
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "HIDE": {
+            if (myState.hidden) {
+              return { alliance: existing ?? next };
+            }
+            myState.hidden = true;
+            myState.hiddenAt = nowIso;
+            next.privateEntries.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "PRIVATE",
+                eventType: "PROFILE_HIDDEN",
+                message: "Hid this profile from your match lists.",
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "UNHIDE": {
+            if (!myState.hidden) {
+              return { alliance: existing ?? next };
+            }
+            myState.hidden = false;
+            myState.hiddenAt = null;
+            next.privateEntries.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "PRIVATE",
+                eventType: "PROFILE_UNHIDDEN",
+                message: "Restored this profile to your match lists.",
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          case "CONTACT": {
+            if (next.contacted) {
+              // Idempotent: once Contacted, no duplicate mutation or event!
+              return { alliance: existing ?? next };
+            }
+            if (!next.contactEnabled && next.interestState !== "ACCEPTED") {
+              throw createHttpError(
+                "Contact is enabled once interest has been accepted.",
+                409,
+                "CONTACT_NOT_ENABLED"
+              );
+            }
+            next.contactEnabled = true;
+            next.contactEnabledAt = next.contactEnabledAt || nowIso;
+            next.contacted = true;
+            next.contactedAt = nowIso;
+            next.contactedByUserId = ctx.userId;
+            next.contactedByProfileId = actorProfileId;
+            next.sharedEvents.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "SHARED",
+                eventType: "CONTACT_INITIATED",
+                message: `${actorProfile.fullName} initiated contact with ${targetProfile.fullName}.`,
+                nowIso,
+              })
+            );
+            next.sharedEvents.push(
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: actorProfileId,
+                visibility: "SHARED",
+                eventType: "CONTACTED",
+                message: "Status updated to Contacted.",
+                nowIso,
+              })
+            );
+            return { alliance: next };
+          }
+
+          default: {
+            throw createHttpError("Unsupported Alliance action.", 400, "INVALID_ACTION");
+          }
+        }
+      },
+    });
+
+    const viewerDto = toAllianceViewerDto(outcome.alliance, ctx.userId, actorProfileId);
+    if (!viewerDto) {
+      // Edge case: user unsaved/unhid a private-only record with no shared interaction left
+      const fallbackRole =
+        outcome.alliance.senderId === ctx.userId ? "sender" : "receiver";
+      const myState =
+        fallbackRole === "sender"
+          ? outcome.alliance.senderState
+          : outcome.alliance.receiverState;
+      return {
+        alliance: {
+          allianceId: outcome.alliance.allianceId,
+          unitId: outcome.alliance.unitId,
+          orientationInitialized: outcome.alliance.orientationInitialized,
+          role: fallbackRole,
+          interestState: outcome.alliance.interestState,
+          contactEnabled: outcome.alliance.contactEnabled,
+          contactEnabledAt: outcome.alliance.contactEnabledAt,
+          contacted: outcome.alliance.contacted,
+          contactedAt: outcome.alliance.contactedAt,
+          interestSentAt: outcome.alliance.interestSentAt,
+          interestAcceptedAt: outcome.alliance.interestAcceptedAt,
+          interestCancelledAt: outcome.alliance.interestCancelledAt,
+          mySaved: myState.saved,
+          mySavedAt: myState.savedAt,
+          myHidden: myState.hidden,
+          myHiddenAt: myState.hiddenAt,
+          sharedEvents: projectSharedEvents(outcome.alliance),
+          myPrivateEntries: projectPrivateEntriesForAuthor(outcome.alliance, ctx.userId),
+          updatedAt: outcome.alliance.updatedAt,
+        },
+        targetProfile: toCandidateProfileCardDto(targetProfile, unit, {
+          audience: "match",
+          contactDetailsVisible: false,
+        }),
+      };
+    }
+
+    return {
+      alliance: viewerDto,
+      targetProfile: toCandidateProfileCardDto(targetProfile, unit, {
+        audience: "match",
+        contactDetailsVisible: Boolean(
+          viewerDto.contactEnabled || viewerDto.contacted
+        ),
+      }),
+    };
+  }
+
+  private async getAuthorizedAllianceForParticipant(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string
+  ): Promise<AllianceRecord> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const cleanId = (allianceId || "").trim();
+    if (!cleanId) {
+      throw createHttpError("allianceId is required.", 400);
+    }
+    const record = await getUnitDataPlane(unit).alliances.getAllianceById(cleanId);
+    if (!record || record.unitId !== unit.unitId) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+    if (!isUserParticipantInAlliance(record, ctx.userId)) {
+      throw createHttpError(
+        "Forbidden: You are not a participant in this Alliance.",
+        403,
+        "ALLIANCE_ACCESS_DENIED"
+      );
+    }
+    return record;
+  }
+
+  /**
+   * Returns ONLY `SHARED` system events for an authorized participant.
+   */
+  async getSharedEvents(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string
+  ): Promise<{ allianceId: string; events: AllianceTimelineEntry[] }> {
+    const record = await this.getAuthorizedAllianceForParticipant(ctx, unit, allianceId);
+    // Do not leak a private-only Alliance created solely by the opposite participant
+    const dto = toAllianceViewerDto(record, ctx.userId);
+    if (!dto) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+    return {
+      allianceId: record.allianceId,
+      events: dto.sharedEvents,
+    };
+  }
+
+  /**
+   * Returns ONLY private entries authored by the authenticated caller (`authorId === ctx.userId`).
+   * The opposite participant's private comments are NEVER loaded into the response payload.
+   */
+  async getPrivateComments(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string
+  ): Promise<{ allianceId: string; comments: AllianceTimelineEntry[] }> {
+    const record = await this.getAuthorizedAllianceForParticipant(ctx, unit, allianceId);
+    const dto = toAllianceViewerDto(record, ctx.userId);
+    if (!dto) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+    return {
+      allianceId: record.allianceId,
+      comments: dto.myPrivateEntries,
+    };
+  }
+
+  /**
+   * Appends a strictly author-private comment to an existing Alliance record.
+   * Visible exclusively to `ctx.userId`.
+   */
+  async addPrivateComment(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string,
+    rawMessage: string,
+    now: Date = new Date()
+  ): Promise<{
+    allianceId: string;
+    comment: AllianceTimelineEntry;
+    comments: AllianceTimelineEntry[];
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const cleanMessage = typeof rawMessage === "string" ? rawMessage.trim() : "";
+    if (!cleanMessage) {
+      throw createHttpError("Comment text cannot be empty.", 400, "EMPTY_COMMENT");
+    }
+    if (cleanMessage.length > MAX_PRIVATE_COMMENT_LENGTH) {
+      throw createHttpError(
+        `Comment must be ${MAX_PRIVATE_COMMENT_LENGTH} characters or fewer.`,
+        400,
+        "COMMENT_TOO_LONG"
+      );
+    }
+
+    const nowIso = now.toISOString();
+    const updatedOutcome = await getUnitDataPlane(unit).alliances.updateAllianceByIdAtomic({
+      allianceId: allianceId.trim(),
+      mutate: (existing) => {
+        if (existing.unitId !== unit.unitId) {
+          throw createHttpError("Alliance record not found.", 404);
+        }
+        if (!isUserParticipantInAlliance(existing, ctx.userId)) {
+          throw createHttpError(
+            "Forbidden: You are not a participant in this Alliance.",
+            403,
+            "ALLIANCE_ACCESS_DENIED"
+          );
+        }
+        const viewerDto = toAllianceViewerDto(existing, ctx.userId);
+        if (!viewerDto) {
+          throw createHttpError("Alliance record not found.", 404);
+        }
+
+        const authorProfileId =
+          existing.senderId === ctx.userId
+            ? existing.senderProfileId
+            : existing.receiverProfileId;
+
+        const comment = makeTimelineEntry({
+          authorId: ctx.userId,
+          authorProfileId,
+          visibility: "PRIVATE",
+          eventType: "PRIVATE_COMMENT",
+          message: cleanMessage,
+          nowIso,
+        });
+
+        const next: AllianceRecord = {
+          ...existing,
+          privateEntries: [...existing.privateEntries, comment],
+          updatedAt: nowIso,
+        };
+        return { alliance: next, result: comment };
+      },
+    });
+
+    if (!updatedOutcome || !updatedOutcome.result) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+
+    return {
+      allianceId: updatedOutcome.alliance.allianceId,
+      comment: updatedOutcome.result,
+      comments: projectPrivateEntriesForAuthor(updatedOutcome.alliance, ctx.userId),
+    };
+  }
+
+  /**
+   * Authorizes read-only streaming of validated IMAGE photos (NEVER PDFs or source documents)
+   * for eligible external match profiles inside the same unit.
+   */
+  async getMatchPhotoContent(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    candidateProfileId: string,
+    fileId: string,
+    options?: { requestOrigin?: string; fetchImpl?: typeof fetch }
+  ): Promise<{ buffer: Buffer; contentType: string; originalFileName: string }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const dataPlane = getUnitDataPlane(unit);
+    const candidate = await dataPlane.seekers.getSeekerById(candidateProfileId);
+    if (!candidate || !isInUnit(candidate, unit.unitId) || candidate.isDeleted) {
+      throw createHttpError("Candidate profile not found.", 404);
+    }
+
+    const isOwner = isOwnedByAccount(candidate, ctx.userId, ctx.user.email);
+    if (!isOwner) {
+      if (candidate.status === "IGNORED") {
+        throw createHttpError("Candidate profile not found.", 404);
+      }
+      const own = await this.getOwnProfilesWithPrimary(ctx, unit);
+      const isOppositeToPrimary = Boolean(
+        own.primaryProfile && own.primaryProfile.profileType !== candidate.profileType
+      );
+      let isAllianceParticipant = false;
+      if (own.primaryProfileId) {
+        const al = await dataPlane.alliances.getAllianceByProfilePair(
+          unit.unitId,
+          own.primaryProfileId,
+          candidate.seekerUniqueId
+        );
+        if (al && isUserParticipantInAlliance(al, ctx.userId)) {
+          const dto = toAllianceViewerDto(al, ctx.userId, own.primaryProfileId);
+          if (dto && !dto.myHidden) {
+            isAllianceParticipant = true;
+          }
+        }
+      }
+      if (!isOppositeToPrimary && !isAllianceParticipant) {
+        throw createHttpError(
+          "Forbidden: You are not authorized to view photos for this profile.",
+          403
+        );
+      }
+    }
+
+    const matchFile = (candidate.uploadedFiles || []).find((f) => f.fileId === fileId);
+    if (!matchFile) {
+      throw createHttpError("Photo not found.", 404);
+    }
+    if (!isImageUpload(matchFile.mimeType)) {
+      throw createHttpError(
+        "Forbidden: Source documents and PDFs are strictly private and cannot be viewed via match photos.",
+        403
+      );
+    }
+    const expectedSeekerId = candidate.storageSeekerId || matchFile.seekerId;
+    if (
+      matchFile.unitId !== unit.unitId ||
+      matchFile.candidateProfileId !== candidate.seekerUniqueId ||
+      !isPathWithinUnitBoundary(matchFile.githubPath, unit) ||
+      !isPathWithinSeekerFolder(matchFile.githubPath, expectedSeekerId, unit)
+    ) {
+      throw createHttpError("Forbidden: Invalid photo association.", 403);
+    }
+
+    const content = await fetchGitHubFileContent(matchFile.githubPath, unit, {
+      requestOrigin: options?.requestOrigin,
+      fetchImpl: options?.fetchImpl,
+    });
+    if (!content) {
+      throw createHttpError("Photo could not be found in central storage.", 404);
+    }
+
+    return {
+      buffer: content.buffer,
+      contentType: matchFile.mimeType,
+      originalFileName: matchFile.originalFileName,
+    };
+  }
+}
+
+export const allianceService = new AllianceService();

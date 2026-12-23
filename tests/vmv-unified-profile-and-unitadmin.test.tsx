@@ -509,7 +509,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(vmvNav).toContain('href="/vmv-admin"');
     expect(vmvNav).toContain("Add Unit");
 
-    // Seeker navbar remains Seeker-facing
+    // Seeker navbar shows strictly the two primary sections: My Profile and Matches
     mockPathHolder.pathname = "/vmv1test";
     const seekerNav = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -521,9 +521,12 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
         ],
       })
     );
-    expect(seekerNav).toContain("Unit Home");
-    expect(seekerNav).toContain("Public Feed");
+    expect(seekerNav).toContain('href="/vmv1test/profile"');
     expect(seekerNav).toContain("Add Profile");
+    expect(seekerNav).toContain("Account Settings");
+    expect(seekerNav).toContain('href="/vmv1test/matches?tab=open"');
+    expect(seekerNav).toContain("Open Matches");
+    expect(seekerNav).not.toContain("Public Feed");
     expect(seekerNav).not.toContain("Unit Dashboard");
 
     // UnitAdmin blocked from unassigned unit layout, public feed API, /vmv-admin, and seeker registration

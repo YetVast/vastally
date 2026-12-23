@@ -1309,6 +1309,7 @@ describe("VMV Seeker Registration, UnitAdmin-Created Seekers & Strict Unit-Bound
           updatedAt: reg.seeker.updatedAt,
           lastLoginAt: reg.seeker.lastLoginAt,
           linkedAt: reg.seeker.linkedAt,
+          primaryProfileId: null,
         },
         profileCsrfToken: issueCsrfToken(selfSeeker, "seeker-profile"),
         switchCsrfToken: issueCsrfToken(selfSeeker, "seeker-switch-unit"),

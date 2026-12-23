@@ -41,6 +41,8 @@ import {
   isProfileTypeEntry,
   normalizeProfileTypeValue,
 } from "@/lib/seeker/terminology";
+import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
+import { getBirthDateBounds } from "@/lib/seeker/profile";
 import type { SeekerProfileType } from "@/types/seeker";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { BiodataPreview } from "./BiodataPreview";
@@ -86,11 +88,37 @@ interface BiodataReviewEditorProps {
   hideEditorHeader?: boolean;
   /** Collapses Employment, Education, Family, and Contact Details behind a 5-button action bar */
   collapsibleSections?: boolean;
+  /**
+   * Simplified Seeker Profile Editor mode:
+   * - Removes the "Bride Details" / "Groom Details" heading.
+   * - Begins with exactly 3 fixed, non-movable, non-deletable fields:
+   *   1) Bride/Groom Name
+   *   2) Profile Type dropdown (no heading/descriptive label inside component)
+   *   3) Combined Date & Time of Birth (structured values + `YYYY-mmm-DD HH:MM AM/PM` display)
+   * - Renders `uploadSlot` directly beneath the 3 fixed fields.
+   */
+  simplifiedSeekerEditor?: boolean;
+  initialDateOfBirth?: string;
+  initialTimeOfBirth?: string;
   onSubmit: (
     reviewedBiodata: StructuredBiodata,
-    meta?: { profileType: SeekerProfileType | null }
+    meta?: {
+      profileType: SeekerProfileType | null;
+      dateOfBirth?: string;
+      timeOfBirth?: string;
+    }
   ) => void;
   onCancel?: () => void;
+}
+
+function isBirthEntryLabel(label: string): boolean {
+  const norm = label.trim().toLowerCase();
+  return (
+    norm === "date of birth" ||
+    norm === "birth time" ||
+    norm === "date & time of birth" ||
+    norm === "date and time of birth"
+  );
 }
 
 function initializeEditorState(initial: StructuredBiodata): StructuredBiodata {
@@ -122,6 +150,9 @@ export function BiodataReviewEditor({
   headerUploadSlot,
   hideEditorHeader = false,
   collapsibleSections = false,
+  simplifiedSeekerEditor = false,
+  initialDateOfBirth,
+  initialTimeOfBirth,
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
@@ -129,6 +160,22 @@ export function BiodataReviewEditor({
   const [biodata, setBiodata] = useState<StructuredBiodata>(() =>
     initializeEditorState(initialBiodata)
   );
+  const [fixedDob, setFixedDob] = useState<string>(() => {
+    if (initialDateOfBirth) return initialDateOfBirth;
+    const found = (initialBiodata.candidateDetails || []).find(
+      (item) => item.dateValue && isBirthEntryLabel(item.label)
+    );
+    return found?.dateValue || "1991-01-01";
+  });
+  const [fixedTob, setFixedTob] = useState<string>(() => {
+    if (initialTimeOfBirth) return initialTimeOfBirth;
+    const found = (initialBiodata.candidateDetails || []).find(
+      (item) => item.timeValue && isBirthEntryLabel(item.label)
+    );
+    return found?.timeValue || "07:47";
+  });
+  const [birthError, setBirthError] = useState("");
+  const birthBounds = getBirthDateBounds();
   const [localProfileType, setLocalProfileType] = useState<SeekerProfileType | null>(() => {
     if (controlledProfileType) return controlledProfileType;
     const found = (initialBiodata.candidateDetails || []).find(isProfileTypeEntry);
@@ -281,8 +328,34 @@ export function BiodataReviewEditor({
   const visibleCandidateDetails = candidateDetails.filter((entry) => {
     if (shouldHideProfileTypeRow && isProfileTypeEntry(entry)) return false;
     if (shouldHideGenderRow && isGenderEntry(entry)) return false;
+    if (simplifiedSeekerEditor && isBirthEntryLabel(entry.label)) return false;
     return true;
   });
+
+  const formattedFixedBirth = formatBirthDateTimeDisplay(fixedDob, fixedTob);
+
+  const syncFixedBirthIntoBiodata = (nextDob: string, nextTob: string) => {
+    const formatted = formatBirthDateTimeDisplay(nextDob, nextTob);
+    setBiodata((prev) => {
+      const others = (prev.candidateDetails || []).filter(
+        (item) => !isBirthEntryLabel(item.label)
+      );
+      const nextEntry: BiodataDetailEntry = {
+        id: "fixed-birth-datetime",
+        label: "Date & Time of Birth",
+        value: formatted,
+        sourceOrder: 2,
+        sortOrder: 2,
+        fieldKind: "date_time",
+        dateValue: nextDob,
+        timeValue: nextTob,
+      };
+      return {
+        ...prev,
+        candidateDetails: reindexSortOrder([nextEntry, ...others]),
+      };
+    });
+  };
   const employment = biodata.employment || [];
   const education = biodata.education || [];
   const familyDetails = biodata.familyDetails || [];
@@ -603,7 +676,54 @@ export function BiodataReviewEditor({
       return;
     }
 
-    const payload = prepareBiodataSubmissionPayload(biodata);
+    if (simplifiedSeekerEditor) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fixedDob)) {
+        setIsPreviewMode(false);
+        setBirthError("Please select a valid date of birth.");
+        return;
+      }
+      if (fixedDob < birthBounds.minDate || fixedDob > birthBounds.maxDate) {
+        setIsPreviewMode(false);
+        setBirthError(
+          `Date of birth must be between ${birthBounds.minDate} and ${birthBounds.maxDate}.`
+        );
+        return;
+      }
+      if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(fixedTob)) {
+        setIsPreviewMode(false);
+        setBirthError("Please select a valid time of birth.");
+        return;
+      }
+      if (fixedDob === birthBounds.minDate && fixedTob < birthBounds.minTimeOnMinDate) {
+        setIsPreviewMode(false);
+        setBirthError("On August 15, 1947, time of birth cannot be earlier than 10:43 PM.");
+        return;
+      }
+      setBirthError("");
+    }
+
+    const basePayload = prepareBiodataSubmissionPayload(biodata);
+    const payload = simplifiedSeekerEditor
+      ? {
+          ...basePayload,
+          candidateDetails: reindexSortOrder([
+            ...(basePayload.candidateDetails || []).filter(isProfileTypeEntry),
+            {
+              id: "fixed-birth-datetime",
+              label: "Date & Time of Birth",
+              value: formatBirthDateTimeDisplay(fixedDob, fixedTob),
+              sourceOrder: 2,
+              sortOrder: 2,
+              fieldKind: "date_time" as const,
+              dateValue: fixedDob,
+              timeValue: fixedTob,
+            },
+            ...(basePayload.candidateDetails || []).filter(
+              (entry) => !isProfileTypeEntry(entry) && !isBirthEntryLabel(entry.label)
+            ),
+          ]),
+        }
+      : basePayload;
     const validation = validateBiodata(payload, { profileType: activeProfileType });
     if (!validation.isValid) {
       setIsPreviewMode(false);
@@ -613,7 +733,12 @@ export function BiodataReviewEditor({
       return;
     }
 
-    onSubmit(payload, { profileType: activeProfileType });
+    onSubmit(payload, {
+      profileType: activeProfileType,
+      ...(simplifiedSeekerEditor
+        ? { dateOfBirth: fixedDob, timeOfBirth: fixedTob }
+        : {}),
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -773,33 +898,137 @@ export function BiodataReviewEditor({
       <form onSubmit={handleSubmit} className={styles.editorForm}>
         {/* Bride / Groom / Candidate Details */}
         <div className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span className={styles.sectionTitleText}>{terminology.detailsHeading}</span>
-            {onUploadClick ? (
-              <button
-                type="button"
-                className={styles.uploadTriggerButton}
-                disabled={uploadDisabled}
-                title={uploadDisabled ? uploadDisabledReason : `Upload ${terminology.photosLabel} or ${terminology.biodataLabel}`}
-                onClick={onUploadClick}
-              >
-                <Upload size={15} /> {terminology.uploadButtonLabel}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={styles.addItemButton}
-                onClick={() => handleAddCandidateDetail(false)}
-              >
-                <Plus size={14} /> Add Detail
-              </button>
-            )}
-          </div>
+          {!simplifiedSeekerEditor && (
+            <div className={styles.sectionTitle}>
+              <span className={styles.sectionTitleText}>{terminology.detailsHeading}</span>
+              {onUploadClick ? (
+                <button
+                  type="button"
+                  className={styles.uploadTriggerButton}
+                  disabled={uploadDisabled}
+                  title={uploadDisabled ? uploadDisabledReason : `Upload ${terminology.photosLabel} or ${terminology.biodataLabel}`}
+                  onClick={onUploadClick}
+                >
+                  <Upload size={15} /> {terminology.uploadButtonLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.addItemButton}
+                  onClick={() => handleAddCandidateDetail(false)}
+                >
+                  <Plus size={14} /> Add Detail
+                </button>
+              )}
+            </div>
+          )}
 
-          {headerUploadSlot}
+          {!simplifiedSeekerEditor && headerUploadSlot}
 
-          {/* Mandatory Name + Profile Type Dropdown */}
-          {showProfileTypeDropdown ? (
+          {/* Fixed Fields */}
+          {simplifiedSeekerEditor ? (
+            <div className={styles.fixedFieldsStack} data-testid="fixed-profile-fields">
+              {/* Field 1: Bride/Groom Name */}
+              <div className={styles.formGroup}>
+                <label className={styles.fieldLabel} htmlFor="candidate-name-input">
+                  <span>
+                    {terminology.nameLabel}{" "}
+                    <span style={{ color: "var(--destructive)" }}>*</span>
+                  </span>
+                  {renderProvenanceBadge("fullName")}
+                </label>
+                <input
+                  id="candidate-name-input"
+                  type="text"
+                  className={styles.input}
+                  placeholder={terminology.namePlaceholder}
+                  value={biodata.fullName}
+                  onChange={(e) => handleNameChange(e.target.value)}
+                />
+                {nameError && (
+                  <div className={styles.fieldErrorText}>{nameError}</div>
+                )}
+              </div>
+
+              {/* Field 2: Profile Type (no internal heading or descriptive label) */}
+              <div className={styles.formGroup}>
+                <select
+                  id="profile-type-select"
+                  name="profileType"
+                  aria-label="Profile Type"
+                  className={styles.select}
+                  value={activeProfileType ?? "BRIDE"}
+                  onChange={(e) => handleProfileTypeSelect(e.target.value)}
+                >
+                  <option value="BRIDE">Bride</option>
+                  <option value="GROOM">Groom</option>
+                </select>
+              </div>
+
+              {/* Field 3: Combined fixed Date & Time of Birth (non-movable, non-deletable) */}
+              <div className={styles.fixedBirthBox} data-testid="fixed-birth-datetime-field">
+                <div className={styles.fixedBirthHeader}>
+                  <span className={styles.fieldLabel}>
+                    <span>
+                      Date &amp; Time of Birth{" "}
+                      <span style={{ color: "var(--destructive)" }}>*</span>
+                    </span>
+                  </span>
+                  {formattedFixedBirth && (
+                    <span
+                      className={styles.fixedBirthFormatted}
+                      data-testid="formatted-birth-datetime"
+                    >
+                      {formattedFixedBirth}
+                    </span>
+                  )}
+                </div>
+
+                <div className={styles.fixedBirthControls}>
+                  <input
+                    id="fixed-birth-date"
+                    name="dateOfBirth"
+                    type="date"
+                    aria-label="Date of Birth"
+                    min={birthBounds.minDate}
+                    max={birthBounds.maxDate}
+                    className={styles.input}
+                    value={fixedDob}
+                    onChange={(e) => {
+                      const nextDob = e.target.value;
+                      setFixedDob(nextDob);
+                      setBirthError("");
+                      syncFixedBirthIntoBiodata(nextDob, fixedTob);
+                    }}
+                  />
+                  <input
+                    id="fixed-birth-time"
+                    name="timeOfBirth"
+                    type="time"
+                    aria-label="Time of Birth"
+                    className={styles.input}
+                    value={fixedTob}
+                    onChange={(e) => {
+                      const nextTob = e.target.value;
+                      setFixedTob(nextTob);
+                      setBirthError("");
+                      syncFixedBirthIntoBiodata(fixedDob, nextTob);
+                    }}
+                  />
+                </div>
+                {birthError && (
+                  <div className={styles.fieldErrorText} role="alert">
+                    {birthError}
+                  </div>
+                )}
+              </div>
+
+              {/* Square Photo / Bio-Data Upload placed directly below the 3 fixed fields */}
+              {headerUploadSlot && (
+                <div className={styles.uploadSlotAfterFixed}>{headerUploadSlot}</div>
+              )}
+            </div>
+          ) : showProfileTypeDropdown ? (
             <div className={styles.identityFieldsGrid}>
               <div className={styles.formGroup}>
                 <label className={styles.fieldLabel} htmlFor="candidate-name-input">

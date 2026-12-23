@@ -1,12 +1,15 @@
 import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
-import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
+import { getUnitDataPlane, getVmvSeekerStore, isVmvSeekerPersistenceConfigured, type UnitDataScope } from "@/lib/db";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
+import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
+import { resolveEffectivePrimaryProfileId } from "@/lib/seeker/primary-profile";
 import {
   buildInitialSeekerBiodata,
   buildNormalizedSeekerNameKey,
   canUserAccessSeeker,
   generateSeekerBaseId,
+  getBirthDateBounds,
   projectDetailsFromBiodata,
   resolveProfileTypeMetadata,
   validateAddProfileInput,
@@ -37,9 +40,125 @@ export class SeekerDuplicateError extends Error {
   }
 }
 
+function isBirthFieldLabel(label: string): boolean {
+  const norm = label.trim().toLowerCase();
+  return (
+    norm === "date of birth" ||
+    norm === "birth time" ||
+    norm === "date & time of birth" ||
+    norm === "date and time of birth"
+  );
+}
+
+function validateStructuredBirthDateTime(
+  rawDob: string,
+  rawTob: string
+): { dateOfBirth: string; timeOfBirth: string; birthTime12h: string } {
+  const dob = rawDob.trim();
+  const tob = rawTob.trim();
+  const bounds = getBirthDateBounds();
+
+  const dobMatch = dob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!dobMatch) {
+    const err = new Error("Please enter a valid date of birth (YYYY-MM-DD).") as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  const year = parseInt(dobMatch[1], 10);
+  const month = parseInt(dobMatch[2], 10);
+  const day = parseInt(dobMatch[3], 10);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    const err = new Error("Please enter a valid calendar date of birth.") as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  if (dob < bounds.minDate) {
+    const err = new Error("Date of birth cannot be earlier than August 15, 1947.") as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  if (dob > bounds.maxDate) {
+    const err = new Error(`Date of birth cannot be later than January 1, ${bounds.maxYear}.`) as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+
+  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(tob)) {
+    const err = new Error("Please enter a valid time of birth (HH:MM).") as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+  if (dob === bounds.minDate && tob < bounds.minTimeOnMinDate) {
+    const err = new Error(
+      "On August 15, 1947, time of birth cannot be earlier than 10:43 PM."
+    ) as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+
+  return {
+    dateOfBirth: dob,
+    timeOfBirth: tob,
+    birthTime12h: format24HourTo12Hour(tob),
+  };
+}
+
 export class SeekerService {
   private getStore(unit?: UnitDataScope | null) {
     return getUnitDataPlane(unit).seekers;
+  }
+
+  private async reconcilePrimaryAfterMutation(params: {
+    user: VastSessionUser;
+    unit?: UnitDataScope | null;
+    previousProfileId?: string | null;
+  }): Promise<string | null> {
+    const unitId = params.unit?.unitId;
+    if (!unitId || isUnitAdminRole(params.user.role) || !isVmvSeekerPersistenceConfigured()) {
+      return null;
+    }
+
+    try {
+      const vmvSeekerStore = getVmvSeekerStore();
+      const registration = await vmvSeekerStore.getSeekerByUserAndUnit(
+        params.user.yvUserId,
+        unitId
+      );
+      if (!registration || registration.status !== "ACTIVE") {
+        return null;
+      }
+
+      const owned = await this.getStore(params.unit).listSeekersByOwner(
+        params.user.yvUserId,
+        params.user.email
+      );
+      const { primaryProfileId, needsPersistenceSync } = resolveEffectivePrimaryProfileId(
+        owned,
+        registration.primaryProfileId ?? null
+      );
+
+      if (needsPersistenceSync) {
+        const res = await vmvSeekerStore.setPrimaryProfileInUnitAtomic({
+          seekerId: registration.seekerId,
+          unitId,
+          yvUserId: params.user.yvUserId,
+          primaryProfileId,
+          onlyIfCurrentMatches: registration.primaryProfileId ?? null,
+          now: new Date(),
+        });
+        if (res.ok) {
+          return res.seeker.primaryProfileId ?? primaryProfileId;
+        }
+      }
+      return registration.primaryProfileId ?? primaryProfileId;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -172,6 +291,13 @@ export class SeekerService {
       });
     }
 
+    if (!isAdmin && unitId) {
+      await this.reconcilePrimaryAfterMutation({
+        user,
+        unit: options?.unit,
+      });
+    }
+
     return result.deduplicated
       ? { ...result.seeker, deduplicated: true }
       : result.seeker;
@@ -229,15 +355,20 @@ export class SeekerService {
 
   /**
    * Updates the established StructuredBiodata payload (and optionally the validated
-   * Profile Type `BRIDE` | `GROOM`) on a seeker record. Preserves storage ownership,
-   * uploaded file metadata, and unit ownership immutably.
+   * Profile Type `BRIDE` | `GROOM` and combined `Date & Time of Birth` structured values)
+   * on a seeker record. Preserves immutable profile ID, storage ownership, uploaded files,
+   * and unit ownership.
    */
   async updateSeekerBiodata(
     seekerUniqueId: string,
     user: VastSessionUser,
     biodata: StructuredBiodata,
     unit?: UnitDataScope | null,
-    options?: { profileType?: unknown }
+    options?: {
+      profileType?: unknown;
+      dateOfBirth?: unknown;
+      timeOfBirth?: unknown;
+    }
   ): Promise<SeekerRecord> {
     assertAuthenticated(user);
     const store = this.getStore(unit);
@@ -277,6 +408,35 @@ export class SeekerService {
       }
     }
 
+    // Structured Date & Time of Birth validation (supports explicit fields or embedded combined entry)
+    const incomingCandidateDetails = biodata.candidateDetails || [];
+    const combinedBirthEntry = incomingCandidateDetails.find(
+      (entry) =>
+        entry.label.trim().toLowerCase() === "date & time of birth" ||
+        entry.label.trim().toLowerCase() === "date and time of birth"
+    );
+    const legacyDobEntry = incomingCandidateDetails.find(
+      (entry) => entry.label.trim().toLowerCase() === "date of birth"
+    );
+    const legacyTobEntry = incomingCandidateDetails.find(
+      (entry) => entry.label.trim().toLowerCase() === "birth time"
+    );
+
+    const candidateDob =
+      typeof options?.dateOfBirth === "string"
+        ? options.dateOfBirth
+        : combinedBirthEntry?.dateValue || legacyDobEntry?.dateValue || existing.dateOfBirth;
+    const candidateTob =
+      typeof options?.timeOfBirth === "string"
+        ? options.timeOfBirth
+        : combinedBirthEntry?.timeValue || legacyTobEntry?.timeValue || existing.timeOfBirth;
+
+    const validatedBirth = validateStructuredBirthDateTime(candidateDob, candidateTob);
+    const formattedBirth = formatBirthDateTimeDisplay(
+      validatedBirth.dateOfBirth,
+      validatedBirth.timeOfBirth
+    );
+
     const profileMeta = resolveProfileTypeMetadata(nextProfileType);
     const validation = validateBiodata(biodata, { profileType: nextProfileType });
     if (!validation.isValid) {
@@ -287,36 +447,39 @@ export class SeekerService {
       throw err;
     }
 
-    // Keep candidateDetails Profile Type synchronized and avoid conflicting Gender entries
-    const incomingCandidateDetails = biodata.candidateDetails || [];
-    let hasProfileTypeRow = false;
-    const syncedCandidateDetails = incomingCandidateDetails.map((entry) => {
-      if (isProfileTypeEntry(entry)) {
-        hasProfileTypeRow = true;
-        return { ...entry, value: profileMeta.candidateIdentity };
-      }
-      if (isGenderEntry(entry)) {
-        // Non-destructively keep legacy Gender entry synchronized with authoritative Profile Type
-        return { ...entry, value: profileMeta.candidateGenderLabel };
-      }
-      return entry;
-    });
+    // Keep candidateDetails fixed entries synchronized without duplicate legacy date/time rows
+    const customCandidateDetails = incomingCandidateDetails
+      .filter((entry) => !isProfileTypeEntry(entry) && !isBirthFieldLabel(entry.label))
+      .map((entry) =>
+        isGenderEntry(entry)
+          ? { ...entry, value: profileMeta.candidateGenderLabel }
+          : entry
+      );
 
-    if (!hasProfileTypeRow) {
-      syncedCandidateDetails.unshift({
+    const reindexedCandidateDetails = [
+      {
         id: `profile-type-${existing.seekerUniqueId}`,
         label: "Profile Type",
         value: profileMeta.candidateIdentity,
         sourceOrder: 1,
         sortOrder: 1,
-        fieldKind: "text",
-      });
-    }
-
-    const reindexedCandidateDetails = syncedCandidateDetails.map((entry, idx) => ({
-      ...entry,
-      sortOrder: idx + 1,
-    }));
+        fieldKind: "text" as const,
+      },
+      {
+        id: `birth-datetime-${existing.seekerUniqueId}`,
+        label: "Date & Time of Birth",
+        value: formattedBirth,
+        sourceOrder: 2,
+        sortOrder: 2,
+        fieldKind: "date_time" as const,
+        dateValue: validatedBirth.dateOfBirth,
+        timeValue: validatedBirth.timeOfBirth,
+      },
+      ...customCandidateDetails.map((entry, idx) => ({
+        ...entry,
+        sortOrder: idx + 3,
+      })),
+    ];
 
     const updatedName = biodata.fullName.trim();
     const syncedBiodata: StructuredBiodata = {
@@ -349,9 +512,9 @@ export class SeekerService {
       normalizedFirstName: existing.normalizedFirstName,
       normalizedSurname: existing.normalizedSurname,
       normalizedFullName: existing.normalizedFullName,
-      dateOfBirth: existing.dateOfBirth,
-      timeOfBirth: existing.timeOfBirth,
-      birthTime12h: existing.birthTime12h,
+      dateOfBirth: validatedBirth.dateOfBirth,
+      timeOfBirth: validatedBirth.timeOfBirth,
+      birthTime12h: validatedBirth.birthTime12h,
       ownerUserId: existing.ownerUserId,
       ownerEmail: existing.ownerEmail,
       unitId: existing.unitId,
@@ -374,6 +537,128 @@ export class SeekerService {
 
     await store.updateSeeker(updated);
     return updated;
+  }
+
+  /**
+   * Soft-deletes a candidate profile owned by the caller (or UnitAdmin) and safely
+   * replaces the account's `primaryProfileId` if the deleted profile was primary.
+   * Never modifies existing Alliance records or their candidate profile IDs.
+   */
+  async softDeleteSeeker(
+    seekerUniqueId: string,
+    user: VastSessionUser,
+    unit?: UnitDataScope | null
+  ): Promise<{ deleted: true; replacementPrimaryProfileId: string | null }> {
+    assertAuthenticated(user);
+    const store = this.getStore(unit);
+    const existing = await this.getSeekerForEdit(seekerUniqueId, user, unit);
+    const now = new Date().toISOString();
+
+    await store.updateSeeker({
+      ...existing,
+      isDeleted: true,
+      deletedAt: now,
+      deletedBy: user.yvUserId,
+      updatedAt: now,
+    });
+
+    const ownerUserId = existing.ownerUserId;
+    const ownerEmail = existing.ownerEmail;
+    let replacementPrimaryProfileId: string | null = null;
+    if (ownerUserId && unit?.unitId && isVmvSeekerPersistenceConfigured()) {
+      try {
+        const vmvSeekerStore = getVmvSeekerStore();
+        const reg = await vmvSeekerStore.getSeekerByUserAndUnit(ownerUserId, unit.unitId);
+        if (reg && reg.status === "ACTIVE") {
+          const remaining = await store.listSeekersByOwner(ownerUserId, ownerEmail);
+          const { primaryProfileId, needsPersistenceSync } = resolveEffectivePrimaryProfileId(
+            remaining,
+            reg.primaryProfileId ?? null
+          );
+          replacementPrimaryProfileId = primaryProfileId;
+          if (needsPersistenceSync || reg.primaryProfileId === seekerUniqueId) {
+            await vmvSeekerStore.setPrimaryProfileInUnitAtomic({
+              seekerId: reg.seekerId,
+              unitId: unit.unitId,
+              yvUserId: ownerUserId,
+              primaryProfileId,
+              onlyIfCurrentMatches: reg.primaryProfileId ?? null,
+              now: new Date(),
+            });
+          }
+        }
+      } catch {
+        // Non-fatal fallback; reconciliation also runs lazily on reads
+      }
+    }
+
+    return { deleted: true, replacementPrimaryProfileId };
+  }
+
+  /**
+   * Deactivates (`IGNORED`) or reactivates (`PENDING` for owners, `VERIFIED`/`PENDING` for UnitAdmin)
+   * a candidate profile and safely replaces `primaryProfileId` if the primary profile was deactivated.
+   */
+  async updateSeekerStatus(
+    seekerUniqueId: string,
+    user: VastSessionUser,
+    nextStatus: "PENDING" | "VERIFIED" | "IGNORED",
+    unit?: UnitDataScope | null
+  ): Promise<{ seeker: SeekerRecord; primaryProfileId: string | null }> {
+    assertAuthenticated(user);
+    const store = this.getStore(unit);
+    const existing = await this.getSeekerForEdit(seekerUniqueId, user, unit);
+
+    if (nextStatus === "VERIFIED" && !isUnitAdminRole(user.role)) {
+      const err = new Error("Only UnitAdmins may mark a profile as verified.") as Error & {
+        status?: number;
+      };
+      err.status = 403;
+      throw err;
+    }
+
+    const updated: SeekerRecord = {
+      ...existing,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.updateSeeker(updated);
+
+    let primaryProfileId: string | null = null;
+    if (existing.ownerUserId && unit?.unitId && isVmvSeekerPersistenceConfigured()) {
+      try {
+        const vmvSeekerStore = getVmvSeekerStore();
+        const reg = await vmvSeekerStore.getSeekerByUserAndUnit(
+          existing.ownerUserId,
+          unit.unitId
+        );
+        if (reg && reg.status === "ACTIVE") {
+          const owned = await store.listSeekersByOwner(
+            existing.ownerUserId,
+            existing.ownerEmail
+          );
+          const reconciled = resolveEffectivePrimaryProfileId(
+            owned,
+            reg.primaryProfileId ?? null
+          );
+          primaryProfileId = reconciled.primaryProfileId;
+          if (reconciled.needsPersistenceSync) {
+            await vmvSeekerStore.setPrimaryProfileInUnitAtomic({
+              seekerId: reg.seekerId,
+              unitId: unit.unitId,
+              yvUserId: existing.ownerUserId,
+              primaryProfileId: reconciled.primaryProfileId,
+              onlyIfCurrentMatches: reg.primaryProfileId ?? null,
+              now: new Date(),
+            });
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    return { seeker: updated, primaryProfileId };
   }
 
   /**

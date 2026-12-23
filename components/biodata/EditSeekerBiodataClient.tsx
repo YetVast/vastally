@@ -1,22 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  Loader2,
   ShieldCheck,
   User,
 } from "lucide-react";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
-import { UploadedFilesSection } from "@/components/biodata/UploadedFilesSection";
+import { SquareFileUploader } from "@/components/biodata/SquareFileUploader";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import {
   MAX_SEEKER_TOTAL_BYTES,
   MAX_SEEKER_UPLOAD_FILES,
-  UPLOAD_ACCEPT_ATTRIBUTE,
   validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
@@ -35,7 +34,7 @@ interface EditSeekerBiodataClientProps {
   unitSlug?: string;
   apiBasePath?: string;
   dashboardHref?: string;
-  homeHref?: string;
+  myProfileHref?: string;
 }
 
 function seedFilesFromSeeker(
@@ -66,21 +65,23 @@ export function EditSeekerBiodataClient({
   unitSlug,
   apiBasePath,
   dashboardHref,
-  homeHref,
+  myProfileHref,
 }: EditSeekerBiodataClientProps) {
+  const router = useRouter();
   const isAdmin = isUnitAdminRole(currentUser.role);
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
   const resolvedDashboardHref = dashboardHref ?? "/unitadmin";
-  const resolvedHomeHref = homeHref ?? (unitSlug ? `/${unitSlug}` : "/");
+  const resolvedMyProfileHref =
+    myProfileHref ?? (unitSlug ? `/${encodeURIComponent(unitSlug)}/profile` : "/profile");
 
   const [seeker, setSeeker] = useState<SeekerRecord>(initialSeeker);
   const [selectedProfileType, setSelectedProfileType] = useState<SeekerProfileType>(
     initialSeeker.profileType
   );
   const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [successModalMessage, setSuccessModalMessage] = useState<string | null>(null);
 
   // Persisted GitHub storage file metadata (never temporary client state)
   const initialSeeded = seedFilesFromSeeker(initialSeeker, resolvedApiBase);
@@ -95,7 +96,6 @@ export function EditSeekerBiodataClient({
   const [uploadSuccess, setUploadSuccess] = useState("");
   const [uploadError, setUploadError] = useState("");
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const terminology = getProfileTerminology(selectedProfileType);
   const filesEndpoint = `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}/files`;
 
@@ -141,14 +141,33 @@ export function EditSeekerBiodataClient({
     };
   }, [applyServerFileSummary, filesEndpoint]);
 
+  const handleCloseSuccessModal = useCallback(() => {
+    setSuccessModalMessage(null);
+    router.push(resolvedMyProfileHref);
+  }, [resolvedMyProfileHref, router]);
+
+  useEffect(() => {
+    if (!successModalMessage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleCloseSuccessModal();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [handleCloseSuccessModal, successModalMessage]);
+
   const handleSaveBiodata = async (
     reviewedBiodata: StructuredBiodata,
-    meta?: { profileType: SeekerProfileType | null }
+    meta?: {
+      profileType: SeekerProfileType | null;
+      dateOfBirth?: string;
+      timeOfBirth?: string;
+    }
   ) => {
     if (isSaving) return;
     setIsSaving(true);
     setSaveError("");
-    setSaveSuccess("");
 
     const nextProfileType: SeekerProfileType =
       meta?.profileType ?? selectedProfileType;
@@ -162,12 +181,14 @@ export function EditSeekerBiodataClient({
           body: JSON.stringify({
             biodata: reviewedBiodata,
             profileType: nextProfileType,
+            ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
+            ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
           }),
         }
       );
 
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.seeker) {
         throw new Error(data?.error || `Failed to save ${terminology.biodataLabel}.`);
       }
 
@@ -178,8 +199,9 @@ export function EditSeekerBiodataClient({
       ) {
         setSelectedProfileType(data.seeker.profileType);
       }
-      setSaveSuccess(
-        `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully.`
+      // Show success modal STRICTLY after backend confirms persistence
+      setSuccessModalMessage(
+        `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
       );
     } catch (err) {
       setSaveError(
@@ -190,16 +212,7 @@ export function EditSeekerBiodataClient({
     }
   };
 
-  const handleTriggerUpload = () => {
-    if (isUploadingFiles || uploadCount >= MAX_SEEKER_UPLOAD_FILES) return;
-    setUploadError("");
-    setUploadSuccess("");
-    fileInputRef.current?.click();
-  };
-
-  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = "";
+  const handleFilesSelected = async (picked: File[]) => {
     if (picked.length === 0 || isUploadingFiles) return;
 
     setUploadError("");
@@ -261,7 +274,7 @@ export function EditSeekerBiodataClient({
       applyServerFileSummary(data);
       const addedCount = Array.isArray(data.uploaded) ? data.uploaded.length : picked.length;
       setUploadSuccess(
-        `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} to ${terminology.profileLabel} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+        `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
       );
     } catch (err) {
       setUploadError(
@@ -289,74 +302,24 @@ export function EditSeekerBiodataClient({
     );
   };
 
-  const atLimit = uploadCount >= MAX_SEEKER_UPLOAD_FILES;
-
   const uploadSlot = (
-    <div className={styles.uploadFeedbackStack}>
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept={UPLOAD_ACCEPT_ATTRIBUTE}
-        className={styles.hiddenFileInput}
-        data-testid="biodata-file-upload-input"
-        aria-label={`Select ${terminology.photosLabel} or ${terminology.biodataLabel} files`}
-        onChange={handleFilesSelected}
-      />
-
-      <div className={styles.uploadMetaRow}>
-        <span>
-          Allowed: JPG, JPEG, PNG, WEBP, PDF · Max 15 MB per file · Max 50 MB total
-        </span>
-        <strong data-testid="editor-upload-capacity">
-          Uploaded Files: {uploadCount} / {MAX_SEEKER_UPLOAD_FILES}
-        </strong>
-      </div>
-
-      {isUploadingFiles && (
-        <div className={styles.uploadProgressRow} role="status">
-          <Loader2 size={16} className={styles.spinner} />
-          <span>
-            Uploading {terminology.photosLabel} / {terminology.biodataLabel} to central storage...
-          </span>
-        </div>
-      )}
-
-      {uploadSuccess && (
-        <div
-          className={`${styles.statusBanner} ${styles.statusSuccess}`}
-          role="status"
-        >
-          <CheckCircle2 size={17} className={styles.statusIcon} />
-          <span>{uploadSuccess}</span>
-        </div>
-      )}
-
-      {uploadError && (
-        <div
-          className={`${styles.statusBanner} ${styles.statusError}`}
-          role="alert"
-        >
-          <AlertCircle size={17} className={styles.statusIcon} />
-          <span>{uploadError}</span>
-        </div>
-      )}
-
-      <UploadedFilesSection
-        files={uploadedFiles}
-        uploadCount={uploadCount}
-        maxFiles={MAX_SEEKER_UPLOAD_FILES}
-        profileType={selectedProfileType}
-        totalBytes={totalBytes}
-        warning={filesWarning}
-        onDeleteFile={handleDeleteFile}
-      />
-    </div>
+    <SquareFileUploader
+      files={uploadedFiles}
+      uploadCount={uploadCount}
+      maxFiles={MAX_SEEKER_UPLOAD_FILES}
+      totalBytes={totalBytes}
+      isUploading={isUploadingFiles}
+      uploadSuccess={uploadSuccess}
+      uploadError={uploadError}
+      warning={filesWarning}
+      onFilesSelected={handleFilesSelected}
+      onDeleteFile={handleDeleteFile}
+    />
   );
 
   return (
     <div className={styles.pageWrapper}>
-      {/* Top context bar */}
+      {/* Top context bar (Back to Bride/Groom Profile button completely removed for Seekers) */}
       <div className={styles.contextBar}>
         <div className={styles.contextInfo}>
           <div className={styles.contextBadgesRow}>
@@ -381,24 +344,13 @@ export function EditSeekerBiodataClient({
           </div>
         </div>
 
-        <Link
-          href={isAdmin ? resolvedDashboardHref : resolvedHomeHref}
-          className={styles.backLink}
-        >
-          <ArrowLeft size={15} />
-          {isAdmin ? "Back to UnitAdmin Dashboard" : `Back to ${terminology.profileHeading}`}
-        </Link>
+        {isAdmin && (
+          <Link href={resolvedDashboardHref} className={styles.backLink}>
+            <ArrowLeft size={15} />
+            Back to UnitAdmin Dashboard
+          </Link>
+        )}
       </div>
-
-      {saveSuccess && (
-        <div
-          role="status"
-          className={`${styles.statusBanner} ${styles.statusSuccess}`}
-        >
-          <CheckCircle2 size={18} className={styles.statusIcon} />
-          <span>{saveSuccess}</span>
-        </div>
-      )}
 
       {saveError && (
         <div
@@ -420,17 +372,44 @@ export function EditSeekerBiodataClient({
         hideGenderField={true}
         hideEditorHeader={true}
         collapsibleSections={true}
+        simplifiedSeekerEditor={true}
+        initialDateOfBirth={seeker.dateOfBirth}
+        initialTimeOfBirth={seeker.timeOfBirth}
         onProfileTypeChange={(nextType) => setSelectedProfileType(nextType)}
-        onUploadClick={handleTriggerUpload}
-        uploadDisabled={isUploadingFiles || atLimit}
-        uploadDisabledReason={
-          atLimit
-            ? `Maximum limit of ${MAX_SEEKER_UPLOAD_FILES} uploaded files reached.`
-            : "Upload in progress..."
-        }
         headerUploadSlot={uploadSlot}
         onSubmit={handleSaveBiodata}
       />
+
+      {successModalMessage && (
+        <div
+          className={styles.successModalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-success-modal-title"
+          data-testid="save-success-modal"
+          onClick={handleCloseSuccessModal}
+        >
+          <div
+            className={styles.successModalDialog}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.successModalIcon} aria-hidden="true">
+              <CheckCircle2 size={28} />
+            </div>
+            <h2 id="save-success-modal-title" className={styles.successModalTitle}>
+              Profile Saved
+            </h2>
+            <p className={styles.successModalMessage}>{successModalMessage}</p>
+            <button
+              type="button"
+              className={styles.successModalButton}
+              onClick={handleCloseSuccessModal}
+            >
+              Go to My Profile
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

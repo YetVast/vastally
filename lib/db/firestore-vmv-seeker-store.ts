@@ -678,4 +678,85 @@ export class FirestoreVmvSeekerStore implements IVmvSeekerStore {
       throw wrapFirestoreError(err);
     }
   }
+
+  async setPrimaryProfileInUnitAtomic(params: {
+    seekerId: string;
+    unitId: string;
+    yvUserId: string;
+    primaryProfileId: string | null;
+    onlyIfCurrentMatches?: string | null;
+    now: Date;
+  }): Promise<VmvSeekerStatusUpdateResult> {
+    const nowIso = params.now.toISOString();
+    const uidNorm = params.yvUserId.trim().toLowerCase();
+
+    try {
+      const db = this.getDb();
+      return await db.runTransaction(async (tx) => {
+        const docRef = db.collection(this.colName).doc(params.seekerId);
+        const snap = await tx.get(docRef);
+        if (!snap.exists) {
+          return {
+            ok: false,
+            code: "SEEKER_NOT_FOUND",
+            status: 404,
+            message: "Seeker registration not found.",
+          };
+        }
+        const existing = normalizeLoadedVmvSeeker(
+          snap.id,
+          snap.data() as Partial<VmvSeekerRecord>
+        );
+        if (existing.unitId !== params.unitId) {
+          return {
+            ok: false,
+            code: "CROSS_UNIT_ACCESS_DENIED",
+            status: 403,
+            message: "Forbidden: Cross-unit primary profile update denied.",
+          };
+        }
+        if (!existing.yvUserIdNormalized || existing.yvUserIdNormalized !== uidNorm) {
+          return {
+            ok: false,
+            code: "CROSS_UNIT_ACCESS_DENIED",
+            status: 403,
+            message: "Forbidden: You do not own this Seeker registration.",
+          };
+        }
+        if (existing.status !== "ACTIVE") {
+          return {
+            ok: false,
+            code: existing.status === "SUSPENDED" ? "SEEKER_SUSPENDED" : "SEEKER_NOT_ACTIVE",
+            status: 403,
+            message: "Only active Seeker registrations can update their primary profile.",
+          };
+        }
+
+        const currentPrimary = existing.primaryProfileId ?? null;
+        if (
+          params.onlyIfCurrentMatches !== undefined &&
+          currentPrimary !== params.onlyIfCurrentMatches
+        ) {
+          return {
+            ok: true,
+            seeker: existing,
+          };
+        }
+
+        const updated = prepareVmvSeekerForWrite({
+          ...existing,
+          primaryProfileId: params.primaryProfileId,
+          primaryProfileUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        tx.set(docRef, updated);
+        return {
+          ok: true,
+          seeker: normalizeLoadedVmvSeeker(existing.seekerId, updated),
+        };
+      });
+    } catch (err) {
+      throw wrapFirestoreError(err);
+    }
+  }
 }

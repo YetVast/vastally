@@ -3,7 +3,16 @@
 import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, LogOut, ShieldCheck, User } from "lucide-react";
+import {
+  ChevronDown,
+  Heart,
+  LogOut,
+  Plus,
+  Settings,
+  ShieldCheck,
+  User,
+  UserCircle2,
+} from "lucide-react";
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
 import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
@@ -38,27 +47,32 @@ export function Navbar({
 }: NavbarProps) {
   const pathname = usePathname() || "/";
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
+  const myProfileNavMenuRef = useRef<HTMLDetailsElement>(null);
+  const matchesNavMenuRef = useRef<HTMLDetailsElement>(null);
   const isHomeRoute = pathname === "/";
 
+  const closeAllMenus = () => {
+    if (profileMenuRef.current) profileMenuRef.current.open = false;
+    if (myProfileNavMenuRef.current) myProfileNavMenuRef.current.open = false;
+    if (matchesNavMenuRef.current) matchesNavMenuRef.current.open = false;
+  };
+
   useEffect(() => {
-    const closeMenu = () => {
-      if (profileMenuRef.current) {
-        profileMenuRef.current.open = false;
-      }
-    };
-    closeMenu();
+    closeAllMenus();
   }, [pathname]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
-      const menu = profileMenuRef.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
-        menu.open = false;
+      if (!(event.target instanceof Node)) return;
+      for (const ref of [profileMenuRef, myProfileNavMenuRef, matchesNavMenuRef]) {
+        if (ref.current?.open && !ref.current.contains(event.target)) {
+          ref.current.open = false;
+        }
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && profileMenuRef.current?.open) {
-        profileMenuRef.current.open = false;
+      if (event.key === "Escape") {
+        closeAllMenus();
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -68,6 +82,7 @@ export function Navbar({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
+
   const segments = pathname.split("/").filter(Boolean);
   const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
 
@@ -90,6 +105,8 @@ export function Navbar({
       : null);
   const isVmvAdmin = effectivePlatformRole === "VMV_ADMIN";
   const isStrictUnitAdmin = effectivePlatformRole === "UNIT_ADMIN";
+  const isSeekerUser = Boolean(user && effectivePlatformRole === "SEEKER");
+
   const primaryAssignedUnit = assignedUnits[0];
   const assignedUnitOnCurrentRoute = isUnitScopedRoute
     ? assignedUnits.find((u) => u.slug === firstSegment)
@@ -201,6 +218,20 @@ export function Navbar({
       pathname === "/addprofile"
     : pathname === "/addprofile";
 
+  // Seeker URLs scoped cleanly to current unit when inside /{unitSlug}, otherwise root routes
+  const seekerBase = isUnitScopedRoute ? `/${encodeURIComponent(firstSegment)}` : "";
+  const seekerMyProfileHref = `${seekerBase}/profile`;
+  const seekerAddProfileHref = `${seekerBase}/addprofile`;
+  const seekerSettingsHref = `${seekerBase}/settings`;
+  const seekerMatchesBaseHref = `${seekerBase}/matches`;
+
+  const isSeekerMyProfileActive =
+    pathname === seekerMyProfileHref ||
+    pathname === `${seekerBase}/addprofile` ||
+    pathname === `${seekerBase}/settings` ||
+    pathname.includes("/editBioData/");
+  const isSeekerMatchesActive = pathname.startsWith(seekerMatchesBaseHref);
+
   const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
 
   return (
@@ -242,6 +273,137 @@ export function Navbar({
                 Add Profile
               </Link>
             </>
+          ) : isSeekerUser ? (
+            <>
+              {/* Section 1: MY PROFILE (direct link + dropdown with Add Profile & Account Settings) */}
+              <div className={styles.seekerSplitNavGroup}>
+                <Link
+                  href={seekerMyProfileHref}
+                  aria-label="My Profile"
+                  title="My Profile"
+                  className={`${styles.navLink} ${styles.seekerSplitMainLink} ${
+                    isSeekerMyProfileActive ? styles.activeNavLink : ""
+                  }`}
+                >
+                  <UserCircle2 size={16} aria-hidden="true" />
+                  <span className={styles.navTextLabel}>
+                    My<span className={styles.navSecondWord}> Profile</span>
+                  </span>
+                </Link>
+                <details
+                  ref={myProfileNavMenuRef}
+                  className={styles.seekerDropdown}
+                  onToggle={(e) => {
+                    if ((e.currentTarget as HTMLDetailsElement).open && matchesNavMenuRef.current) {
+                      matchesNavMenuRef.current.open = false;
+                    }
+                  }}
+                >
+                  <summary
+                    className={`${styles.seekerSplitToggle} ${
+                      isSeekerMyProfileActive ? styles.activeNavLink : ""
+                    }`}
+                    aria-label="My Profile menu"
+                    title="My Profile options"
+                  >
+                    <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
+                  </summary>
+                  <div
+                    className={styles.seekerDropdownPanel}
+                    role="menu"
+                    aria-label="My Profile options"
+                  >
+                    <Link
+                      href={seekerAddProfileHref}
+                      role="menuitem"
+                      className={styles.profileMenuItem}
+                      onClick={closeAllMenus}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Add Profile</span>
+                    </Link>
+                    <Link
+                      href={seekerSettingsHref}
+                      role="menuitem"
+                      className={styles.profileMenuItem}
+                      onClick={closeAllMenus}
+                    >
+                      <Settings size={15} aria-hidden="true" />
+                      <span>Account Settings</span>
+                    </Link>
+                  </div>
+                </details>
+              </div>
+
+              {/* Section 2: MATCHES (dropdown with exact 5 options) */}
+              <details
+                ref={matchesNavMenuRef}
+                className={styles.seekerDropdown}
+                onToggle={(e) => {
+                  if ((e.currentTarget as HTMLDetailsElement).open && myProfileNavMenuRef.current) {
+                    myProfileNavMenuRef.current.open = false;
+                  }
+                }}
+              >
+                <summary
+                  className={`${styles.navLink} ${styles.seekerSummaryLink} ${
+                    isSeekerMatchesActive ? styles.activeNavLink : ""
+                  }`}
+                  aria-label="Matches"
+                  title="Matches"
+                >
+                  <Heart size={16} aria-hidden="true" />
+                  <span className={styles.navTextLabel}>Matches</span>
+                  <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
+                </summary>
+                <div
+                  className={styles.seekerDropdownPanel}
+                  role="menu"
+                  aria-label="Matches options"
+                >
+                  <Link
+                    href={`${seekerMatchesBaseHref}?tab=open`}
+                    role="menuitem"
+                    className={styles.profileMenuItem}
+                    onClick={closeAllMenus}
+                  >
+                    <span>Open Matches</span>
+                  </Link>
+                  <Link
+                    href={`${seekerMatchesBaseHref}?tab=received`}
+                    role="menuitem"
+                    className={styles.profileMenuItem}
+                    onClick={closeAllMenus}
+                  >
+                    <span>Received Interest</span>
+                  </Link>
+                  <Link
+                    href={`${seekerMatchesBaseHref}?tab=contacted`}
+                    role="menuitem"
+                    className={styles.profileMenuItem}
+                    onClick={closeAllMenus}
+                  >
+                    <span>Contacted</span>
+                  </Link>
+                  <Link
+                    href={`${seekerMatchesBaseHref}?tab=sent`}
+                    role="menuitem"
+                    className={styles.profileMenuItem}
+                    onClick={closeAllMenus}
+                  >
+                    <span>Sent Interest</span>
+                  </Link>
+                  <Link
+                    href={`${seekerMatchesBaseHref}?tab=saved`}
+                    role="menuitem"
+                    className={styles.profileMenuItem}
+                    onClick={closeAllMenus}
+                  >
+                    <span>Saved Matches</span>
+                  </Link>
+                </div>
+              </details>
+            </>
           ) : isHomeRoute ? (
             user ? (
               effectivePlatformRole === "VMV_ADMIN" ? (
@@ -252,11 +414,7 @@ export function Navbar({
                 <Link href="/unitadmin" className={styles.navLink}>
                   Unit-Admin-Portal
                 </Link>
-              ) : (
-                <Link href="/feed" className={styles.navLink}>
-                  Matches
-                </Link>
-              )
+              ) : null
             ) : null
           ) : isVmvRoute && isVmvAdmin ? (
             <>
@@ -323,22 +481,6 @@ export function Navbar({
               >
                 Public Feed
               </Link>
-              {user && (
-                <Link
-                  href={`/${firstSegment}/addprofile`}
-                  className={`${styles.navLink} ${pathname === `/${firstSegment}/addprofile` ? styles.activeNavLink : ""}`}
-                >
-                  Add Profile
-                </Link>
-              )}
-              {user && (
-                <Link
-                  href={`/${firstSegment}/settings`}
-                  className={`${styles.navLink} ${pathname === `/${firstSegment}/settings` ? styles.activeNavLink : ""}`}
-                >
-                  Settings
-                </Link>
-              )}
               {canAdminActiveUnit && !isVmvAdmin && (
                 <Link href="/unitadmin" className={styles.navLink}>
                   UnitAdmin
@@ -358,35 +500,22 @@ export function Navbar({
               >
                 My Profile
               </Link>
-
               <Link
                 href="/feed"
                 className={`${styles.navLink} ${pathname === "/feed" ? styles.activeNavLink : ""}`}
               >
                 Public Feed
               </Link>
-
-              {user && (
-                <Link
-                  href="/addprofile"
-                  className={`${styles.navLink} ${pathname === "/addprofile" ? styles.activeNavLink : ""}`}
-                >
-                  Add Profile
-                </Link>
-              )}
-
               {primaryAssignedUnit && !isVmvAdmin && (
                 <Link href="/unitadmin" className={styles.navLink}>
                   UnitAdmin ({primaryAssignedUnit.displayName})
                 </Link>
               )}
-
               {!primaryAssignedUnit && canAdminActiveUnit && !isVmvAdmin && (
                 <Link href="/unitadmin" className={styles.navLink}>
                   UnitAdmin
                 </Link>
               )}
-
               {isVmvAdmin && (
                 <Link
                   href="/vmv-admin"
@@ -408,7 +537,9 @@ export function Navbar({
                 ) : (
                   <User size={16} aria-hidden="true" />
                 )}
-                <span>{user.displayName || user.email || user.yvUserId}</span>
+                <span className={styles.accountNameText}>
+                  {user.displayName || user.email || user.yvUserId}
+                </span>
                 <span
                   className={`${styles.roleTag} ${
                     showAdminStyle ? styles.roleAdmin : styles.roleSeeker
@@ -435,11 +566,7 @@ export function Navbar({
                   className={`${styles.profileMenuItem} ${
                     pathname === "/yetvastauth" ? styles.profileMenuItemActive : ""
                   }`}
-                  onClick={() => {
-                    if (profileMenuRef.current) {
-                      profileMenuRef.current.open = false;
-                    }
-                  }}
+                  onClick={closeAllMenus}
                 >
                   <ShieldCheck size={15} aria-hidden="true" />
                   <span>Yet Vast Auth</span>

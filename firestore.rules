@@ -27,9 +27,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /alliances/{allianceId} {
+      // Per-pair candidate-profile Alliance records (shared system events + author-private entries).
+      // Strictly server-side Firebase Admin SDK only; direct client reads/writes forbidden.
+      allow read, write: if false;
+    }
+
     match /units/{unitId}/{document=**} {
-      // Strictly isolated per-unit data-plane subcollections (including units/{unitId}/seekers
-      // and units/{unitId}/seeker_name_index). Server-side Firebase Admin SDK only.
+      // Strictly isolated per-unit data-plane subcollections (including units/{unitId}/seekers,
+      // units/{unitId}/seeker_name_index, and units/{unitId}/alliances). Server-side Admin SDK only.
       allow read, write: if false;
     }
 

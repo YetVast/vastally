@@ -1,0 +1,446 @@
+/* Matches 5-section workspace — Pure CSS Modules + VMV Design Tokens */
+
+.container {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.headerCard {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 1.25rem 1.5rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--foreground);
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted-foreground);
+}
+
+.primaryContextBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.8rem;
+  border-radius: 9999px;
+  background-color: var(--secondary);
+  border: 1px solid var(--brand-border);
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* Desktop tab bar */
+.tabBarDesktop {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem;
+  background-color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+}
+
+.tabLink {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.tabLink:hover {
+  background-color: var(--card);
+}
+
+.tabLinkActive {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.tabCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 0.35rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: rgba(23, 18, 28, 0.12);
+  color: inherit;
+}
+
+.tabLinkActive .tabCount {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Mobile dropdown selector (shown on narrow screens) */
+.tabDropdownMobile {
+  display: none;
+  position: relative;
+}
+
+.tabDropdownButton {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--brand-border);
+  background-color: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tabDropdownMenu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  z-index: 40;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.tabDropdownOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: none;
+  background-color: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.tabDropdownOption:hover {
+  background-color: var(--secondary);
+}
+
+.tabDropdownOptionActive {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+/* Birth year/month filter bar */
+.filterCard {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.95rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.filterHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.filterTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.filterSummaryText {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+
+.filterControlsRow {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.filterField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 140px;
+}
+
+.filterLabel {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.filterSelect,
+.filterInput {
+  height: 36px;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.filterBtnPrimary {
+  height: 36px;
+  padding: 0 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-family: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterBtnSecondary {
+  height: 36px;
+  padding: 0 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.filterError {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--destructive);
+}
+
+/* Status Banners */
+.banner {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  font-size: 0.86rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bannerSuccess {
+  border: 1px solid var(--success);
+  background-color: rgba(22, 128, 60, 0.1);
+  color: var(--success);
+}
+
+.bannerError {
+  border: 1px solid var(--destructive);
+  background-color: rgba(198, 40, 40, 0.08);
+  color: var(--destructive);
+}
+
+/* Matches list */
+.listStack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.emptyCard,
+.loadingCard {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 2.25rem 1.5rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+  color: var(--muted-foreground);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.primaryLinkBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Row 4 action buttons */
+.actionBtnPrimary,
+.actionBtnSecondary,
+.actionBtnDanger,
+.actionBtnSuccess {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.48rem 0.88rem;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.actionBtnPrimary {
+  border: 1px solid var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.actionBtnSuccess {
+  border: 1px solid var(--success);
+  background-color: var(--success);
+  color: var(--success-foreground);
+}
+
+.actionBtnSecondary {
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--foreground);
+}
+
+.actionBtnDanger {
+  border: 1px solid var(--destructive);
+  background-color: transparent;
+  color: var(--destructive);
+}
+
+.actionBtnPrimary:disabled,
+.actionBtnSecondary:disabled,
+.actionBtnDanger:disabled,
+.actionBtnSuccess:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* Non-clickable Contacted status indicator */
+.contactedStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.48rem 0.88rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--success);
+  background-color: rgba(22, 128, 60, 0.12);
+  color: var(--success);
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: default;
+  user-select: none;
+}
+
+.acceptedHintBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.32rem 0.65rem;
+  border-radius: 9999px;
+  background-color: rgba(22, 128, 60, 0.1);
+  color: var(--success);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+/* Second-word hiding on small screens */
+@media (max-width: 760px) {
+  .tabSecondWord {
+    display: none;
+  }
+}
+
+/* Mobile dropdown on narrow screens */
+@media (max-width: 580px) {
+  .tabBarDesktop {
+    display: none;
+  }
+
+  .tabDropdownMobile {
+    display: block;
+  }
+
+  .filterField {
+    flex: 1 1 calc(50% - 0.35rem);
+    min-width: 120px;
+  }
+}

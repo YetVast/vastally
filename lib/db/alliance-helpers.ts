@@ -1,0 +1,222 @@
+import crypto from "crypto";
+import type {
+  AllianceRecord,
+  AllianceTimelineEntry,
+  AllianceViewerDto,
+} from "@/types/alliance";
+
+export function canonicalizeProfilePair(
+  profileIdA: string,
+  profileIdB: string
+): [string, string] {
+  const a = profileIdA.trim();
+  const b = profileIdB.trim();
+  return a.localeCompare(b) <= 0 ? [a, b] : [b, a];
+}
+
+export function buildAlliancePairKey(
+  profileIdA: string,
+  profileIdB: string
+): string {
+  const [p1, p2] = canonicalizeProfilePair(profileIdA, profileIdB);
+  return `${p1}::${p2}`;
+}
+
+/**
+ * Deterministic collision-free Alliance document ID scoped to `(unitId, sorted pair)`.
+ * Guarantees A->B and B->A always map to the exact same Firestore document ID.
+ */
+export function buildDeterministicAllianceId(
+  unitId: string,
+  profileIdA: string,
+  profileIdB: string
+): string {
+  const [p1, p2] = canonicalizeProfilePair(profileIdA, profileIdB);
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${unitId.trim()}\0${p1}\0${p2}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `al_${hash}`;
+}
+
+export function getViewerRoleInAlliance(
+  record: Pick<AllianceRecord, "senderId" | "receiverId">,
+  viewerUserId: string
+): "sender" | "receiver" | null {
+  if (record.senderId === viewerUserId) return "sender";
+  if (record.receiverId === viewerUserId) return "receiver";
+  return null;
+}
+
+export function isUserParticipantInAlliance(
+  record: Pick<AllianceRecord, "senderId" | "receiverId">,
+  userId: string
+): boolean {
+  return record.senderId === userId || record.receiverId === userId;
+}
+
+/**
+ * Strict server-side projection for SHARED system events only.
+ */
+export function projectSharedEvents(
+  record: Pick<AllianceRecord, "sharedEvents">
+): AllianceTimelineEntry[] {
+  return (record.sharedEvents || [])
+    .filter((entry) => entry.visibility === "SHARED")
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+/**
+ * Strict server-side projection for author-PRIVATE entries only.
+ * Never returns entries authored by another user.
+ */
+export function projectPrivateEntriesForAuthor(
+  record: Pick<AllianceRecord, "privateEntries">,
+  viewerUserId: string
+): AllianceTimelineEntry[] {
+  return (record.privateEntries || [])
+    .filter(
+      (entry) =>
+        entry.visibility === "PRIVATE" && entry.authorId === viewerUserId
+    )
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+/**
+ * Strict server-side DTO projection for one viewing participant.
+ * Guarantees:
+ * - Never exposes the other participant's `saved`, `savedAt`, `hidden`, `hiddenAt`.
+ * - Never exposes the other participant's private comments or private activity entries.
+ * - Returns `null` when viewer is not a participant, OR when the Alliance exists solely
+ *   because the OTHER participant privately saved/hid this profile (prevents existence leak).
+ */
+export function toAllianceViewerDto(
+  record: AllianceRecord,
+  viewerUserId: string,
+  viewerProfileId?: string | null
+): AllianceViewerDto | null {
+  const role = getViewerRoleInAlliance(record, viewerUserId);
+  if (!role) return null;
+
+  if (viewerProfileId) {
+    const ownedProfileId =
+      role === "sender" ? record.senderProfileId : record.receiverProfileId;
+    if (ownedProfileId !== viewerProfileId) return null;
+  }
+
+  const myState = role === "sender" ? record.senderState : record.receiverState;
+  const myPrivateEntries = projectPrivateEntriesForAuthor(record, viewerUserId);
+
+  // Critical privacy rule: if no shared interest/contact interaction exists and the
+  // viewing participant has never saved, hidden, or commented privately, return null so
+  // the viewer cannot infer that the other participant privately saved or hid them!
+  const hasSharedInteraction =
+    record.orientationInitialized &&
+    (record.interestState !== "NONE" || record.contacted || record.contactEnabled);
+  const hasViewerOwnPrivateActivity =
+    myState.saved || myState.hidden || myPrivateEntries.length > 0;
+
+  if (!hasSharedInteraction && !hasViewerOwnPrivateActivity) {
+    return null;
+  }
+
+  return {
+    allianceId: record.allianceId,
+    unitId: record.unitId,
+    orientationInitialized: record.orientationInitialized,
+    role,
+    interestState: record.interestState,
+    contactEnabled: record.contactEnabled,
+    contactEnabledAt: record.contactEnabledAt,
+    contacted: record.contacted,
+    contactedAt: record.contactedAt,
+    interestSentAt: record.interestSentAt,
+    interestAcceptedAt: record.interestAcceptedAt,
+    interestCancelledAt: record.interestCancelledAt,
+    mySaved: myState.saved,
+    mySavedAt: myState.savedAt,
+    myHidden: myState.hidden,
+    myHiddenAt: myState.hiddenAt,
+    sharedEvents: projectSharedEvents(record),
+    myPrivateEntries,
+    updatedAt: record.updatedAt,
+  };
+}
+
+export function normalizeLoadedAllianceRecord(
+  docId: string,
+  raw: Partial<AllianceRecord>
+): AllianceRecord {
+  const fallbackIso = raw.createdAt || raw.updatedAt || "1970-01-01T00:00:00.000Z";
+  const pIds = Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length === 2
+    ? (canonicalizeProfilePair(raw.participantProfileIds[0], raw.participantProfileIds[1]) as [string, string])
+    : canonicalizeProfilePair(raw.senderProfileId || "", raw.receiverProfileId || "");
+
+  const senderState = raw.senderState ?? {
+    userId: raw.senderId || "",
+    profileId: raw.senderProfileId || "",
+    saved: false,
+    savedAt: null,
+    hidden: false,
+    hiddenAt: null,
+  };
+  const receiverState = raw.receiverState ?? {
+    userId: raw.receiverId || "",
+    profileId: raw.receiverProfileId || "",
+    saved: false,
+    savedAt: null,
+    hidden: false,
+    hiddenAt: null,
+  };
+
+  return {
+    allianceId: raw.allianceId || docId,
+    unitId: raw.unitId || "",
+    pairKey: raw.pairKey || buildAlliancePairKey(pIds[0], pIds[1]),
+    participantProfileIds: pIds,
+    participantUserIds: Array.isArray(raw.participantUserIds)
+      ? Array.from(new Set(raw.participantUserIds.filter(Boolean)))
+      : Array.from(new Set([raw.senderId || "", raw.receiverId || ""].filter(Boolean))),
+    orientationInitialized: Boolean(raw.orientationInitialized),
+    senderId: raw.senderId || "",
+    receiverId: raw.receiverId || "",
+    senderProfileId: raw.senderProfileId || "",
+    receiverProfileId: raw.receiverProfileId || "",
+    interestState:
+      raw.interestState === "SENT" ||
+      raw.interestState === "ACCEPTED" ||
+      raw.interestState === "CANCELLED"
+        ? raw.interestState
+        : "NONE",
+    contactEnabled: Boolean(raw.contactEnabled),
+    contactEnabledAt: raw.contactEnabledAt ?? null,
+    contacted: Boolean(raw.contacted),
+    contactedAt: raw.contactedAt ?? null,
+    contactedByUserId: raw.contactedByUserId ?? null,
+    contactedByProfileId: raw.contactedByProfileId ?? null,
+    interestSentAt: raw.interestSentAt ?? null,
+    interestAcceptedAt: raw.interestAcceptedAt ?? null,
+    interestCancelledAt: raw.interestCancelledAt ?? null,
+    senderState: {
+      userId: senderState.userId || raw.senderId || "",
+      profileId: senderState.profileId || raw.senderProfileId || "",
+      saved: Boolean(senderState.saved),
+      savedAt: senderState.savedAt ?? null,
+      hidden: Boolean(senderState.hidden),
+      hiddenAt: senderState.hiddenAt ?? null,
+    },
+    receiverState: {
+      userId: receiverState.userId || raw.receiverId || "",
+      profileId: receiverState.profileId || raw.receiverProfileId || "",
+      saved: Boolean(receiverState.saved),
+      savedAt: receiverState.savedAt ?? null,
+      hidden: Boolean(receiverState.hidden),
+      hiddenAt: receiverState.hiddenAt ?? null,
+    },
+    sharedEvents: Array.isArray(raw.sharedEvents) ? raw.sharedEvents : [],
+    privateEntries: Array.isArray(raw.privateEntries) ? raw.privateEntries : [],
+    createdAt: fallbackIso,
+    updatedAt: raw.updatedAt || fallbackIso,
+  };
+}

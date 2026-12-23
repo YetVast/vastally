@@ -74,6 +74,11 @@ vi.mock("next/headers", () => ({
   })),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/alpha/editBioData/mock",
+}));
+
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
   return {
@@ -384,8 +389,9 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(brideHtml).not.toContain('value="Gender"');
     expect(brideHtml).not.toContain('aria-label="Gender"');
 
-    // Dynamic Bride terminology & Upload Photos / Bio-Data button in heading
-    expect(brideHtml).toContain("Bride Details");
+    // Dynamic Bride terminology & simplified fixed editor layout (no Bride Details heading)
+    expect(brideHtml).not.toContain(">Bride Details<");
+    expect(brideHtml).not.toContain("Back to Bride Profile");
     expect(brideHtml).toContain("Bride Name");
     expect(brideHtml).toContain("Bride Profile");
     expect(brideHtml).toContain("Upload Photos / Bio-Data");
@@ -395,21 +401,22 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(brideHtml).not.toContain('data-testid="uploaded-files-dropdown"');
 
     // Redundant top Edit Bio-Data header row removed; profile identification banner kept
-    const sBrideDetails = brideHtml.indexOf("Bride Details");
+    const fixedFieldsIdx = brideHtml.indexOf('data-testid="fixed-profile-fields"');
+    expect(fixedFieldsIdx).toBeGreaterThan(-1);
     expect(brideHtml).toContain(legacyBride.seekerUniqueId);
     expect(brideHtml).not.toContain(">Edit Bio-Data<");
     expect(brideHtml).not.toContain("Long-press drag handles to reorder");
 
-    // Compact 5-button horizontal action row rendered below Date of Birth / Birth Time
+    // 3 fixed fields ordered Name -> Profile Type -> combined Date & Time of Birth, then Square Uploader, then 5-button action bar
     const actionsRowIdx = brideHtml.indexOf('data-testid="quick-section-actions"');
-    expect(actionsRowIdx).toBeGreaterThan(sBrideDetails);
-    const uploadBtnIdx = brideHtml.indexOf("Upload Photos / Bio-Data", sBrideDetails);
-    const dobIdx = brideHtml.indexOf('value="Date of Birth"', sBrideDetails);
-    expect(uploadBtnIdx).toBeGreaterThan(sBrideDetails);
-    expect(uploadBtnIdx).toBeLessThan(actionsRowIdx);
-    if (dobIdx > -1) {
-      expect(actionsRowIdx).toBeGreaterThan(dobIdx);
-    }
+    expect(actionsRowIdx).toBeGreaterThan(fixedFieldsIdx);
+    const uploaderIdx = brideHtml.indexOf('data-testid="square-file-uploader"', fixedFieldsIdx);
+    const birthIdx = brideHtml.indexOf('data-testid="fixed-birth-datetime-field"', fixedFieldsIdx);
+    expect(birthIdx).toBeGreaterThan(fixedFieldsIdx);
+    expect(uploaderIdx).toBeGreaterThan(birthIdx);
+    expect(actionsRowIdx).toBeGreaterThan(uploaderIdx);
+    expect(brideHtml).not.toContain('value="Date of Birth"');
+    expect(brideHtml).not.toContain('value="Birth Time"');
 
     const actionsEndIdx = brideHtml.indexOf("</div>", actionsRowIdx);
     const actionsMarkup = brideHtml.slice(actionsRowIdx, actionsEndIdx);
@@ -454,7 +461,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
         unitSlug: unitA.slug,
       })
     );
-    expect(groomHtml).toContain("Groom Details");
+    expect(groomHtml).not.toContain(">Groom Details<");
     expect(groomHtml).toContain("Groom Name");
     expect(groomHtml).toContain("Groom Profile");
     expect(groomHtml).toContain("Upload Photos / Bio-Data");

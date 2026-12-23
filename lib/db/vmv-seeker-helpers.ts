@@ -67,6 +67,14 @@ export function normalizeLoadedVmvSeeker(
       typeof raw.previousPendingSeekerId === "string"
         ? raw.previousPendingSeekerId
         : null,
+    primaryProfileId:
+      typeof raw.primaryProfileId === "string" && raw.primaryProfileId.trim()
+        ? raw.primaryProfileId.trim()
+        : null,
+    primaryProfileUpdatedAt:
+      typeof raw.primaryProfileUpdatedAt === "string"
+        ? raw.primaryProfileUpdatedAt
+        : null,
   };
 }
 
@@ -98,6 +106,11 @@ export function prepareVmvSeekerForWrite(record: VmvSeekerRecord): VmvSeekerReco
     reactivatedAt: record.reactivatedAt ?? null,
     reactivatedByYvUserId: record.reactivatedByYvUserId ?? null,
     previousPendingSeekerId: record.previousPendingSeekerId ?? null,
+    primaryProfileId:
+      typeof record.primaryProfileId === "string" && record.primaryProfileId.trim()
+        ? record.primaryProfileId.trim()
+        : null,
+    primaryProfileUpdatedAt: record.primaryProfileUpdatedAt ?? null,
   });
 }
 
@@ -180,6 +193,7 @@ export function toVmvSeekerSelfDto(record: VmvSeekerRecord): VmvSeekerSelfDto {
     updatedAt: record.updatedAt,
     lastLoginAt: record.lastLoginAt,
     linkedAt: record.linkedAt,
+    primaryProfileId: record.primaryProfileId ?? null,
   };
 }
 

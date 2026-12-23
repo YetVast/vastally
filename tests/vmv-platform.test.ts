@@ -372,15 +372,18 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(unitAdminNavHtml).toContain("Bhagaswami Admin");
     expect(unitAdminNavHtml).not.toContain("VMV-Admin-Portal");
 
-    // 4. SEEKER on "/" sees Matches and identity
+    // 4. SEEKER on "/" sees two primary sections: My Profile and Matches
     const seekerNavHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
         user: plainSeeker,
         platformRole: "SEEKER",
       })
     );
+    expect(seekerNavHtml).toContain("My");
+    expect(seekerNavHtml).toContain("Profile");
+    expect(seekerNavHtml).toContain('href="/profile"');
     expect(seekerNavHtml).toContain("Matches");
-    expect(seekerNavHtml).toContain('href="/feed"');
+    expect(seekerNavHtml).toContain('href="/matches?tab=open"');
     expect(seekerNavHtml).toContain("Plain Seeker");
     expect(seekerNavHtml).not.toContain("VMV-Admin-Portal");
     expect(seekerNavHtml).not.toContain("Unit-Admin-Portal");

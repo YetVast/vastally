@@ -57,6 +57,10 @@ export interface VmvSeekerRecord {
   reactivatedByYvUserId?: string | null;
   /** Previous pending document ID preserved solely for audit traceability after ID promotion */
   previousPendingSeekerId?: string | null;
+  /** Server-authoritative primary candidate profile ID (`seekerUniqueId`) for default matching context */
+  primaryProfileId?: string | null;
+  /** ISO 8601 UTC timestamp when `primaryProfileId` was last updated */
+  primaryProfileUpdatedAt?: string | null;
 }
 
 /**
@@ -116,6 +120,7 @@ export interface VmvSeekerSelfDto {
   updatedAt: string;
   lastLoginAt: string | null;
   linkedAt: string | null;
+  primaryProfileId: string | null;
 }
 
 export interface CreatePendingVmvSeekerInput {

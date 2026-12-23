@@ -52,6 +52,18 @@ VastAlliance enforces security controls strictly at the server trust boundary. C
 - Production persistence fails closed (`503 FIRESTORE_UNAVAILABLE`) when Firestore is unconfigured or fails to initialize; silent in-memory fallback is disabled in production.
 - `firestore.rules` explicitly denies direct client reads/writes on `vmv_units`, `vmv_seekers`, `seekers`, `seeker_name_index`, `units/{unitId}/{document=**}`, and `{document=**}`.
 
+### 2.5 Alliance, Primary-Profile, Match Photo & Private-Entry Controls (Added 2026-12-23)
+- Every protected Seeker Experience mutation (`PATCH .../seeker/primary-profile`, `POST .../alliances/action`, `POST .../alliances/[allianceId]/comments`, `PATCH/DELETE .../seekers/[seekerUniqueId]`) enforces:
+  1. Verified Yet Vast Auth session (`yvUserId`).
+  2. Active unit-bound `vmv_seeker_context` cookie matching `vmv_seekers` status `ACTIVE`.
+  3. Same-origin header validation (`Sec-Fetch-Site`, `Origin`, `Referer`) and scoped HMAC CSRF token (`assertProtectedMutation`).
+  4. Explicit rejection (`400 FORBIDDEN_IDENTITY_OVERRIDE`) of client-supplied `senderId`, `receiverId`, `authorId`, `ownerUserId`, `unitId`, or `yvUserId`.
+  5. Candidate profile ownership verification (`ownerUserId === ctx.userId`) and unit boundary verification.
+- **Match Contact Privacy:** Candidate `contactDetails` are omitted from external match DTOs until `contactEnabled === true` (set automatically on `ACCEPT_INTEREST`) or `contacted === true`.
+- **Match Photo Proxy Isolation:** `GET .../matches/photos/[candidateProfileId]/[fileId]` streams strictly validated image files (`image/jpeg`, `image/png`, `image/webp`) for eligible opposite-type active candidates or active Alliance participants in the same unit. Original PDFs and source documents return `403` and are never exposed; GitHub paths and credentials are never returned.
+- **Private-Entry Isolation:** Backend DTO projection (`toAllianceViewerDto`) and separate routes (`/events` vs `/comments`) filter private entries strictly by `authorId === ctx.userId` before serialization. Non-participants receive `403`; cross-unit lookups return `404`.
+- **Firestore Rules:** Explicit `allow read, write: if false;` rules added for `/alliances/{allianceId}` in addition to `/units/{unitId}/{document=**}`.
+
 ---
 
 ## 3. Firestore Security Rules (`firestore.rules`)

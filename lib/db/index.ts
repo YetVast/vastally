@@ -25,11 +25,15 @@ import { FirestoreVmvControlPlaneStore } from "./firestore-vmv-store";
 import { IVmvSeekerStore } from "./vmv-seeker-types";
 import { InMemoryVmvSeekerStore } from "./in-memory-vmv-seeker-store";
 import { FirestoreVmvSeekerStore } from "./firestore-vmv-seeker-store";
+import { IAllianceStore } from "./alliance-types";
+import { InMemoryAllianceStore } from "./in-memory-alliance-store";
+import { FirestoreAllianceStore } from "./firestore-alliance-store";
 import {
   hasVmvFirebaseConfig,
   resolveUnitFirestoreBinding,
 } from "./firebase-registry";
 import {
+  LocalFileAllianceStore,
   LocalFileConfigStore,
   LocalFileGitHubConnectionStore,
   LocalFileNotificationStore,
@@ -48,6 +52,7 @@ export interface UnitDataPlane {
   unitId: string;
   profiles: IProfileStore;
   seekers: ISeekerStore;
+  alliances: IAllianceStore;
   submissions: ISubmissionStore;
   seekerSubmissions: ISeekerSubmissionStore;
   notifications: INotificationStore;
@@ -68,6 +73,7 @@ let currentSeekerSubmissionStore: ISeekerSubmissionStore | null = null;
 let currentConfigStore: IConfigStore | null = null;
 let currentGitHubConnectionStore: IGitHubConnectionStore | null = null;
 let currentSeekerStore: ISeekerStore | null = null;
+let currentAllianceStore: IAllianceStore | null = null;
 let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
 let currentVmvSeekerStore: IVmvSeekerStore | null = null;
 
@@ -373,6 +379,22 @@ export function setSeekerStoreForTesting(store: ISeekerStore | null) {
   currentSeekerStore = store;
 }
 
+export function getAllianceStore(): IAllianceStore {
+  if (!currentAllianceStore) {
+    currentAllianceStore = createStore<IAllianceStore>(
+      "AllianceStore",
+      () => new FirestoreAllianceStore(),
+      () => new LocalFileAllianceStore(),
+      () => new InMemoryAllianceStore()
+    );
+  }
+  return currentAllianceStore;
+}
+
+export function setAllianceStoreForTesting(store: IAllianceStore | null) {
+  currentAllianceStore = store;
+}
+
 function buildUnitDataPlane(scope: UnitDataScope): UnitDataPlane {
   const firestoreScope = () =>
     resolveUnitFirestoreBinding({
@@ -394,6 +416,12 @@ function buildUnitDataPlane(scope: UnitDataScope): UnitDataPlane {
       () => new FirestoreSeekerStore(firestoreScope()),
       () => new LocalFileSeekerStore(undefined, scope.unitId),
       () => new InMemorySeekerStore()
+    ),
+    alliances: createStore<IAllianceStore>(
+      `AllianceStore(${scope.unitId})`,
+      () => new FirestoreAllianceStore(firestoreScope()),
+      () => new LocalFileAllianceStore(undefined, scope.unitId),
+      () => new InMemoryAllianceStore()
     ),
     submissions: createStore<ISubmissionStore>(
       `SubmissionStore(${scope.unitId})`,
@@ -447,6 +475,7 @@ export function getUnitDataPlane(
       unitId: unitOrScope?.unitId || DEFAULT_LEGACY_UNIT_ID,
       profiles: getProfileStore(),
       seekers: getSeekerStore(),
+      alliances: getAllianceStore(),
       submissions: getSubmissionStore(),
       seekerSubmissions: getSeekerSubmissionStore(),
       notifications: getNotificationStore(),
@@ -482,6 +511,7 @@ export function resetAllStoresForTesting() {
   currentConfigStore = null;
   currentGitHubConnectionStore = null;
   currentSeekerStore = null;
+  currentAllianceStore = null;
   currentVmvControlPlaneStore = null;
   currentVmvSeekerStore = null;
   unitDataPlanes.clear();

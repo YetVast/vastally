@@ -13,6 +13,8 @@ import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard"
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
+import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
+import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
@@ -23,6 +25,7 @@ import { resolveUnitById, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
+import { allianceService } from "@/services/alliance.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { seekerService } from "@/services/seeker.service";
 import { submissionService } from "@/services/submission.service";
@@ -32,6 +35,7 @@ import {
   vmvSeekerService,
   VmvSeekerError,
 } from "@/services/vmv-seeker.service";
+import type { MatchSectionTab } from "@/types/alliance";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import type { VmvSeekerRecord } from "@/types/vmv-seeker";
@@ -42,6 +46,8 @@ interface UnitPaths {
   basePath: string;
   apiBasePath: string;
   feedHref: string;
+  myProfileHref: string;
+  matchesHref: string;
   addProfileHref: string;
   adminDashboardHref: string;
   adminSettingsHref: string;
@@ -56,6 +62,8 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
       basePath: "/",
       apiBasePath: "/api",
       feedHref: "/feed",
+      myProfileHref: "/profile",
+      matchesHref: "/matches",
       addProfileHref: "/addprofile",
       adminDashboardHref: "/unitadmin",
       adminSettingsHref: `/editunit/${encodeURIComponent(unit.unitId)}`,
@@ -70,6 +78,8 @@ function buildUnitPaths(unit: UnitRecord, unitSlugParam: string | null): UnitPat
     basePath: base,
     apiBasePath: `/api/units/${encodeURIComponent(unit.slug)}`,
     feedHref: `${base}/feed`,
+    myProfileHref: `${base}/profile`,
+    matchesHref: `${base}/matches`,
     addProfileHref: `${base}/addprofile`,
     adminDashboardHref: `/${encodeURIComponent(unit.slug)}`,
     adminSettingsHref: `${base}/settings`,
@@ -1115,7 +1125,7 @@ export async function renderUnitEditBioDataPage(options: {
         unitSlug={paths.unitSlugProp}
         apiBasePath={paths.apiBasePath}
         dashboardHref={paths.adminDashboardHref}
-        homeHref={paths.basePath}
+        myProfileHref={paths.myProfileHref}
       />
     );
   } catch (err) {
@@ -1197,8 +1207,141 @@ export async function renderUnitEditBioDataPage(options: {
   }
 }
 
-export async function renderUnitSettingsPage(options: { unitSlug: string }) {
-  const resolved = await resolveServerAuthContext({ unitSlug: options.unitSlug });
+export async function renderUnitMyProfilePage(options: {
+  unitSlug: string | null;
+}) {
+  const resolved = await resolveServerAuthContext(
+    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
+  );
+  if (resolved.unitNotFound || !resolved.unit) {
+    notFound();
+  }
+
+  const unit = resolved.unit;
+  const paths = buildUnitPaths(unit, options.unitSlug);
+  const ctx = resolved.context;
+
+  if (unit.status !== "ACTIVE" && ctx?.platformRole !== "VMV_ADMIN") {
+    return renderUnitUnavailableCard(unit);
+  }
+
+  if (!ctx) {
+    return renderSignInCard(
+      `Sign in to view My Profile — ${unit.displayName}`,
+      `Sign in through Yet Vast Auth to manage your candidate profiles in ${unit.displayName}.`,
+      paths.isLegacyRoute
+        ? paths.myProfileHref
+        : `${paths.enterHref}?next=${encodeURIComponent(paths.myProfileHref)}`
+    );
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath: paths.myProfileHref,
+  });
+  if (!guard.ok) {
+    return guard.node;
+  }
+
+  if (ctx.unitRole === "UNIT_ADMIN") {
+    return renderUnitHomePage({ unitSlug: options.unitSlug });
+  }
+
+  const ownData = await allianceService.getOwnProfilesWithPrimary(ctx, unit);
+
+  return (
+    <MyProfilesClient
+      unitDisplayName={unit.displayName}
+      apiBasePath={paths.apiBasePath}
+      addProfileHref={paths.addProfileHref}
+      editBioDataPrefix={paths.editBioDataPrefix}
+      matchesHref={`${paths.matchesHref}?tab=open`}
+      initialProfiles={ownData.profiles}
+      initialPrimaryProfileId={ownData.primaryProfileId}
+      initialDefaultFilter={ownData.defaultFilter}
+      primaryCsrfToken={issueCsrfToken(ctx.user, "seeker-primary-profile")}
+    />
+  );
+}
+
+const VALID_MATCH_TABS = new Set<MatchSectionTab>([
+  "open",
+  "received",
+  "contacted",
+  "sent",
+  "saved",
+]);
+
+export async function renderUnitMatchesPage(options: {
+  unitSlug: string | null;
+  tab?: string | null;
+}) {
+  const resolved = await resolveServerAuthContext(
+    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
+  );
+  if (resolved.unitNotFound || !resolved.unit) {
+    notFound();
+  }
+
+  const unit = resolved.unit;
+  const paths = buildUnitPaths(unit, options.unitSlug);
+  const ctx = resolved.context;
+
+  if (unit.status !== "ACTIVE" && ctx?.platformRole !== "VMV_ADMIN") {
+    return renderUnitUnavailableCard(unit);
+  }
+
+  const normalizedTab = (options.tab || "open").trim().toLowerCase() as MatchSectionTab;
+  const activeTab: MatchSectionTab = VALID_MATCH_TABS.has(normalizedTab)
+    ? normalizedTab
+    : "open";
+  const currentPath = `${paths.matchesHref}?tab=${encodeURIComponent(activeTab)}`;
+
+  if (!ctx) {
+    return renderSignInCard(
+      `Sign in to explore Matches — ${unit.displayName}`,
+      `Sign in through Yet Vast Auth to explore matches and alliances in ${unit.displayName}.`,
+      paths.isLegacyRoute
+        ? currentPath
+        : `${paths.enterHref}?next=${encodeURIComponent(currentPath)}`
+    );
+  }
+
+  const guard = await evaluateSeekerUnitPageGuard({
+    ctx,
+    unit,
+    paths,
+    currentPath,
+  });
+  if (!guard.ok) {
+    return guard.node;
+  }
+
+  const initialData = await allianceService.listMatches(ctx, unit, {
+    tab: activeTab,
+    filter: { mode: "default" },
+  });
+
+  return (
+    <MatchesClient
+      unitDisplayName={unit.displayName}
+      apiBasePath={paths.apiBasePath}
+      matchesBasePath={paths.matchesHref}
+      myProfileHref={paths.myProfileHref}
+      addProfileHref={paths.addProfileHref}
+      initialData={initialData}
+      actionCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-action")}
+      commentCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-comment")}
+    />
+  );
+}
+
+export async function renderUnitSettingsPage(options: { unitSlug: string | null }) {
+  const resolved = await resolveServerAuthContext(
+    options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
+  );
   if (resolved.unitNotFound || !resolved.unit) {
     notFound();
   }

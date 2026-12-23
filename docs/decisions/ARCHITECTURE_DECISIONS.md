@@ -44,3 +44,18 @@
   4. Forward `assertion.emailVerified` from `@yetvast/auth`'s JWKS-verified assertion into the signed `yv_alliance_session` cookie (fail-closed if missing or `false`) with zero Firestore calls during OAuth callback.
   5. Bind each active Seeker session to exactly one unit via the separate host-bound HMAC cookie `vmv_seeker_context` validated against `vmv_seekers` on every protected request; require CSRF-protected `POST /api/seeker/switch-unit` for unit changes.
 - **Consequence:** Both registration methods converge into identical Seeker capabilities and authorization boundaries, zero cross-unit leakage is possible even for multi-unit users, and legacy `seekers` (Candidate biodata) and `vmv_units` remain untouched.
+
+## ADR-009: Single Authoritative `primaryProfileId` on `vmv_seekers`
+- **Context:** One authenticated VMV account (`yvUserId`) can own multiple candidate profiles of different types (`BRIDE` and `GROOM`), and exactly one must be designated primary for the default matching context, even under concurrent updates or primary deletion/deactivation.
+- **Decision:** Persist `primaryProfileId: string | null` on the single `vmv_seekers/{seekerId}` registration document (never as independent `isPrimary` booleans across candidate documents), with CAS reconciliation on creation, deletion, and deactivation.
+- **Consequence:** Concurrent updates cannot structurally create two primary profiles; changing primary never mutates existing Alliance records or their candidate profile IDs.
+
+## ADR-010: Per-Unit `alliances` Collection with Deterministic Pair IDs & Server-Side Privacy Projections
+- **Context:** Alliance interactions (Send/Accept/Cancel Interest, Contact, private Save/Hide, shared system events, author-private comments) must exist once per candidate-profile pair, stay strictly isolated from `vmv_units`, prevent concurrent duplicates, and guarantee author privacy.
+- **Decision:**
+  1. Persist Alliances in `units/{unitId}/alliances/{allianceId}` (root `alliances/{allianceId}` for legacy `vastalliance`).
+  2. Derive `allianceId` deterministically from `sha256(unitId + "\0" + min(p1,p2) + "\0" + max(p1,p2))` so concurrent A→B / B→A mutations serialize on a single Firestore transaction.
+  3. Keep `senderState` and `receiverState` independent; lock `sender`/`receiver` orientation permanently upon first interest event (`orientationInitialized: true`).
+  4. Project `sharedEvents` and `myPrivateEntries` strictly server-side (`toAllianceViewerDto`, `/events`, `/comments`); hide private-only records from the opposite participant (`null`).
+  5. Keep `AllianceActivityPanel` strictly for structured events and author-private notes, separate from future direct messaging/conversation persistence.
+- **Consequence:** Zero duplicate pair records, zero composite Firestore index dependencies, strong author privacy enforced before data leaves the server, and clean future extensibility for messaging.

@@ -16,6 +16,8 @@ export const RESERVED_UNIT_SLUGS = new Set([
   "signin",
   "signout",
   "feed",
+  "matches",
+  "profile",
   "addprofile",
   "editbiodata",
   "vastalliance",

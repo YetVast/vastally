@@ -105,3 +105,31 @@ Three distinct identifiers are preserved and never conflated:
 - `idempotencyKey?: string`: Optional client-generated retry key (`[a-zA-Z0-9_-]{8,128}`) preventing duplicate Candidate creation on retry after network/503 failures.
 - `ownerUserId` / `ownerEmail`: Candidate record owner (authenticated Seeker for self-submissions; `null` + assigned email for UnitAdmin-created profiles until linked).
 - `createdByUserId`: Always the verified `yvUserId` of the creator (UnitAdmin or Seeker). Creating a Candidate profile as UnitAdmin never creates a `vmv_seekers` registration for the UnitAdmin.
+
+---
+
+## 5. Multi-Profile Account Ownership & Primary-Profile Model (Added 2026-12-23)
+
+- **Account vs. Candidate separation:** One authenticated Yet Vast Auth account (`yvUserId`) may own multiple candidate profiles (`seekers` / `units/{unitId}/seekers`), including both `BRIDE` and `GROOM` profile types. Candidate gender/profile type is never derived from the account holder.
+- **Authoritative Primary Pointer:** Stored strictly on the single `vmv_seekers/{seekerId}` registration document as `primaryProfileId: string | null` and `primaryProfileUpdatedAt: string | null`.
+  - Storing one pointer on the single registration document structurally prevents concurrent updates from producing multiple primary profiles.
+  - Optimistic CAS (`onlyIfCurrentMatches`) protects auto-designation and deletion/deactivation replacement against overwriting a concurrent explicit selection.
+  - When the primary profile is soft-deleted (`isDeleted: true`) or deactivated (`status: "IGNORED"`), it is replaced deterministically with the earliest created eligible active owned profile (tie-broken by `seekerUniqueId`), or `null` if none remain.
+  - Changing `primaryProfileId` never mutates any Alliance record or its `senderProfileId` / `receiverProfileId`.
+
+---
+
+## 6. Alliance Data Model & Privacy Model (Added 2026-12-23)
+
+- **Collection location:** Per-unit data plane — `units/{unitId}/alliances/{allianceId}` for registered units, root `alliances/{allianceId}` for legacy `vastalliance`. **Never** stored inside `vmv_units`.
+- **Deterministic Pair ID:** `allianceId = "al_" + sha256(unitId + "\0" + min(p1, p2) + "\0" + max(p1, p2)).slice(0, 32)`. Concurrent A→B and B→A requests collide on the exact same document ID and serialize transactionally without creating duplicate pair records.
+- **Identity fields:**
+  - `senderId`, `receiverId`: Authenticated Yet Vast Auth `yvUserId` account owners.
+  - `senderProfileId`, `receiverProfileId`: Immutable candidate profile IDs (`seekerUniqueId`).
+  - `orientationInitialized`: Locks the initiating sender/receiver orientation permanently once interest is first sent. Prior private Save/Hide state moves cleanly with its owning participant when an uninitialized private-only record is promoted by the opposite party initiating interest.
+- **Independent per-participant state:** `senderState` and `receiverState` independently store `{ userId, profileId, saved, savedAt, hidden, hiddenAt }`.
+- **Visibility enforcement:**
+  - `sharedEvents`: Backend-generated system events (`INTEREST_SENT`, `INTEREST_ACCEPTED`, `INTEREST_CANCELLED`, `CONTACT_INITIATED`, `CONTACTED`) with `visibility: "SHARED"`.
+  - `privateEntries`: Author-private entries (`PROFILE_SAVED`, `PROFILE_UNSAVED`, `PROFILE_HIDDEN`, `PROFILE_UNHIDDEN`, `PRIVATE_COMMENT`) with `visibility: "PRIVATE"`. Filtered strictly server-side by `authorId === ctx.userId` before any DTO projection or API response.
+  - A private-only record (`orientationInitialized === false`) returns `null` to the opposite participant so they cannot infer that their profile was privately saved or hidden.
+- **Birth Year/Month Filtering:** Parses strictly calendar `YYYY-MM` (ignoring day/time and UTC). Groom default cutoff: exclusive `<` primary's birth year-month; Bride default cutoff: exclusive `>` primary's birth year-month; custom range: inclusive on both ends (`start <= candidate <= end`).

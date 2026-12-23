@@ -126,5 +126,20 @@ export interface IVmvSeekerStore {
     now: Date;
   }): Promise<VmvSeekerStatusUpdateResult>;
 
+  /**
+   * Atomically sets or replaces `primaryProfileId` on the single `vmv_seekers` document.
+   * Guarantees structurally that concurrent updates can never leave multiple primary profiles.
+   * When `onlyIfCurrentMatches` is provided, performs an optimistic CAS update (used by
+   * deletion/deactivation replacement and first-profile auto-designation).
+   */
+  setPrimaryProfileInUnitAtomic(params: {
+    seekerId: string;
+    unitId: string;
+    yvUserId: string;
+    primaryProfileId: string | null;
+    onlyIfCurrentMatches?: string | null;
+    now: Date;
+  }): Promise<VmvSeekerStatusUpdateResult>;
+
   clearAll?(): Promise<void>;
 }
