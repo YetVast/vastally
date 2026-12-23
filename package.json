@@ -13,7 +13,11 @@
     "db:test:init": "node scripts/test-db.mjs init",
     "db:test:seed": "node scripts/test-db.mjs seed",
     "db:test:setup": "node scripts/test-db.mjs setup",
-    "db:test:cleanup": "node scripts/test-db.mjs cleanup"
+    "db:test:cleanup": "node scripts/test-db.mjs cleanup",
+    "seed:vmv-test-data": "node scripts/seed-vmv-test-data.mjs seed",
+    "seed:vmv-test-data:dry-run": "node scripts/seed-vmv-test-data.mjs seed --dry-run",
+    "seed:vmv-test-data:status": "node scripts/seed-vmv-test-data.mjs status",
+    "seed:vmv-test-data:cleanup": "node scripts/seed-vmv-test-data.mjs cleanup"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
