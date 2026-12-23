@@ -36,7 +36,6 @@ export function MyProfilesClient({
   apiBasePath,
   addProfileHref,
   editBioDataPrefix,
-  matchesHref,
   initialProfiles,
   initialPrimaryProfileId,
   initialDefaultFilter,
@@ -101,27 +100,6 @@ export function MyProfilesClient({
 
   return (
     <div className={styles.container}>
-      <div className={styles.headerCard}>
-        <div className={styles.headerText}>
-          <h1 className={styles.title}>My Profile</h1>
-          <p className={styles.subtitle}>
-            Manage all Bride and Groom profiles under your account in {unitDisplayName}.
-            Your Primary profile determines your default matching context.
-          </p>
-        </div>
-
-        <div className={styles.headerActions}>
-          <Link href={matchesHref} className={styles.secondaryLink}>
-            <Sparkles size={15} aria-hidden="true" />
-            Open Matches
-          </Link>
-          <Link href={addProfileHref} className={styles.primaryLink}>
-            <Plus size={16} aria-hidden="true" />
-            Add Profile
-          </Link>
-        </div>
-      </div>
-
       {activePrimary && (
         <div className={styles.contextNote} data-testid="primary-matching-context">
           <strong>Default Matching Context:</strong>{" "}

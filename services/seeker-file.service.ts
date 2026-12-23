@@ -22,6 +22,7 @@ import {
 } from "@/lib/github/github-storage";
 import { isCentralStorageConfigured } from "@/lib/github/github-storage-auth";
 import { generatePendingSeekerId, normalizeSeekerEmail } from "@/lib/vmv/seeker-id";
+import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import { formatUnitIdTimestampUtc } from "@/lib/vmv/unit-id";
 import { generatePrefixedId } from "@/lib/utils/uuid";
@@ -105,6 +106,14 @@ function assertAuthorizedCandidateAccess(
   }
   if (candidate.unitId && candidate.unitId !== unit.unitId) {
     throw createHttpError("Profile not found in this unit.", 404);
+  }
+  // Strictly isolate PRIVATE_PROFILE_BY_USER records: ONLY the verified author may access files
+  // — even UnitAdmins and VMVAdmins are blocked (404 to prevent existence leakage).
+  if (isPrivateSeekerProfile(candidate)) {
+    if (!candidate.ownerUserId || candidate.ownerUserId !== ctx.userId) {
+      throw createHttpError("Profile not found.", 404);
+    }
+    return;
   }
   if (hasAdminPrecedenceForUnit(ctx, unit)) {
     return;

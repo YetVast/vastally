@@ -599,6 +599,10 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     );
     expect(dashboardHtml).toContain('href="/editunit/vastalliance"');
     expect(dashboardHtml).toContain("Edit VMV Unit");
-    expect(dashboardHtml).toContain("Seeker Biodata");
+    expect(dashboardHtml).toContain('data-testid="unitadmin-unified-table"');
+    expect(dashboardHtml).toContain("Total Profiles");
+    expect(dashboardHtml).not.toContain("Seeker Biodata");
+    expect(dashboardHtml).not.toContain("Added by UnitAdmin");
+    expect(dashboardHtml).not.toContain("Registered Seekers");
   });
 });

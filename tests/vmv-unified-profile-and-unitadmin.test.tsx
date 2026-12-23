@@ -509,7 +509,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(vmvNav).toContain('href="/vmv-admin"');
     expect(vmvNav).toContain("Add Unit");
 
-    // Seeker navbar shows strictly the two primary sections: My Profile and Matches
+    // Seeker navbar shows permanent Matches | Contacted | Saved in main nav and My Profile / Add Profile / Account Settings inside Account dropdown
     mockPathHolder.pathname = "/vmv1test";
     const seekerNav = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -521,11 +521,18 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
         ],
       })
     );
+    const seekerPrimaryNav = seekerNav.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(seekerPrimaryNav).toContain('href="/vmv1test/matches?tab=open"');
+    expect(seekerPrimaryNav).toContain('href="/vmv1test/matches?tab=contacted"');
+    expect(seekerPrimaryNav).toContain('href="/vmv1test/matches?tab=saved"');
+    expect(seekerPrimaryNav).toContain("Matches");
+    expect(seekerPrimaryNav).toContain("Contacted");
+    expect(seekerPrimaryNav).toContain("Saved");
+    expect(seekerPrimaryNav).not.toContain("My Profile");
     expect(seekerNav).toContain('href="/vmv1test/profile"');
+    expect(seekerNav).toContain("My Profile");
     expect(seekerNav).toContain("Add Profile");
     expect(seekerNav).toContain("Account Settings");
-    expect(seekerNav).toContain('href="/vmv1test/matches?tab=open"');
-    expect(seekerNav).toContain("Open Matches");
     expect(seekerNav).not.toContain("Public Feed");
     expect(seekerNav).not.toContain("Unit Dashboard");
 

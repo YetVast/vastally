@@ -133,3 +133,11 @@ Three distinct identifiers are preserved and never conflated:
   - `privateEntries`: Author-private entries (`PROFILE_SAVED`, `PROFILE_UNSAVED`, `PROFILE_HIDDEN`, `PROFILE_UNHIDDEN`, `PRIVATE_COMMENT`) with `visibility: "PRIVATE"`. Filtered strictly server-side by `authorId === ctx.userId` before any DTO projection or API response.
   - A private-only record (`orientationInitialized === false`) returns `null` to the opposite participant so they cannot infer that their profile was privately saved or hidden.
 - **Birth Year/Month Filtering:** Parses strictly calendar `YYYY-MM` (ignoring day/time and UTC). Groom default cutoff: exclusive `<` primary's birth year-month; Bride default cutoff: exclusive `>` primary's birth year-month; custom range: inclusive on both ends (`start <= candidate <= end`).
+
+### Private User-Owned Profiles (`PRIVATE_PROFILE_BY_USER`, Added 2026-12-23)
+- Stored in the existing `seekers` collection with `creationSource: "PRIVATE_PROFILE_BY_USER"`, `visibility: "PRIVATE"`, `ownerUserId: <verified yvUserId>`, reusing the existing ID generator and biodata editor/upload storage pipeline.
+- Bypasses the public `seeker_name_index` (`skipGlobalNameIndex: true`) so private profiles never collide with or reveal public candidate names.
+- Excluded from `My Profile`, `primaryProfileId` eligibility, public matching lists, other users' views, and UnitAdmin/VMVAdmin queries.
+- Paired with a single `alliances` record carrying `recordKind: "PRIVATE_PROFILE"`, `senderId: authorYvUserId`, `senderProfileId: profileId`, `receiverId: ""`, `receiverProfileId: ""`, `participantUserIds: [authorYvUserId]`, `participantProfileIds: [profileId]`, and `sharedEvents: []` — no fake receiver account or relationship is created.
+- Author-private comments live in that record's `privateEntries` with full create/read/edit/delete support strictly scoped to `authorId === ctx.userId` and preserved across profile edits.
+- **No new composite Firestore indexes required** for private profiles or unified UnitAdmin listing.

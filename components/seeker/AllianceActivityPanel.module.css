@@ -160,3 +160,42 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+.inlineIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.inlineIconBtn:hover:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--brand-border);
+}
+
+.inlineDeleteBtn:hover:not(:disabled) {
+  color: var(--destructive);
+  border-color: var(--destructive);
+}
+
+.cancelBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--secondary);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}

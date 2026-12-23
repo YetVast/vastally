@@ -465,8 +465,27 @@ export function projectDetailsFromBiodata(biodata: StructuredBiodata): ProfileDe
 }
 
 /**
+ * Single authoritative check determining whether a candidate profile is strictly private
+ * (`PRIVATE_PROFILE_BY_USER`). Private profiles are visible only to their creator account
+ * and are excluded from public matching, My Profile primary context, and UnitAdmin views.
+ */
+export function isPrivateSeekerProfile(
+  seeker: Pick<SeekerRecord, "visibility" | "creationSource"> | null | undefined
+): boolean {
+  if (!seeker) return false;
+  return (
+    seeker.visibility === "PRIVATE" ||
+    seeker.creationSource === "PRIVATE_PROFILE_BY_USER"
+  );
+}
+
+/**
  * Checks whether an authenticated user is authorized to view or edit a seeker record.
- * - Authenticated ADMIN users may access any active seeker record.
+ * - Strictly PRIVATE profiles (`PRIVATE_PROFILE_BY_USER`) are accessible ONLY to their
+ *   verified creator (`ownerUserId === user.yvUserId`) — even ADMIN / UNIT_ADMIN / VMV_ADMIN
+ *   are denied access!
+ * - For non-private records, authenticated ADMIN/UNIT_ADMIN/VMV_ADMIN users may access
+ *   active records inside their unit scope.
  * - Match Seekers may access only records linked to their current authenticated UID
  *   (`ownerUserId === user.yvUserId`), or (when not yet bound to another UID) matching
  *   their verified session email (`ownerEmail === user.email.toLowerCase()`).
@@ -477,6 +496,11 @@ export function canUserAccessSeeker(
 ): boolean {
   if (!user || !user.yvUserId) return false;
   if (seeker.isDeleted) return false;
+
+  if (isPrivateSeekerProfile(seeker)) {
+    return Boolean(seeker.ownerUserId && seeker.ownerUserId === user.yvUserId);
+  }
+
   if (user.role === "ADMIN" || user.role === "UNIT_ADMIN" || user.role === "VMV_ADMIN") {
     return true;
   }

@@ -1005,7 +1005,10 @@ export async function renderUnitOnboardingPage(options: { unitSlug: string | nul
   );
 }
 
-export async function renderUnitAddProfilePage(options: { unitSlug: string | null }) {
+export async function renderUnitAddProfilePage(options: {
+  unitSlug: string | null;
+  mode?: string | null;
+}) {
   const resolved = await resolveServerAuthContext(
     options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
   );
@@ -1063,6 +1066,7 @@ export async function renderUnitAddProfilePage(options: { unitSlug: string | nul
   }
 
   const publicConfig = await adminConfigService.getPublicConfig(unit);
+  const isPrivateMode = (options.mode || "").trim().toLowerCase() === "private";
 
   return (
     <AddProfileForm
@@ -1074,6 +1078,7 @@ export async function renderUnitAddProfilePage(options: { unitSlug: string | nul
       unitSlug={paths.unitSlugProp}
       apiBasePath={paths.apiBasePath}
       unitBasePath={paths.isLegacyRoute ? "" : paths.basePath}
+      isPrivateMode={isPrivateMode}
     />
   );
 }
@@ -1126,6 +1131,7 @@ export async function renderUnitEditBioDataPage(options: {
         apiBasePath={paths.apiBasePath}
         dashboardHref={paths.adminDashboardHref}
         myProfileHref={paths.myProfileHref}
+        savedProfilesHref={`${paths.matchesHref}?tab=saved`}
       />
     );
   } catch (err) {
@@ -1331,9 +1337,11 @@ export async function renderUnitMatchesPage(options: {
       matchesBasePath={paths.matchesHref}
       myProfileHref={paths.myProfileHref}
       addProfileHref={paths.addProfileHref}
+      editBioDataPrefix={paths.editBioDataPrefix}
       initialData={initialData}
       actionCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-action")}
       commentCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-comment")}
+      profileStatusCsrfToken={issueCsrfToken(ctx.user, "seeker-profile-status")}
     />
   );
 }

@@ -4,9 +4,11 @@ import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bookmark,
   ChevronDown,
   Heart,
   LogOut,
+  PhoneCall,
   Plus,
   Settings,
   ShieldCheck,
@@ -47,14 +49,10 @@ export function Navbar({
 }: NavbarProps) {
   const pathname = usePathname() || "/";
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
-  const myProfileNavMenuRef = useRef<HTMLDetailsElement>(null);
-  const matchesNavMenuRef = useRef<HTMLDetailsElement>(null);
   const isHomeRoute = pathname === "/";
 
   const closeAllMenus = () => {
     if (profileMenuRef.current) profileMenuRef.current.open = false;
-    if (myProfileNavMenuRef.current) myProfileNavMenuRef.current.open = false;
-    if (matchesNavMenuRef.current) matchesNavMenuRef.current.open = false;
   };
 
   useEffect(() => {
@@ -64,10 +62,8 @@ export function Navbar({
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) return;
-      for (const ref of [profileMenuRef, myProfileNavMenuRef, matchesNavMenuRef]) {
-        if (ref.current?.open && !ref.current.contains(event.target)) {
-          ref.current.open = false;
-        }
+      if (profileMenuRef.current?.open && !profileMenuRef.current.contains(event.target)) {
+        profileMenuRef.current.open = false;
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -225,11 +221,6 @@ export function Navbar({
   const seekerSettingsHref = `${seekerBase}/settings`;
   const seekerMatchesBaseHref = `${seekerBase}/matches`;
 
-  const isSeekerMyProfileActive =
-    pathname === seekerMyProfileHref ||
-    pathname === `${seekerBase}/addprofile` ||
-    pathname === `${seekerBase}/settings` ||
-    pathname.includes("/editBioData/");
   const isSeekerMatchesActive = pathname.startsWith(seekerMatchesBaseHref);
 
   const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
@@ -275,134 +266,36 @@ export function Navbar({
             </>
           ) : isSeekerUser ? (
             <>
-              {/* Section 1: MY PROFILE (direct link + dropdown with Add Profile & Account Settings) */}
-              <div className={styles.seekerSplitNavGroup}>
-                <Link
-                  href={seekerMyProfileHref}
-                  aria-label="My Profile"
-                  title="My Profile"
-                  className={`${styles.navLink} ${styles.seekerSplitMainLink} ${
-                    isSeekerMyProfileActive ? styles.activeNavLink : ""
-                  }`}
-                >
-                  <UserCircle2 size={16} aria-hidden="true" />
-                  <span className={styles.navTextLabel}>
-                    My<span className={styles.navSecondWord}> Profile</span>
-                  </span>
-                </Link>
-                <details
-                  ref={myProfileNavMenuRef}
-                  className={styles.seekerDropdown}
-                  onToggle={(e) => {
-                    if ((e.currentTarget as HTMLDetailsElement).open && matchesNavMenuRef.current) {
-                      matchesNavMenuRef.current.open = false;
-                    }
-                  }}
-                >
-                  <summary
-                    className={`${styles.seekerSplitToggle} ${
-                      isSeekerMyProfileActive ? styles.activeNavLink : ""
-                    }`}
-                    aria-label="My Profile menu"
-                    title="My Profile options"
-                  >
-                    <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
-                  </summary>
-                  <div
-                    className={styles.seekerDropdownPanel}
-                    role="menu"
-                    aria-label="My Profile options"
-                  >
-                    <Link
-                      href={seekerAddProfileHref}
-                      role="menuitem"
-                      className={styles.profileMenuItem}
-                      onClick={closeAllMenus}
-                    >
-                      <Plus size={15} aria-hidden="true" />
-                      <span>Add Profile</span>
-                    </Link>
-                    <Link
-                      href={seekerSettingsHref}
-                      role="menuitem"
-                      className={styles.profileMenuItem}
-                      onClick={closeAllMenus}
-                    >
-                      <Settings size={15} aria-hidden="true" />
-                      <span>Account Settings</span>
-                    </Link>
-                  </div>
-                </details>
-              </div>
-
-              {/* Section 2: MATCHES (dropdown with exact 5 options) */}
-              <details
-                ref={matchesNavMenuRef}
-                className={styles.seekerDropdown}
-                onToggle={(e) => {
-                  if ((e.currentTarget as HTMLDetailsElement).open && myProfileNavMenuRef.current) {
-                    myProfileNavMenuRef.current.open = false;
-                  }
-                }}
+              {/* Permanent Seeker Matches navigation options: Matches | Contacted | Saved */}
+              <Link
+                href={`${seekerMatchesBaseHref}?tab=open`}
+                aria-label="Matches"
+                title="Matches"
+                className={`${styles.navLink} ${isSeekerMatchesActive ? styles.activeNavLink : ""}`}
               >
-                <summary
-                  className={`${styles.navLink} ${styles.seekerSummaryLink} ${
-                    isSeekerMatchesActive ? styles.activeNavLink : ""
-                  }`}
-                  aria-label="Matches"
-                  title="Matches"
-                >
-                  <Heart size={16} aria-hidden="true" />
-                  <span className={styles.navTextLabel}>Matches</span>
-                  <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
-                </summary>
-                <div
-                  className={styles.seekerDropdownPanel}
-                  role="menu"
-                  aria-label="Matches options"
-                >
-                  <Link
-                    href={`${seekerMatchesBaseHref}?tab=open`}
-                    role="menuitem"
-                    className={styles.profileMenuItem}
-                    onClick={closeAllMenus}
-                  >
-                    <span>Open Matches</span>
-                  </Link>
-                  <Link
-                    href={`${seekerMatchesBaseHref}?tab=received`}
-                    role="menuitem"
-                    className={styles.profileMenuItem}
-                    onClick={closeAllMenus}
-                  >
-                    <span>Received Interest</span>
-                  </Link>
-                  <Link
-                    href={`${seekerMatchesBaseHref}?tab=contacted`}
-                    role="menuitem"
-                    className={styles.profileMenuItem}
-                    onClick={closeAllMenus}
-                  >
-                    <span>Contacted</span>
-                  </Link>
-                  <Link
-                    href={`${seekerMatchesBaseHref}?tab=sent`}
-                    role="menuitem"
-                    className={styles.profileMenuItem}
-                    onClick={closeAllMenus}
-                  >
-                    <span>Sent Interest</span>
-                  </Link>
-                  <Link
-                    href={`${seekerMatchesBaseHref}?tab=saved`}
-                    role="menuitem"
-                    className={styles.profileMenuItem}
-                    onClick={closeAllMenus}
-                  >
-                    <span>Saved Matches</span>
-                  </Link>
-                </div>
-              </details>
+                <Heart size={16} aria-hidden="true" />
+                <span className={styles.navTextLabel}>Matches</span>
+              </Link>
+              <span className={styles.seekerNavDivider} aria-hidden="true" />
+              <Link
+                href={`${seekerMatchesBaseHref}?tab=contacted`}
+                aria-label="Contacted"
+                title="Contacted"
+                className={styles.navLink}
+              >
+                <PhoneCall size={16} aria-hidden="true" />
+                <span className={styles.navTextLabel}>Contacted</span>
+              </Link>
+              <span className={styles.seekerNavDivider} aria-hidden="true" />
+              <Link
+                href={`${seekerMatchesBaseHref}?tab=saved`}
+                aria-label="Saved"
+                title="Saved"
+                className={styles.navLink}
+              >
+                <Bookmark size={16} aria-hidden="true" />
+                <span className={styles.navTextLabel}>Saved</span>
+              </Link>
             </>
           ) : isHomeRoute ? (
             user ? (
@@ -559,6 +452,47 @@ export function Navbar({
                   ) : null}
                 </div>
                 <div className={styles.profileDivider} role="separator" />
+                {isSeekerUser && (
+                  <>
+                    <Link
+                      href={seekerMyProfileHref}
+                      role="menuitem"
+                      aria-current={pathname === seekerMyProfileHref ? "page" : undefined}
+                      className={`${styles.profileMenuItem} ${
+                        pathname === seekerMyProfileHref ? styles.profileMenuItemActive : ""
+                      }`}
+                      onClick={closeAllMenus}
+                    >
+                      <UserCircle2 size={15} aria-hidden="true" />
+                      <span>My Profile</span>
+                    </Link>
+                    <Link
+                      href={seekerAddProfileHref}
+                      role="menuitem"
+                      aria-current={pathname === seekerAddProfileHref ? "page" : undefined}
+                      className={`${styles.profileMenuItem} ${
+                        pathname === seekerAddProfileHref ? styles.profileMenuItemActive : ""
+                      }`}
+                      onClick={closeAllMenus}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Add Profile</span>
+                    </Link>
+                    <Link
+                      href={seekerSettingsHref}
+                      role="menuitem"
+                      aria-current={pathname === seekerSettingsHref ? "page" : undefined}
+                      className={`${styles.profileMenuItem} ${
+                        pathname === seekerSettingsHref ? styles.profileMenuItemActive : ""
+                      }`}
+                      onClick={closeAllMenus}
+                    >
+                      <Settings size={15} aria-hidden="true" />
+                      <span>Account Settings</span>
+                    </Link>
+                    <div className={styles.profileDivider} role="separator" />
+                  </>
+                )}
                 <Link
                   href="/yetvastauth"
                   role="menuitem"

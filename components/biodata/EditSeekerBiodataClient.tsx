@@ -19,6 +19,7 @@ import {
   validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
+import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
   SeekerProfileType,
@@ -35,6 +36,7 @@ interface EditSeekerBiodataClientProps {
   apiBasePath?: string;
   dashboardHref?: string;
   myProfileHref?: string;
+  savedProfilesHref?: string;
 }
 
 function seedFilesFromSeeker(
@@ -66,6 +68,7 @@ export function EditSeekerBiodataClient({
   apiBasePath,
   dashboardHref,
   myProfileHref,
+  savedProfilesHref,
 }: EditSeekerBiodataClientProps) {
   const router = useRouter();
   const isAdmin = isUnitAdminRole(currentUser.role);
@@ -74,8 +77,15 @@ export function EditSeekerBiodataClient({
   const resolvedDashboardHref = dashboardHref ?? "/unitadmin";
   const resolvedMyProfileHref =
     myProfileHref ?? (unitSlug ? `/${encodeURIComponent(unitSlug)}/profile` : "/profile");
+  const resolvedSavedProfilesHref =
+    savedProfilesHref ??
+    (unitSlug ? `/${encodeURIComponent(unitSlug)}/matches?tab=saved` : "/matches?tab=saved");
 
   const [seeker, setSeeker] = useState<SeekerRecord>(initialSeeker);
+  const isPrivateProfile = isPrivateSeekerProfile(seeker);
+  const postSaveRedirectHref = isPrivateProfile
+    ? resolvedSavedProfilesHref
+    : resolvedMyProfileHref;
   const [selectedProfileType, setSelectedProfileType] = useState<SeekerProfileType>(
     initialSeeker.profileType
   );
@@ -143,8 +153,8 @@ export function EditSeekerBiodataClient({
 
   const handleCloseSuccessModal = useCallback(() => {
     setSuccessModalMessage(null);
-    router.push(resolvedMyProfileHref);
-  }, [resolvedMyProfileHref, router]);
+    router.push(postSaveRedirectHref);
+  }, [postSaveRedirectHref, router]);
 
   useEffect(() => {
     if (!successModalMessage) return;
@@ -201,7 +211,9 @@ export function EditSeekerBiodataClient({
       }
       // Show success modal STRICTLY after backend confirms persistence
       setSuccessModalMessage(
-        `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
+        isPrivateProfile
+          ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
+          : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
       );
     } catch (err) {
       setSaveError(
@@ -325,7 +337,7 @@ export function EditSeekerBiodataClient({
           <div className={styles.contextBadgesRow}>
             <span className={styles.profileBadge}>
               {isAdmin ? <ShieldCheck size={13} /> : <User size={13} />}
-              {terminology.profileBadge}
+              {isPrivateProfile ? `Private ${terminology.profileBadge}` : terminology.profileBadge}
             </span>
             <code className={styles.profileIdCode}>{seeker.seekerUniqueId}</code>
           </div>
@@ -405,7 +417,7 @@ export function EditSeekerBiodataClient({
               className={styles.successModalButton}
               onClick={handleCloseSuccessModal}
             >
-              Go to My Profile
+              {isPrivateProfile ? "Go to Saved Profiles" : "Go to My Profile"}
             </button>
           </div>
         </div>

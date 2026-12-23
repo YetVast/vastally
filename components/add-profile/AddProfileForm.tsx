@@ -41,6 +41,7 @@ interface AddProfileFormProps {
   unitSlug?: string;
   apiBasePath?: string;
   unitBasePath?: string;
+  isPrivateMode?: boolean;
 }
 
 const HOURS_12 = Array.from({ length: 12 }, (_, idx) =>
@@ -61,10 +62,15 @@ export function AddProfileForm({
   unitSlug,
   apiBasePath,
   unitBasePath,
+  isPrivateMode = false,
 }: AddProfileFormProps) {
   const router = useRouter();
-  const isAdmin = isUnitAdminRole(currentUser.role);
-  const pageTitle = isAdmin ? "Add Profile as UnitAdmin" : "Add Profile";
+  const isAdmin = isUnitAdminRole(currentUser.role) && !isPrivateMode;
+  const pageTitle = isPrivateMode
+    ? "Add Private Profile"
+    : isAdmin
+      ? "Add Profile as UnitAdmin"
+      : "Add Profile";
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
   const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
@@ -208,6 +214,7 @@ export function AddProfileForm({
         dateOfBirth: validation.data.dateOfBirth,
         timeOfBirth: validation.data.timeOfBirth,
         idempotencyKey: idempotencyKeyRef.current,
+        ...(isPrivateMode ? { visibility: "PRIVATE" } : {}),
       };
       if (isAdmin && validation.data.seekerEmail) {
         payload.seekerEmail = validation.data.seekerEmail;
@@ -250,7 +257,10 @@ export function AddProfileForm({
       }
 
       resetIdempotencyKey();
-      router.push(`${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}`);
+      const targetUrl = isPrivateMode
+        ? `${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}?from=saved`
+        : `${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}`;
+      router.push(targetUrl);
     } catch {
       setSubmitError("Network error while saving profile. Please try again.");
     } finally {
@@ -270,13 +280,19 @@ export function AddProfileForm({
       <div className={styles.headerCard}>
         <span className={styles.rolePill}>
           {isAdmin ? <ShieldCheck size={14} /> : <User size={14} />}
-          {isAdmin ? "UnitAdmin Session" : "Personal Account"}
+          {isPrivateMode
+            ? "Private Profile — Visible Only to You"
+            : isAdmin
+              ? "UnitAdmin Session"
+              : "Personal Account"}
         </span>
         <h1 className={styles.pageTitle}>{pageTitle}</h1>
         <p className={styles.pageSubtitle}>
-          {isAdmin
-            ? "Choose whether you are adding a Bride or Groom profile, enter their initial details and email address, then continue to bio-data editing."
-            : "Choose whether you are adding a Bride or Groom profile, enter the initial details below, and continue to bio-data editing."}
+          {isPrivateMode
+            ? "This manually entered profile is strictly private to your account inside Saved Profiles. Neither other Seekers nor UnitAdmins can see it."
+            : isAdmin
+              ? "Choose whether you are adding a Bride or Groom profile, enter their initial details and email address, then continue to bio-data editing."
+              : "Choose whether you are adding a Bride or Groom profile, enter the initial details below, and continue to bio-data editing."}
         </p>
       </div>
 

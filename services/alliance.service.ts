@@ -2,7 +2,9 @@ import { getUnitDataPlane, getVmvSeekerStore, isVmvSeekerPersistenceConfigured }
 import {
   buildAlliancePairKey,
   buildDeterministicAllianceId,
+  buildPrivateProfileAllianceId,
   canonicalizeProfilePair,
+  isPrivateProfileAlliance,
   isUserParticipantInAlliance,
   projectPrivateEntriesForAuthor,
   projectSharedEvents,
@@ -23,10 +25,8 @@ import {
   parseBirthYearMonth,
   validateBirthYearMonthFilter,
 } from "@/lib/seeker/match-filters";
-import {
-  isEligiblePrimaryProfile,
-  resolveEffectivePrimaryProfileId,
-} from "@/lib/seeker/primary-profile";
+import { isEligiblePrimaryProfile, resolveEffectivePrimaryProfileId } from "@/lib/seeker/primary-profile";
+import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { isGenderEntry, isProfileTypeEntry } from "@/lib/seeker/terminology";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
@@ -170,6 +170,9 @@ export function toCandidateProfileCardDto(
     birthYearMonthKey: parsedYm?.isoKey || "",
     status: record.status,
     ...(typeof options.isPrimary === "boolean" ? { isPrimary: options.isPrimary } : {}),
+    ...(isPrivateSeekerProfile(record)
+      ? { isPrivateProfile: true, visibility: "PRIVATE" as const }
+      : { visibility: "PUBLIC" as const }),
     photos: projectPhotos(record, unit, options.audience),
     candidateDetails,
     employment: sections.employment.filter(
@@ -336,7 +339,10 @@ export class AllianceService {
 
     const seekerStore = getUnitDataPlane(unit).seekers;
     const rawList = await seekerStore.listSeekersByOwner(ctx.userId, ctx.user.email);
-    const ownedInUnit = rawList.filter((r) => isInUnit(r, unit.unitId) && !r.isDeleted);
+    // Exclude private user-only profiles from My Profile / primary matching context
+    const ownedInUnit = rawList.filter(
+      (r) => isInUnit(r, unit.unitId) && !r.isDeleted && !isPrivateSeekerProfile(r)
+    );
 
     const registration = await this.resolveRegistrationForAccount(ctx.userId, unit.unitId);
     const storedPrimary = registration?.primaryProfileId ?? null;
@@ -406,7 +412,7 @@ export class AllianceService {
 
     const seekerStore = getUnitDataPlane(unit).seekers;
     const target = await seekerStore.getSeekerById(cleanProfileId);
-    if (!target || !isInUnit(target, unit.unitId) || target.isDeleted) {
+    if (!target || !isInUnit(target, unit.unitId) || target.isDeleted || isPrivateSeekerProfile(target)) {
       throw createHttpError("Candidate profile not found.", 404, "PROFILE_NOT_FOUND");
     }
 
@@ -498,15 +504,60 @@ export class AllianceService {
       saved: 0,
     };
 
+    const dataPlane = getUnitDataPlane(unit);
+
+    // Load the authenticated author's strictly PRIVATE_PROFILE_BY_USER records so they
+    // appear inside Saved Profiles (and ONLY inside the author's Saved Profiles tab)
+    // even if the user has not yet created a public primary profile!
+    const allOwnIncludingPrivate = await dataPlane.seekers.listSeekersByOwner(
+      ctx.userId,
+      ctx.user.email
+    );
+    const authorPrivateRecords = allOwnIncludingPrivate.filter(
+      (r) =>
+        isInUnit(r, unit.unitId) &&
+        !r.isDeleted &&
+        isPrivateSeekerProfile(r) &&
+        r.ownerUserId === ctx.userId
+    );
+    const authorPrivateItems: MatchListItemDto[] = [];
+    for (const priv of authorPrivateRecords) {
+      if (!matchesBirthYearMonthFilter(priv.dateOfBirth, appliedFilter)) continue;
+      const privAllianceId = buildPrivateProfileAllianceId(
+        unit.unitId,
+        ctx.userId,
+        priv.seekerUniqueId
+      );
+      const privAllianceRaw = await dataPlane.alliances.getAllianceById(privAllianceId);
+      const privAllianceDto = privAllianceRaw
+        ? toAllianceViewerDto(privAllianceRaw, ctx.userId, priv.seekerUniqueId)
+        : null;
+      const privDto = toCandidateProfileCardDto(priv, unit, {
+        audience: "owner",
+        isPrimary: false,
+        contactDetailsVisible: true,
+      });
+      authorPrivateItems.push({
+        profile: privDto,
+        alliance: privAllianceDto,
+        isPrivateProfile: true,
+      });
+    }
+    authorPrivateItems.sort(
+      (a, b) =>
+        (Date.parse(b.alliance?.updatedAt || b.profile.updatedAt) || 0) -
+        (Date.parse(a.alliance?.updatedAt || a.profile.updatedAt) || 0)
+    );
+
     if (!own.primaryProfile || !own.primaryProfileId) {
       return {
         tab: options.tab,
         primaryProfile: null,
         allOwnProfilesCount: own.profiles.length,
         defaultFilter: null,
-        appliedFilter: { mode: "all" },
-        items: [],
-        counts: emptyCounts,
+        appliedFilter,
+        items: options.tab === "saved" ? authorPrivateItems : [],
+        counts: { ...emptyCounts, saved: authorPrivateItems.length },
         ...(!filterValidation.valid && filterValidation.error
           ? { filterError: filterValidation.error }
           : {}),
@@ -518,7 +569,6 @@ export class AllianceService {
     const oppositeType = primaryType === "BRIDE" ? "GROOM" : "BRIDE";
     const ownProfileIdSet = new Set(own.rawProfiles.map((r) => r.seekerUniqueId));
 
-    const dataPlane = getUnitDataPlane(unit);
     const [allCandidatesRaw, alliancesForPrimary] = await Promise.all([
       dataPlane.seekers.listSeekers(),
       dataPlane.alliances.listAlliancesForProfile(primaryProfileId),
@@ -526,7 +576,12 @@ export class AllianceService {
 
     const candidateById = new Map<string, SeekerRecord>();
     for (const rec of allCandidatesRaw) {
-      if (!isInUnit(rec, unit.unitId) || rec.isDeleted || rec.status === "IGNORED") {
+      if (
+        !isInUnit(rec, unit.unitId) ||
+        rec.isDeleted ||
+        rec.status === "IGNORED" ||
+        isPrivateSeekerProfile(rec)
+      ) {
         continue;
       }
       candidateById.set(rec.seekerUniqueId, rec);
@@ -535,6 +590,7 @@ export class AllianceService {
     const allianceByOtherProfileId = new Map<string, AllianceRecord>();
     for (const al of alliancesForPrimary) {
       if (al.unitId !== unit.unitId) continue;
+      if (isPrivateProfileAlliance(al)) continue;
       if (!isUserParticipantInAlliance(al, ctx.userId)) continue;
       const otherProfileId =
         al.senderProfileId === primaryProfileId
@@ -627,12 +683,14 @@ export class AllianceService {
     savedItems.sort(byUpdatedDesc);
     contactedItems.sort(byUpdatedDesc);
 
+    const combinedSavedItems = [...authorPrivateItems, ...savedItems];
+
     const bucketMap: Record<MatchSectionTab, MatchListItemDto[]> = {
       open: openItems,
       received: receivedItems,
       contacted: contactedItems,
       sent: sentItems,
-      saved: savedItems,
+      saved: combinedSavedItems,
     };
 
     return {
@@ -647,7 +705,7 @@ export class AllianceService {
         received: receivedItems.length,
         contacted: contactedItems.length,
         sent: sentItems.length,
-        saved: savedItems.length,
+        saved: combinedSavedItems.length,
       },
       ...(!filterValidation.valid && filterValidation.error
         ? { filterError: filterValidation.error }
@@ -725,6 +783,13 @@ export class AllianceService {
     if (!actorProfile || !isInUnit(actorProfile, unit.unitId) || actorProfile.isDeleted) {
       throw createHttpError("Actor candidate profile not found.", 404, "ACTOR_PROFILE_NOT_FOUND");
     }
+    if (isPrivateSeekerProfile(actorProfile)) {
+      throw createHttpError(
+        "Private profiles cannot participate in external matching or pair alliances.",
+        400,
+        "PRIVATE_PROFILE_MATCH_FORBIDDEN"
+      );
+    }
     if (!isOwnedByAccount(actorProfile, ctx.userId, ctx.user.email)) {
       throw createHttpError(
         "Forbidden: You do not own the acting candidate profile.",
@@ -740,7 +805,12 @@ export class AllianceService {
       );
     }
 
-    if (!targetProfile || !isInUnit(targetProfile, unit.unitId) || targetProfile.isDeleted) {
+    if (
+      !targetProfile ||
+      !isInUnit(targetProfile, unit.unitId) ||
+      targetProfile.isDeleted ||
+      isPrivateSeekerProfile(targetProfile)
+    ) {
       throw createHttpError("Target candidate profile not found.", 404, "TARGET_PROFILE_NOT_FOUND");
     }
     if (isOwnedByAccount(targetProfile, ctx.userId, ctx.user.email)) {
@@ -1148,6 +1218,9 @@ export class AllianceService {
     allianceId: string
   ): Promise<{ allianceId: string; events: AllianceTimelineEntry[] }> {
     const record = await this.getAuthorizedAllianceForParticipant(ctx, unit, allianceId);
+    if (isPrivateProfileAlliance(record)) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
     // Do not leak a private-only Alliance created solely by the opposite participant
     const dto = toAllianceViewerDto(record, ctx.userId);
     if (!dto) {
@@ -1263,6 +1336,133 @@ export class AllianceService {
   }
 
   /**
+   * Edits an existing author-private comment (`PRIVATE_COMMENT`). Strictly enforces
+   * `authorId === ctx.userId` so neither another Seeker nor UnitAdmin can edit it.
+   */
+  async updatePrivateComment(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string,
+    entryId: string,
+    rawMessage: string
+  ): Promise<{
+    allianceId: string;
+    comment: AllianceTimelineEntry;
+    comments: AllianceTimelineEntry[];
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const cleanMessage = typeof rawMessage === "string" ? rawMessage.trim() : "";
+    if (!cleanMessage) {
+      throw createHttpError("Comment text cannot be empty.", 400, "EMPTY_COMMENT");
+    }
+    if (cleanMessage.length > MAX_PRIVATE_COMMENT_LENGTH) {
+      throw createHttpError(
+        `Comment must be ${MAX_PRIVATE_COMMENT_LENGTH} characters or fewer.`,
+        400,
+        "COMMENT_TOO_LONG"
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedOutcome = await getUnitDataPlane(unit).alliances.updateAllianceByIdAtomic({
+      allianceId: allianceId.trim(),
+      mutate: (existing) => {
+        if (existing.unitId !== unit.unitId) {
+          throw createHttpError("Alliance record not found.", 404);
+        }
+        if (!isUserParticipantInAlliance(existing, ctx.userId)) {
+          throw createHttpError("Forbidden: You are not a participant in this Alliance.", 403);
+        }
+        const idx = existing.privateEntries.findIndex(
+          (e) =>
+            e.entryId === entryId &&
+            e.visibility === "PRIVATE" &&
+            e.eventType === "PRIVATE_COMMENT" &&
+            e.authorId === ctx.userId
+        );
+        if (idx === -1) {
+          throw createHttpError("Private comment not found.", 404);
+        }
+        const nextEntries = [...existing.privateEntries];
+        const edited: AllianceTimelineEntry = {
+          ...nextEntries[idx]!,
+          message: cleanMessage,
+          metadata: { ...(nextEntries[idx]!.metadata || {}), editedAt: nowIso },
+        };
+        nextEntries[idx] = edited;
+        return {
+          alliance: { ...existing, privateEntries: nextEntries, updatedAt: nowIso },
+          result: edited,
+        };
+      },
+    });
+    if (!updatedOutcome || !updatedOutcome.result) {
+      throw createHttpError("Private comment not found.", 404);
+    }
+    return {
+      allianceId: updatedOutcome.alliance.allianceId,
+      comment: updatedOutcome.result,
+      comments: projectPrivateEntriesForAuthor(updatedOutcome.alliance, ctx.userId),
+    };
+  }
+
+  /**
+   * Deletes an existing author-private comment (`PRIVATE_COMMENT`). Strictly enforces
+   * `authorId === ctx.userId`.
+   */
+  async deletePrivateComment(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    allianceId: string,
+    entryId: string
+  ): Promise<{
+    allianceId: string;
+    deleted: true;
+    comments: AllianceTimelineEntry[];
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedOutcome = await getUnitDataPlane(unit).alliances.updateAllianceByIdAtomic({
+      allianceId: allianceId.trim(),
+      mutate: (existing) => {
+        if (existing.unitId !== unit.unitId) {
+          throw createHttpError("Alliance record not found.", 404);
+        }
+        if (!isUserParticipantInAlliance(existing, ctx.userId)) {
+          throw createHttpError("Forbidden: You are not a participant in this Alliance.", 403);
+        }
+        const found = existing.privateEntries.some(
+          (e) =>
+            e.entryId === entryId &&
+            e.visibility === "PRIVATE" &&
+            e.eventType === "PRIVATE_COMMENT" &&
+            e.authorId === ctx.userId
+        );
+        if (!found) {
+          throw createHttpError("Private comment not found.", 404);
+        }
+        const nextEntries = existing.privateEntries.filter((e) => e.entryId !== entryId);
+        return {
+          alliance: { ...existing, privateEntries: nextEntries, updatedAt: nowIso },
+        };
+      },
+    });
+    if (!updatedOutcome) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+    return {
+      allianceId: updatedOutcome.alliance.allianceId,
+      deleted: true,
+      comments: projectPrivateEntriesForAuthor(updatedOutcome.alliance, ctx.userId),
+    };
+  }
+
+  /**
    * Authorizes read-only streaming of validated IMAGE photos (NEVER PDFs or source documents)
    * for eligible external match profiles inside the same unit.
    */
@@ -1280,6 +1480,13 @@ export class AllianceService {
     const candidate = await dataPlane.seekers.getSeekerById(candidateProfileId);
     if (!candidate || !isInUnit(candidate, unit.unitId) || candidate.isDeleted) {
       throw createHttpError("Candidate profile not found.", 404);
+    }
+
+    // Private profiles: strictly ONLY the verified author may read photos (never UnitAdmin or other Seekers)
+    if (isPrivateSeekerProfile(candidate)) {
+      if (!candidate.ownerUserId || candidate.ownerUserId !== ctx.userId) {
+        throw createHttpError("Candidate profile not found.", 404);
+      }
     }
 
     const isOwner = isOwnedByAccount(candidate, ctx.userId, ctx.user.email);

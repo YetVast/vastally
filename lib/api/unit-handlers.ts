@@ -28,6 +28,7 @@ import {
 } from "@/lib/test-data/environment";
 import { isValidTestDataModuleId } from "@/lib/test-data/modules";
 import { adminConfigService } from "@/services/admin-config.service";
+import { adminProfilesService } from "@/services/admin-profiles.service";
 import { moderationService } from "@/services/moderation.service";
 import { notificationService } from "@/services/notification.service";
 import { profileService } from "@/services/profile.service";
@@ -358,6 +359,8 @@ export async function handleSeekersPost(request: NextRequest, unitSlug: string |
   }
 
   try {
+    const requestedVisibility =
+      body?.visibility === "PRIVATE" ? ("PRIVATE" as const) : ("PUBLIC" as const);
     const result = await seekerService.createSeeker(
       resolved.ctx.user,
       {
@@ -367,6 +370,7 @@ export async function handleSeekersPost(request: NextRequest, unitSlug: string |
         dateOfBirth: body?.dateOfBirth as string,
         timeOfBirth: body?.timeOfBirth as string,
         seekerEmail: body?.seekerEmail as string | undefined,
+        visibility: requestedVisibility,
         idempotencyKey:
           typeof body?.idempotencyKey === "string"
             ? body.idempotencyKey
@@ -1428,6 +1432,80 @@ export async function handleAdminSeekersGet(unitSlug: string | null) {
   try {
     const seekers = await seekerService.listSeekers(resolved.ctx.user, resolved.unit);
     return NextResponse.json({ seekers }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminUnifiedProfilesGet(
+  request: NextRequest,
+  unitSlug: string | null
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  const sp = request.nextUrl.searchParams;
+  const rawStatus = (sp.get("status") || "").trim().toUpperCase();
+  const status =
+    rawStatus === "PENDING" || rawStatus === "VERIFIED" || rawStatus === "IGNORED"
+      ? (rawStatus as ProfileStatus)
+      : "";
+  const search = sp.get("search") || "";
+  const page = parseInt(sp.get("page") || "1", 10) || 1;
+  const limit = parseInt(sp.get("limit") || "10", 10) || 10;
+
+  try {
+    const result = await adminProfilesService.listUnifiedProfiles(
+      resolved.ctx.user,
+      resolved.unit,
+      { status, search, page, limit }
+    );
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: getErrorStatus(error) }
+    );
+  }
+}
+
+export async function handleAdminUnifiedProfileStatusPatch(
+  request: NextRequest,
+  unitSlug: string | null,
+  profileId: string
+) {
+  const resolved = await resolveUnitAdminApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  let body: { status?: unknown; reason?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  const nextStatus =
+    typeof body?.status === "string" ? body.status.trim().toUpperCase() : "";
+  if (nextStatus !== "PENDING" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
+    return NextResponse.json(
+      { error: 'status must be "PENDING", "VERIFIED", or "IGNORED".' },
+      { status: 400 }
+    );
+  }
+  const reason = typeof body?.reason === "string" ? body.reason : undefined;
+
+  try {
+    const result = await adminProfilesService.updateUnifiedProfileStatus(
+      resolved.ctx.user,
+      resolved.unit,
+      profileId,
+      nextStatus as ProfileStatus,
+      reason
+    );
+    return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },

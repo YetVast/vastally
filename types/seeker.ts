@@ -184,6 +184,9 @@ export interface PublicUnitConfig {
 /** Profile type selected in /addprofile */
 export type SeekerProfileType = "BRIDE" | "GROOM";
 
+/** Visibility of a Seeker candidate profile (`PRIVATE` is author-only, excluded from matching & UnitAdmin) */
+export type SeekerVisibility = "PUBLIC" | "PRIVATE";
+
 /** Metadata for a single uploaded photo/bio-data file stored in central GitHub storage */
 export interface SeekerUploadedFile {
   /** Stable unique identifier for this uploaded file */
@@ -293,7 +296,9 @@ export interface SeekerRecord {
   createdByUserId: string;
   createdByEmail: string | null;
   createdByRole: import("./user").VastRole;
-  creationSource: "ADMIN" | "UNIT_ADMIN" | "MATCH_SEEKER" | "SEEKER";
+  creationSource: "ADMIN" | "UNIT_ADMIN" | "MATCH_SEEKER" | "SEEKER" | "PRIVATE_PROFILE_BY_USER";
+  /** Profile visibility (`PRIVATE` profiles are strictly isolated to their author) */
+  visibility?: SeekerVisibility;
   createdAt: string; // ISO 8601 UTC
   updatedAt: string; // ISO 8601 UTC
 
@@ -316,6 +321,7 @@ export interface CreateSeekerRecordInput {
   timeOfBirth: string;
   seekerEmail?: string;
   idempotencyKey?: string;
+  visibility?: SeekerVisibility;
 }
 
 export interface UpdateSeekerBiodataInput {

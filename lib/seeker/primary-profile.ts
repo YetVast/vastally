@@ -1,13 +1,14 @@
 import type { SeekerRecord } from "@/types/seeker";
+import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 
 /**
  * Returns whether a candidate profile is eligible to be designated as primary.
- * Deleted and deactivated (`IGNORED`) profiles cannot hold the primary designation.
+ * Deleted, deactivated (`IGNORED`), and private user-only profiles cannot hold primary.
  */
 export function isEligiblePrimaryProfile(
-  profile: Pick<SeekerRecord, "isDeleted" | "status">
+  profile: Pick<SeekerRecord, "isDeleted" | "status" | "visibility" | "creationSource">
 ): boolean {
-  return !profile.isDeleted && profile.status !== "IGNORED";
+  return !profile.isDeleted && profile.status !== "IGNORED" && !isPrivateSeekerProfile(profile);
 }
 
 /**

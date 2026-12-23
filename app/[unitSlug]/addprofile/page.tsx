@@ -4,9 +4,11 @@ export const dynamic = "force-dynamic";
 
 export default async function UnitAddProfilePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ unitSlug: string }>;
+  searchParams: Promise<{ mode?: string }>;
 }) {
-  const { unitSlug } = await params;
-  return renderUnitAddProfilePage({ unitSlug });
+  const [{ unitSlug }, resolved] = await Promise.all([params, searchParams]);
+  return renderUnitAddProfilePage({ unitSlug, mode: resolved?.mode ?? null });
 }

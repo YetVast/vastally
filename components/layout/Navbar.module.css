@@ -184,6 +184,14 @@
   gap: 0.15rem;
 }
 
+/* Seeker permanent navigation separator */
+.seekerNavDivider {
+  width: 1px;
+  height: 18px;
+  background-color: var(--border);
+  flex-shrink: 0;
+}
+
 .navTextLabel {
   display: inline;
 }

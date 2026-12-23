@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Lock, Loader2, Send, Share2 } from "lucide-react";
+import { Check, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
 import styles from "./AllianceActivityPanel.module.css";
 
@@ -30,7 +30,9 @@ function formatEventTime(iso: string): string {
 
 /**
  * Displays backend-projected SHARED system events alongside ONLY the current user's
- * PRIVATE entries/comments. Architecturally separate from future direct messaging.
+ * PRIVATE entries/comments (with author-only edit/delete on PRIVATE_COMMENT items).
+ * For PRIVATE_PROFILE records, no shared events are ever shown.
+ * Architecturally separate from future direct messaging.
  */
 export function AllianceActivityPanel({
   alliance,
@@ -38,26 +40,32 @@ export function AllianceActivityPanel({
   commentCsrfToken,
   onCommentsUpdated,
 }: AllianceActivityPanelProps) {
+  const isPrivateRecord = alliance.recordKind === "PRIVATE_PROFILE";
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [localPrivateEntries, setLocalPrivateEntries] = useState<AllianceTimelineEntry[]>(
     alliance.myPrivateEntries
   );
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
 
-  // Keep synced when parent refreshes alliance object
   const effectivePrivateEntries =
-    alliance.myPrivateEntries.length >= localPrivateEntries.length
-      ? alliance.myPrivateEntries
-      : localPrivateEntries;
+    localPrivateEntries !== alliance.myPrivateEntries ? localPrivateEntries : alliance.myPrivateEntries;
 
   const combinedTimeline = useMemo(() => {
     const merged = [
-      ...alliance.sharedEvents.filter((e) => e.visibility === "SHARED"),
+      ...(isPrivateRecord ? [] : alliance.sharedEvents.filter((e) => e.visibility === "SHARED")),
       ...effectivePrivateEntries.filter((e) => e.visibility === "PRIVATE"),
     ];
     return merged.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  }, [alliance.sharedEvents, effectivePrivateEntries]);
+  }, [alliance.sharedEvents, effectivePrivateEntries, isPrivateRecord]);
+
+  const applyUpdatedComments = (nextComments: AllianceTimelineEntry[]) => {
+    setLocalPrivateEntries(nextComments);
+    onCommentsUpdated?.(alliance.allianceId, nextComments);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,8 +95,7 @@ export function AllianceActivityPanel({
       const nextComments: AllianceTimelineEntry[] = Array.isArray(data.comments)
         ? data.comments
         : [...effectivePrivateEntries, data.comment];
-      setLocalPrivateEntries(nextComments);
-      onCommentsUpdated?.(alliance.allianceId, nextComments);
+      applyUpdatedComments(nextComments);
       setMessage("");
     } catch (err) {
       setError((err as Error).message || "Unable to save private comment.");
@@ -97,14 +104,80 @@ export function AllianceActivityPanel({
     }
   };
 
+  const handleSaveEdit = async (entryId: string) => {
+    const trimmed = editingText.trim();
+    if (!trimmed || busyEntryId) return;
+    setBusyEntryId(entryId);
+    setError("");
+    try {
+      const res = await fetch(
+        `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "x-csrf-token": commentCsrfToken,
+          },
+          body: JSON.stringify({
+            message: trimmed,
+            csrfToken: commentCsrfToken,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Unable to update private comment.");
+      }
+      if (Array.isArray(data.comments)) {
+        applyUpdatedComments(data.comments);
+      }
+      setEditingEntryId(null);
+      setEditingText("");
+    } catch (err) {
+      setError((err as Error).message || "Unable to update private comment.");
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (busyEntryId) return;
+    setBusyEntryId(entryId);
+    setError("");
+    try {
+      const res = await fetch(
+        `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+        {
+          method: "DELETE",
+          headers: {
+            "x-csrf-token": commentCsrfToken,
+          },
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Unable to delete private comment.");
+      }
+      if (Array.isArray(data.comments)) {
+        applyUpdatedComments(data.comments);
+      }
+    } catch (err) {
+      setError((err as Error).message || "Unable to delete private comment.");
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
   return (
     <section
       className={styles.panel}
-      aria-label="Activity and private notes"
+      aria-label={isPrivateRecord ? "Private comments" : "Activity and private notes"}
       data-testid="alliance-activity-panel"
     >
       <div className={styles.headerRow}>
-        <h4 className={styles.title}>Activity &amp; Private Notes</h4>
+        <h4 className={styles.title}>
+          {isPrivateRecord ? "Private Comments" : "Activity & Private Notes"}
+        </h4>
         <span className={styles.privacyNote}>
           <Lock size={12} aria-hidden="true" />
           Private notes are visible only to you
@@ -117,6 +190,10 @@ export function AllianceActivityPanel({
         <ul className={styles.timelineList}>
           {combinedTimeline.map((entry) => {
             const isShared = entry.visibility === "SHARED";
+            const isEditableComment = !isShared && entry.eventType === "PRIVATE_COMMENT";
+            const isEditing = editingEntryId === entry.entryId;
+            const isBusy = busyEntryId === entry.entryId;
+
             return (
               <li
                 key={entry.entryId}
@@ -143,11 +220,77 @@ export function AllianceActivityPanel({
                       </>
                     )}
                   </span>
-                  <span className={styles.timestamp}>
-                    {formatEventTime(entry.createdAt)}
-                  </span>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                    <span className={styles.timestamp}>
+                      {formatEventTime(entry.createdAt)}
+                    </span>
+                    {isEditableComment && !isEditing && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.inlineIconBtn}
+                          disabled={Boolean(busyEntryId)}
+                          aria-label="Edit private note"
+                          title="Edit note"
+                          onClick={() => {
+                            setEditingEntryId(entry.entryId);
+                            setEditingText(entry.message);
+                            setError("");
+                          }}
+                        >
+                          <Pencil size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.inlineIconBtn} ${styles.inlineDeleteBtn}`}
+                          disabled={Boolean(busyEntryId)}
+                          aria-label="Delete private note"
+                          title="Delete note"
+                          onClick={() => handleDeleteEntry(entry.entryId)}
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <p className={styles.entryMessage}>{entry.message}</p>
+
+                {isEditing ? (
+                  <div className={styles.composerForm}>
+                    <input
+                      type="text"
+                      className={styles.commentInput}
+                      maxLength={1000}
+                      value={editingText}
+                      disabled={isBusy}
+                      aria-label="Edit private note text"
+                      onChange={(e) => setEditingText(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.submitBtn}
+                      disabled={isBusy || !editingText.trim()}
+                      onClick={() => handleSaveEdit(entry.entryId)}
+                    >
+                      <Check size={13} aria-hidden="true" />
+                      <span>Save</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.cancelBtn}
+                      disabled={isBusy}
+                      onClick={() => {
+                        setEditingEntryId(null);
+                        setEditingText("");
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                      <span>Cancel</span>
+                    </button>
+                  </div>
+                ) : (
+                  <p className={styles.entryMessage}>{entry.message}</p>
+                )}
               </li>
             );
           })}

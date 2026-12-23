@@ -1,5 +1,6 @@
 import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane, getVmvSeekerStore, isVmvSeekerPersistenceConfigured, type UnitDataScope } from "@/lib/db";
+import { buildPrivateProfileAllianceId } from "@/lib/db/alliance-helpers";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
 import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
@@ -10,10 +11,12 @@ import {
   canUserAccessSeeker,
   generateSeekerBaseId,
   getBirthDateBounds,
+  isPrivateSeekerProfile,
   projectDetailsFromBiodata,
   resolveProfileTypeMetadata,
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
+import { generatePrefixedId } from "@/lib/utils/uuid";
 import { adminConfigService } from "@/services/admin-config.service";
 import { StructuredBiodata } from "@/types/biodata";
 import {
@@ -174,8 +177,16 @@ export class SeekerService {
     const store = this.getStore(options?.unit);
 
     const isAdmin = isUnitAdminRole(user.role);
+    const isPrivateProfile = input.visibility === "PRIVATE";
+
+    if (isPrivateProfile && isAdmin) {
+      // Allow only non-admin Seekers to create user-private profiles, OR allow any authenticated account?
+      // Prompt: "Any authenticated Seeker must be able to create any number of private profiles."
+      // Preserve clean ownership semantics: private profile always binds strictly to creator yvUserId.
+    }
+
     const validation = validateAddProfileInput(input, {
-      requireSeekerEmail: isAdmin,
+      requireSeekerEmail: isAdmin && !isPrivateProfile,
       referenceDate: options?.referenceDate,
     });
 
@@ -211,17 +222,26 @@ export class SeekerService {
     });
     const initialDetails = projectDetailsFromBiodata(initialBiodata);
 
-    const ownerUserId = isAdmin ? null : user.yvUserId;
-    const ownerEmail = isAdmin
-      ? valid.seekerEmail || null
-      : user.email
+    const ownerUserId = isPrivateProfile ? user.yvUserId : isAdmin ? null : user.yvUserId;
+    const ownerEmail = isPrivateProfile
+      ? user.email
         ? user.email.trim().toLowerCase()
-        : null;
+        : null
+      : isAdmin
+        ? valid.seekerEmail || null
+        : user.email
+          ? user.email.trim().toLowerCase()
+          : null;
 
     const createdBy = user.displayName || user.email || user.yvUserId;
     const createdByEmail = user.email ? user.email.trim().toLowerCase() : null;
-    const creationSource = isAdmin ? "ADMIN" : "MATCH_SEEKER";
-    const tags = isAdmin ? ["Added by Admin"] : [];
+    const creationSource = isPrivateProfile
+      ? "PRIVATE_PROFILE_BY_USER"
+      : isAdmin
+        ? "ADMIN"
+        : "MATCH_SEEKER";
+    const visibility = isPrivateProfile ? "PRIVATE" : "PUBLIC";
+    const tags = isPrivateProfile ? [] : isAdmin ? ["Added by Admin"] : [];
 
     const rawIdem =
       typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
@@ -237,6 +257,7 @@ export class SeekerService {
       normalizedFirstName: nameKey.normalizedFirstName,
       normalizedSurname: nameKey.normalizedSurname,
       ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(isPrivateProfile ? { skipGlobalNameIndex: true } : {}),
       buildRecord: (seekerUniqueId: string): SeekerRecord => ({
         seekerUniqueId,
         profileId: seekerUniqueId,
@@ -263,6 +284,7 @@ export class SeekerService {
         createdByEmail,
         createdByRole: user.role,
         creationSource,
+        visibility,
         createdAt: now,
         updatedAt: now,
         status: "PENDING",
@@ -291,7 +313,80 @@ export class SeekerService {
       });
     }
 
-    if (!isAdmin && unitId) {
+    if (isPrivateProfile) {
+      // Create corresponding private user-owned record in the existing Alliance store
+      // with NO fake receiver account or fake receiver profile ID.
+      const effectiveUnitId = unitId || "vastalliance";
+      const privateAllianceId = buildPrivateProfileAllianceId(
+        effectiveUnitId,
+        user.yvUserId,
+        result.seeker.seekerUniqueId
+      );
+      await getUnitDataPlane(options?.unit).alliances.upsertAllianceAtomic({
+        allianceId: privateAllianceId,
+        unitId: effectiveUnitId,
+        profileIdA: result.seeker.seekerUniqueId,
+        profileIdB: result.seeker.seekerUniqueId,
+        mutate: (existing) => {
+          if (existing) return { alliance: existing };
+          return {
+            alliance: {
+              allianceId: privateAllianceId,
+              recordKind: "PRIVATE_PROFILE",
+              unitId: effectiveUnitId,
+              pairKey: `private::${result.seeker.seekerUniqueId}`,
+              participantProfileIds: [result.seeker.seekerUniqueId],
+              participantUserIds: [user.yvUserId],
+              orientationInitialized: false,
+              senderId: user.yvUserId,
+              receiverId: "",
+              senderProfileId: result.seeker.seekerUniqueId,
+              receiverProfileId: "",
+              interestState: "NONE",
+              contactEnabled: false,
+              contactEnabledAt: null,
+              contacted: false,
+              contactedAt: null,
+              contactedByUserId: null,
+              contactedByProfileId: null,
+              interestSentAt: null,
+              interestAcceptedAt: null,
+              interestCancelledAt: null,
+              senderState: {
+                userId: user.yvUserId,
+                profileId: result.seeker.seekerUniqueId,
+                saved: true,
+                savedAt: now,
+                hidden: false,
+                hiddenAt: null,
+              },
+              receiverState: {
+                userId: "",
+                profileId: "",
+                saved: false,
+                savedAt: null,
+                hidden: false,
+                hiddenAt: null,
+              },
+              sharedEvents: [],
+              privateEntries: [
+                {
+                  entryId: generatePrefixedId("note"),
+                  authorId: user.yvUserId,
+                  authorProfileId: result.seeker.seekerUniqueId,
+                  visibility: "PRIVATE",
+                  eventType: "PROFILE_SAVED",
+                  message: "Created private profile in Saved Profiles.",
+                  createdAt: now,
+                },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            },
+          };
+        },
+      });
+    } else if (!isAdmin && unitId) {
       await this.reconcilePrimaryAfterMutation({
         user,
         unit: options?.unit,
@@ -322,6 +417,13 @@ export class SeekerService {
     }
 
     if (unit?.unitId && existing.unitId && existing.unitId !== unit.unitId) {
+      const err = new Error("Seeker profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+
+    if (isPrivateSeekerProfile(existing) && existing.ownerUserId !== user.yvUserId) {
+      // Do not even leak existence of another user's private profile (including to UnitAdmins).
       const err = new Error("Seeker profile not found.") as Error & { status?: number };
       err.status = 404;
       throw err;
@@ -528,6 +630,7 @@ export class SeekerService {
       createdByEmail: existing.createdByEmail,
       createdByRole: existing.createdByRole,
       creationSource: existing.creationSource,
+      ...(existing.visibility ? { visibility: existing.visibility } : {}),
       createdAt: existing.createdAt,
       status: existing.status,
       tags: existing.tags,
@@ -662,25 +765,95 @@ export class SeekerService {
   }
 
   /**
-   * UnitAdmin-only: list all active seeker records in the unit.
+   * UnitAdmin-only: list all non-private active seeker records in the unit.
+   * Private profiles (`PRIVATE_PROFILE_BY_USER`) are strictly excluded even for UnitAdmins.
    */
   async listSeekers(
     adminUser: VastSessionUser,
     unit?: UnitDataScope | null
   ): Promise<SeekerRecord[]> {
     assertAdmin(adminUser);
-    return this.getStore(unit).listSeekers();
+    const all = await this.getStore(unit).listSeekers();
+    return all.filter((r) => !isPrivateSeekerProfile(r));
+  }
+
+  /**
+   * UnitAdmin-only: updates moderation status (`PENDING` | `VERIFIED` | `IGNORED`) on a
+   * non-private `SeekerRecord` with audit trail preservation. Strictly rejects private profiles.
+   */
+  async updateSeekerModerationStatus(
+    seekerUniqueId: string,
+    adminUser: VastSessionUser,
+    nextStatus: "PENDING" | "VERIFIED" | "IGNORED",
+    reason?: string,
+    unit?: UnitDataScope | null
+  ): Promise<SeekerRecord> {
+    assertAdmin(adminUser);
+    const store = this.getStore(unit);
+    const existing = await store.getSeekerById(seekerUniqueId);
+    if (!existing || existing.isDeleted) {
+      const err = new Error("Profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+    if (unit?.unitId && existing.unitId && existing.unitId !== unit.unitId) {
+      const err = new Error("Profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+    if (isPrivateSeekerProfile(existing)) {
+      const err = new Error("Profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const tagSet = new Set(existing.tags || []);
+    if (nextStatus === "VERIFIED") {
+      tagSet.add("Verified by Admin");
+    } else {
+      tagSet.delete("Verified by Admin");
+      tagSet.delete("Verified by UnitAdmin");
+    }
+    const auditEntry = {
+      action:
+        nextStatus === "VERIFIED"
+          ? ("VERIFY" as const)
+          : nextStatus === "IGNORED"
+            ? ("IGNORE" as const)
+            : ("STATUS_CHANGE" as const),
+      actorId: adminUser.yvUserId,
+      actorDisplayName: adminUser.displayName || adminUser.email || adminUser.yvUserId,
+      timestamp: now,
+      fromStatus: existing.status,
+      toStatus: nextStatus,
+      reason: reason?.trim() || undefined,
+    };
+
+    const updated: SeekerRecord = {
+      ...existing,
+      status: nextStatus,
+      tags: Array.from(tagSet),
+      moderationHistory: [auditEntry, ...(existing.moderationHistory || [])],
+      updatedAt: now,
+    };
+    await store.updateSeeker(updated);
+    return updated;
   }
 
   /**
    * Lists seeker records owned by the currently authenticated user in the unit.
+   * Excludes private user-only profiles by default so matching/My Profile never mix them in.
    */
   async listOwnSeekers(
     user: VastSessionUser,
-    unit?: UnitDataScope | null
+    unit?: UnitDataScope | null,
+    options?: { includePrivate?: boolean }
   ): Promise<SeekerRecord[]> {
     assertAuthenticated(user);
-    return this.getStore(unit).listSeekersByOwner(user.yvUserId, user.email);
+    const list = await this.getStore(unit).listSeekersByOwner(user.yvUserId, user.email);
+    if (options?.includePrivate) return list;
+    return list.filter((r) => !isPrivateSeekerProfile(r));
   }
 }
 

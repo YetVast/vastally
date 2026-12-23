@@ -1002,7 +1002,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     expect(updatedSeeker.timeOfBirth).toBe("22:30");
     expect(updatedSeeker.birthTime12h).toBe("10:30 PM");
 
-    // 3. Seeker Navbar: strictly 2 primary sections (My Profile + Matches)
+    // 3. Seeker Navbar: permanent Matches | Contacted | Saved in main nav; My Profile, Add Profile, Account Settings in Account dropdown
     mockPathHolder.pathname = "/alpha/profile";
     const seekerNavHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -1013,16 +1013,17 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
         ],
       })
     );
-    expect(seekerNavHtml).toContain("My");
-    expect(seekerNavHtml).toContain("Profile");
+    const seekerMainNav = seekerNavHtml.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(seekerMainNav).toContain("Matches");
+    expect(seekerMainNav).toContain("Contacted");
+    expect(seekerMainNav).toContain("Saved");
+    expect(seekerMainNav).toContain('href="/alpha/matches?tab=open"');
+    expect(seekerMainNav).toContain('href="/alpha/matches?tab=contacted"');
+    expect(seekerMainNav).toContain('href="/alpha/matches?tab=saved"');
+    expect(seekerMainNav).not.toContain("My Profile");
+    expect(seekerNavHtml).toContain("My Profile");
     expect(seekerNavHtml).toContain("Add Profile");
     expect(seekerNavHtml).toContain("Account Settings");
-    expect(seekerNavHtml).toContain("Matches");
-    expect(seekerNavHtml).toContain("Open Matches");
-    expect(seekerNavHtml).toContain("Received Interest");
-    expect(seekerNavHtml).toContain("Contacted");
-    expect(seekerNavHtml).toContain("Sent Interest");
-    expect(seekerNavHtml).toContain("Saved Matches");
     expect(seekerNavHtml).not.toContain("Public Feed");
 
     // 4. Shared 4-row SeekerProfileView + compact collapsedToIdentity mode

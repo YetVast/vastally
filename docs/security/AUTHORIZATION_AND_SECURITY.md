@@ -81,3 +81,12 @@ service cloud.firestore {
 }
 ```
 All database queries are executed via the Firebase Admin SDK on the Next.js server, ensuring complete server-side authorization enforcement and preventing any direct client-side tamper attempts.
+
+## Private Profile Isolation (`PRIVATE_PROFILE_BY_USER`, Added 2026-12-23)
+- Private profiles (`visibility === "PRIVATE"`) are strictly author-owned (`ownerUserId === verified yvUserId`).
+- `canUserAccessSeeker()` and `seeker-file.service.ts`'s `assertAuthorizedCandidateAccess()` enforce the private-owner check **before** admin precedence checks.
+- Every unauthorized access — including from other Seekers, **UnitAdmins**, and **VMVAdmins** — fails closed with HTTP `404` to avoid confirming profile existence.
+- `seekerService.listSeekers()`, `adminProfilesService.listUnifiedProfiles()`, and `allianceService` matching queries unconditionally exclude private records server-side (never client-side hiding).
+- `PATCH /admin/unified-profiles/[profileId]/status` and `seekerService.updateSeekerModerationStatus()` reject private profiles with `404`.
+- `POST /alliances/action` rejects targeting private profiles (`404`), and `GET /alliances/[allianceId]/events` rejects `PRIVATE_PROFILE` records (`404`).
+- `PATCH` and `DELETE` on `/alliances/[allianceId]/comments/[entryId]` require verified participant access plus exact `authorId === ctx.userId` ownership on a `PRIVATE_COMMENT` entry (`403` otherwise) and CSRF validation.

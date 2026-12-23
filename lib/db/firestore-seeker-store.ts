@@ -78,6 +78,7 @@ export class FirestoreSeekerStore implements ISeekerStore {
     normalizedFirstName: string;
     normalizedSurname: string;
     idempotencyKey?: string;
+    skipGlobalNameIndex?: boolean;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult> {
     const {
@@ -86,6 +87,7 @@ export class FirestoreSeekerStore implements ISeekerStore {
       normalizedFirstName,
       normalizedSurname,
       idempotencyKey,
+      skipGlobalNameIndex,
       buildRecord,
     } = params;
 
@@ -106,39 +108,48 @@ export class FirestoreSeekerStore implements ISeekerStore {
         }
 
         const nameIndexRef = this.db.collection(this.nameIndexCollection).doc(nameKeyHash);
-        const nameIndexSnap = await tx.get(nameIndexRef);
+        if (!skipGlobalNameIndex) {
+          const nameIndexSnap = await tx.get(nameIndexRef);
 
-        if (nameIndexSnap.exists) {
-          const indexed = nameIndexSnap.data() as { seekerUniqueId?: string } | undefined;
-          if (indexed?.seekerUniqueId) {
-            const existingRef = this.db.collection(this.collectionName).doc(indexed.seekerUniqueId);
-            const existingSnap = await tx.get(existingRef);
-            if (existingSnap.exists) {
-              const existingData = existingSnap.data() as SeekerRecord;
-              if (!existingData.isDeleted) {
-                return {
-                  created: false,
-                  duplicateOfSeekerId: existingData.seekerUniqueId || existingSnap.id,
-                };
+          if (nameIndexSnap.exists) {
+            const indexed = nameIndexSnap.data() as { seekerUniqueId?: string } | undefined;
+            if (indexed?.seekerUniqueId) {
+              const existingRef = this.db.collection(this.collectionName).doc(indexed.seekerUniqueId);
+              const existingSnap = await tx.get(existingRef);
+              if (existingSnap.exists) {
+                const existingData = existingSnap.data() as SeekerRecord;
+                if (!existingData.isDeleted) {
+                  return {
+                    created: false,
+                    duplicateOfSeekerId: existingData.seekerUniqueId || existingSnap.id,
+                  };
+                }
               }
             }
           }
-        }
 
-        // Secondary check directly on seekers collection in case any legacy doc lacks a name-index entry
-        const dupQuery = this.db
-          .collection(this.collectionName)
-          .where("normalizedFirstName", "==", normalizedFirstName)
-          .where("normalizedSurname", "==", normalizedSurname)
-          .where("isDeleted", "==", false)
-          .limit(1);
-        const dupSnap = await tx.get(dupQuery);
-        if (!dupSnap.empty) {
-          const existingData = dupSnap.docs[0].data() as SeekerRecord;
-          return {
-            created: false,
-            duplicateOfSeekerId: existingData.seekerUniqueId || dupSnap.docs[0].id,
-          };
+          // Secondary check directly on seekers collection in case any legacy doc lacks a name-index entry
+          const dupQuery = this.db
+            .collection(this.collectionName)
+            .where("normalizedFirstName", "==", normalizedFirstName)
+            .where("normalizedSurname", "==", normalizedSurname)
+            .where("isDeleted", "==", false)
+            .limit(5);
+          const dupSnap = await tx.get(dupQuery);
+          const publicDup = dupSnap.docs.find((d) => {
+            const rec = d.data() as SeekerRecord;
+            return (
+              rec.visibility !== "PRIVATE" &&
+              rec.creationSource !== "PRIVATE_PROFILE_BY_USER"
+            );
+          });
+          if (publicDup) {
+            const existingData = publicDup.data() as SeekerRecord;
+            return {
+              created: false,
+              duplicateOfSeekerId: existingData.seekerUniqueId || publicDup.id,
+            };
+          }
         }
 
         // Collision-safe ID selection inside transaction (never overwrite another record)
@@ -164,12 +175,14 @@ export class FirestoreSeekerStore implements ISeekerStore {
         const record = stripUndefinedDeep(buildRecord(finalId));
 
         tx.create(finalRef, record);
-        tx.set(nameIndexRef, {
-          seekerUniqueId: finalId,
-          normalizedFirstName,
-          normalizedSurname,
-          createdAt: record.createdAt,
-        });
+        if (!skipGlobalNameIndex) {
+          tx.set(nameIndexRef, {
+            seekerUniqueId: finalId,
+            normalizedFirstName,
+            normalizedSurname,
+            createdAt: record.createdAt,
+          });
+        }
 
         return { created: true, seeker: record };
       });

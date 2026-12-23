@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -13,10 +13,13 @@ import {
   Filter,
   Heart,
   Loader2,
+  Pencil,
   PhoneCall,
+  Plus,
   RotateCcw,
   Sparkles,
-  Star,
+  Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import { describeBirthFilter } from "@/lib/seeker/match-filters";
@@ -42,9 +45,11 @@ interface MatchesClientProps {
   matchesBasePath: string;
   myProfileHref: string;
   addProfileHref: string;
+  editBioDataPrefix?: string;
   initialData: MatchesResponseDto;
   actionCsrfToken: string;
   commentCsrfToken: string;
+  profileStatusCsrfToken?: string;
 }
 
 const MATCH_TABS: Array<{
@@ -53,28 +58,32 @@ const MATCH_TABS: Array<{
   secondWord: string;
   fullLabel: string;
 }> = [
-  { id: "open", firstWord: "Open", secondWord: "Matches", fullLabel: "Open Matches" },
+  { id: "open", firstWord: "Open", secondWord: "Profiles", fullLabel: "Open Profiles" },
   {
     id: "received",
     firstWord: "Received",
-    secondWord: "Interest",
-    fullLabel: "Received Interest",
+    secondWord: "Interests",
+    fullLabel: "Received Interests",
   },
-  { id: "contacted", firstWord: "Contacted", secondWord: "", fullLabel: "Contacted" },
   { id: "sent", firstWord: "Sent", secondWord: "Interest", fullLabel: "Sent Interest" },
-  { id: "saved", firstWord: "Saved", secondWord: "Matches", fullLabel: "Saved Matches" },
+  { id: "contacted", firstWord: "Contacted", secondWord: "", fullLabel: "Contacted" },
+  { id: "saved", firstWord: "Saved", secondWord: "Profiles", fullLabel: "Saved Profiles" },
 ];
 
 export function MatchesClient({
   unitDisplayName,
   apiBasePath,
   matchesBasePath,
-  myProfileHref,
   addProfileHref,
+  editBioDataPrefix,
   initialData,
   actionCsrfToken,
   commentCsrfToken,
+  profileStatusCsrfToken,
 }: MatchesClientProps) {
+  const resolvedEditPrefix =
+    editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
+
   const [activeTab, setActiveTab] = useState<MatchSectionTab>(initialData.tab);
   const [primaryProfile, setPrimaryProfile] = useState<CandidateProfileCardDto | null>(
     initialData.primaryProfile
@@ -92,6 +101,9 @@ export function MatchesClient({
   );
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const filterAnchorRef = useRef<HTMLDivElement>(null);
+
   const [loading, setLoading] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
@@ -124,6 +136,30 @@ export function MatchesClient({
   const [filterError, setFilterError] = useState<string>(initialData.filterError || "");
   const [filterIsCustom, setFilterIsCustom] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (!filterDropdownOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        filterAnchorRef.current &&
+        event.target instanceof Node &&
+        !filterAnchorRef.current.contains(event.target)
+      ) {
+        setFilterDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFilterDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filterDropdownOpen]);
+
   const buildFilterQuery = useCallback(
     (tab: MatchSectionTab, filter: BirthYearMonthFilter | "default") => {
       const sp = new URLSearchParams();
@@ -147,7 +183,11 @@ export function MatchesClient({
   );
 
   const fetchMatches = useCallback(
-    async (tab: MatchSectionTab, filter: BirthYearMonthFilter | "default") => {
+    async (
+      tab: MatchSectionTab,
+      filter: BirthYearMonthFilter | "default",
+      options?: { isCustomOverride?: boolean }
+    ): Promise<boolean> => {
       setLoading(true);
       setErrorMessage("");
       try {
@@ -170,14 +210,16 @@ export function MatchesClient({
         setOwnProfilesCount(data.allOwnProfilesCount ?? 0);
         setFilterError(data.filterError || "");
 
-        // Sync draft inputs with server default only when not using a custom filter
-        if (!filterIsCustom && data.defaultFilter) {
+        const useCustom = options?.isCustomOverride ?? filterIsCustom;
+        if (!useCustom && data.defaultFilter) {
           setFilterMode("cutoff");
           setCutoffDir(data.defaultFilter.direction ?? "before");
           setCutoffYm(data.defaultFilter.cutoffYearMonth ?? "");
         }
+        return !data.filterError;
       } catch (err) {
         setErrorMessage((err as Error).message || "Unable to load matches.");
+        return false;
       } finally {
         setLoading(false);
       }
@@ -185,7 +227,7 @@ export function MatchesClient({
     [apiBasePath, buildFilterQuery, filterIsCustom]
   );
 
-  // Sync tab when SSR prop changes on navigation
+  // Sync tab & data when SSR props update (e.g. clicking Matches | Contacted | Saved in Navbar)
   useEffect(() => {
     setActiveTab(initialData.tab);
     setPrimaryProfile(initialData.primaryProfile);
@@ -201,7 +243,7 @@ export function MatchesClient({
       setCutoffYm(initialData.defaultFilter.cutoffYearMonth ?? "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialData.tab]);
+  }, [initialData.tab, initialData.items]);
 
   const handleTabSelect = async (tab: MatchSectionTab) => {
     setMobileMenuOpen(false);
@@ -217,7 +259,8 @@ export function MatchesClient({
 
     if (filterMode === "all") {
       setFilterIsCustom(true);
-      await fetchMatches(activeTab, { mode: "all" });
+      const ok = await fetchMatches(activeTab, { mode: "all" }, { isCustomOverride: true });
+      if (ok) setFilterDropdownOpen(false);
       return;
     }
 
@@ -232,7 +275,8 @@ export function MatchesClient({
         cutoffYearMonth: cutoffYm,
       };
       setFilterIsCustom(true);
-      await fetchMatches(activeTab, next);
+      const ok = await fetchMatches(activeTab, next, { isCustomOverride: true });
+      if (ok) setFilterDropdownOpen(false);
       return;
     }
 
@@ -253,7 +297,8 @@ export function MatchesClient({
         endYearMonth: rangeEndYm,
       };
       setFilterIsCustom(true);
-      await fetchMatches(activeTab, next);
+      const ok = await fetchMatches(activeTab, next, { isCustomOverride: true });
+      if (ok) setFilterDropdownOpen(false);
     }
   };
 
@@ -269,7 +314,8 @@ export function MatchesClient({
     } else {
       setFilterMode("all");
     }
-    await fetchMatches(activeTab, "default");
+    const ok = await fetchMatches(activeTab, "default", { isCustomOverride: false });
+    if (ok) setFilterDropdownOpen(false);
   };
 
   const handleAction = async (
@@ -305,8 +351,8 @@ export function MatchesClient({
         SEND_INTEREST: `Interest sent to ${targetProfile.fullName}.`,
         ACCEPT_INTEREST: `Interest accepted for ${targetProfile.fullName}. Contact is now enabled.`,
         CANCEL_INTEREST: `Pending interest cancelled for ${targetProfile.fullName}.`,
-        SAVE: `${targetProfile.fullName} saved privately to Saved Matches.`,
-        UNSAVE: `${targetProfile.fullName} removed from Saved Matches.`,
+        SAVE: `${targetProfile.fullName} saved privately to Saved Profiles.`,
+        UNSAVE: `${targetProfile.fullName} removed from Saved Profiles.`,
         HIDE: `${targetProfile.fullName} hidden from your match lists.`,
         UNHIDE: `${targetProfile.fullName} restored to your match lists.`,
         CONTACT: `Contact recorded for ${targetProfile.fullName}.`,
@@ -315,6 +361,40 @@ export function MatchesClient({
       await fetchMatches(activeTab, filterIsCustom ? appliedFilter : "default");
     } catch (err) {
       setErrorMessage((err as Error).message || "Unable to complete action.");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeletePrivateProfile = async (profile: CandidateProfileCardDto) => {
+    if (busyKey || !profileStatusCsrfToken) return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Delete private profile "${profile.fullName}"?`)
+    ) {
+      return;
+    }
+    setBusyKey(`DELETE:${profile.profileId}`);
+    setErrorMessage("");
+    setStatusMessage("");
+    try {
+      const res = await fetch(
+        `${apiBasePath}/seekers/${encodeURIComponent(profile.profileId)}`,
+        {
+          method: "DELETE",
+          headers: {
+            "x-csrf-token": profileStatusCsrfToken,
+          },
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Unable to delete private profile.");
+      }
+      setStatusMessage(`Private profile "${profile.fullName}" deleted.`);
+      await fetchMatches(activeTab, filterIsCustom ? appliedFilter : "default");
+    } catch (err) {
+      setErrorMessage((err as Error).message || "Unable to delete private profile.");
     } finally {
       setBusyKey(null);
     }
@@ -346,11 +426,35 @@ export function MatchesClient({
 
   const renderSectionActions = (item: MatchListItemDto) => {
     const { profile, alliance } = item;
+    const isPrivate = Boolean(item.isPrivateProfile || profile.isPrivateProfile);
     const isSaved = Boolean(alliance?.mySaved);
     const interestState = alliance?.interestState ?? "NONE";
     const contactEnabled = Boolean(alliance?.contactEnabled || interestState === "ACCEPTED");
     const isContacted = Boolean(alliance?.contacted);
     const isBusy = Boolean(busyKey);
+
+    if (isPrivate) {
+      return (
+        <>
+          <Link
+            href={`${resolvedEditPrefix}/${encodeURIComponent(profile.profileId)}?from=saved`}
+            className={styles.actionBtnPrimary}
+          >
+            <Pencil size={14} aria-hidden="true" />
+            Edit Bio-Data
+          </Link>
+          <button
+            type="button"
+            className={styles.actionBtnDanger}
+            disabled={isBusy}
+            onClick={() => handleDeletePrivateProfile(profile)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            Delete
+          </button>
+        </>
+      );
+    }
 
     if (activeTab === "open") {
       return (
@@ -576,31 +680,11 @@ export function MatchesClient({
     );
   };
 
+  const privateProfileHref = `${addProfileHref}${addProfileHref.includes("?") ? "&" : "?"}mode=private`;
+
   return (
-    <div className={styles.container}>
-      <div className={styles.headerCard}>
-        <div className={styles.titleBlock}>
-          <h1 className={styles.title}>Matches</h1>
-          <p className={styles.subtitle}>
-            Explore candidate-profile matches in {unitDisplayName}.
-          </p>
-        </div>
-
-        {primaryProfile && (
-          <Link
-            href={myProfileHref}
-            className={styles.primaryContextBadge}
-            title="Change primary profile in My Profile"
-          >
-            <Star size={14} aria-hidden="true" />
-            <span>
-              {primaryProfile.fullName} ({primaryProfile.candidateIdentity})
-            </span>
-          </Link>
-        )}
-      </div>
-
-      {/* Desktop 5-option tab bar */}
+    <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
+      {/* Desktop 5-option tab bar (reordered: Open Profiles | Received Interests | Sent Interest | Contacted | Saved Profiles) */}
       <nav className={styles.tabBarDesktop} aria-label="Matches sections">
         {MATCH_TABS.map((t) => {
           const isActive = t.id === activeTab;
@@ -663,8 +747,196 @@ export function MatchesClient({
         )}
       </div>
 
-      {/* No primary profile empty state */}
-      {ownProfilesCount === 0 || !primaryProfile ? (
+      {/* Compact Listing Toolbar: Filter dropdown button (left) + Add Private Profile (right on Saved Profiles) */}
+      <div className={styles.listingToolbar}>
+        <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
+          <button
+            type="button"
+            className={`${styles.filterToggleButton} ${
+              filterIsCustom ? styles.filterToggleButtonActive : ""
+            }`}
+            aria-expanded={filterDropdownOpen}
+            aria-controls="matches-filter-popover"
+            data-testid="matches-filter-btn"
+            data-filter-active={filterIsCustom ? "true" : "false"}
+            onClick={() => setFilterDropdownOpen((prev) => !prev)}
+          >
+            <Filter size={15} aria-hidden="true" />
+            <span>Filter</span>
+            {filterIsCustom && (
+              <span className={styles.activeFilterDot} aria-hidden="true" />
+            )}
+          </button>
+
+          <span className={styles.activeFilterSummary}>
+            {describeBirthFilter(appliedFilter)}
+            {filterIsCustom ? " (custom)" : ""}
+          </span>
+
+          {filterDropdownOpen && (
+            <form
+              id="matches-filter-popover"
+              className={styles.filterPopover}
+              onSubmit={handleApplyFilter}
+              aria-label="Filter matches by birth year and month"
+              data-testid="matches-filter-popover"
+            >
+              <div className={styles.filterPopoverHeader}>
+                <span className={styles.filterPopoverTitle}>
+                  Birth Year / Month Filter
+                </span>
+                <button
+                  type="button"
+                  className={styles.filterCloseBtn}
+                  aria-label="Close filter dropdown"
+                  onClick={() => setFilterDropdownOpen(false)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className={styles.filterFieldsStack}>
+                <div className={styles.filterField}>
+                  <label className={styles.filterLabel} htmlFor="match-filter-mode">
+                    Mode
+                  </label>
+                  <select
+                    id="match-filter-mode"
+                    className={styles.filterSelect}
+                    value={filterMode}
+                    onChange={(e) => {
+                      setFilterMode(e.target.value as BirthFilterMode);
+                      setFilterError("");
+                    }}
+                  >
+                    <option value="cutoff">Cutoff (Before / After)</option>
+                    <option value="range">Custom Range</option>
+                    <option value="all">Show All</option>
+                  </select>
+                </div>
+
+                {filterMode === "cutoff" && (
+                  <div className={styles.filterRowPair}>
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-cutoff-dir">
+                        Condition
+                      </label>
+                      <select
+                        id="match-cutoff-dir"
+                        className={styles.filterSelect}
+                        value={cutoffDir}
+                        onChange={(e) => setCutoffDir(e.target.value as CutoffDirection)}
+                      >
+                        <option value="before">Born before</option>
+                        <option value="after">Born after</option>
+                      </select>
+                    </div>
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-cutoff-ym">
+                        Year / Month
+                      </label>
+                      <input
+                        id="match-cutoff-ym"
+                        type="month"
+                        className={styles.filterInput}
+                        value={cutoffYm}
+                        onChange={(e) => setCutoffYm(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {filterMode === "range" && (
+                  <div className={styles.filterRowPair}>
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-range-start">
+                        From (inclusive)
+                      </label>
+                      <input
+                        id="match-range-start"
+                        type="month"
+                        className={styles.filterInput}
+                        value={rangeStartYm}
+                        onChange={(e) => setRangeStartYm(e.target.value)}
+                      />
+                    </div>
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-range-end">
+                        To (inclusive)
+                      </label>
+                      <input
+                        id="match-range-end"
+                        type="month"
+                        className={styles.filterInput}
+                        value={rangeEndYm}
+                        onChange={(e) => setRangeEndYm(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {filterError && (
+                <p className={styles.filterError} role="alert">
+                  {filterError}
+                </p>
+              )}
+
+              <div className={styles.filterActionsRow}>
+                <button
+                  type="button"
+                  className={styles.filterBtnSecondary}
+                  disabled={loading}
+                  onClick={handleResetFilter}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  Reset to Default
+                </button>
+                <button
+                  type="submit"
+                  className={styles.filterBtnPrimary}
+                  disabled={loading}
+                >
+                  Apply Filter
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        {activeTab === "saved" && (
+          <Link
+            href={privateProfileHref}
+            className={styles.addPrivateProfileBtn}
+            data-testid="add-private-profile-btn"
+          >
+            <Plus size={15} aria-hidden="true" />
+            Add Private Profile
+          </Link>
+        )}
+      </div>
+
+      {statusMessage && (
+        <div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
+          <CheckCircle2 size={16} aria-hidden="true" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className={`${styles.banner} ${styles.bannerError}`} role="alert">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* Content Area */}
+      {loading ? (
+        <div className={styles.loadingCard} role="status">
+          <Loader2 size={24} color="var(--primary)" aria-hidden="true" />
+          <span>Loading {currentTabMeta.fullLabel}...</span>
+        </div>
+      ) : activeTab !== "saved" && (ownProfilesCount === 0 || !primaryProfile) ? (
         <div className={styles.emptyCard}>
           <Sparkles size={32} color="var(--primary)" aria-hidden="true" />
           <h2 className={styles.emptyTitle}>Create a profile to start matching</h2>
@@ -676,180 +948,50 @@ export function MatchesClient({
             Add Profile
           </Link>
         </div>
-      ) : (
-        <>
-          {/* Birth year/month filter bar */}
-          <form
-            className={styles.filterCard}
-            onSubmit={handleApplyFilter}
-            aria-label="Filter matches by birth year and month"
-          >
-            <div className={styles.filterHeaderRow}>
-              <span className={styles.filterTitle}>
-                <Filter size={15} aria-hidden="true" />
-                Birth Year / Month Filter
-              </span>
-              <span className={styles.filterSummaryText}>
-                Active: <strong>{describeBirthFilter(appliedFilter)}</strong>
-                {defaultFilter ? ` · Default: ${describeBirthFilter(defaultFilter)}` : ""}
-              </span>
-            </div>
-
-            <div className={styles.filterControlsRow}>
-              <div className={styles.filterField}>
-                <label className={styles.filterLabel} htmlFor="match-filter-mode">
-                  Mode
-                </label>
-                <select
-                  id="match-filter-mode"
-                  className={styles.filterSelect}
-                  value={filterMode}
-                  onChange={(e) => {
-                    setFilterMode(e.target.value as BirthFilterMode);
-                    setFilterError("");
-                  }}
-                >
-                  <option value="cutoff">Cutoff (Before / After)</option>
-                  <option value="range">Custom Range</option>
-                  <option value="all">Show All</option>
-                </select>
-              </div>
-
-              {filterMode === "cutoff" && (
-                <>
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="match-cutoff-dir">
-                      Condition
-                    </label>
-                    <select
-                      id="match-cutoff-dir"
-                      className={styles.filterSelect}
-                      value={cutoffDir}
-                      onChange={(e) => setCutoffDir(e.target.value as CutoffDirection)}
-                    >
-                      <option value="before">Born before (exclusive)</option>
-                      <option value="after">Born after (exclusive)</option>
-                    </select>
-                  </div>
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="match-cutoff-ym">
-                      Year / Month
-                    </label>
-                    <input
-                      id="match-cutoff-ym"
-                      type="month"
-                      className={styles.filterInput}
-                      value={cutoffYm}
-                      onChange={(e) => setCutoffYm(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-
-              {filterMode === "range" && (
-                <>
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="match-range-start">
-                      From (inclusive)
-                    </label>
-                    <input
-                      id="match-range-start"
-                      type="month"
-                      className={styles.filterInput}
-                      value={rangeStartYm}
-                      onChange={(e) => setRangeStartYm(e.target.value)}
-                    />
-                  </div>
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="match-range-end">
-                      To (inclusive)
-                    </label>
-                    <input
-                      id="match-range-end"
-                      type="month"
-                      className={styles.filterInput}
-                      value={rangeEndYm}
-                      onChange={(e) => setRangeEndYm(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-
-              <button type="submit" className={styles.filterBtnPrimary} disabled={loading}>
-                Apply Filter
-              </button>
-
-              <button
-                type="button"
-                className={styles.filterBtnSecondary}
-                disabled={loading}
-                onClick={handleResetFilter}
-              >
-                <RotateCcw size={13} aria-hidden="true" />
-                Reset to Default
-              </button>
-            </div>
-
-            {filterError && (
-              <p className={styles.filterError} role="alert">
-                {filterError}
-              </p>
-            )}
-          </form>
-
-          {statusMessage && (
-            <div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
-              <CheckCircle2 size={16} aria-hidden="true" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className={`${styles.banner} ${styles.bannerError}`} role="alert">
-              <AlertCircle size={16} aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {loading ? (
-            <div className={styles.loadingCard} role="status">
-              <Loader2 size={24} color="var(--primary)" aria-hidden="true" />
-              <span>Loading {currentTabMeta.fullLabel}...</span>
-            </div>
-          ) : items.length === 0 ? (
-            <div className={styles.emptyCard}>
-              <h2 className={styles.emptyTitle}>No profiles in {currentTabMeta.fullLabel}</h2>
-              <p style={{ margin: 0, maxWidth: "460px" }}>
-                Try adjusting or resetting your birth year/month filter, or check another Matches
-                section.
-              </p>
-              <Link href={`${matchesBasePath}?tab=open`} className={styles.filterBtnSecondary}>
-                Browse Open Matches
-              </Link>
-            </div>
+      ) : items.length === 0 ? (
+        <div className={styles.emptyCard}>
+          <h2 className={styles.emptyTitle}>No profiles in {currentTabMeta.fullLabel}</h2>
+          <p style={{ margin: 0, maxWidth: "460px" }}>
+            {activeTab === "saved"
+              ? "Save profiles from Open Profiles or click Add Private Profile to keep personal candidate notes visible only to you."
+              : "Try adjusting or resetting your birth year/month filter, or check another Matches section."}
+          </p>
+          {activeTab === "saved" ? (
+            <Link href={privateProfileHref} className={styles.primaryLinkBtn}>
+              <Plus size={15} aria-hidden="true" />
+              Add Private Profile
+            </Link>
           ) : (
-            <div className={styles.listStack} data-testid={`matches-list-${activeTab}`}>
-              {items.map((item) => (
-                <SeekerProfileView
-                  key={item.profile.profileId}
-                  profile={item.profile}
-                  collapsedToIdentity={isCompactInitialList}
-                  actions={renderSectionActions(item)}
-                  expandedFooter={
-                    item.alliance ? (
-                      <AllianceActivityPanel
-                        alliance={item.alliance}
-                        apiBasePath={apiBasePath}
-                        commentCsrfToken={commentCsrfToken}
-                        onCommentsUpdated={handleCommentsUpdated}
-                      />
-                    ) : undefined
-                  }
-                />
-              ))}
-            </div>
+            <button
+              type="button"
+              className={styles.filterBtnSecondary}
+              onClick={() => handleTabSelect("open")}
+            >
+              Browse Open Profiles
+            </button>
           )}
-        </>
+        </div>
+      ) : (
+        <div className={styles.listStack} data-testid={`matches-list-${activeTab}`}>
+          {items.map((item) => (
+            <SeekerProfileView
+              key={item.profile.profileId}
+              profile={item.profile}
+              collapsedToIdentity={isCompactInitialList}
+              actions={renderSectionActions(item)}
+              expandedFooter={
+                item.alliance ? (
+                  <AllianceActivityPanel
+                    alliance={item.alliance}
+                    apiBasePath={apiBasePath}
+                    commentCsrfToken={commentCsrfToken}
+                    onCommentsUpdated={handleCommentsUpdated}
+                  />
+                ) : undefined
+              }
+            />
+          ))}
+        </div>
       )}
     </div>
   );

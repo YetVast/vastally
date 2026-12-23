@@ -32,6 +32,8 @@ export interface ISeekerStore {
     normalizedFirstName: string;
     normalizedSurname: string;
     idempotencyKey?: string;
+    /** When true (e.g. PRIVATE_PROFILE_BY_USER), bypasses global name uniqueness index so private profiles never leak or collide with public names */
+    skipGlobalNameIndex?: boolean;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult>;
 

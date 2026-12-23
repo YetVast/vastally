@@ -40,19 +40,48 @@ export function buildDeterministicAllianceId(
   return `al_${hash}`;
 }
 
+/**
+ * Deterministic collision-free Alliance record ID for a user-authored PRIVATE_PROFILE entry.
+ * Scoped strictly to `(unitId, authorUserId, profileId)` with NO fake receiver identity.
+ */
+export function buildPrivateProfileAllianceId(
+  unitId: string,
+  authorUserId: string,
+  profileId: string
+): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(`private\0${unitId.trim()}\0${authorUserId.trim()}\0${profileId.trim()}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `priv_${hash}`;
+}
+
+export function isPrivateProfileAlliance(
+  record: Pick<AllianceRecord, "recordKind"> | null | undefined
+): boolean {
+  return record?.recordKind === "PRIVATE_PROFILE";
+}
+
 export function getViewerRoleInAlliance(
-  record: Pick<AllianceRecord, "senderId" | "receiverId">,
+  record: Pick<AllianceRecord, "senderId" | "receiverId" | "recordKind">,
   viewerUserId: string
 ): "sender" | "receiver" | null {
+  if (record.recordKind === "PRIVATE_PROFILE") {
+    return record.senderId === viewerUserId ? "sender" : null;
+  }
   if (record.senderId === viewerUserId) return "sender";
   if (record.receiverId === viewerUserId) return "receiver";
   return null;
 }
 
 export function isUserParticipantInAlliance(
-  record: Pick<AllianceRecord, "senderId" | "receiverId">,
+  record: Pick<AllianceRecord, "senderId" | "receiverId" | "recordKind">,
   userId: string
 ): boolean {
+  if (record.recordKind === "PRIVATE_PROFILE") {
+    return record.senderId === userId;
+  }
   return record.senderId === userId || record.receiverId === userId;
 }
 
@@ -111,11 +140,13 @@ export function toAllianceViewerDto(
   // Critical privacy rule: if no shared interest/contact interaction exists and the
   // viewing participant has never saved, hidden, or commented privately, return null so
   // the viewer cannot infer that the other participant privately saved or hid them!
+  const isPrivateRecord = record.recordKind === "PRIVATE_PROFILE";
   const hasSharedInteraction =
+    !isPrivateRecord &&
     record.orientationInitialized &&
     (record.interestState !== "NONE" || record.contacted || record.contactEnabled);
   const hasViewerOwnPrivateActivity =
-    myState.saved || myState.hidden || myPrivateEntries.length > 0;
+    isPrivateRecord || myState.saved || myState.hidden || myPrivateEntries.length > 0;
 
   if (!hasSharedInteraction && !hasViewerOwnPrivateActivity) {
     return null;
@@ -123,6 +154,7 @@ export function toAllianceViewerDto(
 
   return {
     allianceId: record.allianceId,
+    recordKind: record.recordKind ?? "PAIR_ALLIANCE",
     unitId: record.unitId,
     orientationInitialized: record.orientationInitialized,
     role,
@@ -138,7 +170,7 @@ export function toAllianceViewerDto(
     mySavedAt: myState.savedAt,
     myHidden: myState.hidden,
     myHiddenAt: myState.hiddenAt,
-    sharedEvents: projectSharedEvents(record),
+    sharedEvents: isPrivateRecord ? [] : projectSharedEvents(record),
     myPrivateEntries,
     updatedAt: record.updatedAt,
   };
@@ -149,21 +181,34 @@ export function normalizeLoadedAllianceRecord(
   raw: Partial<AllianceRecord>
 ): AllianceRecord {
   const fallbackIso = raw.createdAt || raw.updatedAt || "1970-01-01T00:00:00.000Z";
-  const pIds = Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length === 2
-    ? (canonicalizeProfilePair(raw.participantProfileIds[0], raw.participantProfileIds[1]) as [string, string])
-    : canonicalizeProfilePair(raw.senderProfileId || "", raw.receiverProfileId || "");
+  const recordKind =
+    raw.recordKind === "PRIVATE_PROFILE" ? "PRIVATE_PROFILE" : "PAIR_ALLIANCE";
+
+  const pIds: string[] =
+    recordKind === "PRIVATE_PROFILE"
+      ? Array.from(
+          new Set(
+            (Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length > 0
+              ? raw.participantProfileIds
+              : [raw.senderProfileId || ""]
+            ).filter(Boolean)
+          )
+        )
+      : Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length === 2
+        ? canonicalizeProfilePair(raw.participantProfileIds[0], raw.participantProfileIds[1])
+        : canonicalizeProfilePair(raw.senderProfileId || "", raw.receiverProfileId || "");
 
   const senderState = raw.senderState ?? {
     userId: raw.senderId || "",
     profileId: raw.senderProfileId || "",
-    saved: false,
-    savedAt: null,
+    saved: recordKind === "PRIVATE_PROFILE",
+    savedAt: recordKind === "PRIVATE_PROFILE" ? fallbackIso : null,
     hidden: false,
     hiddenAt: null,
   };
   const receiverState = raw.receiverState ?? {
-    userId: raw.receiverId || "",
-    profileId: raw.receiverProfileId || "",
+    userId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverId || "",
+    profileId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverProfileId || "",
     saved: false,
     savedAt: null,
     hidden: false,
@@ -172,17 +217,27 @@ export function normalizeLoadedAllianceRecord(
 
   return {
     allianceId: raw.allianceId || docId,
+    recordKind,
     unitId: raw.unitId || "",
-    pairKey: raw.pairKey || buildAlliancePairKey(pIds[0], pIds[1]),
+    pairKey:
+      raw.pairKey ||
+      (recordKind === "PRIVATE_PROFILE"
+        ? `private::${raw.senderProfileId || pIds[0] || ""}`
+        : buildAlliancePairKey(pIds[0] || "", pIds[1] || "")),
     participantProfileIds: pIds,
-    participantUserIds: Array.isArray(raw.participantUserIds)
-      ? Array.from(new Set(raw.participantUserIds.filter(Boolean)))
-      : Array.from(new Set([raw.senderId || "", raw.receiverId || ""].filter(Boolean))),
-    orientationInitialized: Boolean(raw.orientationInitialized),
+    participantUserIds:
+      recordKind === "PRIVATE_PROFILE"
+        ? raw.senderId
+          ? [raw.senderId]
+          : []
+        : Array.isArray(raw.participantUserIds)
+          ? Array.from(new Set(raw.participantUserIds.filter(Boolean)))
+          : Array.from(new Set([raw.senderId || "", raw.receiverId || ""].filter(Boolean))),
+    orientationInitialized: recordKind === "PRIVATE_PROFILE" ? false : Boolean(raw.orientationInitialized),
     senderId: raw.senderId || "",
-    receiverId: raw.receiverId || "",
+    receiverId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverId || "",
     senderProfileId: raw.senderProfileId || "",
-    receiverProfileId: raw.receiverProfileId || "",
+    receiverProfileId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverProfileId || "",
     interestState:
       raw.interestState === "SENT" ||
       raw.interestState === "ACCEPTED" ||

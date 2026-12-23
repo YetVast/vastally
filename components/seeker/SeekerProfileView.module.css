@@ -113,6 +113,21 @@
   flex-shrink: 0;
 }
 
+.privateBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background-color: rgba(161, 92, 0, 0.14);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .birthCol {
   padding: 0.85rem 1rem 0.85rem 0.5rem;
   min-width: 0;
@@ -194,7 +209,7 @@
 .photoThumbImg {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 

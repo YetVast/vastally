@@ -75,16 +75,20 @@ export interface AllianceTimelineEntry {
  * - Once `orientationInitialized` is `true` (when interest is first initiated), the
  *   initiating `sender` -> `receiver` orientation is preserved permanently.
  */
+export type AllianceRecordKind = "PAIR_ALLIANCE" | "PRIVATE_PROFILE";
+
 export interface AllianceRecord {
-  /** Deterministic collision-free pair ID scoped to `(unitId, sorted profile IDs)` */
+  /** Deterministic collision-free ID scoped to unit + profile pair (or unit + author + private profile) */
   allianceId: string;
+  /** Record discriminator: defaults to "PAIR_ALLIANCE" for all legacy/pair records */
+  recordKind?: AllianceRecordKind;
   /** Owning VMV unit ID */
   unitId: string;
-  /** Sorted canonical pair key (`${pMin}::${pMax}`) */
+  /** Sorted canonical pair key (`${pMin}::${pMax}`) or `private::${profileId}` */
   pairKey: string;
-  /** Sorted participant candidate profile IDs for single-field `array-contains` queries */
-  participantProfileIds: [string, string];
-  /** Deduplicated participant account `yvUserId` values */
+  /** Sorted participant candidate profile IDs (2 for pair alliance; 1 for private profile) */
+  participantProfileIds: string[];
+  /** Deduplicated participant account `yvUserId` values (1 author only for private profile) */
   participantUserIds: string[];
 
   /** Whether the initiating sender/receiver orientation has been locked by interest initiation */
@@ -134,6 +138,7 @@ export interface AllianceRecord {
  */
 export interface AllianceViewerDto {
   allianceId: string;
+  recordKind?: AllianceRecordKind;
   unitId: string;
   orientationInitialized: boolean;
   role: "sender" | "receiver";
@@ -191,6 +196,8 @@ export interface CandidateProfileCardDto {
   birthYearMonthKey: string;
   status: "PENDING" | "VERIFIED" | "IGNORED";
   isPrimary?: boolean;
+  isPrivateProfile?: boolean;
+  visibility?: "PUBLIC" | "PRIVATE";
   /** Authorized image-only photo previews (PDFs & private docs excluded for external matches) */
   photos: MatchPhotoDto[];
   /** Populated Row 3 expandable details */
@@ -223,6 +230,8 @@ export interface MatchListItemDto {
   profile: CandidateProfileCardDto;
   /** Null when no viewer-visible Alliance exists (private-only records of the other party return null!) */
   alliance: AllianceViewerDto | null;
+  /** True when this Saved Profiles item is a user-authored private profile */
+  isPrivateProfile?: boolean;
 }
 
 export interface MatchTabCountsDto {

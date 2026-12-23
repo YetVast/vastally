@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Image as ImageIcon,
+  Lock,
   Star,
   X,
 } from "lucide-react";
@@ -95,6 +96,12 @@ export function SeekerProfileView({
           <span className={styles.primaryBadge} data-testid="primary-profile-badge">
             <Star size={11} aria-hidden="true" />
             Primary
+          </span>
+        )}
+        {profile.isPrivateProfile && (
+          <span className={styles.privateBadge} data-testid="private-profile-badge">
+            <Lock size={11} aria-hidden="true" />
+            Private
           </span>
         )}
       </div>

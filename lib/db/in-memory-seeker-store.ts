@@ -51,6 +51,7 @@ export class InMemorySeekerStore implements ISeekerStore {
     normalizedFirstName: string;
     normalizedSurname: string;
     idempotencyKey?: string;
+    skipGlobalNameIndex?: boolean;
     buildRecord: (seekerUniqueId: string) => SeekerRecord;
   }): Promise<CreateSeekerAtomicResult> {
     return this.runSerialized(() => {
@@ -60,6 +61,7 @@ export class InMemorySeekerStore implements ISeekerStore {
         normalizedFirstName,
         normalizedSurname,
         idempotencyKey,
+        skipGlobalNameIndex,
         buildRecord,
       } = params;
 
@@ -75,27 +77,31 @@ export class InMemorySeekerStore implements ISeekerStore {
         }
       }
 
-      const indexedId = this.nameIndex.get(nameKeyHash);
-      if (indexedId) {
-        const existing = this.seekers.get(indexedId);
-        if (existing && !existing.isDeleted) {
-          return {
-            created: false,
-            duplicateOfSeekerId: existing.seekerUniqueId,
-          };
+      if (!skipGlobalNameIndex) {
+        const indexedId = this.nameIndex.get(nameKeyHash);
+        if (indexedId) {
+          const existing = this.seekers.get(indexedId);
+          if (existing && !existing.isDeleted) {
+            return {
+              created: false,
+              duplicateOfSeekerId: existing.seekerUniqueId,
+            };
+          }
         }
-      }
 
-      for (const existing of this.seekers.values()) {
-        if (
-          !existing.isDeleted &&
-          existing.normalizedFirstName === normalizedFirstName &&
-          existing.normalizedSurname === normalizedSurname
-        ) {
-          return {
-            created: false,
-            duplicateOfSeekerId: existing.seekerUniqueId,
-          };
+        for (const existing of this.seekers.values()) {
+          if (
+            !existing.isDeleted &&
+            existing.visibility !== "PRIVATE" &&
+            existing.creationSource !== "PRIVATE_PROFILE_BY_USER" &&
+            existing.normalizedFirstName === normalizedFirstName &&
+            existing.normalizedSurname === normalizedSurname
+          ) {
+            return {
+              created: false,
+              duplicateOfSeekerId: existing.seekerUniqueId,
+            };
+          }
         }
       }
 
@@ -117,7 +123,9 @@ export class InMemorySeekerStore implements ISeekerStore {
       const record = buildRecord(finalId);
       const cloned: SeekerRecord = JSON.parse(JSON.stringify(record));
       this.seekers.set(finalId, cloned);
-      this.nameIndex.set(nameKeyHash, finalId);
+      if (!skipGlobalNameIndex) {
+        this.nameIndex.set(nameKeyHash, finalId);
+      }
 
       return {
         created: true,

@@ -59,3 +59,12 @@
   4. Project `sharedEvents` and `myPrivateEntries` strictly server-side (`toAllianceViewerDto`, `/events`, `/comments`); hide private-only records from the opposite participant (`null`).
   5. Keep `AllianceActivityPanel` strictly for structured events and author-private notes, separate from future direct messaging/conversation persistence.
 - **Consequence:** Zero duplicate pair records, zero composite Firestore index dependencies, strong author privacy enforced before data leaves the server, and clean future extensibility for messaging.
+
+## ADR-011: Author-Only Private Profiles in `seekers` + `alliances` & Unified Deduplicated UnitAdmin Table
+- **Context:** Seekers need private personal candidate records (`PRIVATE_PROFILE_BY_USER`) that reuse the existing profile editor, upload pipeline, and Alliance private-notes storage without polluting public matches or leaking to UnitAdmins, and UnitAdmins need one deduplicated profile-management table instead of five fragmented tabs.
+- **Decision:**
+  1. Persist private profiles in `seekers` with `creationSource: "PRIVATE_PROFILE_BY_USER"`, `visibility: "PRIVATE"`, and `skipGlobalNameIndex: true` so duplicate names never collide with public records.
+  2. Persist private-profile notes in `alliances` under `recordKind: "PRIVATE_PROFILE"` with `receiverId: ""`, `receiverProfileId: ""`, `participantUserIds: [authorYvUserId]`, `participantProfileIds: [profileId]`, and `sharedEvents: []` rather than inventing a fake counterparty.
+  3. Check private-profile ownership **before** admin precedence in `canUserAccessSeeker()` and `seeker-file.service.ts`, returning `404` to non-owners including UnitAdmins and VMVAdmins.
+  4. Provide a server-side deduplicated `AdminProfilesService` uniting non-private `seekers` and non-duplicate legacy `profiles` (skipping submission-linked `profiles` that already exist as `seekers`) and exposing only the 4 actionable counts (`Total Profiles`, `Pending Review`, `Verified`, `Ignored`) plus `PENDING`/`VERIFIED`/`IGNORED` status transitions.
+- **Consequence:** Zero duplicate editor architectures, zero fake Alliance pairs, strict server-enforced isolation from both Seekers and Admins, zero new composite Firestore indexes, and a unified UnitAdmin experience reusing `SeekerProfileView`.

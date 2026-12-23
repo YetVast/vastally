@@ -468,7 +468,9 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
 
     // 1. Unauthenticated redirected on /addprofile and /editBioData
     mockSessionHolder.user = null;
-    await expect(AddProfilePage()).rejects.toThrow(/NEXT_REDIRECT/);
+    await expect(
+      AddProfilePage({ searchParams: Promise.resolve({}) })
+    ).rejects.toThrow(/NEXT_REDIRECT/);
     await expect(
       EditBioDataPage({
         params: Promise.resolve({ seekerUniqueId: adminCreated.seekerUniqueId }),
@@ -619,7 +621,13 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     );
     expect(dashboardHtml).toContain('href="/addprofile"');
     expect(dashboardHtml).toContain("Add Profile (UnitAdmin)");
-    expect(dashboardHtml).toContain("Seeker Profiles");
+    expect(dashboardHtml).toContain('data-testid="unitadmin-unified-table"');
+    expect(dashboardHtml).toContain("Total Profiles");
+    expect(dashboardHtml).toContain("Pending Review");
+    expect(dashboardHtml).toContain("Verified");
+    expect(dashboardHtml).toContain("Ignored");
+    expect(dashboardHtml).not.toContain("Seeker Profiles");
+    expect(dashboardHtml).not.toContain("Seeker ID");
     expect(dashboardHtml).not.toContain("Add Profile as UnitAdmin");
 
     // Admin AddProfileForm with default emoji visuals and ZERO upload controls
