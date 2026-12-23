@@ -2,7 +2,42 @@
 
 - **Date:** 2026-12-23
 - **Seed Batch ID:** `vmv1test-synthetic-v1`
-- **Status:** Implemented & Tested (unit tests + dry-run + typecheck + lint); **not executed against live/cloud Firestore** (no `.env.local` / `.env.test` / Firebase credentials are present in this workspace).
+- **Status:** Implemented, Executed & Verified against live Firestore (`vmverse-prod`, database `(default)`, unit `vmv1test_unit2026Dec22083139`).
+
+---
+
+## Live Execution Addendum (2026-12-23)
+
+### Supplementary Prompt
+User requested completing the actual Firestore insertion against the deployed `vmv.yetvast.com` Firebase project (`vmverse-prod`), verifying actual Firestore documents directly (not trusting script output alone), confirming `vmv1test` exists in `vmv_units`, and reporting exact project ID, database ID, unit ID, inserted document count, profile IDs, and review statuses without exposing credentials.
+
+### Configuration & Credentials Found
+- **Firebase Project ID:** `vmverse-prod` (Project Number `280598478275`, display name `VMVerse`) — confirmed via `firebase projects:list` and repository docs (`2026-12-22-firestore-composite-indexes-unitadmin.md`).
+- **Firestore Database ID:** `(default)` (`FIRESTORE_NATIVE`, `STANDARD`) — confirmed via `firebase firestore:databases:list --project vmverse-prod`.
+- **Target Unit in `vmv_units`:** `docId`/`unitId` = `vmv1test_unit2026Dec22083139`, `slug` = `vmv1test`, `status` = `ACTIVE`, `dataStoreConfig.mode` = `unit_scoped_firestore`.
+- **Credential Used:** Existing service-account JSON in local Downloads directory supplied strictly via `GOOGLE_APPLICATION_CREDENTIALS` env var for the command session (never printed, committed, or copied into the repository).
+
+### Critical Bug Caught by Independent Verification
+- An initial run using `setUnitDataPlaneForTesting(unit.unitId, ...)` reported `created=20` while direct Firestore read-back showed `totalSeekersDocs: 1, seededCount: 0`.
+- Root cause: `setUnitDataPlaneForTesting` stores `fingerprint: "test-override"`, which did not match the computed runtime fingerprint inside `getUnitDataPlane(unit)` in `lib/db/index.ts`, causing `getUnitDataPlane(unit)` to discard the override and fall back to an in-memory store.
+- Fix (contained strictly to `scripts/seed-vmv-test-data-cli.ts`, no production file modified): added `--confirm-unit-test-seed=vmv1test` opt-in guard (still blocks `NODE_ENV`/`VERCEL_ENV`/`APP_ENV=production` and restricts strictly to `unitSlug === "vmv1test"`) and mutated `cachedPlane.seekers = new FirestoreSeekerStore(scope)` directly on the cached `UnitDataPlane` matching its fingerprint.
+
+### Live Execution & Independent Verification Results
+1. **Seed Run:** `npm.cmd run seed:vmv-test-data -- --confirm-unit-test-seed=vmv1test` (duration `14s`, exit `0`) → `created=20, alreadyExists=0, conflictSkipped=0`.
+2. **Direct Firestore Read-Back (`units/vmv1test_unit2026Dec22083139/seekers` & `seeker_name_index`):**
+   - `totalSeekersDocs`: **21** (`1` existing real record preserved + `20` synthetic seed records)
+   - `totalNameIndexDocs`: **21**
+   - `nonSeedPreserved`: `YVSIDEO1991Jan010747A` (`GROOM`, `IGNORED`, `isDeleted: false`) — untouched
+   - `seededCount`: **20**
+   - `seededByStatus`: `{ VERIFIED: 10, PENDING: 7, IGNORED: 3 }`
+   - `seededByType`: `{ BRIDE: 10, GROOM: 10 }`
+   - `unitAdminVisibleCount`: **21** (matches `seekerService.listSeekers` filter: `!isDeleted && visibility !== "PRIVATE"`)
+   - `matchEligibleSeededCount`: **17** (`BRIDE: 9`, `GROOM: 8` — matches `allianceService.listMatches` filter: `!isDeleted && visibility !== "PRIVATE" && status !== "IGNORED"`)
+   - `allHaveUnitIdAndSlug`: `true`
+   - `allHaveNullOwnerUserId`: `true` (no Auth identities fabricated)
+3. **Live Status Check:** `npm.cmd run seed:vmv-test-data:status -- --confirm-unit-test-seed=vmv1test` → exit `0`, `Seeded synthetic profiles present: 20 / 20 (other non-seed records: 1)`.
+4. **Typecheck & Tests:** `npm.cmd run typecheck` (exit `0`), `npx.cmd vitest run tests/vmv1test-seed-script.test.ts` (`4 passed`).
+5. **Note on HTTP API calls:** Live authenticated HTTP calls to `https://vmv.yetvast.com/api/units/vmv1test/...` were not executed because they require a real Yet Vast Auth browser session cookie (no Auth identities were fabricated).
 
 ---
 

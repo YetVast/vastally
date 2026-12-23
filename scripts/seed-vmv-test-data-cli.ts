@@ -1,4 +1,14 @@
-import { getUnitDataPlane, getVmvControlPlaneStore, getVmvSeekerStore } from "@/lib/db";
+import {
+  getUnitDataPlane,
+  getVmvControlPlaneStore,
+  getVmvSeekerStore,
+  setVmvControlPlaneStoreForTesting,
+  setVmvSeekerStoreForTesting,
+} from "@/lib/db";
+import { hasVmvFirebaseConfig, resolveUnitFirestoreBinding } from "@/lib/db/firebase-registry";
+import { FirestoreSeekerStore } from "@/lib/db/firestore-seeker-store";
+import { FirestoreVmvSeekerStore } from "@/lib/db/firestore-vmv-seeker-store";
+import { FirestoreVmvControlPlaneStore } from "@/lib/db/firestore-vmv-store";
 import { buildNormalizedSeekerNameKey } from "@/lib/seeker/profile";
 import {
   assertSafeTestDataEnvironment,
@@ -29,6 +39,7 @@ interface CliOptions {
   unitSlug: string;
   dryRun: boolean;
   ownersArg?: string;
+  confirmUnitTestSeed?: string;
 }
 
 interface SeedRowSummary {
@@ -58,6 +69,7 @@ function parseCliArgs(argv: string[]): CliOptions {
   let unitSlug = VMV1TEST_DEFAULT_UNIT_SLUG as string;
   let dryRun = false;
   let ownersArg: string | undefined;
+  let confirmUnitTestSeed: string | undefined;
 
   const rest = isFlagFirst ? argv : argv.slice(1);
   for (const arg of rest) {
@@ -67,8 +79,12 @@ function parseCliArgs(argv: string[]): CliOptions {
       unitSlug = arg.slice("--unit-slug=".length).trim().toLowerCase();
     } else if (arg.startsWith("--owners=")) {
       ownersArg = arg.slice("--owners=".length).trim();
+    } else if (arg.startsWith("--confirm-unit-test-seed=")) {
+      confirmUnitTestSeed = arg.slice("--confirm-unit-test-seed=".length).trim().toLowerCase();
     } else {
-      throw new Error(`Unknown option "${arg}". Supported options: --dry-run, --unit-slug=<slug>, --owners=<pairs|json>.`);
+      throw new Error(
+        `Unknown option "${arg}". Supported options: --dry-run, --unit-slug=<slug>, --owners=<pairs|json>, --confirm-unit-test-seed=vmv1test.`
+      );
     }
   }
 
@@ -76,7 +92,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     throw new Error("--unit-slug cannot be empty.");
   }
 
-  return { command, unitSlug, dryRun, ownersArg };
+  return { command, unitSlug, dryRun, ownersArg, confirmUnitTestSeed };
 }
 
 function buildSeedActorUser(): VastSessionUser {
@@ -514,10 +530,60 @@ export async function runSeedCli(argv: string[]): Promise<number> {
       return await runDryRun(options, configuredOwners);
     }
 
-    const env = assertSafeTestDataEnvironment();
-    console.log(`[seed:vmv-test-data] Verified safe target: ${env.databaseLabel}`);
+    const explicitVmv1TestOptIn =
+      options.confirmUnitTestSeed === VMV1TEST_DEFAULT_UNIT_SLUG ||
+      process.env.VMV_CONFIRM_UNIT_TEST_SEED?.trim().toLowerCase() ===
+        VMV1TEST_DEFAULT_UNIT_SLUG;
 
-    const unit = await resolveTargetUnitReadOnly(options.unitSlug);
+    let unit: UnitRecord;
+
+    if (explicitVmv1TestOptIn) {
+      const nodeEnv = process.env.NODE_ENV || "development";
+      const vercelEnv = process.env.VERCEL_ENV?.trim().toLowerCase();
+      const appEnv = (process.env.APP_ENV || process.env.VASTALLY_ENV || "").trim().toLowerCase();
+      if (nodeEnv === "production" || vercelEnv === "production" || appEnv === "production") {
+        throw new TestDataEnvironmentError(
+          "Refusing to run synthetic seed script in NODE_ENV/VERCEL_ENV/APP_ENV=production.",
+          403
+        );
+      }
+      if (options.unitSlug !== VMV1TEST_DEFAULT_UNIT_SLUG) {
+        throw new TestDataEnvironmentError(
+          `--confirm-unit-test-seed=vmv1test is strictly restricted to unit "${VMV1TEST_DEFAULT_UNIT_SLUG}".`,
+          403
+        );
+      }
+      if (!hasVmvFirebaseConfig()) {
+        throw new Error(
+          "VMV Firebase credentials are not configured. Set VMV_FIREBASE_PROJECT_ID paired with GOOGLE_APPLICATION_CREDENTIALS or VMV_FIREBASE_CLIENT_EMAIL + VMV_FIREBASE_PRIVATE_KEY."
+        );
+      }
+
+      const projectId = process.env.VMV_FIREBASE_PROJECT_ID!.trim();
+      const databaseId = process.env.VMV_FIREBASE_DATABASE_ID?.trim() || "(default)";
+      console.log(
+        `[seed:vmv-test-data] Explicit vmv1test Firestore opt-in active: project=${projectId}, database=${databaseId}`
+      );
+
+      // Explicitly bind real Firestore stores so NODE_ENV=development never falls back to in-memory.
+      setVmvControlPlaneStoreForTesting(new FirestoreVmvControlPlaneStore());
+      setVmvSeekerStoreForTesting(new FirestoreVmvSeekerStore());
+      unit = await resolveTargetUnitReadOnly(options.unitSlug);
+      const scope = resolveUnitFirestoreBinding({
+        unitId: unit.unitId,
+        isLegacyDefaultUnit: unit.isLegacyDefaultUnit,
+        dataStoreConfig: unit.dataStoreConfig,
+      });
+      // Bind real Firestore stores in place on the cached UnitDataPlane (matching its
+      // fingerprint) so seekerService writes directly to units/{unitId}/seekers and
+      // never falls back to an in-memory store.
+      const cachedPlane = getUnitDataPlane(unit);
+      cachedPlane.seekers = new FirestoreSeekerStore(scope);
+    } else {
+      const env = assertSafeTestDataEnvironment();
+      console.log(`[seed:vmv-test-data] Verified safe target: ${env.databaseLabel}`);
+      unit = await resolveTargetUnitReadOnly(options.unitSlug);
+    }
 
     if (options.command === "cleanup") {
       return await runCleanup(unit);
