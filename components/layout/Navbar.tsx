@@ -47,7 +47,6 @@ function SeekerPrimaryNavLinks({
   pathname: string;
   seekerMatchesBaseHref: string;
 }) {
-  const hiddenMenuRef = useRef<HTMLDetailsElement>(null);
   const [clientTab, setClientTab] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,30 +63,6 @@ function SeekerPrimaryNavLinks({
       window.removeEventListener("popstate", onPopState);
     };
   }, [pathname]);
-
-  useEffect(() => {
-    if (hiddenMenuRef.current) hiddenMenuRef.current.open = false;
-  }, [pathname, clientTab]);
-
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (hiddenMenuRef.current?.open && !hiddenMenuRef.current.contains(event.target)) {
-        hiddenMenuRef.current.open = false;
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && hiddenMenuRef.current) {
-        hiddenMenuRef.current.open = false;
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
 
   const isOnMatchesRoute = pathname.startsWith(seekerMatchesBaseHref);
   const lowerPath = pathname.toLowerCase();
@@ -150,42 +125,19 @@ function SeekerPrimaryNavLinks({
         <span className={styles.navTextLabel}>Saved</span>
       </Link>
       <span className={styles.seekerNavDivider} aria-hidden="true" />
-      <details ref={hiddenMenuRef} className={styles.seekerDropdown}>
-        <summary
-          aria-label="Hidden Profiles menu"
-          title="Hidden Profiles"
-          className={`${styles.navLink} ${styles.seekerSummaryLink} ${
-            isHiddenActive ? styles.activeNavLink : ""
-          }`}
-        >
-          <EyeOff size={16} aria-hidden="true" />
-          <span className={styles.navTextLabel}>
-            Hidden<span className={styles.navSecondWord}> Profiles</span>
-          </span>
-          <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
-        </summary>
-        <div
-          className={styles.seekerDropdownPanel}
-          role="menu"
-          aria-label="Hidden Profiles menu"
-        >
-          <Link
-            href={`${seekerMatchesBaseHref}?tab=hidden`}
-            role="menuitem"
-            aria-current={isHiddenActive ? "page" : undefined}
-            className={`${styles.profileMenuItem} ${
-              isHiddenActive ? styles.profileMenuItemActive : ""
-            }`}
-            onClick={() => {
-              setClientTab("hidden");
-              if (hiddenMenuRef.current) hiddenMenuRef.current.open = false;
-            }}
-          >
-            <EyeOff size={15} aria-hidden="true" />
-            <span>Hidden Profiles</span>
-          </Link>
-        </div>
-      </details>
+      <Link
+        href={`${seekerMatchesBaseHref}?tab=hidden`}
+        aria-label="Hidden Profiles"
+        aria-current={isHiddenActive ? "page" : undefined}
+        title="Hidden Profiles"
+        className={`${styles.navLink} ${isHiddenActive ? styles.activeNavLink : ""}`}
+        onClick={() => setClientTab("hidden")}
+      >
+        <EyeOff size={16} aria-hidden="true" />
+        <span className={styles.navTextLabel}>
+          Hidden<span className={styles.navSecondWord}> Profiles</span>
+        </span>
+      </Link>
     </>
   );
 }

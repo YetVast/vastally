@@ -104,25 +104,26 @@ export function formatBirthDateTimeDisplay(
 }
 
 /**
- * Derives the default birth year/month cutoff filter dynamically from the active primary profile:
- * - Primary BRIDE (searching for GROOM) -> candidates born strictly BEFORE Bride's birth year/month.
- * - Primary GROOM (searching for BRIDE) -> candidates born strictly AFTER Groom's birth year/month.
+ * Returns the dynamic maximum selectable birth year/month (`YYYY-MM`) enforcing
+ * the 18-year minimum age relative to `referenceDate` (never hardcodes the year).
+ * Example: December 2026 -> "2008-12".
+ */
+export function getMaxSelectableBirthYearMonth(
+  referenceDate: Date = new Date()
+): string {
+  const maxYear = referenceDate.getFullYear() - 18;
+  const month = String(referenceDate.getMonth() + 1).padStart(2, "0");
+  return `${maxYear}-${month}`;
+}
+
+/**
+ * Default birth year/month filter is ALWAYS Show All (`{ mode: "all" }`).
+ * Automatic Born Before / Born After cutoffs are no longer applied by default.
  */
 export function deriveDefaultBirthFilter(
-  primaryProfile?: { profileType: SeekerProfileType; dateOfBirth: string } | null
+  _primaryProfile?: { profileType: SeekerProfileType; dateOfBirth: string } | null
 ): BirthYearMonthFilter | null {
-  if (!primaryProfile) return null;
-  const parsed = parseBirthYearMonth(primaryProfile.dateOfBirth);
-  if (!parsed) return null;
-
-  const direction: CutoffDirection =
-    primaryProfile.profileType === "BRIDE" ? "before" : "after";
-
-  return {
-    mode: "cutoff",
-    direction,
-    cutoffYearMonth: parsed.isoKey,
-  };
+  return { mode: "all" };
 }
 
 export interface BirthFilterValidationResult {
@@ -140,16 +141,12 @@ export interface BirthFilterValidationResult {
  */
 export function validateBirthYearMonthFilter(
   requested: Partial<BirthYearMonthFilter> | null | undefined,
-  defaultFilter: BirthYearMonthFilter | null
+  defaultFilter: BirthYearMonthFilter | null,
+  referenceDate: Date = new Date()
 ): BirthFilterValidationResult {
-  if (!requested || !requested.mode || requested.mode === "default") {
-    if (defaultFilter) {
-      return { valid: true, normalized: { ...defaultFilter } };
-    }
-    return { valid: true, normalized: { mode: "all" } };
-  }
+  const maxYm = parseBirthYearMonth(getMaxSelectableBirthYearMonth(referenceDate));
 
-  if (requested.mode === "all") {
+  if (!requested || !requested.mode || requested.mode === "default" || requested.mode === "all") {
     return { valid: true, normalized: { mode: "all" } };
   }
 
@@ -195,6 +192,13 @@ export function validateBirthYearMonthFilter(
         valid: false,
         error: "Custom range start year/month must be earlier than or equal to the end year/month.",
         normalized: defaultFilter ? { ...defaultFilter } : { mode: "all" },
+      };
+    }
+    if (maxYm && (startParsed.numericKey > maxYm.numericKey || endParsed.numericKey > maxYm.numericKey)) {
+      return {
+        valid: false,
+        error: `Birth year/month cannot be later than ${maxYm.display} (minimum age 18).`,
+        normalized: { mode: "all" },
       };
     }
     return {
@@ -253,7 +257,7 @@ export function matchesBirthYearMonthFilter(
 }
 
 export function describeBirthFilter(filter: BirthYearMonthFilter): string {
-  if (filter.mode === "all") return "All birth years/months";
+  if (filter.mode === "all" || filter.mode === "default") return "Show All";
   if (filter.mode === "cutoff") {
     const ym = parseBirthYearMonth(filter.cutoffYearMonth);
     if (!ym) return "Cutoff filter";
@@ -267,5 +271,5 @@ export function describeBirthFilter(filter: BirthYearMonthFilter): string {
     if (!s || !e) return "Custom range";
     return `${s.display} to ${e.display} (inclusive)`;
   }
-  return "Default filter";
+  return "Show All";
 }

@@ -662,7 +662,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     const expectedPrefix = `appData/units/${unitA.unitId}/seekers/${pendingSeekerId}/biodata/`;
     expect(repoPaths.every((p) => p.startsWith(expectedPrefix))).toBe(true);
     expect(repoPaths.some((p) => p.endsWith("/manifest.json"))).toBe(true);
-    expect(repoPaths.some((p) => /\/01_\d{4}[A-Z][a-z]{2}\d{8}_bride-photo\.jpg$/.test(p))).toBe(true);
+    expect(repoPaths.some((p) => new RegExp(`/${candidate.seekerUniqueId}_photo1\\.jpg$`).test(p))).toBe(true);
     expect(repoPaths.some((p) => /\/05_\d{4}[A-Z][a-z]{2}\d{8}_bride-biodata\.pdf$/.test(p))).toBe(true);
 
     // 4. Subsequent identity linking promotes vmv_seekers doc ID, while storage ownership stays pinned!
@@ -751,7 +751,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(reUploadRes.status).toBe(201);
     const reUploadJson = await reUploadRes.json();
     expect(reUploadJson.uploaded[0].fileIndex).toBe(6);
-    expect(reUploadJson.uploaded[0].storedFileName).toMatch(/^06_/);
+    expect(reUploadJson.uploaded[0].storedFileName).toBe(`${candidate.seekerUniqueId}_photo5.jpg`);
     expect(reUploadJson.uploadCount).toBe(5);
 
     // 8. UploadedFilesSection renders collapsed by default, and renders previews only when expanded
@@ -1018,7 +1018,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     );
 
     mockCentral.setState({
-      failOnPathSubstring: "fail-this",
+      failOnPathSubstring: "_photo",
       failStatus: 502,
       failMessage: "Simulated GitHub failure",
     });

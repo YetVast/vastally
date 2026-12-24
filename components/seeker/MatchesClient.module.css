@@ -8,7 +8,8 @@
   gap: 1rem;
 }
 
-/* Desktop tab bar */
+/* Always-visible 3-tab Matches row: Open | Received | Sent (never a dropdown) */
+.tabBarAlwaysVisible,
 .tabBarDesktop {
   display: flex;
   align-items: center;
@@ -17,7 +18,24 @@
   background-color: var(--muted);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  overflow-x: auto;
+}
+
+.checkboxRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkboxRow input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
 }
 
 .tabLink {

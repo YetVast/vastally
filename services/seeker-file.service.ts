@@ -2,8 +2,10 @@ import crypto from "crypto";
 import { getUnitDataPlane, getVmvSeekerStore, type UnitDataScope } from "@/lib/db";
 import { isUnitAdminRole } from "@/lib/auth/rbac";
 import {
+  buildProfilePhotoFileName,
   buildStoredSeekerFileName,
   hasValidSeekerUploadMagicBytes,
+  isImageUpload,
   MAX_SEEKER_FILE_BYTES,
   MAX_SEEKER_TOTAL_BYTES,
   MAX_SEEKER_UPLOAD_FILES,
@@ -531,14 +533,40 @@ export class SeekerFileService {
     }
 
     const pinnedSeekerId = reservation.storageSeekerId;
+    // Compute next unique 1-based photo index for this profile so uploaded photos follow
+    // `<profileId>_photo<index>.<extension>` without ever overwriting an existing photo.
+    let nextPhotoIndex = 1;
+    const photoRegex = /_photo(\d+)\.[a-z0-9]+$/i;
+    for (const existing of candidate.uploadedFiles || []) {
+      const m = existing.storedFileName.match(photoRegex);
+      if (m) {
+        const parsed = parseInt(m[1]!, 10);
+        if (parsed >= nextPhotoIndex) nextPhotoIndex = parsed + 1;
+      } else if (isImageUpload(existing.mimeType) && existing.fileIndex >= nextPhotoIndex) {
+        nextPhotoIndex = existing.fileIndex + 1;
+      }
+    }
+
     const preparedFiles = validated.map((item, i) => {
       const fileIndex = reservation.allocatedIndexes[i]!;
-      const storedFileName = buildStoredSeekerFileName({
-        fileIndex,
-        uploadTimestamp,
-        originalFileName: item.originalFileName,
-        mimeType: item.normalizedMimeType,
-      });
+      let storedFileName: string;
+      if (isImageUpload(item.normalizedMimeType)) {
+        const photoIndex = nextPhotoIndex;
+        nextPhotoIndex += 1;
+        storedFileName = buildProfilePhotoFileName({
+          profileId: candidate.seekerUniqueId,
+          photoIndex,
+          originalFileName: item.originalFileName,
+          mimeType: item.normalizedMimeType,
+        });
+      } else {
+        storedFileName = buildStoredSeekerFileName({
+          fileIndex,
+          uploadTimestamp,
+          originalFileName: item.originalFileName,
+          mimeType: item.normalizedMimeType,
+        });
+      }
       return {
         ...item,
         fileId: generatePrefixedId("file"),

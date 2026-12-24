@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -8,7 +8,6 @@ import {
   BookmarkCheck,
   Check,
   CheckCircle2,
-  ChevronDown,
   Eye,
   EyeOff,
   Filter,
@@ -18,20 +17,21 @@ import {
   Pencil,
   PhoneCall,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
   X,
   XCircle,
 } from "lucide-react";
-import { describeBirthFilter } from "@/lib/seeker/match-filters";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import {
+  describeBirthFilter,
+  getMaxSelectableBirthYearMonth,
+} from "@/lib/seeker/match-filters";
 import type {
   AllianceActionType,
   AllianceTimelineEntry,
-  BirthFilterMode,
   BirthYearMonthFilter,
   CandidateProfileCardDto,
-  CutoffDirection,
   MatchesResponseDto,
   MatchListItemDto,
   MatchSectionTab,
@@ -56,37 +56,37 @@ interface MatchesClientProps {
 }
 
 /**
- * Matches page tab row shows ONLY:
- * 1. Open Profiles
- * 2. Received Interests
- * 3. Sent Interest
- *
- * Contacted, Saved Profiles, and Hidden Profiles are navigated exclusively via
- * their permanent Navbar options.
+ * Matches page tabs — ALWAYS permanently displayed side-by-side (never a dropdown):
+ * 1. Open
+ * 2. Received
+ * 3. Sent
  */
 const MATCH_TABS: Array<{
   id: Extract<MatchSectionTab, "open" | "received" | "sent">;
-  firstWord: string;
-  secondWord: string;
-  fullLabel: string;
+  label: string;
 }> = [
-  { id: "open", firstWord: "Open", secondWord: "Profiles", fullLabel: "Open Profiles" },
-  {
-    id: "received",
-    firstWord: "Received",
-    secondWord: "Interests",
-    fullLabel: "Received Interests",
-  },
-  { id: "sent", firstWord: "Sent", secondWord: "Interest", fullLabel: "Sent Interest" },
+  { id: "open", label: "Open" },
+  { id: "received", label: "Received" },
+  { id: "sent", label: "Sent" },
 ];
 
 const SECTION_META: Record<MatchSectionTab, { title: string; subtitle: string }> = {
-  open: { title: "Open Profiles", subtitle: "Eligible matches based on your active primary profile." },
-  received: { title: "Received Interests", subtitle: "Interests received from verified Seeker accounts." },
-  sent: { title: "Sent Interest", subtitle: "Interests you have sent to verified Seeker accounts." },
+  open: {
+    title: "Open",
+    subtitle: "Eligible matches based on your active primary profile.",
+  },
+  received: {
+    title: "Received",
+    subtitle: "Interests received from verified Seeker accounts.",
+  },
+  sent: {
+    title: "Sent",
+    subtitle: "Interests you have sent to verified Seeker accounts.",
+  },
   contacted: {
     title: "Contacted",
-    subtitle: "Profiles you have contacted through accepted interests or available contact details.",
+    subtitle:
+      "Profiles you have contacted through accepted interests or available contact details.",
   },
   saved: {
     title: "Saved Profiles",
@@ -106,6 +106,118 @@ const EMPTY_COUNTS: MatchTabCountsDto = {
   saved: 0,
   hidden: 0,
 };
+
+type PendingConfirmRequest =
+  | {
+      kind: "alliance";
+      action: AllianceActionType;
+      profile: CandidateProfileCardDto;
+      title: string;
+      message: string;
+      confirmLabel: string;
+      variant: "primary" | "danger";
+      openModalAfterContact?: boolean;
+    }
+  | {
+      kind: "delete_private";
+      profile: CandidateProfileCardDto;
+      title: string;
+      message: string;
+      confirmLabel: string;
+      variant: "danger";
+    };
+
+function buildConfirmDescriptor(
+  action: AllianceActionType,
+  profile: CandidateProfileCardDto,
+  openModalAfterContact?: boolean
+): PendingConfirmRequest {
+  const name = profile.fullName;
+  switch (action) {
+    case "HIDE":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Hide Profile?",
+        message:
+          "This profile will be removed from your Open Profiles and moved to Hidden Profiles. You can restore it later.",
+        confirmLabel: "Hide Profile",
+        variant: "danger",
+      };
+    case "UNHIDE":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Unhide Profile?",
+        message: `Restore ${name} from Hidden Profiles? The profile will reappear in Open Profiles if it still satisfies matching eligibility.`,
+        confirmLabel: "Unhide Profile",
+        variant: "primary",
+      };
+    case "SAVE":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Save Profile?",
+        message: `Add ${name} to your private Saved Profiles list? Only you can see your saved list.`,
+        confirmLabel: "Save Profile",
+        variant: "primary",
+      };
+    case "UNSAVE":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Remove from Saved?",
+        message: `Remove ${name} from your Saved Profiles list? You can save this profile again later.`,
+        confirmLabel: "Remove from Saved",
+        variant: "danger",
+      };
+    case "SEND_INTEREST":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Send Interest?",
+        message: `Send an interest request to ${name}? Their account will be able to review and respond to your interest.`,
+        confirmLabel: "Send Interest",
+        variant: "primary",
+      };
+    case "ACCEPT_INTEREST":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Accept Interest?",
+        message: `Accept the interest from ${name}? Authorized contact details will become enabled for both participants.`,
+        confirmLabel: "Accept Interest",
+        variant: "primary",
+      };
+    case "CANCEL_INTEREST":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Cancel Interest?",
+        message: `Cancel your pending interest sent to ${name}?`,
+        confirmLabel: "Cancel Interest",
+        variant: "danger",
+      };
+    case "CONTACT":
+      return {
+        kind: "alliance",
+        action,
+        profile,
+        title: "Contact Profile?",
+        message: `Record contact with ${name} and unlock their authorized contact details in your Contacted list?`,
+        confirmLabel: "Contact",
+        variant: "primary",
+        openModalAfterContact,
+      };
+  }
+}
 
 function notifyNavbarTab(tab: MatchSectionTab) {
   if (typeof window === "undefined") return;
@@ -127,15 +239,16 @@ export function MatchesClient({
   const resolvedEditPrefix =
     editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
 
+  const maxAllowedBirthYm = useMemo(() => getMaxSelectableBirthYearMonth(), []);
+
   const [activeTab, setActiveTab] = useState<MatchSectionTab>(initialData.tab);
   const [primaryProfile, setPrimaryProfile] = useState<CandidateProfileCardDto | null>(
     initialData.primaryProfile
   );
-  const [defaultFilter, setDefaultFilter] = useState<BirthYearMonthFilter | null>(
-    initialData.defaultFilter
-  );
   const [appliedFilter, setAppliedFilter] = useState<BirthYearMonthFilter>(
-    initialData.appliedFilter
+    initialData.appliedFilter.mode === "range"
+      ? initialData.appliedFilter
+      : { mode: "all" }
   );
   const [items, setItems] = useState<MatchListItemDto[]>(initialData.items);
   const [counts, setCounts] = useState<MatchTabCountsDto>({
@@ -146,40 +259,25 @@ export function MatchesClient({
     initialData.allOwnProfilesCount
   );
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
   // Shared Profile View modal state
   const [modalProfileId, setModalProfileId] = useState<string | null>(null);
+  const [openModalWithContactExpanded, setOpenModalWithContactExpanded] = useState(false);
 
-  // Track primary profile ID so switching primary profile ALWAYS clears stale custom filters
-  const lastPrimaryProfileIdRef = useRef<string | null>(
-    initialData.primaryProfile?.profileId ?? null
-  );
+  // Reusable global confirmation modal state
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmRequest | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
 
-  // Birth year/month filter draft controls
-  const [filterMode, setFilterMode] = useState<BirthFilterMode>(
+  // Filter draft controls: Custom Range checkbox + From / To month pickers (default Show All)
+  const [customRangeEnabled, setCustomRangeEnabled] = useState<boolean>(
     initialData.appliedFilter.mode === "range"
-      ? "range"
-      : initialData.appliedFilter.mode === "all"
-        ? "all"
-        : "cutoff"
-  );
-  const [cutoffDir, setCutoffDir] = useState<CutoffDirection>(
-    initialData.appliedFilter.direction ??
-      initialData.defaultFilter?.direction ??
-      "before"
-  );
-  const [cutoffYm, setCutoffYm] = useState<string>(
-    initialData.appliedFilter.cutoffYearMonth ??
-      initialData.defaultFilter?.cutoffYearMonth ??
-      ""
   );
   const [rangeStartYm, setRangeStartYm] = useState<string>(
     initialData.appliedFilter.startYearMonth ?? ""
@@ -188,7 +286,7 @@ export function MatchesClient({
     initialData.appliedFilter.endYearMonth ?? ""
   );
   const [filterError, setFilterError] = useState<string>(initialData.filterError || "");
-  const [filterIsCustom, setFilterIsCustom] = useState<boolean>(false);
+  const isCustomRangeActive = appliedFilter.mode === "range";
 
   useEffect(() => {
     notifyNavbarTab(activeTab);
@@ -218,38 +316,16 @@ export function MatchesClient({
     };
   }, [filterDropdownOpen]);
 
-  const applyDefaultFilterDraft = useCallback(
-    (nextDefault: BirthYearMonthFilter | null) => {
-      setRangeStartYm("");
-      setRangeEndYm("");
-      if (nextDefault) {
-        setFilterMode("cutoff");
-        setCutoffDir(nextDefault.direction ?? "before");
-        setCutoffYm(nextDefault.cutoffYearMonth ?? "");
-      } else {
-        setFilterMode("all");
-        setCutoffYm("");
-      }
-    },
-    []
-  );
-
   const buildFilterQuery = useCallback(
-    (tab: MatchSectionTab, filter: BirthYearMonthFilter | "default") => {
+    (tab: MatchSectionTab, filter: BirthYearMonthFilter) => {
       const sp = new URLSearchParams();
       sp.set("tab", tab);
-      if (filter === "default" || filter.mode === "default") {
-        sp.set("filterMode", "default");
-      } else if (filter.mode === "all") {
-        sp.set("filterMode", "all");
-      } else if (filter.mode === "cutoff") {
-        sp.set("filterMode", "cutoff");
-        if (filter.direction) sp.set("cutoffDir", filter.direction);
-        if (filter.cutoffYearMonth) sp.set("cutoff", filter.cutoffYearMonth);
-      } else if (filter.mode === "range") {
+      if (filter.mode === "range") {
         sp.set("filterMode", "range");
         if (filter.startYearMonth) sp.set("start", filter.startYearMonth);
         if (filter.endYearMonth) sp.set("end", filter.endYearMonth);
+      } else {
+        sp.set("filterMode", "all");
       }
       return sp.toString();
     },
@@ -257,11 +333,7 @@ export function MatchesClient({
   );
 
   const fetchMatches = useCallback(
-    async (
-      tab: MatchSectionTab,
-      filter: BirthYearMonthFilter | "default",
-      options?: { isCustomOverride?: boolean }
-    ): Promise<boolean> => {
+    async (tab: MatchSectionTab, filter: BirthYearMonthFilter): Promise<boolean> => {
       setLoading(true);
       setErrorMessage("");
       try {
@@ -273,27 +345,16 @@ export function MatchesClient({
         if (!res.ok) {
           throw new Error(data?.error || "Unable to load matches.");
         }
-        const nextPrimaryId = data.primaryProfile?.profileId ?? null;
-        const primaryChanged = nextPrimaryId !== lastPrimaryProfileIdRef.current;
-        if (primaryChanged) {
-          lastPrimaryProfileIdRef.current = nextPrimaryId;
-          setFilterIsCustom(false);
-          applyDefaultFilterDraft(data.defaultFilter ?? null);
-        }
 
         setActiveTab(data.tab || tab);
         setPrimaryProfile(data.primaryProfile ?? null);
-        setDefaultFilter(data.defaultFilter ?? null);
-        setAppliedFilter(data.appliedFilter ?? { mode: "all" });
+        setAppliedFilter(
+          data.appliedFilter?.mode === "range" ? data.appliedFilter : { mode: "all" }
+        );
         setItems(data.items ?? []);
         setCounts({ ...EMPTY_COUNTS, ...(data.counts ?? {}) });
         setOwnProfilesCount(data.allOwnProfilesCount ?? 0);
         setFilterError(data.filterError || "");
-
-        const useCustom = !primaryChanged && (options?.isCustomOverride ?? filterIsCustom);
-        if (!useCustom && data.defaultFilter) {
-          applyDefaultFilterDraft(data.defaultFilter);
-        }
         return !data.filterError;
       } catch (err) {
         setErrorMessage((err as Error).message || "Unable to load matches.");
@@ -302,49 +363,38 @@ export function MatchesClient({
         setLoading(false);
       }
     },
-    [apiBasePath, applyDefaultFilterDraft, buildFilterQuery, filterIsCustom]
+    [apiBasePath, buildFilterQuery]
   );
 
-  // Sync tab, data, and dynamic default filter when SSR props change (e.g. navbar navigation
-  // or returning after switching Primary profile in My Profile).
+  // Sync tab & data when SSR props change (e.g. clicking Navbar options)
   useEffect(() => {
-    const nextPrimaryId = initialData.primaryProfile?.profileId ?? null;
-    const primaryChanged = nextPrimaryId !== lastPrimaryProfileIdRef.current;
-    if (primaryChanged) {
-      lastPrimaryProfileIdRef.current = nextPrimaryId;
-      setFilterIsCustom(false);
-    }
-
     setActiveTab(initialData.tab);
     setPrimaryProfile(initialData.primaryProfile);
-    setDefaultFilter(initialData.defaultFilter);
-    setAppliedFilter(initialData.appliedFilter);
+    setAppliedFilter(
+      initialData.appliedFilter.mode === "range"
+        ? initialData.appliedFilter
+        : { mode: "all" }
+    );
     setItems(initialData.items);
     setCounts({ ...EMPTY_COUNTS, ...initialData.counts });
     setOwnProfilesCount(initialData.allOwnProfilesCount);
     setFilterError(initialData.filterError || "");
     setModalProfileId(null);
-
-    if (primaryChanged || (!filterIsCustom && initialData.defaultFilter)) {
-      applyDefaultFilterDraft(initialData.defaultFilter);
-    }
+    setOpenModalWithContactExpanded(false);
+    setCustomRangeEnabled(initialData.appliedFilter.mode === "range");
+    setRangeStartYm(initialData.appliedFilter.startYearMonth ?? "");
+    setRangeEndYm(initialData.appliedFilter.endYearMonth ?? "");
     notifyNavbarTab(initialData.tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    initialData.tab,
-    initialData.items,
-    initialData.primaryProfile?.profileId,
-    initialData.defaultFilter?.cutoffYearMonth,
-    initialData.defaultFilter?.direction,
-  ]);
+  }, [initialData.tab, initialData.items, initialData.primaryProfile?.profileId]);
 
   const handleTabSelect = async (tab: MatchSectionTab) => {
-    setMobileMenuOpen(false);
     setStatusMessage("");
     setModalProfileId(null);
+    setOpenModalWithContactExpanded(false);
     setActiveTab(tab);
     notifyNavbarTab(tab);
-    await fetchMatches(tab, filterIsCustom ? appliedFilter : "default");
+    await fetchMatches(tab, appliedFilter);
   };
 
   const handleApplyFilter = async (e: React.FormEvent) => {
@@ -352,71 +402,109 @@ export function MatchesClient({
     setFilterError("");
     setStatusMessage("");
 
-    if (filterMode === "all") {
-      setFilterIsCustom(true);
-      const ok = await fetchMatches(activeTab, { mode: "all" }, { isCustomOverride: true });
-      if (ok) setFilterDropdownOpen(false);
+    if (!customRangeEnabled) {
+      const ok = await fetchMatches(activeTab, { mode: "all" });
+      if (ok) {
+        setRangeStartYm("");
+        setRangeEndYm("");
+        setFilterDropdownOpen(false);
+      }
       return;
     }
 
-    if (filterMode === "cutoff") {
-      if (!/^\d{4}-\d{2}$/.test(cutoffYm)) {
-        setFilterError("Please select a valid cutoff birth year and month.");
-        return;
-      }
-      const next: BirthYearMonthFilter = {
-        mode: "cutoff",
-        direction: cutoffDir,
-        cutoffYearMonth: cutoffYm,
-      };
-      setFilterIsCustom(true);
-      const ok = await fetchMatches(activeTab, next, { isCustomOverride: true });
-      if (ok) setFilterDropdownOpen(false);
+    if (!/^\d{4}-\d{2}$/.test(rangeStartYm) || !/^\d{4}-\d{2}$/.test(rangeEndYm)) {
+      setFilterError("Please select both a From and To birth year/month.");
+      return;
+    }
+    if (rangeStartYm > rangeEndYm) {
+      setFilterError("From year/month must be earlier than or equal to To year/month.");
+      return;
+    }
+    if (rangeStartYm > maxAllowedBirthYm || rangeEndYm > maxAllowedBirthYm) {
+      setFilterError(
+        `Birth year/month cannot be later than ${maxAllowedBirthYm} (minimum age 18).`
+      );
       return;
     }
 
-    if (filterMode === "range") {
-      if (!/^\d{4}-\d{2}$/.test(rangeStartYm) || !/^\d{4}-\d{2}$/.test(rangeEndYm)) {
-        setFilterError("Please select both a start and end year/month.");
-        return;
-      }
-      if (rangeStartYm > rangeEndYm) {
-        setFilterError(
-          "Start year/month must be earlier than or equal to the end year/month."
-        );
-        return;
-      }
-      const next: BirthYearMonthFilter = {
-        mode: "range",
-        startYearMonth: rangeStartYm,
-        endYearMonth: rangeEndYm,
-      };
-      setFilterIsCustom(true);
-      const ok = await fetchMatches(activeTab, next, { isCustomOverride: true });
-      if (ok) setFilterDropdownOpen(false);
-    }
-  };
-
-  const handleResetFilter = async () => {
-    setFilterError("");
-    setFilterIsCustom(false);
-    applyDefaultFilterDraft(defaultFilter);
-    const ok = await fetchMatches(activeTab, "default", { isCustomOverride: false });
+    const next: BirthYearMonthFilter = {
+      mode: "range",
+      startYearMonth: rangeStartYm,
+      endYearMonth: rangeEndYm,
+    };
+    const ok = await fetchMatches(activeTab, next);
     if (ok) setFilterDropdownOpen(false);
   };
 
-  const handleAction = async (
+  const handleShowAllFilter = async () => {
+    setFilterError("");
+    setCustomRangeEnabled(false);
+    setRangeStartYm("");
+    setRangeEndYm("");
+    const ok = await fetchMatches(activeTab, { mode: "all" });
+    if (ok) setFilterDropdownOpen(false);
+  };
+
+  const requestAllianceAction = (
     action: AllianceActionType,
     targetProfile: CandidateProfileCardDto,
     options?: { openModalAfterContact?: boolean }
   ) => {
-    if (!primaryProfile || busyKey) return;
-    const key = `${action}:${targetProfile.profileId}`;
-    setBusyKey(key);
+    if (!primaryProfile || confirmBusy) return;
+    setConfirmError("");
+    setPendingConfirm(
+      buildConfirmDescriptor(action, targetProfile, options?.openModalAfterContact)
+    );
+  };
+
+  const requestDeletePrivateProfile = (profile: CandidateProfileCardDto) => {
+    if (confirmBusy || !profileStatusCsrfToken) return;
+    setConfirmError("");
+    setPendingConfirm({
+      kind: "delete_private",
+      profile,
+      title: "Delete Private Profile?",
+      message: `Permanently delete your private profile "${profile.fullName}"? This action cannot be undone.`,
+      confirmLabel: "Confirm Delete",
+      variant: "danger",
+    });
+  };
+
+  const executePendingConfirm = async () => {
+    if (!pendingConfirm || confirmBusy) return;
+    setConfirmBusy(true);
+    setConfirmError("");
     setErrorMessage("");
     setStatusMessage("");
 
     try {
+      if (pendingConfirm.kind === "delete_private") {
+        const res = await fetch(
+          `${apiBasePath}/seekers/${encodeURIComponent(pendingConfirm.profile.profileId)}`,
+          {
+            method: "DELETE",
+            headers: {
+              "x-csrf-token": profileStatusCsrfToken || "",
+            },
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Unable to delete private profile.");
+        }
+        const deletedName = pendingConfirm.profile.fullName;
+        setPendingConfirm(null);
+        setModalProfileId(null);
+        setStatusMessage(`Private profile "${deletedName}" deleted.`);
+        await fetchMatches(activeTab, appliedFilter);
+        return;
+      }
+
+      if (!primaryProfile) {
+        throw new Error("No active primary profile found.");
+      }
+
+      const { action, profile: targetProfile, openModalAfterContact } = pendingConfirm;
       const res = await fetch(`${apiBasePath}/alliances/action`, {
         method: "POST",
         headers: {
@@ -445,56 +533,24 @@ export function MatchesClient({
         UNHIDE: `${targetProfile.fullName} restored from Hidden Profiles.`,
         CONTACT: `Contact recorded for ${targetProfile.fullName}.`,
       };
+
+      setPendingConfirm(null);
       setStatusMessage(actionFeedback[action]);
 
       if (action === "HIDE" || action === "UNHIDE") {
         setModalProfileId(null);
       }
 
-      await fetchMatches(activeTab, filterIsCustom ? appliedFilter : "default");
+      await fetchMatches(activeTab, appliedFilter);
 
-      if (action === "CONTACT" && options?.openModalAfterContact) {
+      if (action === "CONTACT" && openModalAfterContact) {
+        setOpenModalWithContactExpanded(true);
         setModalProfileId(targetProfile.profileId);
       }
     } catch (err) {
-      setErrorMessage((err as Error).message || "Unable to complete action.");
+      setConfirmError((err as Error).message || "Unable to complete action.");
     } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleDeletePrivateProfile = async (profile: CandidateProfileCardDto) => {
-    if (busyKey || !profileStatusCsrfToken) return;
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(`Delete private profile "${profile.fullName}"?`)
-    ) {
-      return;
-    }
-    setBusyKey(`DELETE:${profile.profileId}`);
-    setErrorMessage("");
-    setStatusMessage("");
-    try {
-      const res = await fetch(
-        `${apiBasePath}/seekers/${encodeURIComponent(profile.profileId)}`,
-        {
-          method: "DELETE",
-          headers: {
-            "x-csrf-token": profileStatusCsrfToken,
-          },
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to delete private profile.");
-      }
-      setModalProfileId(null);
-      setStatusMessage(`Private profile "${profile.fullName}" deleted.`);
-      await fetchMatches(activeTab, filterIsCustom ? appliedFilter : "default");
-    } catch (err) {
-      setErrorMessage((err as Error).message || "Unable to delete private profile.");
-    } finally {
-      setBusyKey(null);
+      setConfirmBusy(false);
     }
   };
 
@@ -519,8 +575,6 @@ export function MatchesClient({
 
   const isMatchesTabSection =
     activeTab === "open" || activeTab === "received" || activeTab === "sent";
-  const currentTabMeta =
-    MATCH_TABS.find((t) => t.id === activeTab) || MATCH_TABS[0]!;
   const currentSectionMeta = SECTION_META[activeTab];
 
   const modalItem = modalProfileId
@@ -532,7 +586,6 @@ export function MatchesClient({
     isLinked: boolean,
     contactEnabled: boolean,
     isContacted: boolean,
-    isBusy: boolean,
     context: "open" | "saved" | "hidden"
   ) => {
     if (isLinked) {
@@ -554,8 +607,10 @@ export function MatchesClient({
             <button
               type="button"
               className={styles.actionBtnPrimary}
-              disabled={isBusy}
-              onClick={() => handleAction("CONTACT", profile, { openModalAfterContact: true })}
+              disabled={confirmBusy}
+              onClick={() =>
+                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
+              }
             >
               <PhoneCall size={14} aria-hidden="true" />
               Contact
@@ -569,8 +624,8 @@ export function MatchesClient({
         <button
           type="button"
           className={styles.actionBtnPrimary}
-          disabled={isBusy}
-          onClick={() => handleAction("SEND_INTEREST", profile)}
+          disabled={confirmBusy}
+          onClick={() => requestAllianceAction("SEND_INTEREST", profile)}
         >
           <Heart size={14} aria-hidden="true" />
           Send Interest
@@ -596,8 +651,10 @@ export function MatchesClient({
         <button
           type="button"
           className={styles.actionBtnPrimary}
-          disabled={isBusy}
-          onClick={() => handleAction("CONTACT", profile, { openModalAfterContact: true })}
+          disabled={confirmBusy}
+          onClick={() =>
+            requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
+          }
         >
           <PhoneCall size={14} aria-hidden="true" />
           Contact
@@ -624,7 +681,6 @@ export function MatchesClient({
     const interestState = alliance?.interestState ?? "NONE";
     const contactEnabled = Boolean(alliance?.contactEnabled || interestState === "ACCEPTED");
     const isContacted = Boolean(alliance?.contacted);
-    const isBusy = Boolean(busyKey);
 
     if (isPrivate) {
       return (
@@ -639,8 +695,8 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnDanger}
-            disabled={isBusy}
-            onClick={() => handleDeletePrivateProfile(profile)}
+            disabled={confirmBusy}
+            onClick={() => requestDeletePrivateProfile(profile)}
           >
             <Trash2 size={14} aria-hidden="true" />
             Delete
@@ -655,8 +711,8 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnPrimary}
-            disabled={isBusy}
-            onClick={() => handleAction("UNHIDE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("UNHIDE", profile)}
             data-testid="unhide-profile-btn"
           >
             <Eye size={14} aria-hidden="true" />
@@ -667,7 +723,6 @@ export function MatchesClient({
             isLinked,
             contactEnabled,
             isContacted,
-            isBusy,
             "hidden"
           )}
         </>
@@ -682,19 +737,18 @@ export function MatchesClient({
             isLinked,
             contactEnabled,
             isContacted,
-            isBusy,
             "open"
           )}
           <button
             type="button"
             className={styles.actionBtnSecondary}
-            disabled={isBusy}
-            onClick={() => handleAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
           >
             {isSaved ? (
               <>
                 <BookmarkCheck size={14} aria-hidden="true" />
-                Unsave
+                Remove from Saved
               </>
             ) : (
               <>
@@ -706,8 +760,8 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnDanger}
-            disabled={isBusy}
-            onClick={() => handleAction("HIDE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("HIDE", profile)}
           >
             <EyeOff size={14} aria-hidden="true" />
             Hide
@@ -728,8 +782,8 @@ export function MatchesClient({
             <button
               type="button"
               className={styles.actionBtnSuccess}
-              disabled={isBusy}
-              onClick={() => handleAction("ACCEPT_INTEREST", profile)}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("ACCEPT_INTEREST", profile)}
             >
               <Check size={14} aria-hidden="true" />
               Accept Interest
@@ -739,8 +793,10 @@ export function MatchesClient({
             <button
               type="button"
               className={styles.actionBtnPrimary}
-              disabled={isBusy}
-              onClick={() => handleAction("CONTACT", profile, { openModalAfterContact: true })}
+              disabled={confirmBusy}
+              onClick={() =>
+                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
+              }
             >
               <PhoneCall size={14} aria-hidden="true" />
               Contact
@@ -749,13 +805,13 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnSecondary}
-            disabled={isBusy}
-            onClick={() => handleAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
           >
             {isSaved ? (
               <>
                 <BookmarkCheck size={14} aria-hidden="true" />
-                Unsave
+                Remove from Saved
               </>
             ) : (
               <>
@@ -767,8 +823,8 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnDanger}
-            disabled={isBusy}
-            onClick={() => handleAction("HIDE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("HIDE", profile)}
           >
             <EyeOff size={14} aria-hidden="true" />
             Hide
@@ -784,8 +840,8 @@ export function MatchesClient({
             <button
               type="button"
               className={styles.actionBtnDanger}
-              disabled={isBusy}
-              onClick={() => handleAction("CANCEL_INTEREST", profile)}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("CANCEL_INTEREST", profile)}
             >
               <XCircle size={14} aria-hidden="true" />
               Cancel Interest
@@ -794,13 +850,13 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnSecondary}
-            disabled={isBusy}
-            onClick={() => handleAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
           >
             {isSaved ? (
               <>
                 <BookmarkCheck size={14} aria-hidden="true" />
-                Unsave
+                Remove from Saved
               </>
             ) : (
               <>
@@ -822,13 +878,15 @@ export function MatchesClient({
             <button
               type="button"
               className={styles.actionBtnPrimary}
-              disabled={isBusy || !contactEnabled}
+              disabled={confirmBusy || !contactEnabled}
               title={
                 contactEnabled
                   ? "Mark contact initiated"
                   : "Contact is enabled after interest is accepted"
               }
-              onClick={() => handleAction("CONTACT", profile, { openModalAfterContact: true })}
+              onClick={() =>
+                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
+              }
             >
               <PhoneCall size={14} aria-hidden="true" />
               Contact
@@ -847,15 +905,14 @@ export function MatchesClient({
                 isLinked,
                 contactEnabled,
                 isContacted,
-                isBusy,
                 "saved"
               )
             : null}
           <button
             type="button"
             className={styles.actionBtnSecondary}
-            disabled={isBusy}
-            onClick={() => handleAction("UNSAVE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("UNSAVE", profile)}
           >
             <BookmarkCheck size={14} aria-hidden="true" />
             Remove from Saved
@@ -863,8 +920,8 @@ export function MatchesClient({
           <button
             type="button"
             className={styles.actionBtnDanger}
-            disabled={isBusy}
-            onClick={() => handleAction("HIDE", profile)}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("HIDE", profile)}
           >
             <EyeOff size={14} aria-hidden="true" />
             Hide
@@ -873,7 +930,7 @@ export function MatchesClient({
       );
     }
 
-    // Contacted: Contacted is strictly a non-clickable status badge!
+    // Contacted: non-clickable status badge
     return (
       <>
         <span
@@ -888,13 +945,13 @@ export function MatchesClient({
         <button
           type="button"
           className={styles.actionBtnSecondary}
-          disabled={isBusy}
-          onClick={() => handleAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+          disabled={confirmBusy}
+          onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
         >
           {isSaved ? (
             <>
               <BookmarkCheck size={14} aria-hidden="true" />
-              Unsave
+              Remove from Saved
             </>
           ) : (
             <>
@@ -906,8 +963,8 @@ export function MatchesClient({
         <button
           type="button"
           className={styles.actionBtnDanger}
-          disabled={isBusy}
-          onClick={() => handleAction("HIDE", profile)}
+          disabled={confirmBusy}
+          onClick={() => requestAllianceAction("HIDE", profile)}
         >
           <EyeOff size={14} aria-hidden="true" />
           Hide
@@ -921,72 +978,29 @@ export function MatchesClient({
   return (
     <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
       {isMatchesTabSection ? (
-        <>
-          {/* Matches page tabs: strictly Open Profiles | Received Interests | Sent Interest */}
-          <nav className={styles.tabBarDesktop} aria-label="Matches sections">
-            {MATCH_TABS.map((t) => {
-              const isActive = t.id === activeTab;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`${styles.tabLink} ${isActive ? styles.tabLinkActive : ""}`}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={() => handleTabSelect(t.id)}
-                >
-                  <span>
-                    {t.firstWord}
-                    {t.secondWord ? (
-                      <span className={styles.tabSecondWord}> {t.secondWord}</span>
-                    ) : null}
-                  </span>
-                  <span className={styles.tabCount}>{counts[t.id]}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Narrow mobile dropdown displaying strictly the 3 Matches tabs */}
-          <div className={styles.tabDropdownMobile}>
-            <button
-              type="button"
-              className={styles.tabDropdownButton}
-              aria-expanded={mobileMenuOpen}
-              aria-haspopup="menu"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              data-testid="matches-mobile-dropdown-btn"
-            >
-              <span>
-                {currentTabMeta.fullLabel} ({counts[currentTabMeta.id]})
-              </span>
-              <ChevronDown size={17} aria-hidden="true" />
-            </button>
-
-            {mobileMenuOpen && (
-              <div className={styles.tabDropdownMenu} role="menu" aria-label="Matches options">
-                {MATCH_TABS.map((t) => {
-                  const isActive = t.id === activeTab;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      role="menuitem"
-                      className={`${styles.tabDropdownOption} ${
-                        isActive ? styles.tabDropdownOptionActive : ""
-                      }`}
-                      onClick={() => handleTabSelect(t.id)}
-                    >
-                      <span>{t.fullLabel}</span>
-                      <span>{counts[t.id]}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </>
+        /* Permanently displayed 3-tab Matches row: Open | Received | Sent (NEVER a dropdown) */
+        <nav
+          className={styles.tabBarAlwaysVisible}
+          aria-label="Matches sections"
+          data-testid="matches-tabs-row"
+        >
+          {MATCH_TABS.map((t) => {
+            const isActive = t.id === activeTab;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`${styles.tabLink} ${isActive ? styles.tabLinkActive : ""}`}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => handleTabSelect(t.id)}
+              >
+                <span>{t.label}</span>
+                <span className={styles.tabCount}>{counts[t.id]}</span>
+              </button>
+            );
+          })}
+        </nav>
       ) : (
-        /* Standalone section header for Contacted, Saved Profiles, and Hidden Profiles */
         <div className={styles.standaloneHeader} data-testid={`section-header-${activeTab}`}>
           <div className={styles.standaloneHeaderLeft}>
             <div className={styles.standaloneIconWrap} aria-hidden="true">
@@ -1009,31 +1023,30 @@ export function MatchesClient({
         </div>
       )}
 
-      {/* Compact Listing Toolbar: Filter dropdown (omitted on Hidden so all hidden items stay findable) + Add Private Profile */}
+      {/* Compact Listing Toolbar: Show All / Custom Range Filter dropdown + Add Private Profile */}
       {activeTab !== "hidden" && (
         <div className={styles.listingToolbar}>
           <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
             <button
               type="button"
               className={`${styles.filterToggleButton} ${
-                filterIsCustom ? styles.filterToggleButtonActive : ""
+                isCustomRangeActive ? styles.filterToggleButtonActive : ""
               }`}
               aria-expanded={filterDropdownOpen}
               aria-controls="matches-filter-popover"
               data-testid="matches-filter-btn"
-              data-filter-active={filterIsCustom ? "true" : "false"}
+              data-filter-active={isCustomRangeActive ? "true" : "false"}
               onClick={() => setFilterDropdownOpen((prev) => !prev)}
             >
               <Filter size={15} aria-hidden="true" />
               <span>Filter</span>
-              {filterIsCustom && (
+              {isCustomRangeActive && (
                 <span className={styles.activeFilterDot} aria-hidden="true" />
               )}
             </button>
 
-            <span className={styles.activeFilterSummary}>
+            <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
               {describeBirthFilter(appliedFilter)}
-              {filterIsCustom ? " (custom)" : ""}
             </span>
 
             {filterDropdownOpen && (
@@ -1058,86 +1071,50 @@ export function MatchesClient({
                   </button>
                 </div>
 
-                <div className={styles.filterFieldsStack}>
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="match-filter-mode">
-                      Mode
-                    </label>
-                    <select
-                      id="match-filter-mode"
-                      className={styles.filterSelect}
-                      value={filterMode}
-                      onChange={(e) => {
-                        setFilterMode(e.target.value as BirthFilterMode);
-                        setFilterError("");
-                      }}
-                    >
-                      <option value="cutoff">Cutoff (Before / After)</option>
-                      <option value="range">Custom Range</option>
-                      <option value="all">Show All</option>
-                    </select>
+                <label className={styles.checkboxRow} htmlFor="match-custom-range-toggle">
+                  <input
+                    id="match-custom-range-toggle"
+                    type="checkbox"
+                    checked={customRangeEnabled}
+                    onChange={(e) => {
+                      setCustomRangeEnabled(e.target.checked);
+                      setFilterError("");
+                    }}
+                    data-testid="custom-range-checkbox"
+                  />
+                  <span>Custom Range</span>
+                </label>
+
+                {customRangeEnabled && (
+                  <div className={styles.filterRowPair} data-testid="custom-range-pickers">
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-range-start">
+                        From (inclusive)
+                      </label>
+                      <input
+                        id="match-range-start"
+                        type="month"
+                        max={maxAllowedBirthYm}
+                        className={styles.filterInput}
+                        value={rangeStartYm}
+                        onChange={(e) => setRangeStartYm(e.target.value)}
+                      />
+                    </div>
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="match-range-end">
+                        To (inclusive)
+                      </label>
+                      <input
+                        id="match-range-end"
+                        type="month"
+                        max={maxAllowedBirthYm}
+                        className={styles.filterInput}
+                        value={rangeEndYm}
+                        onChange={(e) => setRangeEndYm(e.target.value)}
+                      />
+                    </div>
                   </div>
-
-                  {filterMode === "cutoff" && (
-                    <div className={styles.filterRowPair}>
-                      <div className={styles.filterField}>
-                        <label className={styles.filterLabel} htmlFor="match-cutoff-dir">
-                          Condition
-                        </label>
-                        <select
-                          id="match-cutoff-dir"
-                          className={styles.filterSelect}
-                          value={cutoffDir}
-                          onChange={(e) => setCutoffDir(e.target.value as CutoffDirection)}
-                        >
-                          <option value="before">Born before</option>
-                          <option value="after">Born after</option>
-                        </select>
-                      </div>
-                      <div className={styles.filterField}>
-                        <label className={styles.filterLabel} htmlFor="match-cutoff-ym">
-                          Year / Month
-                        </label>
-                        <input
-                          id="match-cutoff-ym"
-                          type="month"
-                          className={styles.filterInput}
-                          value={cutoffYm}
-                          onChange={(e) => setCutoffYm(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {filterMode === "range" && (
-                    <div className={styles.filterRowPair}>
-                      <div className={styles.filterField}>
-                        <label className={styles.filterLabel} htmlFor="match-range-start">
-                          From (inclusive)
-                        </label>
-                        <input
-                          id="match-range-start"
-                          type="month"
-                          className={styles.filterInput}
-                          value={rangeStartYm}
-                          onChange={(e) => setRangeStartYm(e.target.value)}
-                        />
-                      </div>
-                      <div className={styles.filterField}>
-                        <label className={styles.filterLabel} htmlFor="match-range-end">
-                          To (inclusive)
-                        </label>
-                        <input
-                          id="match-range-end"
-                          type="month"
-                          className={styles.filterInput}
-                          value={rangeEndYm}
-                          onChange={(e) => setRangeEndYm(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
+                )}
 
                 {filterError && (
                   <p className={styles.filterError} role="alert">
@@ -1150,15 +1127,16 @@ export function MatchesClient({
                     type="button"
                     className={styles.filterBtnSecondary}
                     disabled={loading}
-                    onClick={handleResetFilter}
+                    onClick={handleShowAllFilter}
+                    data-testid="filter-show-all-btn"
                   >
-                    <RotateCcw size={13} aria-hidden="true" />
-                    Reset to Default
+                    Show All
                   </button>
                   <button
                     type="submit"
                     className={styles.filterBtnPrimary}
                     disabled={loading}
+                    data-testid="filter-apply-btn"
                   >
                     Apply Filter
                   </button>
@@ -1237,12 +1215,12 @@ export function MatchesClient({
           <h2 className={styles.emptyTitle}>No profiles in {currentSectionMeta.title}</h2>
           <p style={{ margin: 0, maxWidth: "460px" }}>
             {activeTab === "saved"
-              ? "Save profiles from Open Profiles or click Add Private Profile to keep personal candidate notes visible only to you."
+              ? "Save profiles from Open or click Add Private Profile to keep personal candidate notes visible only to you."
               : activeTab === "hidden"
-                ? "Profiles you hide from Open Profiles or Saved will appear here. Only you can see your hidden profiles, and you can restore them anytime with Unhide."
+                ? "Profiles you hide from Open or Saved will appear here. Only you can see your hidden profiles, and you can restore them anytime with Unhide."
                 : activeTab === "contacted"
                   ? "Profiles you contact through an accepted interest or available contact details will appear here."
-                  : "Try adjusting or resetting your birth year/month filter, or check another Matches section."}
+                  : "Try adjusting your birth year/month filter or click Show All to view all eligible profiles."}
           </p>
           {activeTab === "saved" ? (
             <Link href={privateProfileHref} className={styles.primaryLinkBtn}>
@@ -1267,19 +1245,27 @@ export function MatchesClient({
               profile={item.profile}
               hideInlineDetails={true}
               showProfileTypeBadge={true}
-              onNameClick={(clickedProfile) => setModalProfileId(clickedProfile.profileId)}
+              showStatusBadge={true}
+              onNameClick={(clickedProfile) => {
+                setOpenModalWithContactExpanded(false);
+                setModalProfileId(clickedProfile.profileId);
+              }}
               actions={renderSectionActions(item)}
             />
           ))}
         </div>
       )}
 
-      {/* Shared Profile View Modal (consistent across all 6 sections) */}
+      {/* Shared 6-Row Profile View Modal */}
       <ProfileViewModal
         profile={modalItem?.profile ?? null}
-        onClose={() => setModalProfileId(null)}
+        onClose={() => {
+          setModalProfileId(null);
+          setOpenModalWithContactExpanded(false);
+        }}
         showStatusBadge={true}
         showLinkageBadge={!modalItem?.isPrivateProfile}
+        defaultContactOpen={openModalWithContactExpanded}
         actions={modalItem ? renderSectionActions(modalItem) : undefined}
         expandedFooter={
           modalItem?.alliance ? (
@@ -1291,6 +1277,27 @@ export function MatchesClient({
             />
           ) : undefined
         }
+        key={modalItem ? `${modalItem.profile.profileId}-${openModalWithContactExpanded ? "c1" : "c0"}` : "modal-closed"}
+      />
+
+      {/* Global Reusable In-App Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || "Confirm Action"}
+        message={pendingConfirm?.message || ""}
+        confirmLabel={pendingConfirm?.confirmLabel || "Confirm"}
+        cancelLabel="Cancel"
+        variant={pendingConfirm?.variant || "primary"}
+        busy={confirmBusy}
+        errorMessage={confirmError}
+        onConfirm={executePendingConfirm}
+        onCancel={() => {
+          if (!confirmBusy) {
+            setPendingConfirm(null);
+            setConfirmError("");
+          }
+        }}
+        testId="matches-action-confirm-modal"
       />
     </div>
   );

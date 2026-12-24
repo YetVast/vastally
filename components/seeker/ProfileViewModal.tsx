@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { X } from "lucide-react";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import { SeekerProfileView } from "./SeekerProfileView";
 import styles from "./ProfileViewModal.module.css";
@@ -13,12 +12,13 @@ interface ProfileViewModalProps {
   expandedFooter?: React.ReactNode;
   showStatusBadge?: boolean;
   showLinkageBadge?: boolean;
+  defaultContactOpen?: boolean;
 }
 
 /**
  * Shared accessible modal wrapping `SeekerProfileView` in `variant="modal"`.
- * Reused consistently across Open Profiles, Received Interests, Sent Interest,
- * Contacted, Saved, and Hidden Profiles.
+ * No separate "Profile View" heading row — Row 1 is the sticky Profile Identity header
+ * containing name, Bride/Groom badge, status badge, birth year/month badge, and Close button.
  */
 export function ProfileViewModal({
   profile,
@@ -27,6 +27,7 @@ export function ProfileViewModal({
   expandedFooter,
   showStatusBadge = true,
   showLinkageBadge = true,
+  defaultContactOpen = false,
 }: ProfileViewModalProps) {
   useEffect(() => {
     if (!profile) return;
@@ -56,32 +57,18 @@ export function ProfileViewModal({
       onClick={onClose}
     >
       <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.header}>
-          <span className={styles.headerTitle}>Profile View</span>
-          <button
-            type="button"
-            className={styles.closeBtn}
-            onClick={onClose}
-            aria-label="Close profile view"
-            data-testid="profile-view-modal-close"
-          >
-            <X size={16} aria-hidden="true" />
-            <span>Close</span>
-          </button>
-        </div>
-
-        <div className={styles.scrollBody}>
-          <SeekerProfileView
-            profile={profile}
-            variant="modal"
-            showProfileTypeBadge={true}
-            showStatusBadge={showStatusBadge}
-            showLinkageBadge={showLinkageBadge}
-            actions={actions}
-            expandedFooter={expandedFooter}
-            testId={`profile-modal-content-${profile.profileId}`}
-          />
-        </div>
+        <SeekerProfileView
+          profile={profile}
+          variant="modal"
+          onClose={onClose}
+          showProfileTypeBadge={true}
+          showStatusBadge={showStatusBadge}
+          showLinkageBadge={showLinkageBadge}
+          defaultContactOpen={defaultContactOpen}
+          actions={actions}
+          expandedFooter={expandedFooter}
+          testId={`profile-modal-content-${profile.profileId}`}
+        />
       </div>
     </div>
   );

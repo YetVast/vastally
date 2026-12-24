@@ -35,6 +35,12 @@ import { POST as allianceActionPost } from "@/app/api/units/[unitSlug]/alliances
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { buildProfilePhotoFileName } from "@/lib/seeker/file-validation";
+import {
+  getMaxSelectableBirthYearMonth,
+  validateBirthYearMonthFilter,
+} from "@/lib/seeker/match-filters";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
@@ -303,11 +309,8 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     );
     expect(openRes.status).toBe(200);
     const openData = await openRes.json();
-    expect(openData.defaultFilter).toEqual({
-      mode: "cutoff",
-      direction: "after",
-      cutoffYearMonth: "1991-01",
-    });
+    expect(openData.defaultFilter).toEqual({ mode: "all" });
+    expect(openData.appliedFilter).toEqual({ mode: "all" });
     expect(openData.items).toHaveLength(3);
 
     const byId = new Map<string, typeof openData.items[0]>(
@@ -457,18 +460,31 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       )
     ).toBe(true);
 
-    // 11. Shared ProfileViewModal renders Identity, Photos, expandable Bio-Data, and Contact actions (incl. mailto!)
+    // 11. Shared 6-Row ProfileViewModal renders sticky identity header (no separate "Profile View" heading),
+    //     centered empty photo state, Row 3 Options, Row 4 Contact, Row 5 More Details, Row 6 Private Notes and Activity
     const modalHtml = renderToStaticMarkup(
       React.createElement(ProfileViewModal, {
         profile: contactBody.targetProfile,
         onClose: () => {},
+        defaultContactOpen: true,
         actions: React.createElement("button", { type: "button" }, "Save"),
       })
     );
     expect(modalHtml).toContain('data-testid="profile-view-modal"');
+    expect(modalHtml).not.toContain(">Profile View<");
     expect(modalHtml).toContain('data-testid="profile-view-row-identity"');
+    expect(modalHtml).toContain('data-testid="profile-view-modal-close"');
     expect(modalHtml).toContain('data-testid="profile-view-row-photos"');
-    expect(modalHtml).toContain('data-testid="profile-view-details-panel"');
+    expect(modalHtml).toContain('data-testid="photos-empty-centered"');
+    expect(modalHtml).toContain("No photos added yet.");
+    expect(modalHtml).toContain('data-testid="profile-view-row-options"');
+    expect(modalHtml).toContain('data-testid="profile-option-notes-btn"');
+    expect(modalHtml).toContain('data-testid="profile-option-contact-btn"');
+    expect(modalHtml).toContain('data-testid="profile-view-row-contact"');
+    expect(modalHtml).toContain('data-testid="profile-contact-details-panel"');
+    expect(modalHtml).toContain('data-testid="profile-view-row-details"');
+    expect(modalHtml).toContain('data-testid="profile-view-row-notes"');
+    expect(modalHtml).toContain("Private Notes and Activity");
     expect(modalHtml).toContain('data-testid="profile-unlinked-badge"');
     expect(modalHtml).toContain('href="tel:+919876543210"');
     expect(modalHtml).toContain('href="https://wa.me/919876543210"');
@@ -479,5 +495,70 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       React.createElement(ContactActionLinks, { value: "family@example.com", label: "Email" })
     );
     expect(emailLinks).toContain('href="mailto:family%40example.com"');
+
+    // Photo naming helper: `<profileId>_photo<index>.<extension>`
+    expect(
+      buildProfilePhotoFileName({
+        profileId: "ANANYAK1997Mar140642A",
+        photoIndex: 1,
+        originalFileName: "portrait.JPG",
+        mimeType: "image/jpeg",
+      })
+    ).toBe("ANANYAK1997Mar140642A_photo1.jpg");
+    expect(
+      buildProfilePhotoFileName({
+        profileId: "ANANYAK1997Mar140642A",
+        photoIndex: 2,
+        originalFileName: "second.png",
+        mimeType: "image/png",
+      })
+    ).toBe("ANANYAK1997Mar140642A_photo2.png");
+    expect(
+      buildProfilePhotoFileName({
+        profileId: "ANANYAK1997Mar140642A",
+        photoIndex: 3,
+        originalFileName: "third.webp",
+        mimeType: "image/webp",
+      })
+    ).toBe("ANANYAK1997Mar140642A_photo3.webp");
+
+    // Dynamic 18-year max birth month calculation & server-side enforcement
+    const dec2026 = new Date(Date.UTC(2026, 11, 24));
+    expect(getMaxSelectableBirthYearMonth(dec2026)).toBe("2008-12");
+    expect(
+      validateBirthYearMonthFilter(
+        { mode: "range", startYearMonth: "1995-01", endYearMonth: "2009-01" },
+        { mode: "all" },
+        dec2026
+      ).valid
+    ).toBe(false);
+    expect(
+      validateBirthYearMonthFilter(
+        { mode: "range", startYearMonth: "1995-01", endYearMonth: "2008-12" },
+        { mode: "all" },
+        dec2026
+      ).valid
+    ).toBe(true);
+
+    // Reusable ConfirmModal renders Hide Profile? copy & Cancel / Hide Profile actions
+    const hideConfirmHtml = renderToStaticMarkup(
+      React.createElement(ConfirmModal, {
+        open: true,
+        title: "Hide Profile?",
+        message:
+          "This profile will be removed from your Open Profiles and moved to Hidden Profiles. You can restore it later.",
+        confirmLabel: "Hide Profile",
+        variant: "danger",
+        onConfirm: () => {},
+        onCancel: () => {},
+      })
+    );
+    expect(hideConfirmHtml).toContain("Hide Profile?");
+    expect(hideConfirmHtml).toContain(
+      "This profile will be removed from your Open Profiles and moved to Hidden Profiles. You can restore it later."
+    );
+    expect(hideConfirmHtml).toContain("Cancel");
+    expect(hideConfirmHtml).toContain("Hide Profile");
+    expect(hideConfirmHtml).toContain('role="alertdialog"');
   });
 });

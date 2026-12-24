@@ -122,6 +122,34 @@ export function buildStoredSeekerFileName(params: {
 }
 
 /**
+ * Formats a predictable profile photo filename matching:
+ *   `<profileId>_photo<index>.<extension>`
+ * e.g. `ANANYAK1997Mar140642A_photo1.jpg`
+ */
+export function buildProfilePhotoFileName(params: {
+  profileId: string;
+  photoIndex: number;
+  originalFileName: string;
+  mimeType: string;
+}): string {
+  const safeProfileId = params.profileId
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeIndex = Math.max(1, Math.floor(params.photoIndex));
+  const rawExt = extractFileExtension(params.originalFileName);
+  const canonicalMime = normalizeUploadMimeType(params.mimeType);
+  const fallbackExt =
+    canonicalMime === "image/png"
+      ? ".png"
+      : canonicalMime === "image/webp"
+        ? ".webp"
+        : ".jpg";
+  const ext =
+    ALLOWED_EXT_SET.has(rawExt) && rawExt !== ".pdf" ? rawExt : fallbackExt;
+  return `${safeProfileId || "profile"}_photo${safeIndex}${ext}`;
+}
+
+/**
  * Inspects binary magic bytes to verify actual file signature matches the declared MIME type.
  */
 export function hasValidSeekerUploadMagicBytes(

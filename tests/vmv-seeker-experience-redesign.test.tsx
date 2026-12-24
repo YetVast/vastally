@@ -434,27 +434,31 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       profileType: "GROOM",
       dateOfBirth: "1993-06-28",
     });
-    expect(groomDefault).toEqual({
+    // Default filter is always Show All (no automatic Born Before / Born After cutoff)
+    expect(groomDefault).toEqual({ mode: "all" });
+
+    const explicitAfter: Parameters<typeof matchesBirthYearMonthFilter>[1] = {
       mode: "cutoff",
       direction: "after",
       cutoffYearMonth: "1993-06",
-    });
-    // Day ignored: 1993-06-30 is same year-month -> excluded by exclusive "after"
-    expect(matchesBirthYearMonthFilter("1993-06-30", groomDefault!)).toBe(false);
-    expect(matchesBirthYearMonthFilter("1993-07-01", groomDefault!)).toBe(true);
-    expect(matchesBirthYearMonthFilter("1993-05-31", groomDefault!)).toBe(false);
+    };
+    expect(matchesBirthYearMonthFilter("1993-06-30", explicitAfter)).toBe(false);
+    expect(matchesBirthYearMonthFilter("1993-07-01", explicitAfter)).toBe(true);
+    expect(matchesBirthYearMonthFilter("1993-05-31", explicitAfter)).toBe(false);
 
     const brideDefault = deriveDefaultBirthFilter({
       profileType: "BRIDE",
       dateOfBirth: "1995-03-02",
     });
-    expect(brideDefault).toEqual({
+    expect(brideDefault).toEqual({ mode: "all" });
+
+    const explicitBefore: Parameters<typeof matchesBirthYearMonthFilter>[1] = {
       mode: "cutoff",
       direction: "before",
       cutoffYearMonth: "1995-03",
-    });
-    expect(matchesBirthYearMonthFilter("1995-03-01", brideDefault!)).toBe(false);
-    expect(matchesBirthYearMonthFilter("1995-02-28", brideDefault!)).toBe(true);
+    };
+    expect(matchesBirthYearMonthFilter("1995-03-01", explicitBefore)).toBe(false);
+    expect(matchesBirthYearMonthFilter("1995-02-28", explicitBefore)).toBe(true);
 
     // Inverted range rejected
     const badRange = validateBirthYearMonthFilter(
@@ -534,8 +538,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       { unit: unitAlpha }
     );
 
-    // Default Open Matches for Groom son (1993-06): strictly AFTER 1993-06 -> only Riya (1995-04)!
-    // Kavya (own account!) excluded; Neha (1993-06 same month) excluded; Meera (1992-11 before) excluded!
+    // Default Open Matches is Show All -> returns all 3 external brides (Meera, Neha, Riya), excluding own daughter Kavya!
     await bindSeeker(fatherAccount, unitAlpha);
     const openDefaultRes = await matchesGet(
       new NextRequest(`${APP_ORIGIN}/api/units/alpha/matches?tab=open&filterMode=default`),
@@ -543,14 +546,11 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     const openDefault = await openDefaultRes.json();
     expect(openDefault.primaryProfile.profileId).toBe(son.seekerUniqueId);
-    expect(openDefault.defaultFilter).toEqual({
-      mode: "cutoff",
-      direction: "after",
-      cutoffYearMonth: "1993-06",
-    });
-    expect(openDefault.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual([
-      youngerBride.seekerUniqueId,
-    ]);
+    expect(openDefault.defaultFilter).toEqual({ mode: "all" });
+    expect(openDefault.appliedFilter).toEqual({ mode: "all" });
+    expect(openDefault.items.map((i: { profile: { profileId: string } }) => i.profile.profileId).sort()).toEqual(
+      [olderBride.seekerUniqueId, sameMonthBride.seekerUniqueId, youngerBride.seekerUniqueId].sort()
+    );
     expect(
       openDefault.items.some((i: { profile: { profileId: string } }) => i.profile.profileId === daughter.seekerUniqueId)
     ).toBe(false);
@@ -568,7 +568,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       .sort();
     expect(rangeIds).toEqual([olderBride.seekerUniqueId, sameMonthBride.seekerUniqueId].sort());
 
-    // Switching primary profile to BRIDE daughter (1996-01) recalculates default to strictly BEFORE 1996-01!
+    // Switching primary profile keeps Show All as default filter
     const switchRes = await primaryProfilePatch(
       new NextRequest(`${APP_ORIGIN}/api/units/alpha/seeker/primary-profile`, {
         method: "PATCH",
@@ -586,11 +586,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     expect(switchRes.status).toBe(200);
     const switchedPayload = await switchRes.json();
-    expect(switchedPayload.defaultFilter).toEqual({
-      mode: "cutoff",
-      direction: "before",
-      cutoffYearMonth: "1996-01",
-    });
+    expect(switchedPayload.defaultFilter).toEqual({ mode: "all" });
   });
 
   it("enforces full Alliance lifecycle, single record under concurrency, orientation preservation, private Save/Hide, contact enablement, and strict comment/event privacy", async () => {
@@ -1204,16 +1200,18 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     expect(activityHtml).toContain("Shared Event");
     expect(activityHtml).toContain("Private Note");
     expect(activityHtml).toContain("Family spoke favorably.");
-    expect(activityHtml).toContain("Save Note");
+    expect(activityHtml).toContain("Send");
+    expect(activityHtml).not.toContain("Save Note");
 
     // 8. Pure CSS Modules & no auto-scroll rules verified
     const profileViewCss = await fs.readFile(
       path.join(process.cwd(), "components/seeker/SeekerProfileView.module.css"),
       "utf-8"
     );
-    expect(profileViewCss).toContain("grid-template-columns: 70% 30%;");
-    expect(profileViewCss).toContain("scrollbar-width: none;");
-    expect(profileViewCss).toContain("scroll-behavior: auto;");
+    expect(profileViewCss).toContain("position: sticky;");
+    expect(profileViewCss).toContain("grid-template-columns: 30% 70%;");
+    expect(profileViewCss).toContain(".photoEmptyStateCentered");
+    expect(profileViewCss).toContain(".lightboxFullscreen");
 
     const squareUploaderCss = await fs.readFile(
       path.join(process.cwd(), "components/biodata/SquareFileUploader.module.css"),

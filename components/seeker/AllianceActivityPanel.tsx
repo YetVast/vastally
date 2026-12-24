@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Check, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
 import styles from "./AllianceActivityPanel.module.css";
 
@@ -50,6 +51,8 @@ export function AllianceActivityPanel({
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
+  const [pendingDeleteEntryId, setPendingDeleteEntryId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
 
   const effectivePrivateEntries =
     localPrivateEntries !== alliance.myPrivateEntries ? localPrivateEntries : alliance.myPrivateEntries;
@@ -140,9 +143,11 @@ export function AllianceActivityPanel({
     }
   };
 
-  const handleDeleteEntry = async (entryId: string) => {
-    if (busyEntryId) return;
+  const handleConfirmDeleteEntry = async () => {
+    const entryId = pendingDeleteEntryId;
+    if (!entryId || busyEntryId) return;
     setBusyEntryId(entryId);
+    setDeleteError("");
     setError("");
     try {
       const res = await fetch(
@@ -156,13 +161,14 @@ export function AllianceActivityPanel({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error || "Unable to delete private comment.");
+        throw new Error(data?.error || "Unable to delete private note.");
       }
       if (Array.isArray(data.comments)) {
         applyUpdatedComments(data.comments);
       }
+      setPendingDeleteEntryId(null);
     } catch (err) {
-      setError((err as Error).message || "Unable to delete private comment.");
+      setDeleteError((err as Error).message || "Unable to delete private note.");
     } finally {
       setBusyEntryId(null);
     }
@@ -246,7 +252,10 @@ export function AllianceActivityPanel({
                           disabled={Boolean(busyEntryId)}
                           aria-label="Delete private note"
                           title="Delete note"
-                          onClick={() => handleDeleteEntry(entry.entryId)}
+                          onClick={() => {
+                            setDeleteError("");
+                            setPendingDeleteEntryId(entry.entryId);
+                          }}
                         >
                           <Trash2 size={12} aria-hidden="true" />
                         </button>
@@ -324,9 +333,28 @@ export function AllianceActivityPanel({
           ) : (
             <Send size={14} aria-hidden="true" />
           )}
-          <span>Save Note</span>
+          <span>Send</span>
         </button>
       </form>
+
+      <ConfirmModal
+        open={Boolean(pendingDeleteEntryId)}
+        title="Delete Note?"
+        message="This private note will be permanently deleted and cannot be recovered."
+        confirmLabel="Confirm Delete"
+        cancelLabel="Cancel"
+        variant="danger"
+        busy={Boolean(pendingDeleteEntryId && busyEntryId === pendingDeleteEntryId)}
+        errorMessage={deleteError}
+        onConfirm={handleConfirmDeleteEntry}
+        onCancel={() => {
+          if (!busyEntryId) {
+            setPendingDeleteEntryId(null);
+            setDeleteError("");
+          }
+        }}
+        testId="delete-note-confirm-modal"
+      />
     </section>
   );
 }

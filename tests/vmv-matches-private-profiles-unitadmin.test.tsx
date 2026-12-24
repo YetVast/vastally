@@ -294,14 +294,10 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(primaryNav).toContain("lucide-phone-call");
     expect(primaryNav).toContain("lucide-bookmark");
     expect(primaryNav).toContain("lucide-eye-off");
-    expect(primaryNav).toContain('aria-label="Hidden Profiles menu"');
+    expect(primaryNav).toContain('aria-label="Hidden Profiles"');
+    expect(primaryNav).not.toContain('aria-label="Hidden Profiles menu"');
     expect(primaryNav).not.toContain("My Profile");
-    // Ensure Hidden Profiles dropdown contains ONLY Hidden Profiles (not Contacted or Saved)
-    const hiddenMenuStart = primaryNav.indexOf('role="menu"');
-    const hiddenMenuHtml = primaryNav.slice(hiddenMenuStart);
-    expect(hiddenMenuHtml).toContain("Hidden Profiles");
-    expect(hiddenMenuHtml).not.toContain("Contacted");
-    expect(hiddenMenuHtml).not.toContain("Saved");
+    expect(primaryNav).not.toContain('role="menu"');
 
     // Account dropdown houses My Profile, Add Profile, Account Settings
     const dropdownMatch = navHtml.slice(navHtml.indexOf('role="menu"'));
@@ -378,7 +374,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(openHtml).not.toContain('data-testid="matches-filter-popover"');
     expect(openHtml).not.toContain('data-testid="add-private-profile-btn"');
 
-    // Verify Matches tab bar displays STRICTLY 3 tabs: Open Profiles | Received Interests | Sent Interest
+    // Verify Matches tab bar displays STRICTLY 3 permanent tabs: Open | Received | Sent (no dropdown)
     const matchesTabNav = openHtml.slice(
       openHtml.indexOf('aria-label="Matches sections"'),
       openHtml.indexOf("</nav>")
@@ -392,6 +388,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(matchesTabNav).not.toContain("Contacted");
     expect(matchesTabNav).not.toContain("Saved");
     expect(matchesTabNav).not.toContain("Hidden");
+    expect(openHtml).not.toContain("matches-mobile-dropdown-btn");
 
     // Saved Profiles shows "+ Add Private Profile" even with 0 public profiles
     const savedHtml = renderToStaticMarkup(
