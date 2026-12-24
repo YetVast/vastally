@@ -66,7 +66,7 @@ describe("ProfileService & Bio-Data Model Invariants", () => {
     expect(created.details[0].value).toBe("Software Engineer");
     expect(created.details[2].label).toBe("Custom Diet");
     expect(created.details[2].value).toBe("Vegetarian");
-    expect(created.status).toBe("PENDING");
+    expect(created.status).toBe("UNVERIFIED");
     expect(created.creationSource).toBe("MATCH_SEEKER");
     expect(created.tags).toEqual([]);
     expect(created.createdByUserId).toBe("seeker1");
@@ -100,7 +100,7 @@ describe("ProfileService & Bio-Data Model Invariants", () => {
     expect(p1.profileId).not.toBe(p2.profileId);
     expect(p1.creationSource).toBe("ADMIN");
     expect(p1.tags).toContain("Added by Admin");
-    expect(p1.status).toBe("PENDING");
+    expect(p1.status).toBe("UNVERIFIED");
   });
 
   it("enforces profile ownership boundaries: Match Seeker cannot access another user's profile", async () => {

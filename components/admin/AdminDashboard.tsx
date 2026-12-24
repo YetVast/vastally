@@ -35,7 +35,7 @@ interface AdminDashboardProps {
 }
 
 const STATUS_BADGE_LABELS: Record<ProfileStatus, string> = {
-  PENDING: "Pending Review",
+  UNVERIFIED: "Unverified",
   VERIFIED: "Verified",
   IGNORED: "Ignored",
 };
@@ -191,8 +191,8 @@ export function AdminDashboard({
   }> = [
     { key: "", label: "Total Profiles", value: counts.totalProfiles },
     {
-      key: "PENDING",
-      label: "Pending Review",
+      key: "UNVERIFIED",
+      label: "Unverified",
       value: counts.pendingProfiles,
       valueClass: styles.statValuePending,
     },
@@ -451,7 +451,7 @@ export function AdminDashboard({
                       }
                       data-testid="admin-modal-status-dropdown"
                     >
-                      <option value="PENDING">Pending</option>
+                      <option value="UNVERIFIED">Unverified</option>
                       <option value="VERIFIED">Verified</option>
                       <option value="IGNORED">Ignored</option>
                     </select>

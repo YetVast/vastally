@@ -204,7 +204,7 @@ function buildProfileFixtureDefinitions(): ProfileRecord[] {
           actorId: "fixture_admin_seed",
           actorDisplayName: "Seeded Admin Reviewer",
           timestamp: "2026-12-01T10:30:00.000Z",
-          fromStatus: "PENDING",
+          fromStatus: "UNVERIFIED",
           toStatus: "VERIFIED",
           reason: "Fixture verified seeker-sourced profile for Public Feed & Dashboard",
         },
@@ -236,7 +236,7 @@ function buildProfileFixtureDefinitions(): ProfileRecord[] {
           actorId: "fixture_admin_seed",
           actorDisplayName: "Seeded Admin Reviewer",
           timestamp: "2026-12-01T11:15:00.000Z",
-          fromStatus: "PENDING",
+          fromStatus: "UNVERIFIED",
           toStatus: "VERIFIED",
           reason: "Fixture verified admin-added profile",
         },
@@ -259,7 +259,7 @@ function buildProfileFixtureDefinitions(): ProfileRecord[] {
       creationSource: "MATCH_SEEKER",
       createdAt: "2026-12-01T12:00:00.000Z",
       updatedAt: "2026-12-01T12:00:00.000Z",
-      status: "PENDING",
+      status: "UNVERIFIED",
       tags: [],
       moderationHistory: [],
       isDeleted: false,
@@ -273,7 +273,7 @@ function buildProfileFixtureDefinitions(): ProfileRecord[] {
       creationSource: "ADMIN",
       createdAt: "2026-12-01T13:00:00.000Z",
       updatedAt: "2026-12-01T13:00:00.000Z",
-      status: "PENDING",
+      status: "UNVERIFIED",
       tags: ["Added by Admin"],
       moderationHistory: [],
       isDeleted: false,
@@ -306,7 +306,7 @@ function buildProfileFixtureDefinitions(): ProfileRecord[] {
           actorId: "fixture_admin_seed",
           actorDisplayName: "Seeded Admin Reviewer",
           timestamp: "2026-12-01T14:10:00.000Z",
-          fromStatus: "PENDING",
+          fromStatus: "UNVERIFIED",
           toStatus: "VERIFIED",
           reason: "Initial fixture verification",
         },
@@ -339,7 +339,7 @@ function buildSeekerFixtureSpecs(): SeekerFixtureSpec[] {
     creationSource: "ADMIN" | "MATCH_SEEKER";
     ownerUserId: string | null;
     ownerEmail: string;
-    status: "PENDING" | "VERIFIED" | "IGNORED";
+    status: "UNVERIFIED" | "VERIFIED" | "IGNORED";
     populated: boolean;
     createdAt: string;
   }> = [
@@ -365,7 +365,7 @@ function buildSeekerFixtureSpecs(): SeekerFixtureSpec[] {
       creationSource: "MATCH_SEEKER",
       ownerUserId: "fixture_seeker_siddharth",
       ownerEmail: "siddharth.bhosale@example.test",
-      status: "PENDING",
+      status: "UNVERIFIED",
       populated: true,
       createdAt: "2026-12-02T09:15:00.000Z",
     },
@@ -378,7 +378,7 @@ function buildSeekerFixtureSpecs(): SeekerFixtureSpec[] {
       creationSource: "MATCH_SEEKER",
       ownerUserId: "fixture_seeker_nandini",
       ownerEmail: "nandini.iyer@example.test",
-      status: "PENDING",
+      status: "UNVERIFIED",
       populated: false,
       createdAt: "2026-12-02T09:30:00.000Z",
     },
@@ -492,7 +492,7 @@ function buildSeekerFixtureSpecs(): SeekerFixtureSpec[] {
                   actorId: "fixture_admin_seed",
                   actorDisplayName: "Seeded Admin Reviewer",
                   timestamp: item.createdAt,
-                  fromStatus: "PENDING",
+                  fromStatus: "UNVERIFIED",
                   toStatus: "VERIFIED",
                   reason: "Fixture verified seeker profile",
                 },
@@ -504,7 +504,7 @@ function buildSeekerFixtureSpecs(): SeekerFixtureSpec[] {
                     actorId: "fixture_admin_seed",
                     actorDisplayName: "Seeded Admin Reviewer",
                     timestamp: item.createdAt,
-                    fromStatus: "PENDING",
+                    fromStatus: "UNVERIFIED",
                     toStatus: "IGNORED",
                     reason: "Fixture ignored sparse seeker profile",
                   },
@@ -600,7 +600,7 @@ function buildSubmissionFixtureBundle(pendingStoragePath: string): SubmissionFix
         actorId: "fixture_admin_seed",
         actorDisplayName: "Seeded Admin Reviewer",
         timestamp: "2026-12-02T11:30:00.000Z",
-        fromStatus: "PENDING",
+        fromStatus: "UNVERIFIED",
         toStatus: "VERIFIED",
         reason: "Fixture approved document submission",
       },
@@ -647,7 +647,7 @@ function buildSubmissionFixtureBundle(pendingStoragePath: string): SubmissionFix
       documentMimeType: "application/pdf",
       documentStoragePath: pendingStoragePath,
       biodata: pendingBiodata,
-      status: "PENDING_REVIEW",
+      status: "UNVERIFIED",
       submittedAt: "2026-12-02T12:00:00.000Z",
       createdAt: "2026-12-02T12:00:00.000Z",
       updatedAt: "2026-12-02T12:00:00.000Z",
@@ -781,7 +781,7 @@ function buildSeekerSubmissionFixtureBundle(): SeekerSubmissionFixtureBundle {
         actorId: "fixture_admin_seed",
         actorDisplayName: "Seeded Admin Reviewer",
         timestamp: "2026-12-03T12:00:00.000Z",
-        fromStatus: "PENDING",
+        fromStatus: "UNVERIFIED",
         toStatus: "VERIFIED",
         reason: "Fixture approved seeker biodata submission",
       },
@@ -803,7 +803,7 @@ function buildSeekerSubmissionFixtureBundle(): SeekerSubmissionFixtureBundle {
       lookingFor: brideMeta.candidateGender,
       candidateName: "Tanvi Gokhale",
       isTestSubmission: false,
-      profileStatus: "PENDING_REVIEW",
+      profileStatus: "UNVERIFIED",
       documentPaths: [
         {
           originalFileName: "tanvi-biodata.pdf",
@@ -847,7 +847,7 @@ function buildSeekerSubmissionFixtureBundle(): SeekerSubmissionFixtureBundle {
       lookingFor: groomMeta.candidateGender,
       candidateName: "Arjun Deshpande",
       isTestSubmission: false,
-      profileStatus: "PENDING_REVIEW",
+      profileStatus: "UNVERIFIED",
       documentPaths: [
         {
           originalFileName: "arjun-biodata.pdf",

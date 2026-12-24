@@ -97,7 +97,7 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     });
 
     expect(sub.submissionId).toMatch(/^SUB_/);
-    expect(sub.status).toBe("PENDING_REVIEW");
+    expect(sub.status).toBe("UNVERIFIED");
     expect(sub.userId).toBe("seeker1");
     expect(sub.biodata.fullName).toBe("Karan Patel");
 

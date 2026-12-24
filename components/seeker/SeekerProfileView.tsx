@@ -243,7 +243,7 @@ export function SeekerProfileView({
       ? "Verified"
       : profile.status === "IGNORED"
         ? "Ignored"
-        : "Pending";
+        : "Unverified";
 
   const statusClass = isPrivateProfile
     ? styles.statusPrivate
@@ -323,7 +323,7 @@ export function SeekerProfileView({
           <span
             className={`${styles.statusBadge} ${statusClass}`}
             data-testid={isPrivateProfile ? "private-profile-badge" : "profile-status-badge"}
-            data-profile-status={isPrivateProfile ? "PRIVATE" : profile.status}
+            data-profile-status={isPrivateProfile ? "PRIVATE" : profile.status === "VERIFIED" || profile.status === "IGNORED" ? profile.status : "UNVERIFIED"}
           >
             {isPrivateProfile && <Lock size={11} aria-hidden="true" />}
             {statusLabel}

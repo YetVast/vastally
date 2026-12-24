@@ -442,7 +442,7 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     // Verify all valid statuses & relationships exist
     const allProfiles = await profileStore.listProfiles({ limit: 50 });
     expect(allProfiles.profiles.some((p) => p.status === "VERIFIED")).toBe(true);
-    expect(allProfiles.profiles.some((p) => p.status === "PENDING")).toBe(true);
+    expect(allProfiles.profiles.some((p) => p.status === "UNVERIFIED")).toBe(true);
     expect(allProfiles.profiles.some((p) => p.status === "IGNORED")).toBe(true);
 
     // Public feed contains verified profiles and strips sensitive contact fields
@@ -459,21 +459,21 @@ describe("Module /test Workflow, Authorization, Environment Guards & Repeatable 
     expect(allSeekers.some((s) => s.profileType === "BRIDE")).toBe(true);
     expect(allSeekers.some((s) => s.profileType === "GROOM")).toBe(true);
     expect(allSeekers.some((s) => s.status === "VERIFIED")).toBe(true);
-    expect(allSeekers.some((s) => s.status === "PENDING")).toBe(true);
+    expect(allSeekers.some((s) => s.status === "UNVERIFIED")).toBe(true);
     expect(allSeekers.some((s) => s.status === "IGNORED")).toBe(true);
 
-    // Document submissions cover PENDING_REVIEW, APPROVED, REJECTED, DRAFT + stored PDF stub
+    // Document submissions cover UNVERIFIED, APPROVED, REJECTED, DRAFT + stored PDF stub
     const allDocSubs = await submissionStore.listAllSubmissions();
     expect(allDocSubs.map((s) => s.status).sort()).toEqual([
       "APPROVED",
       "DRAFT",
-      "PENDING_REVIEW",
       "REJECTED",
+      "UNVERIFIED",
     ]);
 
     // Seeker submissions cover PENDING_REVIEW, APPROVED, REJECTED, DRAFT + Bride/Groom
     const allSeekerSubs = await seekerSubmissionStore.listAllSubmissions();
-    expect(allSeekerSubs.some((s) => s.profileStatus === "PENDING_REVIEW")).toBe(true);
+    expect(allSeekerSubs.some((s) => s.profileStatus === "UNVERIFIED")).toBe(true);
     expect(allSeekerSubs.some((s) => s.profileStatus === "APPROVED")).toBe(true);
     expect(allSeekerSubs.some((s) => s.profileStatus === "REJECTED")).toBe(true);
     expect(allSeekerSubs.some((s) => s.profileStatus === "DRAFT")).toBe(true);

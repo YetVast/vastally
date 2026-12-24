@@ -29,6 +29,7 @@ import {
 } from "@/lib/seeker/match-filters";
 import { isEligiblePrimaryProfile, resolveEffectivePrimaryProfileId } from "@/lib/seeker/primary-profile";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { normalizeProfileStatus } from "@/lib/seeker/status";
 import { isGenderEntry, isProfileTypeEntry } from "@/lib/seeker/terminology";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
@@ -180,7 +181,9 @@ export function toCandidateProfileCardDto(
       : {}),
     birthYearMonthDisplay: formatBirthYearMonth(record.dateOfBirth),
     birthYearMonthKey: parsedYm?.isoKey || "",
-    status: isPrivateSeekerProfile(record) ? "PRIVATE" : record.status,
+    status: normalizeProfileStatus(record.status, {
+      isPrivate: isPrivateSeekerProfile(record),
+    }),
     ...(typeof options.isPrimary === "boolean" ? { isPrimary: options.isPrimary } : {}),
     ...(isPrivateSeekerProfile(record)
       ? { isPrivateProfile: true, visibility: "PRIVATE" as const }
@@ -593,6 +596,7 @@ export class AllianceService {
         r.ownerUserId === ctx.userId
     );
     const authorPrivateItems: MatchListItemDto[] = [];
+    const authorHiddenPrivateItems: MatchListItemDto[] = [];
     for (const priv of authorPrivateRecords) {
       if (!matchesBirthYearMonthFilter(priv.dateOfBirth, appliedFilter)) continue;
       const privAllianceId = buildPrivateProfileAllianceId(
@@ -601,11 +605,6 @@ export class AllianceService {
         priv.seekerUniqueId
       );
       const privAllianceRaw = await dataPlane.alliances.getAllianceById(privAllianceId);
-      // If the owner explicitly removed this private profile from Saved Profiles,
-      // omit it from Saved while preserving the underlying candidate record, biodata, photos, and docs.
-      if (privAllianceRaw && !privAllianceRaw.senderState.saved) {
-        continue;
-      }
       const privAllianceDto = privAllianceRaw
         ? toAllianceViewerDto(privAllianceRaw, ctx.userId, priv.seekerUniqueId)
         : null;
@@ -614,17 +613,34 @@ export class AllianceService {
         isPrimary: false,
         contactDetailsVisible: true,
       });
+
+      // Hidden private profiles appear strictly in the owner's Hidden Profiles section
+      if (privAllianceRaw?.senderState?.hidden) {
+        authorHiddenPrivateItems.push({
+          profile: privDto,
+          alliance: privAllianceDto,
+          isPrivateProfile: true,
+        });
+        continue;
+      }
+
+      // If the owner explicitly removed this private profile from Saved Profiles,
+      // omit it from Saved while preserving the underlying candidate record, biodata, photos, and docs.
+      if (privAllianceRaw && !privAllianceRaw.senderState.saved) {
+        continue;
+      }
+
       authorPrivateItems.push({
         profile: privDto,
         alliance: privAllianceDto,
         isPrivateProfile: true,
       });
     }
-    authorPrivateItems.sort(
-      (a, b) =>
-        (Date.parse(b.alliance?.updatedAt || b.profile.updatedAt) || 0) -
-        (Date.parse(a.alliance?.updatedAt || a.profile.updatedAt) || 0)
-    );
+    const sortByUpdatedDesc = (a: MatchListItemDto, b: MatchListItemDto) =>
+      (Date.parse(b.alliance?.updatedAt || b.profile.updatedAt) || 0) -
+      (Date.parse(a.alliance?.updatedAt || a.profile.updatedAt) || 0);
+    authorPrivateItems.sort(sortByUpdatedDesc);
+    authorHiddenPrivateItems.sort(sortByUpdatedDesc);
 
     if (!own.primaryProfile || !own.primaryProfileId) {
       return {
@@ -633,8 +649,17 @@ export class AllianceService {
         allOwnProfilesCount: own.profiles.length,
         defaultFilter: null,
         appliedFilter,
-        items: options.tab === "saved" ? authorPrivateItems : [],
-        counts: { ...emptyCounts, saved: authorPrivateItems.length },
+        items:
+          options.tab === "saved"
+            ? authorPrivateItems
+            : options.tab === "hidden"
+              ? authorHiddenPrivateItems
+              : [],
+        counts: {
+          ...emptyCounts,
+          saved: authorPrivateItems.length,
+          hidden: authorHiddenPrivateItems.length,
+        },
         ...(!filterValidation.valid && filterValidation.error
           ? { filterError: filterValidation.error }
           : {}),
@@ -812,6 +837,7 @@ export class AllianceService {
     hiddenItems.sort(byUpdatedDesc);
 
     const combinedSavedItems = [...authorPrivateItems, ...savedItems];
+    const combinedHiddenItems = [...authorHiddenPrivateItems, ...hiddenItems];
 
     const bucketMap: Record<MatchSectionTab, MatchListItemDto[]> = {
       open: openItems,
@@ -819,7 +845,7 @@ export class AllianceService {
       contacted: contactedItems,
       sent: sentItems,
       saved: combinedSavedItems,
-      hidden: hiddenItems,
+      hidden: combinedHiddenItems,
     };
 
     return {
@@ -835,7 +861,7 @@ export class AllianceService {
         contacted: contactedItems.length,
         sent: sentItems.length,
         saved: combinedSavedItems.length,
-        hidden: hiddenItems.length,
+        hidden: combinedHiddenItems.length,
       },
       ...(!filterValidation.valid && filterValidation.error
         ? { filterError: filterValidation.error }
@@ -907,10 +933,14 @@ export class AllianceService {
     }
     const dataPlane = getUnitDataPlane(unit);
 
-    // Narrow owner-only UNSAVE for a user's own PRIVATE profile inside Saved Profiles.
-    // Only clears `senderState.saved = false` on the PRIVATE_PROFILE alliance record —
-    // NEVER deletes or modifies the underlying seeker record, biodata, photos, or documents.
-    if (params.action === "UNSAVE") {
+    // Narrow owner-only UNSAVE / HIDE / UNHIDE for a user's own PRIVATE profile.
+    // Updates only `senderState` on the PRIVATE_PROFILE alliance record —
+    // NEVER deletes or modifies the underlying seeker record, status, visibility, biodata, photos, or docs.
+    if (
+      params.action === "UNSAVE" ||
+      params.action === "HIDE" ||
+      params.action === "UNHIDE"
+    ) {
       const maybePrivateTarget = await dataPlane.seekers.getSeekerById(targetProfileId);
       if (
         maybePrivateTarget &&
@@ -980,29 +1010,82 @@ export class AllianceService {
               createdAt: nowIso,
               updatedAt: nowIso,
             };
-            if (!base.senderState.saved) {
+
+            if (params.action === "UNSAVE") {
+              if (!base.senderState.saved) {
+                return { alliance: base, result: { deduplicated: true } };
+              }
+              return {
+                alliance: {
+                  ...base,
+                  senderState: { ...base.senderState, saved: false, savedAt: null },
+                  privateEntries: [
+                    makeTimelineEntry({
+                      authorId: ctx.userId,
+                      authorProfileId: targetProfileId,
+                      visibility: "PRIVATE",
+                      eventType: "PROFILE_UNSAVED",
+                      message: "Removed private profile from Saved Profiles.",
+                      nowIso,
+                    }),
+                    ...(base.privateEntries || []),
+                  ],
+                  updatedAt: nowIso,
+                },
+                result: { deduplicated: false },
+              };
+            }
+
+            if (params.action === "HIDE") {
+              if (base.senderState.hidden) {
+                return { alliance: base, result: { deduplicated: true } };
+              }
+              return {
+                alliance: {
+                  ...base,
+                  senderState: { ...base.senderState, hidden: true, hiddenAt: nowIso },
+                  privateEntries: [
+                    makeTimelineEntry({
+                      authorId: ctx.userId,
+                      authorProfileId: targetProfileId,
+                      visibility: "PRIVATE",
+                      eventType: "PROFILE_HIDDEN",
+                      message: "Hidden private profile from Saved Profiles.",
+                      nowIso,
+                    }),
+                    ...(base.privateEntries || []),
+                  ],
+                  updatedAt: nowIso,
+                },
+                result: { deduplicated: false },
+              };
+            }
+
+            // UNHIDE: restore back to Saved Profiles
+            if (!base.senderState.hidden) {
               return { alliance: base, result: { deduplicated: true } };
             }
-            const nextPrivate = [
-              makeTimelineEntry({
-                authorId: ctx.userId,
-                authorProfileId: targetProfileId,
-                visibility: "PRIVATE",
-                eventType: "PROFILE_UNSAVED",
-                message: "Removed private profile from Saved Profiles.",
-                nowIso,
-              }),
-              ...(base.privateEntries || []),
-            ];
             return {
               alliance: {
                 ...base,
                 senderState: {
                   ...base.senderState,
-                  saved: false,
-                  savedAt: null,
+                  hidden: false,
+                  hiddenAt: null,
+                  saved: true,
+                  savedAt: base.senderState.savedAt || nowIso,
                 },
-                privateEntries: nextPrivate,
+                privateEntries: [
+                  makeTimelineEntry({
+                    authorId: ctx.userId,
+                    authorProfileId: targetProfileId,
+                    visibility: "PRIVATE",
+                    eventType: "PROFILE_UNHIDDEN",
+                    message: "Restored private profile to Saved Profiles.",
+                    nowIso,
+                  }),
+                  ...(base.privateEntries || []),
+                ],
                 updatedAt: nowIso,
               },
               result: { deduplicated: false },

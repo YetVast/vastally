@@ -183,7 +183,7 @@ export function VmvUnitsListClient({
         <div>
           <h1 className={styles.title}>Units</h1>
           <p className={styles.subtitle}>
-            Create and manage VastMatchesVerse matrimony units and their authorized UnitAdmins.
+            Create and manage Vivaha Maha Vedika (VastMatchesVerse) matrimony units and their authorized UnitAdmins.
           </p>
         </div>
 

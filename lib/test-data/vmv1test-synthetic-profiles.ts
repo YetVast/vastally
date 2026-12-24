@@ -22,7 +22,7 @@ export const VMV1TEST_SEED_ACTOR_DISPLAY_NAME = "VMV Test Seed Script (Synthetic
 
 export type SyntheticCompletenessLevel = "FULL" | "PARTIAL" | "MINIMAL";
 export type SyntheticOwnerSlot = "owner-a" | "owner-b" | "owner-c" | "owner-d" | "owner-e";
-export type SyntheticModerationStatus = "PENDING" | "VERIFIED" | "IGNORED";
+export type SyntheticModerationStatus = "UNVERIFIED" | "VERIFIED" | "IGNORED";
 
 export interface ConfiguredTestOwnerAccount {
   yvUserId: string;
@@ -159,7 +159,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Reddy",
     dateOfBirth: "1999-08-22",
     timeOfBirth: "14:18",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "PARTIAL",
     biodataInput: {
       birthPlace: "Hyderabad, Telangana",
@@ -331,7 +331,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Sharma",
     dateOfBirth: "2000-12-03",
     timeOfBirth: "11:08",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "MINIMAL",
     biodataInput: {
       currentCity: "Jaipur, Rajasthan",
@@ -403,7 +403,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Menon",
     dateOfBirth: "1996-09-29",
     timeOfBirth: "18:40",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "PARTIAL",
     biodataInput: {
       birthPlace: "Thrissur, Kerala",
@@ -577,7 +577,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Patel",
     dateOfBirth: "1997-06-30",
     timeOfBirth: "12:12",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "MINIMAL",
     biodataInput: {
       currentCity: "Ahmedabad, Gujarat",
@@ -647,7 +647,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Verma",
     dateOfBirth: "2001-04-17",
     timeOfBirth: "10:33",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "PARTIAL",
     biodataInput: {
       birthPlace: "Lucknow, Uttar Pradesh",
@@ -791,7 +791,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Malhotra",
     dateOfBirth: "2002-02-11",
     timeOfBirth: "07:05",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "MINIMAL",
     biodataInput: {
       currentCity: "Chandigarh",
@@ -862,7 +862,7 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     surname: "Tiwari",
     dateOfBirth: "1999-03-25",
     timeOfBirth: "17:44",
-    targetStatus: "PENDING",
+    targetStatus: "UNVERIFIED",
     completeness: "PARTIAL",
     biodataInput: {
       birthPlace: "Varanasi, Uttar Pradesh",

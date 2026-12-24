@@ -55,12 +55,12 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     title: "Document Submissions",
     shortLabel: "Document Submissions",
     description:
-      "Populates document_submissions across all valid statuses (PENDING_REVIEW, APPROVED, REJECTED, DRAFT) along with linked admin notifications, user notifications, synthetic private PDF stub, and approved profile.",
+      "Populates document_submissions across all valid statuses (UNVERIFIED, APPROVED, REJECTED, DRAFT) along with linked admin notifications, user notifications, synthetic private PDF stub, and approved profile.",
     moduleRoute: "/unitadmin?tab=submissions",
     testRoute: "/unitadmin/test?module=submissions",
     collections: ["document_submissions", "profiles", "admin_notifications", "user_notifications"],
     scenarios: [
-      "PENDING_REVIEW populated submission with private local PDF stub and unread admin notification",
+      "UNVERIFIED populated submission with private local PDF stub and unread admin notification",
       "APPROVED submission linked to a published VERIFIED profile and user approval notification",
       "REJECTED sparse submission with reviewer remarks and user rejection notification",
       "DRAFT sparse pre-upload submission",
@@ -71,13 +71,13 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     title: "Seeker Biodata",
     shortLabel: "Seeker Biodata",
     description:
-      "Populates seeker_submissions for both Looking for Bride and Looking for Groom across PENDING_REVIEW, APPROVED, REJECTED, and DRAFT statuses with linked notifications and approved profile.",
+      "Populates seeker_submissions for both Looking for Bride and Looking for Groom across UNVERIFIED, APPROVED, REJECTED, and DRAFT statuses with linked notifications and approved profile.",
     moduleRoute: "/unitadmin?tab=seeker-submissions",
     testRoute: "/unitadmin/test?module=seeker-submissions",
     collections: ["seeker_submissions", "profiles", "admin_notifications", "user_notifications"],
     scenarios: [
-      "PENDING_REVIEW Looking for Bride submission (2 documents) with unread admin notification",
-      "PENDING_REVIEW Looking for Groom submission (1 document) with unread admin notification",
+      "UNVERIFIED Looking for Bride submission (2 documents) with unread admin notification",
+      "UNVERIFIED Looking for Groom submission (1 document) with unread admin notification",
       "APPROVED Looking for Bride submission linked to a VERIFIED profile and user notification",
       "REJECTED Looking for Groom submission with review remarks and user notification",
       "DRAFT sparse pre-upload submission (0 documents)",

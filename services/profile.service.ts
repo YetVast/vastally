@@ -82,7 +82,7 @@ export class ProfileService {
       creationSource,
       createdAt: now,
       updatedAt: now,
-      status: "PENDING",
+      status: "UNVERIFIED",
       tags,
       moderationHistory: [],
       isDeleted: false,

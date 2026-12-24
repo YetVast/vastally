@@ -65,7 +65,7 @@ export function ProfileWorkflowContainer({
     loadNotifications();
   }, [apiBasePath]);
 
-  const pendingSubmission = submissions.find((s) => s.status === "PENDING_REVIEW");
+  const pendingSubmission = submissions.find((s) => s.status === "UNVERIFIED");
 
   const handleExtractionComplete = (result: DocumentExtractionResult, file: File) => {
     setUploadedFile(file);

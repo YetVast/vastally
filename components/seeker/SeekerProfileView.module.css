@@ -23,9 +23,9 @@
   box-shadow: 0 0 0 1px var(--brand-border), var(--shadow-sm);
 }
 
-/* Profile card minimum dimensions */
+/* Profile card minimum dimensions (75px identity + 500px photo + 75px options = 650px) */
 .cardWithPhotos {
-  min-height: 600px;
+  min-height: 650px;
 }
 
 .cardWithoutPhotos {
@@ -346,8 +346,8 @@
 }
 
 .photosRowCardWithPhotos {
-  min-height: 400px;
-  height: 400px;
+  min-height: 500px;
+  height: 500px;
 }
 
 .photosRowCardEmpty {
@@ -355,8 +355,8 @@
 }
 
 .photosRowModalWithPhotos {
-  min-height: 600px;
-  height: 600px;
+  min-height: 500px;
+  height: 500px;
 }
 
 .photosRowModalEmpty {
@@ -836,13 +836,13 @@
 
 @media (max-width: 640px) {
   .photosRowModalWithPhotos {
-    min-height: min(420px, 55dvh);
-    height: min(420px, 55dvh);
+    min-height: 500px;
+    height: 500px;
   }
 
   .photosRowCardWithPhotos {
-    min-height: 360px;
-    height: 360px;
+    min-height: 500px;
+    height: 500px;
   }
 
   .optionsRowModal {

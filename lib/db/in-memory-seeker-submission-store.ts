@@ -72,7 +72,8 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
       if (
         record.uid === userId &&
         !record.isTestSubmission &&
-        record.profileStatus === "PENDING_REVIEW"
+        (record.profileStatus === "UNVERIFIED" ||
+          (record.profileStatus as string) === "PENDING_REVIEW")
       ) {
         return true;
       }

@@ -356,7 +356,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     const namePos = openHtml.indexOf("Kavya WithContact</span>");
     const dobPos = openHtml.indexOf("1997-Mar</span>");
     const typePos = openHtml.indexOf("Bride</span>");
-    const statusPos = openHtml.indexOf("Pending</span>");
+    const statusPos = openHtml.indexOf("Unverified</span>");
     const linkPos = openHtml.indexOf("Unlinked</span>");
     expect(namePos).toBeGreaterThan(-1);
     expect(dobPos).toBeGreaterThan(namePos);
@@ -572,11 +572,11 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       path.join(process.cwd(), "components", "seeker", "ProfileViewModal.module.css"),
       "utf-8"
     );
-    expect(modalCss).toContain("min-height: 800px;");
+    expect(modalCss).toContain("min-height: min(800px");
     expect(modalCss).toContain("4.5rem");
     expect(modalCss).toContain("height: 100%;");
-    expect(profileCss).toContain("min-height: 600px;");
-    expect(profileCss).toContain("min-height: 400px;");
+    expect(profileCss).toContain("min-height: 650px;");
+    expect(profileCss).toContain("min-height: 500px;");
     expect(profileCss).toContain("min-height: 75px;");
     expect(profileCss).toContain("min-height: 70px;");
     expect(profileCss).toContain("min-height: 200px;");
@@ -585,6 +585,14 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(profileCss).toContain("flex-wrap: nowrap;");
     expect(profileCss).not.toContain("margin-left: 0;");
     expect(profileCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
+
+    // Sticky Matches tabs + filter controls bar verified
+    const matchesCss = fs.readFileSync(
+      path.join(process.cwd(), "components", "seeker", "MatchesClient.module.css"),
+      "utf-8"
+    );
+    expect(matchesCss).toContain(".stickyControlsBar");
+    expect(matchesCss).toContain("position: sticky;");
 
     // Saved private profile renders Edit button (no separate Delete or Edit Bio-Data on options row)
     const savedPrivateHtml = renderToStaticMarkup(
@@ -621,6 +629,8 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       })
     );
     expect(savedPrivateHtml).toContain('data-testid="saved-edit-btn"');
+    expect(savedPrivateHtml).toContain('data-testid="private-hide-btn"');
+    expect(savedPrivateHtml).toContain('data-testid="matches-sticky-controls"');
     expect(savedPrivateHtml).not.toContain("Edit Bio-Data");
     expect(savedPrivateHtml).not.toContain(">Delete</button>");
 

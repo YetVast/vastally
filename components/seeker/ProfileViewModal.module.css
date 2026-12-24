@@ -8,16 +8,20 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  /* Consistent one row-height (~4.5rem) vertical gap above the modal on desktop & mobile */
-  padding: max(4.5rem, calc(env(safe-area-inset-top) + 4.5rem)) 1rem max(1rem, env(safe-area-inset-bottom));
+  /* Consistent one row-height (~4.5rem) vertical gap BOTH above and below the modal on desktop & mobile */
+  padding:
+    max(4.5rem, calc(env(safe-area-inset-top) + 4.5rem))
+    1rem
+    max(4.5rem, calc(env(safe-area-inset-bottom) + 4.5rem));
   overflow: hidden;
 }
 
 .dialog {
   width: min(100%, 780px);
-  min-height: 800px;
-  max-height: calc(100vh - 5.5rem);
-  max-height: calc(100dvh - max(5.5rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom) + 5.5rem)));
+  min-height: min(800px, calc(100vh - 9rem));
+  min-height: min(800px, calc(100dvh - max(9rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom) + 9rem))));
+  max-height: calc(100vh - 9rem);
+  max-height: calc(100dvh - max(9rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom) + 9rem))));
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
@@ -27,18 +31,13 @@
   overflow: hidden;
 }
 
-/* Keep modal usable on shorter desktop/laptop viewports while preserving top gap */
-@media (max-height: 900px) and (min-width: 641px) {
-  .dialog {
-    min-height: min(800px, calc(100vh - 5.5rem));
-    min-height: min(800px, calc(100dvh - max(5.5rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom) + 5.5rem))));
-  }
-}
-
-/* Mobile: near-full-screen vertical flex modal with one row-height gap above & safe-area respect */
+/* Mobile: near-full-screen vertical flex modal with one row-height gap above AND below */
 @media (max-width: 640px) {
   .backdrop {
-    padding: max(4.5rem, calc(env(safe-area-inset-top) + 4.5rem)) 0 env(safe-area-inset-bottom);
+    padding:
+      max(4.5rem, calc(env(safe-area-inset-top) + 4.5rem))
+      0
+      max(4.5rem, calc(env(safe-area-inset-bottom) + 4.5rem));
     align-items: stretch;
   }
 
@@ -48,7 +47,7 @@
     min-height: 0;
     max-height: 100%;
     border: none;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    box-shadow: 0 -10px 30px rgba(16, 11, 22, 0.35);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 36px rgba(16, 11, 22, 0.35);
   }
 }

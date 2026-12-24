@@ -248,25 +248,25 @@ export function Navbar({
   const brandTitle = isStrictUnitAdmin && activeUnitAdminTarget
     ? activeUnitAdminTarget.displayName
     : isHomeRoute
-      ? "VMV – Vast Matches Verse"
+      ? "Vivaha Maha Vedika"
       : isVmvRoute
-        ? "Vast Matches Verse"
+        ? "Vivaha Maha Vedika"
         : activeDisplayUnit
           ? activeDisplayUnit.displayName
           : isUnitScopedRoute
             ? firstSegment
-            : "VMV – Vast Matches Verse";
+            : "Vivaha Maha Vedika";
   const brandSub = isStrictUnitAdmin
     ? "UnitAdmin Workspace"
     : isHomeRoute
-      ? "Vivaha Maha Vedhika"
+      ? "VastMatchesVerse"
       : isVmvRoute
         ? "VMVAdmin Console"
         : isUnitAdminRoute
           ? "UnitAdmin Workspace"
           : isUnitScopedRoute
-            ? "VMV Unit"
-            : "Yet Vast Solutions";
+            ? "Vivaha Maha Vedika"
+            : "VastMatchesVerse";
   const brandInitials = isStrictUnitAdmin && activeUnitAdminTarget
     ? initialsFromTitle(activeUnitAdminTarget.displayName)
     : isHomeRoute

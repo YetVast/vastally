@@ -479,7 +479,8 @@ export function MatchesClient({
     action: AllianceActionType,
     item: MatchListItemDto
   ) => {
-    if (!primaryProfile || confirmBusy) return;
+    const isPrivateItem = Boolean(item.isPrivateProfile || item.profile.isPrivateProfile);
+    if ((!primaryProfile && !isPrivateItem) || confirmBusy) return;
     // Always open Profile View modal first before showing confirmation!
     setModalItemSnapshot((prev) =>
       prev?.profile.profileId === item.profile.profileId ? prev : item
@@ -488,7 +489,23 @@ export function MatchesClient({
       setOpenModalWithContactExpanded(true);
     }
     setConfirmError("");
-    setPendingConfirm(buildConfirmDescriptor(action, item.profile));
+    const baseDesc = buildConfirmDescriptor(action, item.profile);
+    if (isPrivateItem && action === "HIDE") {
+      setPendingConfirm({
+        ...baseDesc,
+        message:
+          "This private profile will be moved from your Saved Profiles to Hidden Profiles. Its PRIVATE status, ownership, and data remain untouched.",
+      });
+      return;
+    }
+    if (isPrivateItem && action === "UNHIDE") {
+      setPendingConfirm({
+        ...baseDesc,
+        message: `Restore "${item.profile.fullName}" from Hidden Profiles back to your Saved Profiles?`,
+      });
+      return;
+    }
+    setPendingConfirm(baseDesc);
   };
 
   const openSavedEditPopup = (item: MatchListItemDto) => {
@@ -549,7 +566,8 @@ export function MatchesClient({
         return;
       }
 
-      if (!primaryProfile) {
+      const isPrivateTarget = Boolean(pendingConfirm.profile.isPrivateProfile);
+      if (!primaryProfile && !isPrivateTarget) {
         throw new Error("No active primary profile found.");
       }
 
@@ -562,7 +580,7 @@ export function MatchesClient({
         },
         body: JSON.stringify({
           action,
-          actorProfileId: primaryProfile.profileId,
+          actorProfileId: primaryProfile?.profileId || targetProfile.profileId,
           targetProfileId: targetProfile.profileId,
           csrfToken: actionCsrfToken,
         }),
@@ -574,10 +592,13 @@ export function MatchesClient({
 
       // Keep user in the EXACT same Profile View modal and update its snapshot in-place!
       if (data.targetProfile && data.alliance) {
-        setModalItemSnapshot({
+        setModalItemSnapshot((prev) => ({
           profile: data.targetProfile as CandidateProfileCardDto,
           alliance: data.alliance as MatchListItemDto["alliance"],
-        });
+          ...(prev?.isPrivateProfile || (data.targetProfile as CandidateProfileCardDto).isPrivateProfile
+            ? { isPrivateProfile: true }
+            : {}),
+        }));
       }
 
       const actionFeedback: Record<AllianceActionType, string> = {
@@ -658,16 +679,41 @@ export function MatchesClient({
 
     if (isPrivate) {
       return (
-        <button
-          type="button"
-          className={styles.actionBtnPrimary}
-          disabled={confirmBusy}
-          onClick={() => openSavedEditPopup(item)}
-          data-testid="saved-edit-btn"
-        >
-          <Pencil size={14} aria-hidden="true" />
-          Edit
-        </button>
+        <>
+          <button
+            type="button"
+            className={styles.actionBtnPrimary}
+            disabled={confirmBusy}
+            onClick={() => openSavedEditPopup(item)}
+            data-testid="saved-edit-btn"
+          >
+            <Pencil size={14} aria-hidden="true" />
+            Edit
+          </button>
+          {isHidden || activeTab === "hidden" ? (
+            <button
+              type="button"
+              className={styles.actionBtnSecondary}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("UNHIDE", item)}
+              data-testid="unhide-profile-btn"
+            >
+              <Eye size={14} aria-hidden="true" />
+              Unhide
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.actionBtnDanger}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("HIDE", item)}
+              data-testid="private-hide-btn"
+            >
+              <EyeOff size={14} aria-hidden="true" />
+              Hide
+            </button>
+          )}
+        </>
       );
     }
 
@@ -893,16 +939,41 @@ export function MatchesClient({
 
     if (isPrivate) {
       return (
-        <button
-          type="button"
-          className={styles.actionBtnPrimary}
-          disabled={confirmBusy}
-          onClick={() => openSavedEditPopup(item)}
-          data-testid="saved-edit-btn"
-        >
-          <Pencil size={14} aria-hidden="true" />
-          Edit
-        </button>
+        <>
+          <button
+            type="button"
+            className={styles.actionBtnPrimary}
+            disabled={confirmBusy}
+            onClick={() => openSavedEditPopup(item)}
+            data-testid="saved-edit-btn"
+          >
+            <Pencil size={14} aria-hidden="true" />
+            Edit
+          </button>
+          {isHidden || activeTab === "hidden" ? (
+            <button
+              type="button"
+              className={styles.actionBtnSecondary}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("UNHIDE", item)}
+              data-testid="unhide-profile-btn"
+            >
+              <Eye size={14} aria-hidden="true" />
+              Unhide
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.actionBtnDanger}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("HIDE", item)}
+              data-testid="private-hide-btn"
+            >
+              <EyeOff size={14} aria-hidden="true" />
+              Hide
+            </button>
+          )}
+        </>
       );
     }
 
@@ -1013,36 +1084,40 @@ export function MatchesClient({
 
   const privateProfileHref = `${addProfileHref}${addProfileHref.includes("?") ? "&" : "?"}mode=private`;
 
+  const showListingToolbar = activeTab !== "hidden" && activeTab !== "contacted";
+
   return (
     <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
-      {isMatchesTabSection && (
-        /* Permanently displayed 3-tab Matches row: Open | Received | Sent (NEVER a dropdown) */
-        <nav
-          className={styles.tabBarAlwaysVisible}
-          aria-label="Matches sections"
-          data-testid="matches-tabs-row"
-        >
-          {MATCH_TABS.map((t) => {
-            const isActive = t.id === activeTab;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                className={`${styles.tabLink} ${isActive ? styles.tabLinkActive : ""}`}
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => handleTabSelect(t.id)}
-              >
-                <span>{t.label}</span>
-                <span className={styles.tabCount}>{counts[t.id]}</span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
+      {(isMatchesTabSection || showListingToolbar) && (
+        <div className={styles.stickyControlsBar} data-testid="matches-sticky-controls">
+          {isMatchesTabSection && (
+            /* Permanently displayed 3-tab Matches row: Open | Received | Sent (NEVER a dropdown) */
+            <nav
+              className={styles.tabBarAlwaysVisible}
+              aria-label="Matches sections"
+              data-testid="matches-tabs-row"
+            >
+              {MATCH_TABS.map((t) => {
+                const isActive = t.id === activeTab;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`${styles.tabLink} ${isActive ? styles.tabLinkActive : ""}`}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => handleTabSelect(t.id)}
+                  >
+                    <span>{t.label}</span>
+                    <span className={styles.tabCount}>{counts[t.id]}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
-      {/* Listing toolbar: omitted on Contacted (title-only list) and Hidden */}
-      {activeTab !== "hidden" && activeTab !== "contacted" && (
-        <div className={styles.listingToolbar}>
+          {/* Listing toolbar: omitted on Contacted (title-only list) and Hidden */}
+          {showListingToolbar && (
+            <div className={styles.listingToolbar}>
           <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
             <button
               type="button"
@@ -1188,6 +1263,8 @@ export function MatchesClient({
               Add Private Profile
             </Link>
           )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1197,7 +1274,7 @@ export function MatchesClient({
           <Loader2 size={24} color="var(--primary)" aria-hidden="true" />
           <span>Loading profiles...</span>
         </div>
-      ) : activeTab !== "saved" && ownProfilesCount === 0 ? (
+      ) : activeTab !== "saved" && activeTab !== "hidden" && ownProfilesCount === 0 ? (
         <div className={styles.emptyCard}>
           <Sparkles size={32} color="var(--primary)" aria-hidden="true" />
           <h2 className={styles.emptyTitle}>Create a profile to start matching</h2>
@@ -1209,7 +1286,7 @@ export function MatchesClient({
             Add Profile
           </Link>
         </div>
-      ) : activeTab !== "saved" && !primaryProfile ? (
+      ) : activeTab !== "saved" && activeTab !== "hidden" && !primaryProfile ? (
         <div className={styles.emptyCard}>
           <AlertCircle size={32} color="var(--primary)" aria-hidden="true" />
           <h2 className={styles.emptyTitle}>No active primary profile</h2>

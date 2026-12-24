@@ -1,3 +1,4 @@
+import { normalizeModerationStatus } from "@/lib/seeker/status";
 import {
   AdminStats,
   ProfileListQuery,
@@ -176,7 +177,7 @@ export function computeProfileStats(records: ProfileRecord[], includeTest = fals
   let addedBySeeker = 0;
 
   for (const p of active) {
-    if (p.status === "PENDING") pending++;
+    if (normalizeModerationStatus(p.status) === "UNVERIFIED") pending++;
     else if (p.status === "VERIFIED") verified++;
     else if (p.status === "IGNORED") ignored++;
 

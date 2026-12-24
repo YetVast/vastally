@@ -1,6 +1,6 @@
 import { StructuredBiodata } from "./biodata";
 
-export type SubmissionStatus = "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+export type SubmissionStatus = "DRAFT" | "UNVERIFIED" | "APPROVED" | "REJECTED";
 
 export interface DocumentSubmissionRecord {
   submissionId: string;

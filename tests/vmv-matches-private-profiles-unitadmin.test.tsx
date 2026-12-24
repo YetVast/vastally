@@ -334,7 +334,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
       dateOfBirth: "1992-04-10",
       birthYearMonthDisplay: "1992-Apr",
       birthYearMonthKey: "1992-04",
-      status: "PENDING" as const,
+      status: "UNVERIFIED" as const,
       visibility: "PUBLIC" as const,
       photos: [],
       candidateDetails: [],
@@ -569,7 +569,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
 
     // Owner/system cannot transition a private profile to moderation statuses
     await expect(
-      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "PENDING", unitAlpha)
+      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "UNVERIFIED", unitAlpha)
     ).rejects.toMatchObject({ status: 400, code: "PRIVATE_PROFILE_STATUS_LOCKED" });
     await expect(
       seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "IGNORED", unitAlpha)
@@ -728,6 +728,67 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     );
     const savedAfterJson = await savedAfterUnsave.json();
     expect(savedAfterJson.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual(
+      [priv1.seekerUniqueId]
+    );
+
+    // Owner can HIDE priv1 (moves Saved -> Hidden without changing PRIVATE status/visibility or deleting)
+    const hidePrivRes = await allianceActionPost(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/alliances/action`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: APP_ORIGIN,
+          "x-csrf-token": issueCsrfToken(seekerAuthor, "seeker-alliance-action"),
+        },
+        body: JSON.stringify({
+          action: "HIDE",
+          actorProfileId: priv1.seekerUniqueId,
+          targetProfileId: priv1.seekerUniqueId,
+        }),
+      }),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    expect(hidePrivRes.status).toBe(200);
+    const priv1AfterHide = await getUnitDataPlane(unitAlpha).seekers.getSeekerById(
+      priv1.seekerUniqueId
+    );
+    expect(priv1AfterHide?.isDeleted).toBe(false);
+    expect(priv1AfterHide?.status).toBe("PRIVATE");
+    expect(priv1AfterHide?.visibility).toBe("PRIVATE");
+
+    const hiddenAfterHide = await matchesGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/matches?tab=hidden&filterMode=all`),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    const hiddenJson = await hiddenAfterHide.json();
+    expect(hiddenJson.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual(
+      [priv1.seekerUniqueId]
+    );
+
+    // Owner can UNHIDE priv1 back to Saved Profiles
+    const unhidePrivRes = await allianceActionPost(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/alliances/action`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: APP_ORIGIN,
+          "x-csrf-token": issueCsrfToken(seekerAuthor, "seeker-alliance-action"),
+        },
+        body: JSON.stringify({
+          action: "UNHIDE",
+          actorProfileId: priv1.seekerUniqueId,
+          targetProfileId: priv1.seekerUniqueId,
+        }),
+      }),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    expect(unhidePrivRes.status).toBe(200);
+    const savedAfterUnhide = await matchesGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/matches?tab=saved&filterMode=all`),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    const savedUnhideJson = await savedAfterUnhide.json();
+    expect(savedUnhideJson.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual(
       [priv1.seekerUniqueId]
     );
 
@@ -1229,7 +1290,8 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(dashboardHtml).toContain('data-testid="admin-count-card-ALL"');
     expect(dashboardHtml).toContain('aria-pressed="true"');
     expect(dashboardHtml).toContain("Total Profiles");
-    expect(dashboardHtml).toContain("Pending Review");
+    expect(dashboardHtml).toContain("Unverified");
+    expect(dashboardHtml).not.toContain("Pending Review");
     expect(dashboardHtml).toContain("Verified");
     expect(dashboardHtml).toContain("Ignored");
     expect(dashboardHtml).not.toContain("Added by UnitAdmin");
@@ -1291,7 +1353,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(searchHit.profiles.map((p) => p.profileId)).toEqual([pubSeeker.seekerUniqueId]);
 
     // Status transitions via API: PENDING -> VERIFIED -> IGNORED -> PENDING
-    for (const nextStatus of ["VERIFIED", "IGNORED", "PENDING"] as const) {
+    for (const nextStatus of ["VERIFIED", "IGNORED", "UNVERIFIED"] as const) {
       const res = await unitAdminUnifiedStatusPatch(
         new NextRequest(
           `${APP_ORIGIN}/api/units/alpha/admin/unified-profiles/${pubSeeker.seekerUniqueId}/status`,

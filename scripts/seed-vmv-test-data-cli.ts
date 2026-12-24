@@ -390,7 +390,7 @@ async function runSeed(
     );
 
     // Apply target moderation status via the existing seekerService.updateSeekerModerationStatus
-    if (fixture.targetStatus !== "PENDING") {
+    if (fixture.targetStatus !== "UNVERIFIED") {
       updated = await seekerService.updateSeekerModerationStatus(
         updated.seekerUniqueId,
         actorUser,

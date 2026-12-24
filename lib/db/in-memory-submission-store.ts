@@ -44,7 +44,10 @@ export class InMemorySubmissionStore implements ISubmissionStore {
 
   async hasActivePendingSubmission(userId: string): Promise<boolean> {
     for (const sub of Array.from(this.submissions.values())) {
-      if (sub.userId === userId && sub.status === "PENDING_REVIEW") {
+      if (
+        sub.userId === userId &&
+        (sub.status === "UNVERIFIED" || (sub.status as string) === "PENDING_REVIEW")
+      ) {
         return true;
       }
     }

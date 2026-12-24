@@ -2,23 +2,21 @@ import styles from "./HomePage.module.css";
 
 export default function HomePage() {
   return (
-    <section className={styles.landingContainer} aria-label="VMV – Vast Matches Verse">
+    <section className={styles.landingContainer} aria-label="Vivaha Maha Vedika (VastMatchesVerse)">
       <header className={styles.heroHeader}>
-        <h1 className={styles.title} aria-label="Vast Matches Verse">
-          <span>Vast</span>
-          <span>Matches</span>
-          <span>Verse</span>
-        </h1>
-        <h2 className={styles.subtitleHeading} aria-label="Vivaha Maha Vedhika">
+        <h1 className={styles.title} aria-label="Vivaha Maha Vedika">
           <span>Vivaha</span>
           <span>Maha</span>
-          <span>Vedhika</span>
+          <span>Vedika</span>
+        </h1>
+        <h2 className={styles.subtitleHeading} aria-label="VastMatchesVerse">
+          <span>VastMatchesVerse</span>
         </h2>
       </header>
 
       <div className={styles.descriptionBody}>
         <p className={styles.leadDescription}>
-          VMV – Vast Matches Verse (Vivaha Maha Vedhika) is a structured matrimonial
+          Vivaha Maha Vedika (VastMatchesVerse) is a structured matrimonial
           coordination and bio-data profile management platform built by Yet Vast Solutions
           to bring clarity, trust, and organization to community matchmaking.
         </p>

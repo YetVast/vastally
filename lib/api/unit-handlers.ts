@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { assertProtectedMutation } from "@/lib/auth/csrf";
+import { parseModerationStatusParam } from "@/lib/seeker/status";
 import { isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane } from "@/lib/db";
 import { detectDocumentType } from "@/lib/document-processing/extraction/documentExtractor";
@@ -490,10 +491,10 @@ export async function handleSeekerByIdPatch(
       "seeker-profile-status",
       typeof body?.csrfToken === "string" ? body.csrfToken : null
     );
-    const statusVal = body?.status;
-    if (statusVal !== "PENDING" && statusVal !== "VERIFIED" && statusVal !== "IGNORED") {
+    const statusVal = parseModerationStatusParam(body?.status);
+    if (!statusVal) {
       return NextResponse.json(
-        { error: 'status must be "PENDING", "VERIFIED", or "IGNORED".' },
+        { error: 'status must be "UNVERIFIED", "VERIFIED", or "IGNORED".' },
         { status: 400 }
       );
     }
@@ -1448,11 +1449,8 @@ export async function handleAdminUnifiedProfilesGet(
   if (!resolved.ok) return resolved.response;
 
   const sp = request.nextUrl.searchParams;
-  const rawStatus = (sp.get("status") || "").trim().toUpperCase();
-  const status =
-    rawStatus === "PENDING" || rawStatus === "VERIFIED" || rawStatus === "IGNORED"
-      ? (rawStatus as ProfileStatus)
-      : "";
+  const rawStatus = sp.get("status") || "";
+  const status = parseModerationStatusParam(rawStatus) || "";
   const search = sp.get("search") || "";
   const page = parseInt(sp.get("page") || "1", 10) || 1;
   const limit = parseInt(sp.get("limit") || "10", 10) || 10;
@@ -1487,11 +1485,10 @@ export async function handleAdminUnifiedProfileStatusPatch(
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const nextStatus =
-    typeof body?.status === "string" ? body.status.trim().toUpperCase() : "";
-  if (nextStatus !== "PENDING" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
+  const nextStatus = parseModerationStatusParam(body?.status);
+  if (!nextStatus) {
     return NextResponse.json(
-      { error: 'status must be "PENDING", "VERIFIED", or "IGNORED".' },
+      { error: 'status must be "UNVERIFIED", "VERIFIED", or "IGNORED".' },
       { status: 400 }
     );
   }
@@ -1677,7 +1674,8 @@ export async function handleAdminModerationPost(
         resolved.unit
       );
     } else if (action === "STATUS_CHANGE") {
-      if (!newStatus || !["PENDING", "VERIFIED", "IGNORED"].includes(newStatus)) {
+      const parsedNewStatus = parseModerationStatusParam(newStatus);
+      if (!parsedNewStatus) {
         return NextResponse.json(
           { error: "Valid newStatus is required for STATUS_CHANGE." },
           { status: 400 }
@@ -1686,7 +1684,7 @@ export async function handleAdminModerationPost(
       updated = await moderationService.changeStatus(
         profileId,
         resolved.ctx.user,
-        newStatus as ProfileStatus,
+        parsedNewStatus,
         reason,
         resolved.unit
       );

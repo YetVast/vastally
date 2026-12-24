@@ -3,6 +3,9 @@ import { notFound, redirect } from "next/navigation";
 import {
   AlertCircle,
   FileQuestion,
+  Heart,
+  Plus,
+  Settings,
   ShieldAlert,
   Sparkles,
   UserCheck,
@@ -219,7 +222,7 @@ function renderUnitUnavailableCard(unit: UnitRecord) {
         Unit Currently {unit.status === "SUSPENDED" ? "Suspended" : "Unavailable"}
       </h1>
       <p style={{ color: "var(--muted-foreground)", lineHeight: 1.6, marginBottom: "1.5rem" }}>
-        <strong>{unit.displayName}</strong> is not currently active on VastMatchesVerse (status:{" "}
+        <strong>{unit.displayName}</strong> is not currently active on Vivaha Maha Vedika (VastMatchesVerse) (status:{" "}
         <code>{unit.status}</code>). Please contact your UnitAdmin or Yet Vast platform support.
       </p>
       <Link
@@ -234,7 +237,7 @@ function renderUnitUnavailableCard(unit: UnitRecord) {
           textDecoration: "none",
         }}
       >
-        ← Return to VastMatchesVerse
+        ← Return to Vivaha Maha Vedika
       </Link>
     </div>
   );
@@ -538,11 +541,9 @@ export async function renderUnitHomePage(options: {
         {renderSignInCard(
           `Welcome to ${unit.displayName}`,
           unit.theme.tagline ||
-            `Connect with ${unit.displayName} on VastMatchesVerse using your verified Yet Vast identity.`,
+            `Connect with ${unit.displayName} on Vivaha Maha Vedika (VastMatchesVerse) using your verified Yet Vast identity.`,
           paths.isLegacyRoute ? paths.basePath : paths.enterHref,
-          unit.features.publicFeedEnabled !== false
-            ? { href: paths.feedHref, label: "Browse Verified Directory" }
-            : undefined
+          { href: `${paths.matchesHref}?tab=open`, label: "Matches" }
         )}
       </div>
     );
@@ -670,7 +671,7 @@ export async function renderUnitHomePage(options: {
     seekerService.listOwnSeekers(ctx.user, unit),
   ]);
 
-  const pendingSubmission = initialSubmissions.find((s) => s.status === "PENDING_REVIEW");
+  const pendingSubmission = initialSubmissions.find((s) => s.status === "UNVERIFIED");
 
   // Single unified profile creation workflow lives strictly at /<unitSlug>/addprofile.
   // Unit Home never renders a second Create Bio-Data Profile form.
@@ -716,56 +717,72 @@ export async function renderUnitHomePage(options: {
               {unit.theme.tagline || `Manage Bride and Groom bio-data profiles and explore verified matches in ${unit.displayName}.`}
             </p>
           </div>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center", fontSize: "0.9rem" }}>
           <Link
             href={paths.addProfileHref}
             style={{
               display: "inline-flex",
               alignItems: "center",
+              justifyContent: "center",
               gap: "0.45rem",
-              padding: "0.65rem 1.25rem",
+              minHeight: "40px",
+              padding: "0.55rem 1.15rem",
               backgroundColor: "var(--primary)",
               color: "var(--primary-foreground)",
+              border: "1px solid var(--primary)",
               borderRadius: "var(--radius-md)",
               fontWeight: 600,
               fontSize: "0.9rem",
               textDecoration: "none",
             }}
           >
+            <Plus size={16} aria-hidden="true" />
             Add Profile
           </Link>
-        </div>
-
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", fontSize: "0.86rem" }}>
-          {unit.features.publicFeedEnabled !== false && (
-            <Link
-              href={paths.feedHref}
-              style={{
-                padding: "0.45rem 0.9rem",
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--border)",
-                backgroundColor: "var(--secondary)",
-                color: "var(--foreground)",
-                fontWeight: 600,
-                textDecoration: "none",
-              }}
-            >
-              Browse Verified Directory
-            </Link>
-          )}
+          <Link
+            href={`${paths.matchesHref}?tab=open`}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.45rem",
+              minHeight: "40px",
+              padding: "0.55rem 1.15rem",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+              backgroundColor: "var(--secondary)",
+              color: "var(--foreground)",
+              fontWeight: 600,
+              fontSize: "0.9rem",
+              textDecoration: "none",
+            }}
+          >
+            <Heart size={16} aria-hidden="true" />
+            Matches
+          </Link>
           {!paths.isLegacyRoute && (
             <Link
               href={`${paths.basePath}/settings`}
               style={{
-                padding: "0.45rem 0.9rem",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "0.45rem",
+                minHeight: "40px",
+                padding: "0.55rem 1.15rem",
                 borderRadius: "var(--radius-md)",
                 border: "1px solid var(--border)",
                 backgroundColor: "var(--card)",
                 color: "var(--foreground)",
                 fontWeight: 600,
+                fontSize: "0.9rem",
                 textDecoration: "none",
               }}
             >
-              Seeker Settings
+              <Settings size={16} aria-hidden="true" />
+              Settings
             </Link>
           )}
         </div>

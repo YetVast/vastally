@@ -37,7 +37,7 @@ describe("ModerationService & Audit Trail", () => {
       details: [{ label: "City", value: "Bangalore" }],
     });
 
-    expect(profile.status).toBe("PENDING");
+    expect(profile.status).toBe("UNVERIFIED");
     expect(profile.tags).not.toContain("Verified by Admin");
 
     const verified = await moderationService.verifyProfile(
@@ -51,7 +51,7 @@ describe("ModerationService & Audit Trail", () => {
     expect(verified.moderationHistory).toHaveLength(1);
     expect(verified.moderationHistory[0].action).toBe("VERIFY");
     expect(verified.moderationHistory[0].actorId).toBe("admin_yv");
-    expect(verified.moderationHistory[0].fromStatus).toBe("PENDING");
+    expect(verified.moderationHistory[0].fromStatus).toBe("UNVERIFIED");
     expect(verified.moderationHistory[0].toStatus).toBe("VERIFIED");
     expect(verified.moderationHistory[0].reason).toBe(
       "Profile details verified via phone interview."

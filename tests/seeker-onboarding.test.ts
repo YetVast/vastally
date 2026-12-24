@@ -311,7 +311,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       }
     );
 
-    expect(finalized.profileStatus).toBe("PENDING_REVIEW");
+    expect(finalized.profileStatus).toBe("UNVERIFIED");
     expect(finalized.documentCount).toBe(1);
 
     // Admin notification generated

@@ -16,7 +16,7 @@ export type CandidateGender = "FEMALE" | "MALE";
 export type SeekerSubmissionStatus =
   | "DRAFT"
   | "UPLOADING"
-  | "PENDING_REVIEW"
+  | "UNVERIFIED"
   | "APPROVED"
   | "REJECTED";
 
@@ -190,9 +190,9 @@ export type SeekerVisibility = "PUBLIC" | "PRIVATE";
 /**
  * Authoritative status for a Seeker candidate profile.
  * Private profiles strictly hold `"PRIVATE"` and must NEVER hold moderation statuses
- * (`"PENDING"`, `"VERIFIED"`, or `"IGNORED"`).
+ * (`"UNVERIFIED"`, `"VERIFIED"`, or `"IGNORED"`).
  */
-export type SeekerProfileStatus = "PENDING" | "VERIFIED" | "IGNORED" | "PRIVATE";
+export type SeekerProfileStatus = "UNVERIFIED" | "VERIFIED" | "IGNORED" | "PRIVATE";
 
 /** Metadata for a single uploaded photo/bio-data file stored in central GitHub storage */
 export interface SeekerUploadedFile {

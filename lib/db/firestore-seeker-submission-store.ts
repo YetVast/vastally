@@ -74,7 +74,11 @@ export class FirestoreSeekerSubmissionStore implements ISeekerSubmissionStore {
       .get();
     return snap.docs
       .map((d) => d.data() as SeekerSubmissionRecord)
-      .some((r) => !r.isTestSubmission && r.profileStatus === "PENDING_REVIEW");
+      .some(
+        (r) =>
+          !r.isTestSubmission &&
+          (r.profileStatus === "UNVERIFIED" || (r.profileStatus as string) === "PENDING_REVIEW")
+      );
   }
 
   async deleteSubmissionById(submissionId: string): Promise<void> {

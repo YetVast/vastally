@@ -48,7 +48,7 @@ export class FirestoreSubmissionStore implements ISubmissionStore {
     const snap = await this.db
       .collection(this.collectionName)
       .where("userId", "==", userId)
-      .where("status", "==", "PENDING_REVIEW")
+      .where("status", "in", ["UNVERIFIED", "PENDING_REVIEW"])
       .limit(1)
       .get();
 

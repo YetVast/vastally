@@ -166,7 +166,7 @@ export class SeekerSubmissionService {
     const now = new Date().toISOString();
     const updated: SeekerSubmissionRecord = {
       ...existing,
-      profileStatus: "PENDING_REVIEW",
+      profileStatus: "UNVERIFIED",
       documentPaths,
       documentCount: documentPaths.length,
       githubRepository,
@@ -241,7 +241,7 @@ export class SeekerSubmissionService {
       throw err;
     }
 
-    if (submission.profileStatus !== "PENDING_REVIEW") {
+    if (submission.profileStatus !== "UNVERIFIED" && (submission.profileStatus as string) !== "PENDING_REVIEW") {
       const err = new Error(
         `Submission cannot be moderated because its status is already ${submission.profileStatus}.`
       );
@@ -293,7 +293,7 @@ export class SeekerSubmissionService {
             actorId: adminUser.yvUserId,
             actorDisplayName: adminUser.displayName || adminUser.email || adminUser.yvUserId,
             timestamp: now,
-            fromStatus: "PENDING",
+            fromStatus: "UNVERIFIED",
             toStatus: "VERIFIED",
             reason: input.remarks || "Approved via seeker biodata submission review",
           },

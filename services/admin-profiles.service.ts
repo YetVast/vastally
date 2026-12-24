@@ -3,6 +3,7 @@ import { getUnitDataPlane } from "@/lib/db";
 import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
 import { formatBirthDateTimeDisplay, formatBirthYearMonth, parseBirthYearMonth } from "@/lib/seeker/match-filters";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { normalizeModerationStatus } from "@/lib/seeker/status";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
 import { toCandidateProfileCardDto } from "@/services/alliance.service";
 import { moderationService } from "@/services/moderation.service";
@@ -65,7 +66,7 @@ function mapSeekerToUnified(s: SeekerRecord, unit: UnitRecord): UnifiedAdminProf
       "—",
     ownerDisplay: s.ownerEmail || s.ownerUserId || "Pending link",
     createdByLabel: isSeekerCreatedByAdmin(s) ? "UnitAdmin" : "Seeker",
-    status: s.status,
+    status: normalizeModerationStatus(s.status),
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     cardDto: toCandidateProfileCardDto(s, unit, {
@@ -98,7 +99,7 @@ function mapLegacyProfileToUnified(p: ProfileRecord): UnifiedAdminProfileDto {
     dateOfBirthDisplay: dobRow?.value || "—",
     ownerDisplay: p.createdBy || p.createdByUserId || "—",
     createdByLabel: isAdmin ? "UnitAdmin" : "Seeker",
-    status: p.status,
+    status: normalizeModerationStatus(p.status),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     legacyProfile: p,
@@ -111,7 +112,7 @@ function mapLegacyProfileToUnified(p: ProfileRecord): UnifiedAdminProfileDto {
       dateOfBirth: dobRow?.value || "",
       birthYearMonthDisplay: parsedYm?.display || (dobRow?.value ? dobRow.value : ""),
       birthYearMonthKey: parsedYm?.isoKey || "",
-      status: p.status,
+      status: normalizeModerationStatus(p.status),
       visibility: "PUBLIC",
       photos: [],
       candidateDetails: grouped.candidateDetails.filter(
@@ -201,7 +202,7 @@ export class AdminProfilesService {
 
     const counts: UnifiedAdminProfileCounts = {
       totalProfiles: unified.length,
-      pendingProfiles: unified.filter((u) => u.status === "PENDING").length,
+      pendingProfiles: unified.filter((u) => u.status === "UNVERIFIED").length,
       verifiedProfiles: unified.filter((u) => u.status === "VERIFIED").length,
       ignoredProfiles: unified.filter((u) => u.status === "IGNORED").length,
     };
@@ -239,7 +240,7 @@ export class AdminProfilesService {
   }
 
   /**
-   * UnitAdmin-only status transition (`PENDING` | `VERIFIED` | `IGNORED`) across either
+   * UnitAdmin-only status transition (`UNVERIFIED` | `VERIFIED` | `IGNORED`) across either
    * `seekers` (non-private only) or legacy `profiles`, returning updated DTO + counts.
    */
   async updateUnifiedProfileStatus(
@@ -250,8 +251,8 @@ export class AdminProfilesService {
     reason?: string
   ): Promise<{ profile: UnifiedAdminProfileDto; counts: UnifiedAdminProfileCounts }> {
     assertAdmin(adminUser);
-    if (nextStatus !== "PENDING" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
-      const err = new Error('Status must be "PENDING", "VERIFIED", or "IGNORED".') as Error & {
+    if (nextStatus !== "UNVERIFIED" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
+      const err = new Error('Status must be "UNVERIFIED", "VERIFIED", or "IGNORED".') as Error & {
         status?: number;
       };
       err.status = 400;

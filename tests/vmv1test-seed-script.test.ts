@@ -102,7 +102,7 @@ describe("vmv1test synthetic test data seed script", () => {
       else grooms += 1;
 
       if (fixture.targetStatus === "VERIFIED") verified += 1;
-      else if (fixture.targetStatus === "PENDING") pending += 1;
+      else if (fixture.targetStatus === "UNVERIFIED") pending += 1;
       else ignored += 1;
 
       if (fixture.completeness === "FULL") full += 1;
