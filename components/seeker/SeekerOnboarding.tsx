@@ -19,6 +19,7 @@ import { VastSessionUser } from "@/types/user";
 import { SeekerSubmissionRecord, SeekerSelection } from "@/types/seeker";
 import { UserNotification } from "@/types/notification";
 import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
+import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { SelectionIllustration } from "./SelectionIllustration";
 import styles from "./SeekerOnboarding.module.css";
 
@@ -902,7 +903,7 @@ export function SeekerOnboarding({
           <div className={styles.alertPending}>
             <Clock size={16} style={{ flexShrink: 0 }} />
             <span>
-              Current Status: <strong>{submissionRecord.profileStatus}</strong>
+              Current Status: <strong>{formatProfileStatusLabel(submissionRecord.profileStatus)}</strong>
             </span>
           </div>
         </div>

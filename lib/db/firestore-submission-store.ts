@@ -1,3 +1,4 @@
+import { LEGACY_NOT_VERIFIED_STATUSES } from "@/lib/seeker/status";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { ISubmissionStore } from "./submission-types";
 import { getDefaultFirestore } from "./firebase-registry";
@@ -37,7 +38,11 @@ export class FirestoreSubmissionStore implements ISubmissionStore {
   async listAllSubmissions(status?: SubmissionStatus): Promise<DocumentSubmissionRecord[]> {
     let q: FirebaseFirestore.Query = this.db.collection(this.collectionName);
     if (status) {
-      q = q.where("status", "==", status);
+      if (status === "NOT_VERIFIED") {
+        q = q.where("status", "in", [...LEGACY_NOT_VERIFIED_STATUSES]);
+      } else {
+        q = q.where("status", "==", status);
+      }
     }
     q = q.orderBy("createdAt", "desc");
     const snap = await q.get();
@@ -48,7 +53,7 @@ export class FirestoreSubmissionStore implements ISubmissionStore {
     const snap = await this.db
       .collection(this.collectionName)
       .where("userId", "==", userId)
-      .where("status", "in", ["UNVERIFIED", "PENDING_REVIEW"])
+      .where("status", "in", [...LEGACY_NOT_VERIFIED_STATUSES])
       .limit(1)
       .get();
 

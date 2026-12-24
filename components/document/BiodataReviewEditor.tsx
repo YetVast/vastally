@@ -1376,18 +1376,6 @@ export function BiodataReviewEditor({
               <button
                 type="button"
                 className={`${styles.quickSectionActionButton} ${
-                  expandedSections.education ? styles.quickSectionActionButtonActive : ""
-                }`}
-                aria-expanded={expandedSections.education}
-                aria-controls="section-education-details"
-                onClick={() => toggleSection("education")}
-              >
-                <Plus size={14} /> Education Details
-              </button>
-
-              <button
-                type="button"
-                className={`${styles.quickSectionActionButton} ${
                   expandedSections.family ? styles.quickSectionActionButtonActive : ""
                 }`}
                 aria-expanded={expandedSections.family}
@@ -1395,6 +1383,18 @@ export function BiodataReviewEditor({
                 onClick={() => toggleSection("family")}
               >
                 <Plus size={14} /> Family Details
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.quickSectionActionButton} ${
+                  expandedSections.education ? styles.quickSectionActionButtonActive : ""
+                }`}
+                aria-expanded={expandedSections.education}
+                aria-controls="section-education-details"
+                onClick={() => toggleSection("education")}
+              >
+                <Plus size={14} /> Education Details
               </button>
 
               <button
@@ -1553,6 +1553,97 @@ export function BiodataReviewEditor({
         </div>
         )}
 
+        {/* Family Details */}
+        {showFamily && (
+        <div id="section-family-details" className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <span>Family Details</span>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={handleAddFamilyDetail}
+            >
+              <Plus size={14} /> Add Detail
+            </button>
+          </div>
+
+          {familyDetails.length === 0 ? (
+            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
+              No family detail rows yet. Click &ldquo;Add Detail&rdquo; to add parents, siblings, or family background details.
+            </p>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={(e) =>
+                handleDragStartForList(e, (id) => {
+                  const found = familyDetails.find((f) => f.id === id);
+                  return found ? `${found.label || "Family"}: ${found.value}` : "Family Detail";
+                })
+              }
+              onDragEnd={handleDragEndFamily}
+              onDragCancel={resetDraggingFlagSoon}
+            >
+              <SortableContext
+                items={familyDetails.map((f) => f.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className={styles.dynamicRowList}>
+                  {familyDetails.map((fam, idx) => (
+                    <SortableRowWithMenu
+                      key={fam.id}
+                      id={fam.id}
+                      index={idx}
+                      total={familyDetails.length}
+                      isMenuOpen={openMenuId === fam.id}
+                      onToggleMenu={handleToggleMenu}
+                      onCloseMenu={handleCloseMenu}
+                      onDelete={handleDeleteFamilyDetail}
+                      onMoveUp={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          familyDetails: reorderEntries(prev.familyDetails || [], i, i - 1),
+                        }))
+                      }
+                      onMoveDown={(i) =>
+                        setBiodata((prev) => ({
+                          ...prev,
+                          familyDetails: reorderEntries(prev.familyDetails || [], i, i + 1),
+                        }))
+                      }
+                      wasDraggingRef={wasDraggingRef}
+                    >
+                      <div className={styles.fieldPairGrid}>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={`Family label for ${fam.label || "family detail"}`}
+                          placeholder="Label (e.g. Father's Name, Mother's Occupation)"
+                          value={fam.label}
+                          onChange={(e) =>
+                            handleUpdateFamilyDetail(fam.id, { label: e.target.value })
+                          }
+                        />
+                        <input
+                          type="text"
+                          className={styles.input}
+                          aria-label={fam.label || "Family detail value"}
+                          placeholder="Value"
+                          value={fam.value}
+                          onChange={(e) =>
+                            handleUpdateFamilyDetail(fam.id, { value: e.target.value })
+                          }
+                        />
+                      </div>
+                    </SortableRowWithMenu>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
+        </div>
+        )}
+
         {/* Education Details */}
         {showEducation && (
         <div id="section-education-details" className={styles.section}>
@@ -1674,97 +1765,6 @@ export function BiodataReviewEditor({
                             />
                           </div>
                         </div>
-                      </div>
-                    </SortableRowWithMenu>
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
-          )}
-        </div>
-        )}
-
-        {/* Family Details */}
-        {showFamily && (
-        <div id="section-family-details" className={styles.section}>
-          <div className={styles.sectionTitle}>
-            <span>Family Details</span>
-            <button
-              type="button"
-              className={styles.addItemButton}
-              onClick={handleAddFamilyDetail}
-            >
-              <Plus size={14} /> Add Detail
-            </button>
-          </div>
-
-          {familyDetails.length === 0 ? (
-            <p style={{ color: "var(--muted-foreground)", fontSize: "0.85rem", margin: 0 }}>
-              No family detail rows yet. Click &ldquo;Add Detail&rdquo; to add parents, siblings, or family background details.
-            </p>
-          ) : (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragStart={(e) =>
-                handleDragStartForList(e, (id) => {
-                  const found = familyDetails.find((f) => f.id === id);
-                  return found ? `${found.label || "Family"}: ${found.value}` : "Family Detail";
-                })
-              }
-              onDragEnd={handleDragEndFamily}
-              onDragCancel={resetDraggingFlagSoon}
-            >
-              <SortableContext
-                items={familyDetails.map((f) => f.id)}
-                strategy={verticalListSortingStrategy}
-              >
-                <div className={styles.dynamicRowList}>
-                  {familyDetails.map((fam, idx) => (
-                    <SortableRowWithMenu
-                      key={fam.id}
-                      id={fam.id}
-                      index={idx}
-                      total={familyDetails.length}
-                      isMenuOpen={openMenuId === fam.id}
-                      onToggleMenu={handleToggleMenu}
-                      onCloseMenu={handleCloseMenu}
-                      onDelete={handleDeleteFamilyDetail}
-                      onMoveUp={(i) =>
-                        setBiodata((prev) => ({
-                          ...prev,
-                          familyDetails: reorderEntries(prev.familyDetails || [], i, i - 1),
-                        }))
-                      }
-                      onMoveDown={(i) =>
-                        setBiodata((prev) => ({
-                          ...prev,
-                          familyDetails: reorderEntries(prev.familyDetails || [], i, i + 1),
-                        }))
-                      }
-                      wasDraggingRef={wasDraggingRef}
-                    >
-                      <div className={styles.fieldPairGrid}>
-                        <input
-                          type="text"
-                          className={styles.input}
-                          aria-label={`Family label for ${fam.label || "family detail"}`}
-                          placeholder="Label (e.g. Father's Name, Mother's Occupation)"
-                          value={fam.label}
-                          onChange={(e) =>
-                            handleUpdateFamilyDetail(fam.id, { label: e.target.value })
-                          }
-                        />
-                        <input
-                          type="text"
-                          className={styles.input}
-                          aria-label={fam.label || "Family detail value"}
-                          placeholder="Value"
-                          value={fam.value}
-                          onChange={(e) =>
-                            handleUpdateFamilyDetail(fam.id, { value: e.target.value })
-                          }
-                        />
                       </div>
                     </SortableRowWithMenu>
                   ))}

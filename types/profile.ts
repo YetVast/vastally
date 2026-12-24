@@ -1,4 +1,4 @@
-export type ProfileStatus = "UNVERIFIED" | "VERIFIED" | "IGNORED";
+export type ProfileStatus = "NOT_VERIFIED" | "VERIFIED" | "IGNORED";
 export type CreationSource = "MATCH_SEEKER" | "SEEKER" | "ADMIN" | "UNIT_ADMIN";
 export type ProfileDetailSection = "candidate" | "employment" | "education" | "family" | "contact";
 
@@ -29,7 +29,7 @@ export interface ProfileRecord {
   creationSource: CreationSource; // "MATCH_SEEKER" | "ADMIN"
   createdAt: string;              // ISO 8601 UTC
   updatedAt: string;              // ISO 8601 UTC
-  status: ProfileStatus;          // "UNVERIFIED" | "VERIFIED" | "IGNORED"
+  status: ProfileStatus;          // "NOT_VERIFIED" | "VERIFIED" | "IGNORED"
   tags: string[];                 // "Verified by Admin", "Added by Admin"
   moderationHistory: ModerationAuditEntry[];
   isDeleted: boolean;             // Soft deletion

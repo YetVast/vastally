@@ -3,15 +3,139 @@
 import { useMemo, useState } from "react";
 import { Check, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
 import styles from "./AllianceActivityPanel.module.css";
+
+interface AllianceNoteComposerProps {
+  allianceId: string;
+  apiBasePath: string;
+  commentCsrfToken: string;
+  currentPrivateEntries: AllianceTimelineEntry[];
+  onCommentsUpdated?: (allianceId: string, nextPrivateEntries: AllianceTimelineEntry[]) => void;
+  onNoteAdded?: () => void;
+  variant?: "inline" | "sticky-footer";
+}
+
+/**
+ * Reusable author-private note composer.
+ * Mounted inside the static Profile View modal footer whenever Private Notes is enabled
+ * so the input + Send button remain permanently visible above the mobile keyboard and safe area.
+ */
+export function AllianceNoteComposer({
+  allianceId,
+  apiBasePath,
+  commentCsrfToken,
+  currentPrivateEntries,
+  onCommentsUpdated,
+  onNoteAdded,
+  variant = "inline",
+}: AllianceNoteComposerProps) {
+  const { notify } = useNotification();
+  const { runWithLoading } = useLoadingOverlay();
+  const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = message.trim();
+    if (!trimmed || isSubmitting) return;
+    setIsSubmitting(true);
+    setError("");
+    try {
+      await runWithLoading(
+        "Saving private note...",
+        async () => {
+          const res = await fetch(
+            `${apiBasePath}/alliances/${encodeURIComponent(allianceId)}/comments`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-csrf-token": commentCsrfToken,
+              },
+              body: JSON.stringify({
+                message: trimmed,
+                csrfToken: commentCsrfToken,
+              }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Unable to save private comment.");
+          }
+          const nextComments: AllianceTimelineEntry[] = Array.isArray(data.comments)
+            ? data.comments
+            : [...currentPrivateEntries, data.comment];
+          onCommentsUpdated?.(allianceId, nextComments);
+          setMessage("");
+          onNoteAdded?.();
+          notify({ type: "success", message: "Private note added." });
+        },
+        {
+          errorTitle: "Unable to Save Note",
+          key: `note-add-${allianceId}`,
+        }
+      );
+    } catch (err) {
+      const msg = (err as Error).message || "Unable to save private comment.";
+      setError(msg);
+      notify({ type: "error", message: msg });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className={variant === "sticky-footer" ? styles.stickyComposerWrap : styles.inlineComposerWrap}
+      data-testid={variant === "sticky-footer" ? "profile-modal-notes-footer" : "alliance-note-composer"}
+    >
+      {error && (
+        <p className={styles.errorText} role="alert">
+          {error}
+        </p>
+      )}
+      <form onSubmit={handleSubmit} className={styles.composerForm}>
+        <input
+          type="text"
+          className={styles.commentInput}
+          maxLength={1000}
+          placeholder="Add a private note (only visible to you)..."
+          aria-label="Add a private note"
+          value={message}
+          disabled={isSubmitting}
+          onChange={(e) => setMessage(e.target.value)}
+          data-testid="private-note-input"
+        />
+        <button
+          type="submit"
+          className={styles.submitBtn}
+          disabled={isSubmitting || !message.trim()}
+          aria-label="Send private note"
+          data-testid="private-note-send-btn"
+        >
+          {isSubmitting ? (
+            <Loader2 size={14} className={styles.spin} aria-hidden="true" />
+          ) : (
+            <Send size={14} aria-hidden="true" />
+          )}
+          <span>Send</span>
+        </button>
+      </form>
+    </div>
+  );
+}
 
 interface AllianceActivityPanelProps {
   alliance: AllianceViewerDto;
   apiBasePath: string;
   commentCsrfToken: string;
   onCommentsUpdated?: (allianceId: string, nextPrivateEntries: AllianceTimelineEntry[]) => void;
+  /** When true, omits the inline composer because it is pinned in the static modal footer. */
+  hideComposer?: boolean;
 }
 
 function formatEventTime(iso: string): string {
@@ -41,23 +165,19 @@ export function AllianceActivityPanel({
   apiBasePath,
   commentCsrfToken,
   onCommentsUpdated,
+  hideComposer = false,
 }: AllianceActivityPanelProps) {
   const { notify } = useNotification();
+  const { runWithLoading } = useLoadingOverlay();
   const isPrivateRecord = alliance.recordKind === "PRIVATE_PROFILE";
-  const [message, setMessage] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [localPrivateEntries, setLocalPrivateEntries] = useState<AllianceTimelineEntry[]>(
-    alliance.myPrivateEntries
-  );
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [pendingDeleteEntryId, setPendingDeleteEntryId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
 
-  const effectivePrivateEntries =
-    localPrivateEntries !== alliance.myPrivateEntries ? localPrivateEntries : alliance.myPrivateEntries;
+  const effectivePrivateEntries = alliance.myPrivateEntries;
 
   const combinedTimeline = useMemo(() => {
     const merged = [
@@ -67,81 +187,45 @@ export function AllianceActivityPanel({
     return merged.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }, [alliance.sharedEvents, effectivePrivateEntries, isPrivateRecord]);
 
-  const applyUpdatedComments = (nextComments: AllianceTimelineEntry[]) => {
-    setLocalPrivateEntries(nextComments);
-    onCommentsUpdated?.(alliance.allianceId, nextComments);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = message.trim();
-    if (!trimmed || isSubmitting) return;
-    setIsSubmitting(true);
-    setError("");
-    try {
-      const res = await fetch(
-        `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-csrf-token": commentCsrfToken,
-          },
-          body: JSON.stringify({
-            message: trimmed,
-            csrfToken: commentCsrfToken,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to save private comment.");
-      }
-      const nextComments: AllianceTimelineEntry[] = Array.isArray(data.comments)
-        ? data.comments
-        : [...effectivePrivateEntries, data.comment];
-      applyUpdatedComments(nextComments);
-      setMessage("");
-      notify({ type: "success", message: "Private note added." });
-    } catch (err) {
-      const msg = (err as Error).message || "Unable to save private comment.";
-      setError(msg);
-      notify({ type: "error", message: msg });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const handleSaveEdit = async (entryId: string) => {
     const trimmed = editingText.trim();
     if (!trimmed || busyEntryId) return;
     setBusyEntryId(entryId);
     setError("");
     try {
-      const res = await fetch(
-        `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+      await runWithLoading(
+        "Updating private note...",
+        async () => {
+          const res = await fetch(
+            `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+            {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/json",
+                "x-csrf-token": commentCsrfToken,
+              },
+              body: JSON.stringify({
+                message: trimmed,
+                csrfToken: commentCsrfToken,
+              }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Unable to update private comment.");
+          }
+          if (Array.isArray(data.comments)) {
+            onCommentsUpdated?.(alliance.allianceId, data.comments);
+          }
+          setEditingEntryId(null);
+          setEditingText("");
+          notify({ type: "success", message: "Private note updated." });
+        },
         {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "x-csrf-token": commentCsrfToken,
-          },
-          body: JSON.stringify({
-            message: trimmed,
-            csrfToken: commentCsrfToken,
-          }),
+          errorTitle: "Unable to Update Note",
+          key: `note-edit-${entryId}`,
         }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to update private comment.");
-      }
-      if (Array.isArray(data.comments)) {
-        applyUpdatedComments(data.comments);
-      }
-      setEditingEntryId(null);
-      setEditingText("");
-      notify({ type: "success", message: "Private note updated." });
     } catch (err) {
       const msg = (err as Error).message || "Unable to update private comment.";
       setError(msg);
@@ -158,24 +242,33 @@ export function AllianceActivityPanel({
     setDeleteError("");
     setError("");
     try {
-      const res = await fetch(
-        `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+      await runWithLoading(
+        "Deleting private note...",
+        async () => {
+          const res = await fetch(
+            `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
+            {
+              method: "DELETE",
+              headers: {
+                "x-csrf-token": commentCsrfToken,
+              },
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Unable to delete private note.");
+          }
+          if (Array.isArray(data.comments)) {
+            onCommentsUpdated?.(alliance.allianceId, data.comments);
+          }
+          setPendingDeleteEntryId(null);
+          notify({ type: "success", message: "Private note deleted." });
+        },
         {
-          method: "DELETE",
-          headers: {
-            "x-csrf-token": commentCsrfToken,
-          },
+          errorTitle: "Unable to Delete Note",
+          key: `note-delete-${entryId}`,
         }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to delete private note.");
-      }
-      if (Array.isArray(data.comments)) {
-        applyUpdatedComments(data.comments);
-      }
-      setPendingDeleteEntryId(null);
-      notify({ type: "success", message: "Private note deleted." });
     } catch (err) {
       const msg = (err as Error).message || "Unable to delete private note.";
       setDeleteError(msg);
@@ -323,30 +416,16 @@ export function AllianceActivityPanel({
         </p>
       )}
 
-      <form onSubmit={handleSubmit} className={styles.composerForm}>
-        <input
-          type="text"
-          className={styles.commentInput}
-          maxLength={1000}
-          placeholder="Add a private note (only visible to you)..."
-          aria-label="Add a private note"
-          value={message}
-          disabled={isSubmitting}
-          onChange={(e) => setMessage(e.target.value)}
+      {!hideComposer && (
+        <AllianceNoteComposer
+          allianceId={alliance.allianceId}
+          apiBasePath={apiBasePath}
+          commentCsrfToken={commentCsrfToken}
+          currentPrivateEntries={effectivePrivateEntries}
+          onCommentsUpdated={onCommentsUpdated}
+          variant="inline"
         />
-        <button
-          type="submit"
-          className={styles.submitBtn}
-          disabled={isSubmitting || !message.trim()}
-        >
-          {isSubmitting ? (
-            <Loader2 size={14} aria-hidden="true" />
-          ) : (
-            <Send size={14} aria-hidden="true" />
-          )}
-          <span>Send</span>
-        </button>
-      </form>
+      )}
 
       <ConfirmModal
         open={Boolean(pendingDeleteEntryId)}

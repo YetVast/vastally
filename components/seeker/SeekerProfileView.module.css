@@ -66,6 +66,15 @@
   display: flex;
   flex-direction: column;
   background-color: var(--card);
+  padding-bottom: 1rem;
+}
+
+.modalStaticFooter {
+  flex: 0 0 auto;
+  width: 100%;
+  position: relative;
+  z-index: 20;
+  background-color: var(--card);
 }
 
 .modalScrollBody > * {
@@ -226,6 +235,7 @@
   border: 1px solid var(--success);
 }
 
+.statusNotVerified,
 .statusPending {
   background-color: rgba(161, 92, 0, 0.14);
   color: var(--warning);
@@ -305,15 +315,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.28rem;
-  padding: 0.35rem 0.65rem;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background-color: var(--secondary);
   color: var(--foreground);
   font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -355,8 +364,8 @@
 }
 
 .photosRowModalWithPhotos {
-  min-height: 500px;
-  height: 500px;
+  height: min(500px, 46dvh);
+  min-height: 240px;
 }
 
 .photosRowModalEmpty {
@@ -545,14 +554,25 @@
   flex: 0 0 auto;
   width: 100%;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 0.55rem;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   min-height: 60px;
-  padding: 0.75rem 1rem;
+  padding: 0.72rem 1rem;
   border-bottom: 1px solid var(--border);
   background-color: var(--card);
+}
+
+.contactInlinePanel {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--background);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
 }
 
 .optionsLeftGroup {
@@ -750,9 +770,9 @@
 
 .detailItemRow {
   display: grid;
-  grid-template-columns: 30% 70%;
+  grid-template-columns: minmax(0, 30%) minmax(0, 70%);
   align-items: start;
-  gap: 0.65rem;
+  gap: 0.5rem;
   font-size: 0.84rem;
   padding: 0.34rem 0;
   border-bottom: 1px dashed var(--border);
@@ -797,33 +817,55 @@
   background-color: var(--muted);
 }
 
-/* FULL-SCREEN PHOTO PREVIEW WITH IDENTITY ROW */
+/* FULL-SCREEN PHOTO PREVIEW — Matches standardized 80dvh modal & 10% vertical spacing */
 .lightboxBackdrop {
   position: fixed;
   inset: 0;
   z-index: 130;
-  background-color: rgba(16, 11, 22, 0.94);
+  background-color: rgba(16, 11, 22, 0.9);
   display: flex;
-  align-items: stretch;
+  align-items: center;
   justify-content: center;
-  padding: 0;
+  padding:
+    max(10vh, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(10vh, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  padding:
+    max(10dvh, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(10dvh, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .lightboxFullscreen {
-  width: 100%;
-  height: 100%;
+  width: min(100%, 780px);
+  height: 80vh;
+  height: 80dvh;
+  max-height: calc(
+    100dvh - max(20dvh, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)))
+  );
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background-color: #100b16;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
 }
 
 .lightboxBodyFullscreen {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
+  padding: 0.75rem;
+  background-color: #100b16;
   overflow: auto;
 }
 
@@ -835,9 +877,24 @@
 }
 
 @media (max-width: 640px) {
+  .lightboxBackdrop {
+    padding:
+      max(10dvh, env(safe-area-inset-top))
+      max(0.5rem, env(safe-area-inset-right))
+      max(10dvh, env(safe-area-inset-bottom))
+      max(0.5rem, env(safe-area-inset-left));
+  }
+
+  .lightboxFullscreen {
+    width: 100%;
+    height: 80vh;
+    height: 80dvh;
+    border-radius: var(--radius-lg);
+  }
+
   .photosRowModalWithPhotos {
-    min-height: 500px;
-    height: 500px;
+    height: min(440px, 42dvh);
+    min-height: 220px;
   }
 
   .photosRowCardWithPhotos {
@@ -846,9 +903,6 @@
   }
 
   .optionsRowModal {
-    flex-direction: row;
-    align-items: flex-start;
-    flex-wrap: nowrap;
     padding: 0.7rem 0.85rem;
   }
 
@@ -868,13 +922,12 @@
   }
 
   .detailItemRow {
-    grid-template-columns: 1fr;
-    gap: 0.12rem;
+    grid-template-columns: minmax(0, 30%) minmax(0, 70%);
+    gap: 0.4rem;
   }
 
   .optionsRowModal {
     gap: 0.45rem;
-    flex-wrap: nowrap;
   }
 
   .optionsLeftGroup {

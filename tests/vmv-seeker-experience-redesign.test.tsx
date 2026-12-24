@@ -1213,7 +1213,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     expect(profileViewCss).toContain("overflow-y: auto;");
     expect(profileViewCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
-    expect(profileViewCss).toContain("grid-template-columns: 30% 70%;");
+    expect(profileViewCss).toContain("grid-template-columns: minmax(0, 30%) minmax(0, 70%);");
     expect(profileViewCss).toContain(".photoEmptyStateCenteredModal");
     expect(profileViewCss).toContain(".lightboxFullscreen");
 

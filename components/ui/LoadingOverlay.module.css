@@ -1,0 +1,94 @@
+/* Reusable VMV Loading Overlay — Pure CSS Modules + VMV Design Tokens */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background-color: rgba(16, 11, 22, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(1rem, env(safe-area-inset-top))
+    max(0.75rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom))
+    max(0.75rem, env(safe-area-inset-left));
+  backdrop-filter: blur(2px);
+}
+
+.panelOverlay {
+  width: 100%;
+  min-height: 50vh;
+  min-height: 50dvh;
+  max-height: 80dvh;
+  background-color: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 24px 60px rgba(16, 11, 22, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 2rem 1.25rem;
+  text-align: center;
+}
+
+.inlineContainer {
+  width: 100%;
+  min-height: 50vh;
+  min-height: 50dvh;
+  background-color: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 2rem 1.25rem;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 4px solid var(--border);
+  border-top-color: var(--primary);
+  animation: vmvGlobalSpin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+.message {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--foreground);
+  max-width: 420px;
+  line-height: 1.45;
+}
+
+@keyframes vmvGlobalSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .panelOverlay,
+  .inlineContainer {
+    min-height: 50dvh;
+    padding: 1.5rem 1rem;
+  }
+
+  .message {
+    font-size: 0.9rem;
+  }
+}

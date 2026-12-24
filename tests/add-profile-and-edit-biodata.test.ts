@@ -609,6 +609,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     const dashboardHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
         currentUser: adminUser,
+        initialProfiles: [],
         initialStats: {
           totalProfiles: 0,
           pendingProfiles: 0,
@@ -623,7 +624,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(dashboardHtml).toContain("Add Profile (UnitAdmin)");
     expect(dashboardHtml).toContain('data-testid="unitadmin-unified-table"');
     expect(dashboardHtml).toContain("Total Profiles");
-    expect(dashboardHtml).toContain("Pending Review");
+    expect(dashboardHtml).toContain("Not Verified");
     expect(dashboardHtml).toContain("Verified");
     expect(dashboardHtml).toContain("Ignored");
     expect(dashboardHtml).not.toContain("Seeker Profiles");

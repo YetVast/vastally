@@ -494,7 +494,7 @@ export async function handleSeekerByIdPatch(
     const statusVal = parseModerationStatusParam(body?.status);
     if (!statusVal) {
       return NextResponse.json(
-        { error: 'status must be "UNVERIFIED", "VERIFIED", or "IGNORED".' },
+        { error: 'status must be "NOT_VERIFIED", "VERIFIED", or "IGNORED".' },
         { status: 400 }
       );
     }
@@ -1451,6 +1451,20 @@ export async function handleAdminUnifiedProfilesGet(
   const sp = request.nextUrl.searchParams;
   const rawStatus = sp.get("status") || "";
   const status = parseModerationStatusParam(rawStatus) || "";
+  const rawProfileType = (sp.get("profileType") || "").trim().toLowerCase();
+  const profileType =
+    rawProfileType === "bride"
+      ? "Bride"
+      : rawProfileType === "groom"
+        ? "Groom"
+        : "";
+  const rawCreatedBy = (sp.get("createdBy") || "").trim().toLowerCase();
+  const createdBy =
+    rawCreatedBy === "unitadmin" || rawCreatedBy === "admin"
+      ? "UnitAdmin"
+      : rawCreatedBy === "seeker"
+        ? "Seeker"
+        : "";
   const search = sp.get("search") || "";
   const page = parseInt(sp.get("page") || "1", 10) || 1;
   const limit = parseInt(sp.get("limit") || "10", 10) || 10;
@@ -1459,7 +1473,7 @@ export async function handleAdminUnifiedProfilesGet(
     const result = await adminProfilesService.listUnifiedProfiles(
       resolved.ctx.user,
       resolved.unit,
-      { status, search, page, limit }
+      { status, profileType, createdBy, search, page, limit }
     );
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
@@ -1488,7 +1502,7 @@ export async function handleAdminUnifiedProfileStatusPatch(
   const nextStatus = parseModerationStatusParam(body?.status);
   if (!nextStatus) {
     return NextResponse.json(
-      { error: 'status must be "UNVERIFIED", "VERIFIED", or "IGNORED".' },
+      { error: 'status must be "NOT_VERIFIED", "VERIFIED", or "IGNORED".' },
       { status: 400 }
     );
   }

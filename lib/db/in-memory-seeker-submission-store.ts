@@ -1,3 +1,4 @@
+import { isNotVerifiedLikeStatus } from "@/lib/seeker/status";
 import { ISeekerSubmissionStore } from "./seeker-submission-types";
 import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
 import crypto from "crypto";
@@ -53,7 +54,11 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
       results = results.filter((r) => !r.isTestSubmission);
     }
     if (status) {
-      results = results.filter((r) => r.profileStatus === status);
+      if (status === "NOT_VERIFIED") {
+        results = results.filter((r) => isNotVerifiedLikeStatus(r.profileStatus));
+      } else {
+        results = results.filter((r) => r.profileStatus === status);
+      }
     }
     return results
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -72,8 +77,7 @@ export class InMemorySeekerSubmissionStore implements ISeekerSubmissionStore {
       if (
         record.uid === userId &&
         !record.isTestSubmission &&
-        (record.profileStatus === "UNVERIFIED" ||
-          (record.profileStatus as string) === "PENDING_REVIEW")
+        isNotVerifiedLikeStatus(record.profileStatus)
       ) {
         return true;
       }

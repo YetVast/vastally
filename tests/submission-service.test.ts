@@ -97,7 +97,7 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
     });
 
     expect(sub.submissionId).toMatch(/^SUB_/);
-    expect(sub.status).toBe("UNVERIFIED");
+    expect(sub.status).toBe("NOT_VERIFIED");
     expect(sub.userId).toBe("seeker1");
     expect(sub.biodata.fullName).toBe("Karan Patel");
 
@@ -118,7 +118,7 @@ describe("SubmissionService, Admin Approval & Public Feed Projection", () => {
       biodata: validBiodata,
     });
 
-    // 2nd attempt while 1st is still PENDING_REVIEW must fail
+    // 2nd attempt while 1st is still NOT_VERIFIED must fail
     await expect(
       submissionService.createSubmission(seeker1, {
         documentFileName: "karan2.pdf",

@@ -334,7 +334,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
       dateOfBirth: "1992-04-10",
       birthYearMonthDisplay: "1992-Apr",
       birthYearMonthKey: "1992-04",
-      status: "UNVERIFIED" as const,
+      status: "NOT_VERIFIED" as const,
       visibility: "PUBLIC" as const,
       photos: [],
       candidateDetails: [],
@@ -569,7 +569,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
 
     // Owner/system cannot transition a private profile to moderation statuses
     await expect(
-      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "UNVERIFIED", unitAlpha)
+      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "NOT_VERIFIED", unitAlpha)
     ).rejects.toMatchObject({ status: 400, code: "PRIVATE_PROFILE_STATUS_LOCKED" });
     await expect(
       seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "IGNORED", unitAlpha)
@@ -1277,6 +1277,25 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
         currentUser: unitAdminAlpha,
         unitSlug: "alpha",
         unitDisplayName: "Alpha Community",
+        initialProfiles: [
+          {
+            profileId: pubSeeker.seekerUniqueId,
+            sourceCollection: "seekers",
+            profileName: "Anjali Verma",
+            profileType: "Bride",
+            dateOfBirthDisplay: "1995-Mar",
+            ownerDisplay: "anjali@example.com",
+            createdByLabel: "Seeker",
+            status: "NOT_VERIFIED",
+            createdAt: pubSeeker.createdAt,
+            updatedAt: pubSeeker.updatedAt,
+            cardDto: toCandidateProfileCardDto(pubSeeker, unitAlpha, {
+              audience: "owner",
+              isPrimary: false,
+              contactDetailsVisible: true,
+            }),
+          },
+        ],
         initialStats: {
           totalProfiles: 2,
           pendingProfiles: 1,
@@ -1290,7 +1309,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(dashboardHtml).toContain('data-testid="admin-count-card-ALL"');
     expect(dashboardHtml).toContain('aria-pressed="true"');
     expect(dashboardHtml).toContain("Total Profiles");
-    expect(dashboardHtml).toContain("Unverified");
+    expect(dashboardHtml).toContain("Not Verified");
     expect(dashboardHtml).not.toContain("Pending Review");
     expect(dashboardHtml).toContain("Verified");
     expect(dashboardHtml).toContain("Ignored");
@@ -1352,8 +1371,8 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     );
     expect(searchHit.profiles.map((p) => p.profileId)).toEqual([pubSeeker.seekerUniqueId]);
 
-    // Status transitions via API: PENDING -> VERIFIED -> IGNORED -> PENDING
-    for (const nextStatus of ["VERIFIED", "IGNORED", "UNVERIFIED"] as const) {
+    // Status transitions via API: NOT_VERIFIED -> VERIFIED -> IGNORED -> NOT_VERIFIED
+    for (const nextStatus of ["VERIFIED", "IGNORED", "NOT_VERIFIED"] as const) {
       const res = await unitAdminUnifiedStatusPatch(
         new NextRequest(
           `${APP_ORIGIN}/api/units/alpha/admin/unified-profiles/${pubSeeker.seekerUniqueId}/status`,

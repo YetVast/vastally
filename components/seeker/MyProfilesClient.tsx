@@ -12,6 +12,8 @@ import {
   Star,
 } from "lucide-react";
 import { SeekerProfileView } from "./SeekerProfileView";
+import { ProfileViewModal } from "./ProfileViewModal";
+import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { describeBirthFilter } from "@/lib/seeker/match-filters";
 import type {
   BirthYearMonthFilter,
@@ -41,6 +43,7 @@ export function MyProfilesClient({
   initialDefaultFilter,
   primaryCsrfToken,
 }: MyProfilesClientProps) {
+  const { runWithLoading } = useLoadingOverlay();
   const [profiles, setProfiles] = useState<CandidateProfileCardDto[]>(initialProfiles);
   const [primaryProfileId, setPrimaryProfileId] = useState<string | null>(
     initialPrimaryProfileId
@@ -49,6 +52,7 @@ export function MyProfilesClient({
     initialDefaultFilter
   );
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [selectedProfile, setSelectedProfile] = useState<CandidateProfileCardDto | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -58,36 +62,45 @@ export function MyProfilesClient({
     setStatusMessage("");
     setErrorMessage("");
     try {
-      const res = await fetch(`${apiBasePath}/seeker/primary-profile`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": primaryCsrfToken,
-        },
-        body: JSON.stringify({
-          profileId,
-          csrfToken: primaryCsrfToken,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to update primary profile.");
-      }
+      await runWithLoading(
+        "Updating primary profile...",
+        async () => {
+          const res = await fetch(`${apiBasePath}/seeker/primary-profile`, {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              "x-csrf-token": primaryCsrfToken,
+            },
+            body: JSON.stringify({
+              profileId,
+              csrfToken: primaryCsrfToken,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Unable to update primary profile.");
+          }
 
-      const nextPrimaryId = data.primaryProfileId as string;
-      setPrimaryProfileId(nextPrimaryId);
-      setDefaultFilter(data.defaultFilter ?? null);
-      setProfiles((prev) =>
-        prev.map((p) => ({
-          ...p,
-          isPrimary: p.profileId === nextPrimaryId,
-        }))
-      );
-      const chosen = profiles.find((p) => p.profileId === nextPrimaryId);
-      setStatusMessage(
-        chosen
-          ? `${chosen.fullName} is now your Primary profile. Your default matching context has been updated.`
-          : "Primary profile updated. Your default matching context has been updated."
+          const nextPrimaryId = data.primaryProfileId as string;
+          setPrimaryProfileId(nextPrimaryId);
+          setDefaultFilter(data.defaultFilter ?? null);
+          setProfiles((prev) =>
+            prev.map((p) => ({
+              ...p,
+              isPrimary: p.profileId === nextPrimaryId,
+            }))
+          );
+          const chosen = profiles.find((p) => p.profileId === nextPrimaryId);
+          setStatusMessage(
+            chosen
+              ? `${chosen.fullName} is now your Primary profile. Your default matching context has been updated.`
+              : "Primary profile updated. Your default matching context has been updated."
+          );
+        },
+        {
+          errorTitle: "Unable to Update Primary Profile",
+          key: `primary-${profileId}`,
+        }
       );
     } catch (err) {
       setErrorMessage((err as Error).message || "Unable to update primary profile.");
@@ -148,6 +161,7 @@ export function MyProfilesClient({
                 profile={profile}
                 isPrimary={isPrimary}
                 showProfileTypeBadge={true}
+                onNameClick={(p) => setSelectedProfile(p)}
                 actions={
                   <>
                     <Link
@@ -193,6 +207,27 @@ export function MyProfilesClient({
           })}
         </div>
       )}
+
+      <ProfileViewModal
+        profile={selectedProfile}
+        viewerRole="SEEKER"
+        showContactOption={true}
+        showNotesSection={false}
+        showStatusBadge={true}
+        showLinkageBadge={false}
+        onClose={() => setSelectedProfile(null)}
+        actions={
+          selectedProfile ? (
+            <Link
+              href={`${editBioDataPrefix}/${encodeURIComponent(selectedProfile.profileId)}`}
+              className={styles.actionBtnPrimary}
+            >
+              <Pencil size={14} aria-hidden="true" />
+              Edit Bio-Data
+            </Link>
+          ) : undefined
+        }
+      />
     </div>
   );
 }

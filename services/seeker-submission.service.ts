@@ -1,5 +1,6 @@
 import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
+import { isNotVerifiedLikeStatus } from "@/lib/seeker/status";
 import { generateUUID } from "@/lib/utils/uuid";
 import {
   CreateSeekerSubmissionInput,
@@ -166,7 +167,7 @@ export class SeekerSubmissionService {
     const now = new Date().toISOString();
     const updated: SeekerSubmissionRecord = {
       ...existing,
-      profileStatus: "UNVERIFIED",
+      profileStatus: "NOT_VERIFIED",
       documentPaths,
       documentCount: documentPaths.length,
       githubRepository,
@@ -241,7 +242,7 @@ export class SeekerSubmissionService {
       throw err;
     }
 
-    if (submission.profileStatus !== "UNVERIFIED" && (submission.profileStatus as string) !== "PENDING_REVIEW") {
+    if (!isNotVerifiedLikeStatus(submission.profileStatus)) {
       const err = new Error(
         `Submission cannot be moderated because its status is already ${submission.profileStatus}.`
       );
@@ -293,7 +294,7 @@ export class SeekerSubmissionService {
             actorId: adminUser.yvUserId,
             actorDisplayName: adminUser.displayName || adminUser.email || adminUser.yvUserId,
             timestamp: now,
-            fromStatus: "UNVERIFIED",
+            fromStatus: "NOT_VERIFIED",
             toStatus: "VERIFIED",
             reason: input.remarks || "Approved via seeker biodata submission review",
           },

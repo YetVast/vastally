@@ -356,7 +356,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     const namePos = openHtml.indexOf("Kavya WithContact</span>");
     const dobPos = openHtml.indexOf("1997-Mar</span>");
     const typePos = openHtml.indexOf("Bride</span>");
-    const statusPos = openHtml.indexOf("Unverified</span>");
+    const statusPos = openHtml.indexOf("Not Verified</span>");
     const linkPos = openHtml.indexOf("Unlinked</span>");
     expect(namePos).toBeGreaterThan(-1);
     expect(dobPos).toBeGreaterThan(namePos);
@@ -519,20 +519,22 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(modalHtml).toContain('data-testid="profile-view-row-options"');
     expect(modalHtml).toContain(">Contact</span>");
     expect(modalHtml).not.toContain("Contact Details (");
-    expect(modalHtml).toContain('data-testid="profile-contact-details-toggle"');
+    // Mandatory permanent Contact Details heading & dropdown removed
+    expect(modalHtml).not.toContain('data-testid="profile-contact-details-toggle"');
+    // Separate Notes button removed from options row
+    expect(modalHtml).not.toContain('data-testid="profile-option-notes-btn"');
     expect(modalHtml).toContain(">All Details</span>");
     expect(modalHtml).not.toContain(">More Details</span>");
-    // Notes button MUST be rightmost option (after Contact and Save)
     const optContactIdx = modalHtml.indexOf('data-testid="profile-option-contact-btn"');
     const optSaveIdx = modalHtml.indexOf(">Save</button>");
-    const optNotesIdx = modalHtml.indexOf('data-testid="profile-option-notes-btn"');
     expect(optContactIdx).toBeGreaterThan(-1);
     expect(optSaveIdx).toBeGreaterThan(optContactIdx);
-    expect(optNotesIdx).toBeGreaterThan(optSaveIdx);
+    // Contact details revealed directly (no extra heading) because defaultContactOpen=true
     expect(modalHtml).toContain('data-testid="profile-contact-details-panel"');
+    expect(modalHtml).not.toContain(">Contact Details</span>");
     expect(modalHtml).toContain('data-testid="profile-view-row-details"');
-    expect(modalHtml).toContain('data-testid="profile-view-row-notes"');
-    expect(modalHtml).toContain("Private Notes and Activity");
+    // Notes section only rendered when modal actually contains Private Notes content
+    expect(modalHtml).not.toContain('data-testid="profile-view-row-notes"');
     expect(modalHtml).toContain('data-testid="profile-unlinked-badge"');
     expect(modalHtml).toContain('href="tel:+919876543210"');
     expect(modalHtml).toContain('href="https://wa.me/919876543210"');
@@ -572,9 +574,9 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       path.join(process.cwd(), "components", "seeker", "ProfileViewModal.module.css"),
       "utf-8"
     );
-    expect(modalCss).toContain("min-height: min(800px");
-    expect(modalCss).toContain("4.5rem");
-    expect(modalCss).toContain("height: 100%;");
+    expect(modalCss).toContain("height: 80dvh;");
+    expect(modalCss).toContain("10dvh");
+    expect(profileCss).toContain("height: 80dvh;");
     expect(profileCss).toContain("min-height: 650px;");
     expect(profileCss).toContain("min-height: 500px;");
     expect(profileCss).toContain("min-height: 75px;");
@@ -582,8 +584,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(profileCss).toContain("min-height: 200px;");
     expect(profileCss).toContain("min-height: 50px;");
     expect(profileCss).toContain("min-height: 60px;");
-    expect(profileCss).toContain("flex-wrap: nowrap;");
-    expect(profileCss).not.toContain("margin-left: 0;");
+    expect(profileCss).toContain("minmax(0, 30%) minmax(0, 70%)");
     expect(profileCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
 
     // Sticky Matches tabs + filter controls bar verified

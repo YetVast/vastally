@@ -87,7 +87,7 @@ export function filterAndPaginateProfiles(
   );
 
   if (query.status) {
-    filtered = filtered.filter((p) => p.status === query.status);
+    filtered = filtered.filter((p) => normalizeModerationStatus(p.status) === query.status);
   }
 
   if (query.creationSource) {
@@ -121,7 +121,14 @@ export function filterAndPaginateProfiles(
   const startIndex = (page - 1) * limit;
 
   return {
-    profiles: JSON.parse(JSON.stringify(filtered.slice(startIndex, startIndex + limit))),
+    profiles: JSON.parse(
+      JSON.stringify(
+        filtered.slice(startIndex, startIndex + limit).map((p) => ({
+          ...p,
+          status: normalizeModerationStatus(p.status),
+        }))
+      )
+    ),
     total,
     page,
     limit,
@@ -177,7 +184,7 @@ export function computeProfileStats(records: ProfileRecord[], includeTest = fals
   let addedBySeeker = 0;
 
   for (const p of active) {
-    if (normalizeModerationStatus(p.status) === "UNVERIFIED") pending++;
+    if (normalizeModerationStatus(p.status) === "NOT_VERIFIED") pending++;
     else if (p.status === "VERIFIED") verified++;
     else if (p.status === "IGNORED") ignored++;
 

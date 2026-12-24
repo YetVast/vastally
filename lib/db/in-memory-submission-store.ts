@@ -1,3 +1,4 @@
+import { isNotVerifiedLikeStatus } from "@/lib/seeker/status";
 import { DocumentSubmissionRecord, SubmissionStatus } from "@/types/submission";
 import { ISubmissionStore } from "./submission-types";
 
@@ -36,7 +37,11 @@ export class InMemorySubmissionStore implements ISubmissionStore {
   async listAllSubmissions(status?: SubmissionStatus): Promise<DocumentSubmissionRecord[]> {
     let all = Array.from(this.submissions.values());
     if (status) {
-      all = all.filter((s) => s.status === status);
+      if (status === "NOT_VERIFIED") {
+        all = all.filter((s) => isNotVerifiedLikeStatus(s.status));
+      } else {
+        all = all.filter((s) => s.status === status);
+      }
     }
     all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     return JSON.parse(JSON.stringify(all));
@@ -44,10 +49,7 @@ export class InMemorySubmissionStore implements ISubmissionStore {
 
   async hasActivePendingSubmission(userId: string): Promise<boolean> {
     for (const sub of Array.from(this.submissions.values())) {
-      if (
-        sub.userId === userId &&
-        (sub.status === "UNVERIFIED" || (sub.status as string) === "PENDING_REVIEW")
-      ) {
+      if (sub.userId === userId && isNotVerifiedLikeStatus(sub.status)) {
         return true;
       }
     }

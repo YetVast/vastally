@@ -17,7 +17,10 @@
     "seed:vmv-test-data": "node scripts/seed-vmv-test-data.mjs seed",
     "seed:vmv-test-data:dry-run": "node scripts/seed-vmv-test-data.mjs seed --dry-run",
     "seed:vmv-test-data:status": "node scripts/seed-vmv-test-data.mjs status",
-    "seed:vmv-test-data:cleanup": "node scripts/seed-vmv-test-data.mjs cleanup"
+    "seed:vmv-test-data:cleanup": "node scripts/seed-vmv-test-data.mjs cleanup",
+    "migrate:status:dry-run": "node scripts/migrate-profile-status-not-verified.mjs --dry-run",
+    "migrate:status:apply": "node scripts/migrate-profile-status-not-verified.mjs --apply",
+    "migrate:status:verify": "node scripts/migrate-profile-status-not-verified.mjs --verify-only"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

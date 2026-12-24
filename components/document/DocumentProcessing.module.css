@@ -824,8 +824,8 @@
 
 .previewRow {
   display: grid;
-  grid-template-columns: minmax(140px, 210px) minmax(0, 1fr);
-  gap: 0.85rem 1rem;
+  grid-template-columns: minmax(0, 30%) minmax(0, 70%);
+  gap: 0.65rem;
   padding: 0.65rem 0.25rem;
   border-bottom: 1px solid var(--border);
   align-items: baseline;
@@ -1201,7 +1201,7 @@
   }
 
   .previewRow {
-    grid-template-columns: 1fr;
-    gap: 0.2rem;
+    grid-template-columns: minmax(0, 30%) minmax(0, 70%);
+    gap: 0.5rem;
   }
 }

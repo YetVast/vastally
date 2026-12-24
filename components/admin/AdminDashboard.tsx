@@ -1,18 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  Filter,
   FlaskConical,
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   Settings,
   X,
 } from "lucide-react";
 import { ProfileForm } from "@/components/profile/ProfileForm";
-import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
+import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
+import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { useNotification } from "@/components/ui/NotificationToast";
+import { TabSearchBar } from "@/components/ui/TabSearchBar";
+import { formatProfileStatusLabel, normalizeModerationStatus } from "@/lib/seeker/status";
 import type {
   UnifiedAdminProfileCounts,
   UnifiedAdminProfileDto,
@@ -24,6 +28,7 @@ import styles from "./AdminDashboard.module.css";
 interface AdminDashboardProps {
   currentUser: VastSessionUser;
   initialStats?: AdminStats | null;
+  initialProfiles?: UnifiedAdminProfileDto[];
   testDataEnabled?: boolean;
   unitSlug?: string;
   unitDisplayName?: string;
@@ -34,15 +39,10 @@ interface AdminDashboardProps {
   testHrefBase?: string;
 }
 
-const STATUS_BADGE_LABELS: Record<ProfileStatus, string> = {
-  UNVERIFIED: "Unverified",
-  VERIFIED: "Verified",
-  IGNORED: "Ignored",
-};
-
 export function AdminDashboard({
   currentUser,
   initialStats,
+  initialProfiles,
   testDataEnabled = false,
   unitSlug,
   unitDisplayName,
@@ -52,6 +52,9 @@ export function AdminDashboard({
   addProfileHref,
   testHrefBase,
 }: AdminDashboardProps) {
+  const { notify } = useNotification();
+  const { runWithLoading, showError } = useLoadingOverlay();
+
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
   const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
@@ -71,15 +74,25 @@ export function AdminDashboard({
 
   // Default filter selection: Total Profiles ("")
   const [statusFilter, setStatusFilter] = useState<ProfileStatus | "">("");
+  const [profileTypeFilter, setProfileTypeFilter] = useState<"" | "Bride" | "Groom">("");
+  const [createdByFilter, setCreatedByFilter] = useState<"" | "UnitAdmin" | "Seeker">("");
+  const [draftStatusFilter, setDraftStatusFilter] = useState<ProfileStatus | "">("");
+  const [draftProfileTypeFilter, setDraftProfileTypeFilter] = useState<"" | "Bride" | "Groom">("");
+  const [draftCreatedByFilter, setDraftCreatedByFilter] = useState<"" | "UnitAdmin" | "Seeker">("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterAnchorRef = useRef<HTMLDivElement>(null);
+
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchExpanded, setSearchExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
-  const [profiles, setProfiles] = useState<UnifiedAdminProfileDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [totalCount, setTotalCount] = useState(initialProfiles?.length ?? 0);
+  const [profiles, setProfiles] = useState<UnifiedAdminProfileDto[]>(initialProfiles ?? []);
+  const [loading, setLoading] = useState(initialProfiles === undefined);
+  const [loadingMessage, setLoadingMessage] = useState("Loading profiles...");
   const [error, setError] = useState("");
 
-  // Shared Profile View modal & legacy edit modal
+  // Single unified Profile View modal (reused identically with Seeker!)
   const [selectedProfile, setSelectedProfile] = useState<UnifiedAdminProfileDto | null>(
     null
   );
@@ -90,56 +103,135 @@ export function AdminDashboard({
     null
   );
 
-  const fetchUnifiedProfiles = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const params = new URLSearchParams();
-      if (statusFilter) params.set("status", statusFilter);
-      if (searchQuery.trim()) params.set("search", searchQuery.trim());
-      params.set("page", String(page));
-      params.set("limit", "10");
-
-      const res = await fetch(
-        `${resolvedApiBase}/admin/unified-profiles?${params.toString()}`,
-        { cache: "no-store" }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Failed to load profiles.");
-      }
-
-      setProfiles(data.profiles || []);
-      if (data.counts) {
-        setCounts(data.counts);
-      }
-      setTotalCount(data.total ?? 0);
-      setTotalPages(data.totalPages ?? 1);
-    } catch (err) {
-      setError((err as Error).message || "Failed to load profiles.");
-    } finally {
-      setLoading(false);
-    }
-  }, [resolvedApiBase, statusFilter, searchQuery, page]);
-
   useEffect(() => {
-    fetchUnifiedProfiles();
-  }, [fetchUnifiedProfiles]);
-
-  useEffect(() => {
-    if (!selectedProfile) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSelectedProfile(null);
+    if (!filterOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        filterAnchorRef.current &&
+        event.target instanceof Node &&
+        !filterAnchorRef.current.contains(event.target)
+      ) {
+        setFilterOpen(false);
       }
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selectedProfile]);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filterOpen]);
+
+  const fetchUnifiedProfiles = useCallback(
+    async (opts?: { message?: string; showOverlay?: boolean }) => {
+      const msg = opts?.message || "Loading profiles...";
+      setLoadingMessage(msg);
+      setLoading(true);
+      setError("");
+      try {
+        const params = new URLSearchParams();
+        if (statusFilter) params.set("status", statusFilter);
+        if (profileTypeFilter) params.set("profileType", profileTypeFilter);
+        if (createdByFilter) params.set("createdBy", createdByFilter);
+        if (searchQuery.trim()) params.set("search", searchQuery.trim());
+        params.set("page", String(page));
+        params.set("limit", "10");
+
+        const execute = async () => {
+          const res = await fetch(
+            `${resolvedApiBase}/admin/unified-profiles?${params.toString()}`,
+            { cache: "no-store" }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Failed to load profiles.");
+          }
+
+          setProfiles(
+            (data.profiles || []).map((p: UnifiedAdminProfileDto) => ({
+              ...p,
+              status: normalizeModerationStatus(p.status),
+              cardDto: {
+                ...p.cardDto,
+                status: normalizeModerationStatus(p.cardDto.status),
+              },
+            }))
+          );
+          if (data.counts) {
+            setCounts(data.counts);
+          }
+          setTotalCount(data.total ?? 0);
+          setTotalPages(data.totalPages ?? 1);
+        };
+
+        if (opts?.showOverlay) {
+          await runWithLoading(msg, execute, { errorTitle: "Unable to Load Profiles" });
+        } else {
+          await execute();
+        }
+      } catch (err) {
+        const msgErr = (err as Error).message || "Failed to load profiles.";
+        setError(msgErr);
+        if (!opts?.showOverlay) {
+          showError(msgErr, "Unable to Load Profiles");
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      resolvedApiBase,
+      statusFilter,
+      profileTypeFilter,
+      createdByFilter,
+      searchQuery,
+      page,
+      runWithLoading,
+      showError,
+    ]
+  );
+
+  const isFirstFetchRef = useRef(true);
+  useEffect(() => {
+    const showOverlay = !isFirstFetchRef.current;
+    isFirstFetchRef.current = false;
+    fetchUnifiedProfiles({
+      message: searchQuery.trim()
+        ? `Searching profiles for "${searchQuery.trim()}"...`
+        : "Loading profiles...",
+      showOverlay,
+    });
+  }, [fetchUnifiedProfiles, searchQuery]);
 
   const handleSelectCountCard = (nextStatus: ProfileStatus | "") => {
     setStatusFilter(nextStatus);
+    setDraftStatusFilter(nextStatus);
     setPage(1);
+  };
+
+  const handleApplyFilters = (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusFilter(draftStatusFilter);
+    setProfileTypeFilter(draftProfileTypeFilter);
+    setCreatedByFilter(draftCreatedByFilter);
+    setPage(1);
+    setFilterOpen(false);
+  };
+
+  const handleResetFilters = () => {
+    setDraftStatusFilter("");
+    setDraftProfileTypeFilter("");
+    setDraftCreatedByFilter("");
+    setStatusFilter("");
+    setProfileTypeFilter("");
+    setCreatedByFilter("");
+    setPage(1);
+    setFilterOpen(false);
   };
 
   const handleOpenRow = (profile: UnifiedAdminProfileDto) => {
@@ -148,34 +240,57 @@ export function AdminDashboard({
     setSelectedProfile(profile);
   };
 
-  const handleStatusChange = async (nextStatus: ProfileStatus) => {
-    if (!selectedProfile || updatingStatus || nextStatus === selectedProfile.status) {
+  const handleStatusChange = async (
+    targetProfile: UnifiedAdminProfileDto,
+    nextStatus: ProfileStatus
+  ) => {
+    if (updatingStatus || nextStatus === targetProfile.status) {
       return;
     }
     setUpdatingStatus(true);
     setModalFeedback("");
     setModalError("");
     try {
-      const res = await fetch(
-        `${resolvedApiBase}/admin/unified-profiles/${encodeURIComponent(selectedProfile.profileId)}/status`,
+      await runWithLoading(
+        `Updating status to ${formatProfileStatusLabel(nextStatus)}...`,
+        async () => {
+          const res = await fetch(
+            `${resolvedApiBase}/admin/unified-profiles/${encodeURIComponent(targetProfile.profileId)}/status`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status: nextStatus }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.profile) {
+            throw new Error(data?.error || "Status update failed.");
+          }
+
+          const updated: UnifiedAdminProfileDto = {
+            ...data.profile,
+            status: normalizeModerationStatus(data.profile.status),
+            cardDto: {
+              ...data.profile.cardDto,
+              status: normalizeModerationStatus(data.profile.cardDto.status),
+            },
+          };
+          if (selectedProfile?.profileId === targetProfile.profileId) {
+            setSelectedProfile(updated);
+          }
+          if (data.counts) {
+            setCounts(data.counts);
+          }
+          const msg = `Status updated to ${formatProfileStatusLabel(updated.status)}.`;
+          setModalFeedback(msg);
+          notify({ type: "success", message: msg });
+          await fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: false });
+        },
         {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: nextStatus }),
+          errorTitle: "Status Update Failed",
+          key: `status-${targetProfile.profileId}`,
         }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.profile) {
-        throw new Error(data?.error || "Status update failed.");
-      }
-
-      const updated: UnifiedAdminProfileDto = data.profile;
-      setSelectedProfile(updated);
-      if (data.counts) {
-        setCounts(data.counts);
-      }
-      setModalFeedback(`Status updated to ${STATUS_BADGE_LABELS[updated.status]}.`);
-      await fetchUnifiedProfiles();
     } catch (err) {
       setModalError((err as Error).message || "Status update failed.");
     } finally {
@@ -191,10 +306,10 @@ export function AdminDashboard({
   }> = [
     { key: "", label: "Total Profiles", value: counts.totalProfiles },
     {
-      key: "UNVERIFIED",
-      label: "Unverified",
+      key: "NOT_VERIFIED",
+      label: "Not Verified",
       value: counts.pendingProfiles,
-      valueClass: styles.statValuePending,
+      valueClass: styles.statValueNotVerified,
     },
     {
       key: "VERIFIED",
@@ -213,8 +328,10 @@ export function AdminDashboard({
   const getStatusBadgeClass = (status: ProfileStatus) => {
     if (status === "VERIFIED") return styles.badgeVerified;
     if (status === "IGNORED") return styles.badgeIgnored;
-    return styles.badgePending;
+    return styles.badgeNotVerified;
   };
+
+  const hasActiveFilters = Boolean(statusFilter || profileTypeFilter || createdByFilter);
 
   return (
     <div className={styles.dashboardContainer}>
@@ -260,32 +377,150 @@ export function AdminDashboard({
         })}
       </div>
 
-      {/* Search & Utility Toolbar */}
-      <div className={styles.toolbar}>
-        <div className={styles.searchBox}>
-          <Search size={17} color="var(--muted-foreground)" aria-hidden="true" />
-          <input
-            type="text"
-            className={styles.searchInput}
-            placeholder="Search by profile name, type, or owner..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
+      {/* First Row: Centered Expandable Search Bar */}
+      <div className={styles.searchRow}>
+        <TabSearchBar
+          activeQuery={searchQuery}
+          expanded={searchExpanded}
+          onExpandedChange={setSearchExpanded}
+          disabled={loading}
+          placeholder="Search by profile name, type, owner, occupation, or DOB..."
+          ariaLabel="Search unit profiles"
+          onSubmitSearch={(q) => {
+            setSearchQuery(q);
+            setPage(1);
+          }}
+          onClearSearch={() => {
+            setSearchQuery("");
+            setPage(1);
+          }}
+          testIdPrefix="admin-tab-search"
+        />
+      </div>
 
-        <div className={styles.toolbarRight}>
+      {/* Filter Controls & Utility Row */}
+      <div className={styles.toolbar}>
+        <div className={styles.filterAnchor} ref={filterAnchorRef}>
+          <button
+            type="button"
+            className={`${styles.filterBtn} ${hasActiveFilters ? styles.filterBtnActive : ""}`}
+            aria-expanded={filterOpen}
+            aria-controls="admin-filter-popover"
+            data-testid="admin-filter-btn"
+            onClick={() => {
+              setDraftStatusFilter(statusFilter);
+              setDraftProfileTypeFilter(profileTypeFilter);
+              setDraftCreatedByFilter(createdByFilter);
+              setFilterOpen((prev) => !prev);
+            }}
+          >
+            <Filter size={15} aria-hidden="true" />
+            <span>Filter</span>
+          </button>
+
           <span className={styles.resultCountPill} data-testid="admin-result-count">
             {totalCount} result{totalCount === 1 ? "" : "s"}
           </span>
+
+          {filterOpen && (
+            <form
+              id="admin-filter-popover"
+              className={styles.filterPopover}
+              onSubmit={handleApplyFilters}
+              aria-label="Filter profiles"
+              data-testid="admin-filter-popover"
+            >
+              <div className={styles.filterPopoverHeader}>
+                <span className={styles.filterPopoverTitle}>Filter Profiles</span>
+                <button
+                  type="button"
+                  className={styles.filterCloseBtn}
+                  aria-label="Close filter dropdown"
+                  onClick={() => setFilterOpen(false)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className={styles.filterField}>
+                <label className={styles.filterLabel} htmlFor="admin-filter-status">
+                  Status
+                </label>
+                <select
+                  id="admin-filter-status"
+                  className={styles.filterSelect}
+                  value={draftStatusFilter}
+                  onChange={(e) =>
+                    setDraftStatusFilter(e.target.value as ProfileStatus | "")
+                  }
+                >
+                  <option value="">All Statuses</option>
+                  <option value="NOT_VERIFIED">Not Verified</option>
+                  <option value="VERIFIED">Verified</option>
+                  <option value="IGNORED">Ignored</option>
+                </select>
+              </div>
+
+              <div className={styles.filterField}>
+                <label className={styles.filterLabel} htmlFor="admin-filter-type">
+                  Profile Type
+                </label>
+                <select
+                  id="admin-filter-type"
+                  className={styles.filterSelect}
+                  value={draftProfileTypeFilter}
+                  onChange={(e) =>
+                    setDraftProfileTypeFilter(e.target.value as "" | "Bride" | "Groom")
+                  }
+                >
+                  <option value="">All Types</option>
+                  <option value="Bride">Bride</option>
+                  <option value="Groom">Groom</option>
+                </select>
+              </div>
+
+              <div className={styles.filterField}>
+                <label className={styles.filterLabel} htmlFor="admin-filter-creator">
+                  Created By
+                </label>
+                <select
+                  id="admin-filter-creator"
+                  className={styles.filterSelect}
+                  value={draftCreatedByFilter}
+                  onChange={(e) =>
+                    setDraftCreatedByFilter(e.target.value as "" | "UnitAdmin" | "Seeker")
+                  }
+                >
+                  <option value="">All Sources</option>
+                  <option value="UnitAdmin">UnitAdmin</option>
+                  <option value="Seeker">Seeker</option>
+                </select>
+              </div>
+
+              <div className={styles.filterActions}>
+                <button
+                  type="button"
+                  className={styles.filterResetBtn}
+                  onClick={handleResetFilters}
+                >
+                  Reset
+                </button>
+                <button type="submit" className={styles.filterApplyBtn}>
+                  Apply Filter
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        <div className={styles.toolbarRight}>
           <button
             type="button"
             className={styles.iconBtn}
             title="Refresh profiles"
             aria-label="Refresh profiles"
-            onClick={fetchUnifiedProfiles}
+            disabled={loading}
+            onClick={() => fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true })}
           >
             <RefreshCw size={15} aria-hidden="true" />
           </button>
@@ -307,66 +542,120 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Unified Seekers / Profiles Table (NO Seeker ID column, Actions replaced by Status) */}
-      <div className={styles.tableContainer}>
-        <table className={styles.table} data-testid="unitadmin-unified-table">
-          <thead>
-            <tr>
-              <th>Profile Name</th>
-              <th>Profile Type</th>
-              <th>Date of Birth</th>
-              <th>Owner</th>
-              <th>Created By</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={6} style={{ textAlign: "center", padding: "2rem" }}>
-                  Loading profiles...
-                </td>
-              </tr>
-            ) : profiles.length === 0 ? (
-              <tr>
-                <td colSpan={6} style={{ textAlign: "center", padding: "2.25rem" }}>
-                  No profiles found matching your criteria.
-                </td>
-              </tr>
+      {loading ? (
+        <LoadingOverlay visible={true} message={loadingMessage} mode="inline" />
+      ) : (
+        <>
+          {/* Desktop Table View (hidden on mobile) */}
+          <div className={styles.tableContainer}>
+            <table className={styles.table} data-testid="unitadmin-unified-table">
+              <thead>
+                <tr>
+                  <th>Profile Name</th>
+                  <th>Profile Type</th>
+                  <th>Date of Birth</th>
+                  <th>Owner</th>
+                  <th>Created By</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profiles.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: "center", padding: "2.25rem" }}>
+                      No profiles found matching your criteria.
+                    </td>
+                  </tr>
+                ) : (
+                  profiles.map((p) => (
+                    <tr
+                      key={p.profileId}
+                      className={styles.clickableRow}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`View profile for ${p.profileName}`}
+                      onClick={() => handleOpenRow(p)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleOpenRow(p);
+                        }
+                      }}
+                    >
+                      <td className={styles.nameCell}>{p.profileName}</td>
+                      <td>
+                        <span className={styles.typePill}>{p.profileType}</span>
+                      </td>
+                      <td className={styles.dobCell}>{p.dateOfBirthDisplay}</td>
+                      <td className={styles.ownerCell}>{p.ownerDisplay}</td>
+                      <td>{p.createdByLabel}</td>
+                      <td>
+                        <span className={`${styles.badge} ${getStatusBadgeClass(p.status)}`}>
+                          {formatProfileStatusLabel(p.status)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Vertically Stacked Card List (no horizontal scrolling) */}
+          <div className={styles.mobileCardList} data-testid="unitadmin-mobile-cards">
+            {profiles.length === 0 ? (
+              <div className={styles.emptyCard}>
+                No profiles found matching your criteria.
+              </div>
             ) : (
               profiles.map((p) => (
-                <tr
-                  key={p.profileId}
-                  className={styles.clickableRow}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`View profile for ${p.profileName}`}
-                  onClick={() => handleOpenRow(p)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handleOpenRow(p);
-                    }
-                  }}
-                >
-                  <td className={styles.nameCell}>{p.profileName}</td>
-                  <td>
+                <article key={p.profileId} className={styles.mobileProfileCard}>
+                  <div
+                    className={styles.mobileCardTitleRow}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Open profile details for ${p.profileName}`}
+                    onClick={() => handleOpenRow(p)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleOpenRow(p);
+                      }
+                    }}
+                  >
+                    <span className={styles.mobileProfileName}>{p.profileName}</span>
+                    <span className={styles.dobPill}>{p.cardDto.birthYearMonthDisplay || p.dateOfBirthDisplay}</span>
                     <span className={styles.typePill}>{p.profileType}</span>
-                  </td>
-                  <td className={styles.dobCell}>{p.dateOfBirthDisplay}</td>
-                  <td className={styles.ownerCell}>{p.ownerDisplay}</td>
-                  <td>{p.createdByLabel}</td>
-                  <td>
                     <span className={`${styles.badge} ${getStatusBadgeClass(p.status)}`}>
-                      {STATUS_BADGE_LABELS[p.status]}
+                      {formatProfileStatusLabel(p.status)}
                     </span>
-                  </td>
-                </tr>
+                  </div>
+                  <div className={styles.mobileCardMetaRow}>
+                    <span className={styles.mobileMetaText}>
+                      {p.ownerDisplay} · {p.createdByLabel}
+                    </span>
+                    <select
+                      aria-label={`Change status for ${p.profileName}`}
+                      className={styles.mobileStatusSelect}
+                      value={p.status}
+                      disabled={updatingStatus}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        handleStatusChange(p, e.target.value as ProfileStatus);
+                      }}
+                    >
+                      <option value="NOT_VERIFIED">Not Verified</option>
+                      <option value="VERIFIED">Verified</option>
+                      <option value="IGNORED">Ignored</option>
+                    </select>
+                  </div>
+                </article>
               ))
             )}
-          </tbody>
-        </table>
-      </div>
+          </div>
+        </>
+      )}
 
       {/* Pagination */}
       <div className={styles.pagination}>
@@ -377,7 +666,7 @@ export function AdminDashboard({
           <button
             type="button"
             className={styles.pageBtn}
-            disabled={page <= 1}
+            disabled={page <= 1 || loading}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             Previous
@@ -385,7 +674,7 @@ export function AdminDashboard({
           <button
             type="button"
             className={styles.pageBtn}
-            disabled={page >= totalPages}
+            disabled={page >= totalPages || loading}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >
             Next
@@ -393,95 +682,78 @@ export function AdminDashboard({
         </div>
       </div>
 
-      {/* Shared Profile View Modal (reuses SeekerProfileView!) */}
-      {selectedProfile && (
-        <div
-          className={styles.modalOverlay}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Profile view for ${selectedProfile.profileName}`}
-          data-testid="unitadmin-profile-modal"
-          onClick={() => setSelectedProfile(null)}
-        >
-          <div
-            className={styles.sharedModalContent}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <SeekerProfileView
-              profile={selectedProfile.cardDto}
-              showProfileTypeBadge={true}
-              actions={
-                <>
-                  {selectedProfile.sourceCollection === "seekers" ? (
-                    <Link
-                      href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(selectedProfile.profileId)}`}
-                      className={styles.modalEditBtn}
-                    >
-                      <Pencil size={14} aria-hidden="true" />
-                      Edit Profile
-                    </Link>
-                  ) : selectedProfile.legacyProfile ? (
-                    <button
-                      type="button"
-                      className={styles.modalEditBtn}
-                      onClick={() => {
-                        setEditingLegacyProfile(selectedProfile.legacyProfile || null);
-                        setSelectedProfile(null);
-                      }}
-                    >
-                      <Pencil size={14} aria-hidden="true" />
-                      Edit Profile
-                    </button>
-                  ) : null}
+      {/* SINGLE Shared Profile View Modal (identical to Seeker!) */}
+      <ProfileViewModal
+        profile={selectedProfile?.cardDto ?? null}
+        viewerRole="UNIT_ADMIN"
+        showContactOption={false}
+        showNotesSection={false}
+        showStatusBadge={true}
+        showLinkageBadge={false}
+        testId="unitadmin-profile-modal"
+        onClose={() => setSelectedProfile(null)}
+        actions={
+          selectedProfile ? (
+            <>
+              {selectedProfile.sourceCollection === "seekers" ? (
+                <Link
+                  href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(selectedProfile.profileId)}`}
+                  className={styles.modalEditBtn}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  Edit Profile
+                </Link>
+              ) : selectedProfile.legacyProfile ? (
+                <button
+                  type="button"
+                  className={styles.modalEditBtn}
+                  onClick={() => {
+                    setEditingLegacyProfile(selectedProfile.legacyProfile || null);
+                    setSelectedProfile(null);
+                  }}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  Edit Profile
+                </button>
+              ) : null}
 
-                  <div className={styles.statusDropdownWrap}>
-                    <label
-                      htmlFor="admin-modal-status-select"
-                      className={styles.statusDropdownLabel}
-                    >
-                      Status:
-                    </label>
-                    <select
-                      id="admin-modal-status-select"
-                      className={styles.statusSelect}
-                      value={selectedProfile.status}
-                      disabled={updatingStatus}
-                      onChange={(e) =>
-                        handleStatusChange(e.target.value as ProfileStatus)
-                      }
-                      data-testid="admin-modal-status-dropdown"
-                    >
-                      <option value="UNVERIFIED">Unverified</option>
-                      <option value="VERIFIED">Verified</option>
-                      <option value="IGNORED">Ignored</option>
-                    </select>
-                  </div>
+              <div className={styles.statusDropdownWrap}>
+                <label
+                  htmlFor="admin-modal-status-select"
+                  className={styles.statusDropdownLabel}
+                >
+                  Status:
+                </label>
+                <select
+                  id="admin-modal-status-select"
+                  className={styles.statusSelect}
+                  value={selectedProfile.status}
+                  disabled={updatingStatus}
+                  onChange={(e) =>
+                    handleStatusChange(selectedProfile, e.target.value as ProfileStatus)
+                  }
+                  data-testid="admin-modal-status-dropdown"
+                >
+                  <option value="NOT_VERIFIED">Not Verified</option>
+                  <option value="VERIFIED">Verified</option>
+                  <option value="IGNORED">Ignored</option>
+                </select>
+              </div>
 
-                  <button
-                    type="button"
-                    className={styles.modalCloseBtn}
-                    onClick={() => setSelectedProfile(null)}
-                  >
-                    <X size={14} aria-hidden="true" />
-                    Close View
-                  </button>
-
-                  {modalFeedback && (
-                    <div className={styles.statusFeedbackInline} role="status">
-                      {modalFeedback}
-                    </div>
-                  )}
-                  {modalError && (
-                    <div className={styles.statusErrorInline} role="alert">
-                      {modalError}
-                    </div>
-                  )}
-                </>
-              }
-            />
-          </div>
-        </div>
-      )}
+              {modalFeedback && (
+                <div className={styles.statusFeedbackInline} role="status">
+                  {modalFeedback}
+                </div>
+              )}
+              {modalError && (
+                <div className={styles.statusErrorInline} role="alert">
+                  {modalError}
+                </div>
+              )}
+            </>
+          ) : undefined
+        }
+      />
 
       {/* Legacy `profiles` Edit Modal (reuses existing ProfileForm without creating a new editor) */}
       {editingLegacyProfile && (
@@ -505,11 +777,11 @@ export function AdminDashboard({
             >
               <button
                 type="button"
-                className={styles.modalCloseBtn}
+                className={styles.editCloseBtn}
                 onClick={() => setEditingLegacyProfile(null)}
+                aria-label="Close edit profile modal"
               >
-                <X size={14} aria-hidden="true" />
-                Close
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <ProfileForm
@@ -518,7 +790,7 @@ export function AdminDashboard({
               apiBasePath={resolvedApiBase}
               onSuccess={() => {
                 setEditingLegacyProfile(null);
-                fetchUnifiedProfiles();
+                fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true });
               }}
             />
           </div>

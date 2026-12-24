@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { SquareFileUploader } from "@/components/biodata/SquareFileUploader";
+import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import {
   MAX_SEEKER_TOTAL_BYTES,
@@ -71,6 +72,7 @@ export function EditSeekerBiodataClient({
   savedProfilesHref,
 }: EditSeekerBiodataClientProps) {
   const router = useRouter();
+  const { runWithLoading } = useLoadingOverlay();
   const isAdmin = isUnitAdminRole(currentUser.role);
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
@@ -183,37 +185,46 @@ export function EditSeekerBiodataClient({
       meta?.profileType ?? selectedProfileType;
 
     try {
-      const res = await fetch(
-        `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`,
+      await runWithLoading(
+        "Saving profile bio-data...",
+        async () => {
+          const res = await fetch(
+            `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`,
+            {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                biodata: reviewedBiodata,
+                profileType: nextProfileType,
+                ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
+                ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
+              }),
+            }
+          );
+
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.seeker) {
+            throw new Error(data?.error || `Failed to save ${terminology.biodataLabel}.`);
+          }
+
+          setSeeker(data.seeker);
+          if (
+            data.seeker?.profileType === "BRIDE" ||
+            data.seeker?.profileType === "GROOM"
+          ) {
+            setSelectedProfileType(data.seeker.profileType);
+          }
+          // Show success modal STRICTLY after backend confirms persistence
+          setSuccessModalMessage(
+            isPrivateProfile
+              ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
+              : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
+          );
+        },
         {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            biodata: reviewedBiodata,
-            profileType: nextProfileType,
-            ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
-            ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
-          }),
+          errorTitle: "Save Failed",
+          key: `save-biodata-${seeker.seekerUniqueId}`,
         }
-      );
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.seeker) {
-        throw new Error(data?.error || `Failed to save ${terminology.biodataLabel}.`);
-      }
-
-      setSeeker(data.seeker);
-      if (
-        data.seeker?.profileType === "BRIDE" ||
-        data.seeker?.profileType === "GROOM"
-      ) {
-        setSelectedProfileType(data.seeker.profileType);
-      }
-      // Show success modal STRICTLY after backend confirms persistence
-      setSuccessModalMessage(
-        isPrivateProfile
-          ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
-          : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
       );
     } catch (err) {
       setSaveError(
@@ -266,27 +277,36 @@ export function EditSeekerBiodataClient({
 
     setIsUploadingFiles(true);
     try {
-      const formData = new FormData();
-      for (const file of picked) {
-        formData.append("files[]", file);
-      }
+      await runWithLoading(
+        `Uploading ${picked.length} file${picked.length === 1 ? "" : "s"}...`,
+        async () => {
+          const formData = new FormData();
+          for (const file of picked) {
+            formData.append("files[]", file);
+          }
 
-      const res = await fetch(filesEndpoint, {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data?.error ||
-            `Failed to upload ${terminology.photosLabel} / ${terminology.biodataLabel}.`
-        );
-      }
+          const res = await fetch(filesEndpoint, {
+            method: "POST",
+            body: formData,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              data?.error ||
+                `Failed to upload ${terminology.photosLabel} / ${terminology.biodataLabel}.`
+            );
+          }
 
-      applyServerFileSummary(data);
-      const addedCount = Array.isArray(data.uploaded) ? data.uploaded.length : picked.length;
-      setUploadSuccess(
-        `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+          applyServerFileSummary(data);
+          const addedCount = Array.isArray(data.uploaded) ? data.uploaded.length : picked.length;
+          setUploadSuccess(
+            `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+          );
+        },
+        {
+          errorTitle: "Upload Failed",
+          key: `upload-${seeker.seekerUniqueId}`,
+        }
       );
     } catch (err) {
       setUploadError(
@@ -301,16 +321,25 @@ export function EditSeekerBiodataClient({
   const handleDeleteFile = async (fileId: string) => {
     setUploadError("");
     setUploadSuccess("");
-    const res = await fetch(`${filesEndpoint}/${encodeURIComponent(fileId)}`, {
-      method: "DELETE",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data?.error || "Failed to delete file from central storage.");
-    }
-    applyServerFileSummary(data);
-    setUploadSuccess(
-      `File deleted. Upload capacity updated (${data.uploadCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+    await runWithLoading(
+      "Deleting document...",
+      async () => {
+        const res = await fetch(`${filesEndpoint}/${encodeURIComponent(fileId)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to delete file from central storage.");
+        }
+        applyServerFileSummary(data);
+        setUploadSuccess(
+          `File deleted. Upload capacity updated (${data.uploadCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+        );
+      },
+      {
+        errorTitle: "Delete Failed",
+        key: `delete-file-${fileId}`,
+      }
     );
   };
 
@@ -344,7 +373,7 @@ export function EditSeekerBiodataClient({
           <div className={styles.ownerLine}>
             Owner:{" "}
             <strong>
-              {seeker.ownerEmail || seeker.ownerUserId || "Pending link"}
+              {seeker.ownerEmail || seeker.ownerUserId || "Not linked"}
             </strong>
             {(seeker.creationSource === "ADMIN" ||
               seeker.creationSource === "UNIT_ADMIN") && (

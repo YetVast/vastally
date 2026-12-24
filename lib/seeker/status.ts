@@ -1,21 +1,38 @@
 /**
  * Single source of truth for canonical VMV profile statuses.
  *
- * Permitted values:
+ * Permitted canonical values:
  * - VERIFIED: Approved profile
- * - UNVERIFIED: Awaiting verification or not yet verified (replaces legacy PENDING / PENDING_REVIEW)
+ * - NOT_VERIFIED: Awaiting verification or not yet verified (replaces legacy PENDING / PENDING_REVIEW / UNVERIFIED)
  * - IGNORED: Excluded by UnitAdmin
  * - PRIVATE: Private profile created by a user (never carries a moderation status)
  */
 
-export type ModerationProfileStatus = "VERIFIED" | "UNVERIFIED" | "IGNORED";
+export type ModerationProfileStatus = "VERIFIED" | "NOT_VERIFIED" | "IGNORED";
 export type CanonicalProfileStatus = ModerationProfileStatus | "PRIVATE";
+
+export const LEGACY_NOT_VERIFIED_STATUSES = [
+  "NOT_VERIFIED",
+  "PENDING",
+  "PENDING_REVIEW",
+  "UNVERIFIED",
+] as const;
+
+export function isNotVerifiedLikeStatus(raw: unknown): boolean {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  return (
+    upper === "NOT_VERIFIED" ||
+    upper === "PENDING" ||
+    upper === "PENDING_REVIEW" ||
+    upper === "UNVERIFIED"
+  );
+}
 
 export function normalizeModerationStatus(raw: unknown): ModerationProfileStatus {
   const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
   if (upper === "VERIFIED") return "VERIFIED";
   if (upper === "IGNORED") return "IGNORED";
-  return "UNVERIFIED";
+  return "NOT_VERIFIED";
 }
 
 export function normalizeProfileStatus(
@@ -30,8 +47,9 @@ export function normalizeProfileStatus(
 
 /**
  * Parses an incoming status filter or mutation value.
- * Accepts canonical `"UNVERIFIED" | "VERIFIED" | "IGNORED"`, and also maps legacy
- * `"PENDING"` / `"PENDING_REVIEW"` query values to `"UNVERIFIED"` for backward compatibility.
+ * Accepts canonical `"NOT_VERIFIED" | "VERIFIED" | "IGNORED"`, and maps legacy
+ * `"PENDING"` / `"PENDING_REVIEW"` / `"UNVERIFIED"` values to `"NOT_VERIFIED"`
+ * so existing records and requests remain readable during rollout.
  */
 export function parseModerationStatusParam(
   raw: unknown
@@ -39,15 +57,19 @@ export function parseModerationStatusParam(
   const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
   if (upper === "VERIFIED") return "VERIFIED";
   if (upper === "IGNORED") return "IGNORED";
-  if (upper === "UNVERIFIED" || upper === "PENDING" || upper === "PENDING_REVIEW") {
-    return "UNVERIFIED";
+  if (isNotVerifiedLikeStatus(upper)) {
+    return "NOT_VERIFIED";
   }
   return null;
 }
 
-export function formatProfileStatusLabel(status: CanonicalProfileStatus): string {
-  if (status === "PRIVATE") return "Private";
-  if (status === "VERIFIED") return "Verified";
-  if (status === "IGNORED") return "Ignored";
-  return "Unverified";
+export function formatProfileStatusLabel(status: CanonicalProfileStatus | string): string {
+  const upper = typeof status === "string" ? status.trim().toUpperCase() : "";
+  if (upper === "PRIVATE") return "Private";
+  if (upper === "VERIFIED") return "Verified";
+  if (upper === "IGNORED") return "Ignored";
+  if (upper === "APPROVED") return "Approved";
+  if (upper === "REJECTED") return "Rejected";
+  if (upper === "DRAFT") return "Draft";
+  return "Not Verified";
 }

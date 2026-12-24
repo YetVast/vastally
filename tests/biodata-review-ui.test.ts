@@ -34,17 +34,17 @@ describe("Final Biodata Editor, Separated Family Details, DnD Ordering, Contact 
       })
     );
 
-    // Unnumbered primary sections in exact order
+    // Unnumbered primary sections in exact standardized priority order
     const sCandidate = html.indexOf(">Candidate Details<");
     const sEmployment = html.indexOf(">Employment Details<");
-    const sEducation = html.indexOf(">Education Details<");
     const sFamily = html.indexOf(">Family Details<");
+    const sEducation = html.indexOf(">Education Details<");
     const sContact = html.indexOf(">Contact Details<");
     expect(sCandidate).toBeGreaterThan(-1);
     expect(sEmployment).toBeGreaterThan(sCandidate);
-    expect(sEducation).toBeGreaterThan(sEmployment);
-    expect(sFamily).toBeGreaterThan(sEducation);
-    expect(sContact).toBeGreaterThan(sFamily);
+    expect(sFamily).toBeGreaterThan(sEmployment);
+    expect(sEducation).toBeGreaterThan(sFamily);
+    expect(sContact).toBeGreaterThan(sEducation);
 
     // No numbered headings or legacy Add Field label
     expect(html).not.toContain("1. Candidate Details");
@@ -190,8 +190,8 @@ describe("Final Biodata Editor, Separated Family Details, DnD Ordering, Contact 
 
     const g1 = previewHtml.indexOf("Candidate Details");
     const g2 = previewHtml.indexOf("Employment Details");
-    const g3 = previewHtml.indexOf("Education Details");
-    const g4 = previewHtml.indexOf("Family Details");
+    const g3 = previewHtml.indexOf("Family Details");
+    const g4 = previewHtml.indexOf("Education Details");
     const g5 = previewHtml.indexOf("Contact Details");
     expect(g1).toBeGreaterThan(-1);
     expect(g2).toBeGreaterThan(g1);

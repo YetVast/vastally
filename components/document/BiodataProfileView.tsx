@@ -123,7 +123,24 @@ export function BiodataProfileView({
         </section>
       )}
 
-      {/* 3. Education Details */}
+      {/* 3. Family Details */}
+      {familyDetails.length > 0 && (
+        <section className={styles.previewSectionBlock} aria-label="Family Details">
+          <h4 className={styles.previewSectionHeading}>Family Details</h4>
+          <dl className={styles.previewRows} style={{ margin: 0 }}>
+            {familyDetails.map((item) => (
+              <div key={item.id} className={styles.previewRow}>
+                <dt className={styles.previewLabel}>{item.label}</dt>
+                <dd className={styles.previewValue} style={{ margin: 0 }}>
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
+      {/* 4. Education Details */}
       {hasEducation && (
         <section className={styles.previewSectionBlock} aria-label="Education Details">
           <h4 className={styles.previewSectionHeading}>Education Details</h4>
@@ -155,23 +172,6 @@ export function BiodataProfileView({
               ))}
             </dl>
           )}
-        </section>
-      )}
-
-      {/* 4. Family Details */}
-      {familyDetails.length > 0 && (
-        <section className={styles.previewSectionBlock} aria-label="Family Details">
-          <h4 className={styles.previewSectionHeading}>Family Details</h4>
-          <dl className={styles.previewRows} style={{ margin: 0 }}>
-            {familyDetails.map((item) => (
-              <div key={item.id} className={styles.previewRow}>
-                <dt className={styles.previewLabel}>{item.label}</dt>
-                <dd className={styles.previewValue} style={{ margin: 0 }}>
-                  {item.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
         </section>
       )}
 

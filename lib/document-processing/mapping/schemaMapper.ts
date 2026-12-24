@@ -68,7 +68,12 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
     }
   });
 
-  // 3. Education Details (in saved display order)
+  // 3. Family Details (in saved display order, between Employment and Education Details)
+  for (const fam of normalized.familyDetails) {
+    pushDetail(fam.label, fam.value, "family");
+  }
+
+  // 4. Education Details (in saved display order)
   normalized.education.forEach((edu, eduIdx) => {
     const summary = [
       edu.qualification,
@@ -89,11 +94,6 @@ export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProf
       pushDetail(`Education (${edu.qualification || eduIdx + 1})`, summary, "education");
     }
   });
-
-  // 4. Family Details (in saved display order, between Education and Contact Details)
-  for (const fam of normalized.familyDetails) {
-    pushDetail(fam.label, fam.value, "family");
-  }
 
   // 5. Contact Details (in saved display order, skipping empty rows on profile projection)
   for (const contact of normalized.contactDetails) {

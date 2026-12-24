@@ -263,7 +263,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     );
     expect(okRes.status).toBe(200);
     const okData = await okRes.json();
-    expect(okData.submission.profileStatus).toBe("UNVERIFIED");
+    expect(okData.submission.profileStatus).toBe("NOT_VERIFIED");
     expect(okData.submission.documentCount).toBe(2);
     expect(okData.submission.documentPaths[0].storedFileName).toBe(`${submission.submissionId}-1.pdf`);
     expect(okData.submission.documentPaths[1].storedFileName).toBe(`${submission.submissionId}-2.png`);
@@ -587,6 +587,7 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
     const dashboardHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
         currentUser: adminUser,
+        initialProfiles: [],
         initialStats: {
           totalProfiles: 0,
           pendingProfiles: 0,

@@ -9,7 +9,6 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
-  MessageSquare,
   PhoneCall,
   RefreshCw,
   ShieldCheck,
@@ -18,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
+import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
+import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import styles from "./SeekerProfileView.module.css";
 
@@ -38,8 +39,8 @@ interface SeekerProfileViewProps {
   onNameClick?: (profile: CandidateProfileCardDto) => void;
   /**
    * Rendering mode:
-   * - "card": listing card with specified min-heights (600px w/ photos, 200px w/o photos)
-   * - "modal": full Profile View modal (800px min-height on desktop, fixed identity header)
+   * - "card": listing card
+   * - "modal": unified 80dvh Profile View modal with fixed header & optional static notes footer
    */
   variant?: "card" | "modal";
   /** True while photo metadata is still being fetched asynchronously */
@@ -48,14 +49,22 @@ interface SeekerProfileViewProps {
   onClose?: () => void;
   /** Optionally hide inline More Details on compact cards */
   hideInlineDetails?: boolean;
-  /** Contextual actions (Save, Hide, Unhide, Send Interest, Edit, etc.) */
+  /** Contextual actions (Save, Hide, Unhide, Send Interest, Edit, Moderation status, etc.) */
   actions?: React.ReactNode;
+  /** Show the Contact button in the modal options row (default true). */
+  showContactOption?: boolean;
   /** Optional handler when clicking Options -> Contact triggers confirmation flow */
   onContactOptionClick?: () => void;
-  /** Optional Contact action button rendered inside the expanded Contact Details section */
+  /** Optional Contact action button rendered inside the expanded Contact section */
   contactSectionAction?: React.ReactNode;
-  /** Private Notes and Activity slot rendered in Row 6 (shared state with Options -> Notes) */
+  /** Show the expandable Private Notes and Activity section (defaults to true when notes content is passed). */
+  showNotesSection?: boolean;
+  /** Force-expand Private Notes section when a note is appended from the static footer. */
+  forceNotesOpen?: boolean;
+  /** Private Notes and Activity timeline slot rendered in the expandable section. */
   expandedFooter?: React.ReactNode;
+  /** Static bottom footer (Add Private Note input + Send button), strictly rendered ONLY when provided. */
+  notesFooter?: React.ReactNode;
   defaultContactOpen?: boolean;
   showProfileTypeBadge?: boolean;
   showStatusBadge?: boolean;
@@ -111,12 +120,13 @@ function ExpandableBioSection({
  *  1. Full name
  *  2. Date of birth (YYYY-MMM)
  *  3. Profile type (Bride/Groom)
- *  4. Verification status (Verified/Pending/Ignored)
+ *  4. Verification status (Verified / Not Verified / Ignored / Private)
  *  5. Linked / Unlinked status (where applicable)
- *  + Close button at extreme right (modal / fullscreen photo preview)
+ *  + Close (X) button at extreme right (modal / fullscreen photo preview)
  *
- * Modal Options Order:
- *  Contact Details (N) | [contextual actions: Save, Hide, ...] | Notes (rightmost)
+ * Modal Details Priority Order:
+ *  1. Candidate Details -> 2. Employment Details -> 3. Family Details -> 4. Education Details
+ *  (Contact Details ONLY appears directly below the options row when clicking Contact — no permanent heading/dropdown.)
  */
 export function SeekerProfileView({
   profile,
@@ -131,9 +141,13 @@ export function SeekerProfileView({
   onClose,
   hideInlineDetails = false,
   actions,
+  showContactOption = true,
   onContactOptionClick,
   contactSectionAction,
+  showNotesSection,
+  forceNotesOpen = false,
   expandedFooter,
+  notesFooter,
   defaultContactOpen = false,
   showProfileTypeBadge = true,
   showStatusBadge = true,
@@ -145,13 +159,28 @@ export function SeekerProfileView({
   );
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
-  const [notesOpen, setNotesOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [loadedPhotoIds, setLoadedPhotoIds] = useState<Record<string, boolean>>({});
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
   const [retryCounters, setRetryCounters] = useState<Record<string, number>>({});
   const carouselImgRef = useRef<HTMLImageElement | null>(null);
+  const modalScrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useBodyScrollLock(fullscreenOpen);
+
+  useEffect(() => {
+    if (forceNotesOpen) {
+      setNotesOpen(true);
+      const body = modalScrollBodyRef.current;
+      if (body && typeof body.scrollTo === "function") {
+        requestAnimationFrame(() => {
+          body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+        });
+      }
+    }
+  }, [forceNotesOpen]);
 
   const hasPhotos = profile.photos.length > 0;
   const safePhotoIndex = hasPhotos ? Math.min(photoIndex, profile.photos.length - 1) : 0;
@@ -236,22 +265,20 @@ export function SeekerProfileView({
   const isPrivateProfile = Boolean(
     profile.isPrivateProfile || profile.status === "PRIVATE"
   );
+  const canonicalStatus = normalizeProfileStatus(profile.status, {
+    isPrivate: isPrivateProfile,
+  });
 
-  const statusLabel = isPrivateProfile
-    ? "Private"
-    : profile.status === "VERIFIED"
-      ? "Verified"
-      : profile.status === "IGNORED"
-        ? "Ignored"
-        : "Unverified";
+  const statusLabel = formatProfileStatusLabel(canonicalStatus);
 
-  const statusClass = isPrivateProfile
-    ? styles.statusPrivate
-    : profile.status === "VERIFIED"
-      ? styles.statusVerified
-      : profile.status === "IGNORED"
-        ? styles.statusIgnored
-        : styles.statusPending;
+  const statusClass =
+    canonicalStatus === "PRIVATE"
+      ? styles.statusPrivate
+      : canonicalStatus === "VERIFIED"
+        ? styles.statusVerified
+        : canonicalStatus === "IGNORED"
+          ? styles.statusIgnored
+          : styles.statusNotVerified;
 
   // Exact identity header order:
   // 1. Full name -> 2. DOB (YYYY-MMM) -> 3. Profile type -> 4. Verification status -> 5. Linked/Unlinked
@@ -323,7 +350,7 @@ export function SeekerProfileView({
           <span
             className={`${styles.statusBadge} ${statusClass}`}
             data-testid={isPrivateProfile ? "private-profile-badge" : "profile-status-badge"}
-            data-profile-status={isPrivateProfile ? "PRIVATE" : profile.status === "VERIFIED" || profile.status === "IGNORED" ? profile.status : "UNVERIFIED"}
+            data-profile-status={canonicalStatus}
           >
             {isPrivateProfile && <Lock size={11} aria-hidden="true" />}
             {statusLabel}
@@ -377,8 +404,7 @@ export function SeekerProfileView({
             aria-label={opts.closeAriaLabel || "Close profile view"}
             data-testid={opts.closeTestId || "profile-view-modal-close"}
           >
-            <X size={16} aria-hidden="true" />
-            <span className={styles.closeBtnText}>Close</span>
+            <X size={18} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -706,8 +732,13 @@ export function SeekerProfileView({
     );
   }
 
-  // Full Profile View modal
+  // Full Profile View modal (unified for Seeker, UnitAdmin, and Public views)
   if (isModal) {
+    const resolvedShowNotesSection =
+      showNotesSection !== undefined
+        ? showNotesSection
+        : Boolean(expandedFooter || notesFooter);
+
     return (
       <article
         className={`${styles.card} ${styles.cardModal} ${
@@ -716,7 +747,7 @@ export function SeekerProfileView({
         data-testid={testId || `profile-modal-content-${profile.profileId}`}
         aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
       >
-        {/* ROW 1 — Static / Sticky Profile Identity Header (min-height: 70px) */}
+        {/* ROW 1 — Static Profile Identity Header (Single Close X button at extreme right) */}
         {renderIdentityRowContent({
           showCloseButton: Boolean(onClose),
           onCloseClick: onClose,
@@ -725,9 +756,13 @@ export function SeekerProfileView({
           isModalHeader: true,
         })}
 
-        {/* Independently scrollable content area */}
-        <div className={styles.modalScrollBody} data-testid="profile-modal-scroll-body">
-          {/* ROW 2 — Single-photo Carousel Gallery (min-height: 500px when photos exist) */}
+        {/* Independently scrollable content area between fixed header and optional static notes footer */}
+        <div
+          ref={modalScrollBodyRef}
+          className={styles.modalScrollBody}
+          data-testid="profile-modal-scroll-body"
+        >
+          {/* ROW 2 — Single-photo Carousel Gallery */}
           <div
             className={`${styles.photosRow} ${
               hasPhotos ? styles.photosRowModalWithPhotos : styles.photosRowModalEmpty
@@ -737,97 +772,67 @@ export function SeekerProfileView({
             {renderCarousel("modal")}
           </div>
 
-          {/* ROW 3 — Options Row (Contact | [contextual actions] | Notes pinned extreme right) */}
-          <div
-            className={styles.optionsRowModal}
-            data-testid="profile-view-row-options"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={styles.optionsLeftGroup}>
-              <button
-                type="button"
-                className={`${styles.optionBtn} ${contactOpen ? styles.optionBtnActive : ""}`}
-                aria-expanded={contactOpen}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onContactOptionClick) {
-                    setContactOpen(true);
-                    onContactOptionClick();
-                  } else {
-                    setContactOpen((prev) => !prev);
-                  }
-                }}
-                data-testid="profile-option-contact-btn"
-              >
-                <PhoneCall size={14} aria-hidden="true" />
-                <span>Contact</span>
-              </button>
-              {actions}
-            </div>
-
-            <button
-              type="button"
-              className={`${styles.optionBtn} ${styles.optionBtnNotes} ${
-                notesOpen ? styles.optionBtnActive : ""
-              }`}
-              aria-expanded={notesOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setNotesOpen((prev) => !prev);
-              }}
-              data-testid="profile-option-notes-btn"
+          {/* ROW 3 — Profile Options Row (Contact + contextual actions; NO Notes button, NO duplicate Close button) */}
+          {(showContactOption || actions) && (
+            <div
+              className={styles.optionsRowModal}
+              data-testid="profile-view-row-options"
+              onClick={(e) => e.stopPropagation()}
             >
-              <MessageSquare size={14} aria-hidden="true" />
-              <span>Notes</span>
-            </button>
-          </div>
-
-          {/* Expandable Contact Details section (shares state with Options -> Contact) */}
-          <div className={styles.sectionBlock} data-testid="profile-view-row-contact">
-            <button
-              type="button"
-              className={styles.detailsToggle}
-              aria-expanded={contactOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setContactOpen((prev) => !prev);
-              }}
-              data-testid="profile-contact-details-toggle"
-            >
-              <span className={styles.detailsToggleLeft}>
-                {contactOpen ? (
-                  <ChevronDown size={16} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={16} aria-hidden="true" />
+              <div className={styles.optionsLeftGroup}>
+                {showContactOption && (
+                  <button
+                    type="button"
+                    className={`${styles.optionBtn} ${contactOpen ? styles.optionBtnActive : ""}`}
+                    aria-expanded={contactOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onContactOptionClick) {
+                        setContactOpen(true);
+                        onContactOptionClick();
+                      } else {
+                        setContactOpen((prev) => !prev);
+                      }
+                    }}
+                    data-testid="profile-option-contact-btn"
+                  >
+                    <PhoneCall size={14} aria-hidden="true" />
+                    <span>Contact</span>
+                  </button>
                 )}
-                <span>Contact Details</span>
-              </span>
-            </button>
-            {contactOpen && (
-              <div className={styles.detailsPanel} data-testid="profile-contact-details-panel">
-                {!profile.contactDetailsVisible ? (
-                  <div className={styles.contactEmptyStack}>
-                    <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
-                      {profile.hasLinkedAccount
-                        ? "Contact details are visible once interest has been accepted."
-                        : profile.hasAvailableContactInfo
-                          ? "Confirm Contact to unlock authorized contact details for this profile."
-                          : "No contact info available."}
-                    </p>
-                    {contactSectionAction}
-                  </div>
-                ) : profile.contactDetails.length === 0 ? (
-                  <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
-                    No contact info available.
-                  </p>
-                ) : (
-                  renderContactContent()
-                )}
+                {actions}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* All Details expandable row (auto-expands every detail category when opened) */}
+          {/* Contact details revealed ONLY after user clicks Contact (NO permanent Contact Details heading or dropdown) */}
+          {showContactOption && contactOpen && (
+            <div
+              className={styles.contactInlinePanel}
+              data-testid="profile-contact-details-panel"
+            >
+              {!profile.contactDetailsVisible ? (
+                <div className={styles.contactEmptyStack}>
+                  <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
+                    {profile.hasLinkedAccount
+                      ? "Contact details are visible once interest has been accepted."
+                      : profile.hasAvailableContactInfo
+                        ? "Confirm Contact to unlock authorized contact details for this profile."
+                        : "No contact information available"}
+                  </p>
+                  {contactSectionAction}
+                </div>
+              ) : profile.contactDetails.length === 0 ? (
+                <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
+                  No contact information available
+                </p>
+              ) : (
+                renderContactContent()
+              )}
+            </div>
+          )}
+
+          {/* All Details expandable row — Strict priority: Candidate -> Employment -> Family -> Education */}
           <div className={styles.sectionBlock} data-testid="profile-view-row-details">
             <button
               type="button"
@@ -877,15 +882,6 @@ export function SeekerProfileView({
                         {renderEmploymentContent()}
                       </ExpandableBioSection>
                     )}
-                    {profile.education.length > 0 && (
-                      <ExpandableBioSection
-                        title="Education Details"
-                        count={profile.education.length}
-                        defaultOpen={true}
-                      >
-                        {renderEducationContent()}
-                      </ExpandableBioSection>
-                    )}
                     {profile.familyDetails.length > 0 && (
                       <ExpandableBioSection
                         title="Family Details"
@@ -895,51 +891,73 @@ export function SeekerProfileView({
                         {renderFamilyContent()}
                       </ExpandableBioSection>
                     )}
+                    {profile.education.length > 0 && (
+                      <ExpandableBioSection
+                        title="Education Details"
+                        count={profile.education.length}
+                        defaultOpen={true}
+                      >
+                        {renderEducationContent()}
+                      </ExpandableBioSection>
+                    )}
                   </>
                 )}
               </div>
             )}
           </div>
 
-          {/* Private Notes and Activity expandable row (min-height: 50px, shares state with Options -> Notes) */}
-          <div className={styles.sectionBlock} data-testid="profile-view-row-notes">
-            <button
-              type="button"
-              className={styles.detailsToggle}
-              aria-expanded={notesOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setNotesOpen((prev) => !prev);
-              }}
-              data-testid="profile-notes-section-toggle"
-            >
-              <span className={styles.detailsToggleLeft}>
-                {notesOpen ? (
-                  <ChevronDown size={16} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={16} aria-hidden="true" />
-                )}
-                <span>Private Notes and Activity</span>
-              </span>
-            </button>
-            {notesOpen && (
-              <div
-                className={styles.expandedFooter}
-                data-testid="profile-notes-section-panel"
-                onClick={(e) => e.stopPropagation()}
+          {/* Private Notes and Activity expandable row (only when modal contains Private Notes) */}
+          {resolvedShowNotesSection && (
+            <div className={styles.sectionBlock} data-testid="profile-view-row-notes">
+              <button
+                type="button"
+                className={styles.detailsToggle}
+                aria-expanded={notesOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setNotesOpen((prev) => !prev);
+                }}
+                data-testid="profile-notes-section-toggle"
               >
-                {expandedFooter ? (
-                  expandedFooter
-                ) : (
-                  <p className={styles.noDetailsNote} style={{ padding: "0.85rem 1rem" }}>
-                    Save, Contact, or Send Interest on this profile to begin recording
-                    private notes and activity.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+                <span className={styles.detailsToggleLeft}>
+                  {notesOpen ? (
+                    <ChevronDown size={16} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={16} aria-hidden="true" />
+                  )}
+                  <span>Private Notes and Activity</span>
+                </span>
+              </button>
+              {notesOpen && (
+                <div
+                  className={styles.expandedFooter}
+                  data-testid="profile-notes-section-panel"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {expandedFooter ? (
+                    expandedFooter
+                  ) : (
+                    <p className={styles.noDetailsNote} style={{ padding: "0.85rem 1rem" }}>
+                      Save, Contact, or Send Interest on this profile to begin recording
+                      private notes and activity.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
+
+        {/* Static bottom notes footer — ONLY rendered when modal contains Private Notes composer */}
+        {notesFooter && (
+          <div
+            className={styles.modalStaticFooter}
+            data-testid="profile-modal-static-footer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {notesFooter}
+          </div>
+        )}
 
         {renderFullscreenPreview()}
       </article>
@@ -1032,16 +1050,16 @@ export function SeekerProfileView({
                           {renderEmploymentContent()}
                         </div>
                       )}
-                      {profile.education.length > 0 && (
-                        <div className={styles.detailsSection}>
-                          <h4 className={styles.detailsSectionTitle}>Education Details</h4>
-                          {renderEducationContent()}
-                        </div>
-                      )}
                       {profile.familyDetails.length > 0 && (
                         <div className={styles.detailsSection}>
                           <h4 className={styles.detailsSectionTitle}>Family Details</h4>
                           {renderFamilyContent()}
+                        </div>
+                      )}
+                      {profile.education.length > 0 && (
+                        <div className={styles.detailsSection}>
+                          <h4 className={styles.detailsSectionTitle}>Education Details</h4>
+                          {renderEducationContent()}
                         </div>
                       )}
                       {profile.contactDetailsVisible && profile.contactDetails.length > 0 && (

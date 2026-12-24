@@ -190,7 +190,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       })
     ).rejects.toThrow(/already have an active biodata submission/);
 
-    // Finalize to PENDING_REVIEW, then reject; once rejected, seeker can create a new submission
+    // Finalize to NOT_VERIFIED, then reject; once rejected, seeker can create a new submission
     await seekerSubmissionService.finalizeSubmission(
       first.submissionId,
       seeker1,
@@ -311,7 +311,7 @@ describe("Seeker Onboarding, GitHub Storage, Moderation & Admin Config", () => {
       }
     );
 
-    expect(finalized.profileStatus).toBe("UNVERIFIED");
+    expect(finalized.profileStatus).toBe("NOT_VERIFIED");
     expect(finalized.documentCount).toBe(1);
 
     // Admin notification generated

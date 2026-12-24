@@ -1,3 +1,4 @@
+import { isNotVerifiedLikeStatus } from "@/lib/seeker/status";
 import { ISeekerSubmissionStore } from "./seeker-submission-types";
 import { SeekerSubmissionRecord, SeekerSubmissionStatus } from "@/types/seeker";
 import { getDefaultFirestore } from "./firebase-registry";
@@ -52,7 +53,11 @@ export class FirestoreSeekerSubmissionStore implements ISeekerSubmissionStore {
       results = results.filter((r) => !r.isTestSubmission);
     }
     if (status) {
-      results = results.filter((r) => r.profileStatus === status);
+      if (status === "NOT_VERIFIED") {
+        results = results.filter((r) => isNotVerifiedLikeStatus(r.profileStatus));
+      } else {
+        results = results.filter((r) => r.profileStatus === status);
+      }
     }
     return results;
   }
@@ -75,9 +80,7 @@ export class FirestoreSeekerSubmissionStore implements ISeekerSubmissionStore {
     return snap.docs
       .map((d) => d.data() as SeekerSubmissionRecord)
       .some(
-        (r) =>
-          !r.isTestSubmission &&
-          (r.profileStatus === "UNVERIFIED" || (r.profileStatus as string) === "PENDING_REVIEW")
+        (r) => !r.isTestSubmission && isNotVerifiedLikeStatus(r.profileStatus)
       );
   }
 

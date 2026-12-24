@@ -1,25 +1,67 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Eye, Sparkles } from "lucide-react";
+import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
+import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { TabSearchBar } from "@/components/ui/TabSearchBar";
 import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
-import {
-  getProfileTerminology,
-  inferProfileTypeFromDetails,
-} from "@/lib/seeker/terminology";
-import { BiodataProfileView } from "@/components/document/BiodataProfileView";
+import { parseBirthYearMonth } from "@/lib/seeker/match-filters";
+import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
+import type { CandidateProfileCardDto } from "@/types/alliance";
+import type { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
 import styles from "@/app/feed/feed.module.css";
-import { CheckCircle2, Eye, Search, Sparkles, X } from "lucide-react";
 
 interface PublicFeedClientProps {
   unitDisplayName?: string;
   apiBasePath?: string;
 }
 
+function mapPublicProfileToCardDto(item: PublicProfileItem): CandidateProfileCardDto {
+  const grouped = groupProfileDetailsIntoFourSections(item.name, item.details || []);
+  const inferredType = inferProfileTypeFromDetails(item.details);
+  const dobRow = (item.details || []).find((d) =>
+    /date\s*of\s*birth|birth\s*date/i.test(d.label)
+  );
+  const parsedYm = parseBirthYearMonth(dobRow?.value);
+
+  return {
+    profileId: item.profileId,
+    profileType: inferredType === "GROOM" ? "GROOM" : "BRIDE",
+    candidateIdentity: inferredType === "GROOM" ? "Groom" : "Bride",
+    fullName: item.name,
+    dateOfBirth: dobRow?.value || "",
+    birthYearMonthDisplay: parsedYm?.display || (dobRow?.value ? dobRow.value : ""),
+    birthYearMonthKey: parsedYm?.isoKey || "",
+    status: "VERIFIED",
+    visibility: "PUBLIC",
+    photos: [],
+    candidateDetails: grouped.candidateDetails.filter(
+      (d) =>
+        d.label.trim().toLowerCase() !== "profile type" &&
+        d.label.trim().toLowerCase() !== "gender"
+    ),
+    employment: grouped.employmentDetails.map((e) => ({
+      id: e.id,
+      designation: e.value ? `${e.label}: ${e.value}` : e.label,
+    })),
+    familyDetails: grouped.familyDetails,
+    education: grouped.educationDetails.map((e) => ({
+      id: e.id,
+      qualification: e.value ? `${e.label}: ${e.value}` : e.label,
+    })),
+    contactDetails: grouped.contactDetails,
+    contactDetailsVisible: grouped.contactDetails.length > 0,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
 export function PublicFeedClient({
   unitDisplayName = "VMV",
   apiBasePath = "/api",
 }: PublicFeedClientProps) {
+  const { showError } = useLoadingOverlay();
   const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -37,30 +79,32 @@ export function PublicFeedClient({
       params.set("limit", "9");
 
       const res = await fetch(`${apiBasePath}/feed?${params.toString()}`);
-      if (res.ok) {
-        const data: PublicProfileListResult = await res.json();
-        setProfiles(data.profiles || []);
-        setTotalCount(data.total || 0);
-        setTotalPages(data.totalPages || 1);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.error || "Unable to load verified profiles.");
       }
+      const data: PublicProfileListResult = await res.json();
+      setProfiles(data.profiles || []);
+      setTotalCount(data.total || 0);
+      setTotalPages(data.totalPages || 1);
     } catch (err) {
-      console.error("Failed to fetch public feed:", err);
+      showError(
+        err instanceof Error ? err.message : "Failed to fetch public feed.",
+        "Unable to Load Profiles"
+      );
     } finally {
       setLoading(false);
     }
-  }, [apiBasePath, search, page]);
+  }, [apiBasePath, search, page, showError]);
 
   useEffect(() => {
     fetchFeed();
   }, [fetchFeed]);
 
-  const selectedGrouped = selectedProfile
-    ? groupProfileDetailsIntoFourSections(selectedProfile.name, selectedProfile.details || [])
-    : null;
-  const selectedProfileType = selectedProfile
-    ? inferProfileTypeFromDetails(selectedProfile.details)
-    : null;
-  const selectedTerminology = getProfileTerminology(selectedProfileType);
+  const selectedCardDto = useMemo(
+    () => (selectedProfile ? mapPublicProfileToCardDto(selectedProfile) : null),
+    [selectedProfile]
+  );
 
   return (
     <div className={styles.feedContainer}>
@@ -72,24 +116,30 @@ export function PublicFeedClient({
         </p>
       </div>
 
-      <div className={styles.searchToolbar}>
-        <div className={styles.searchBox}>
-          <Search size={18} color="var(--muted-foreground)" />
-          <input
-            type="text"
-            className={styles.searchInput}
-            placeholder="Search by candidate name, occupation, college, or location..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
+      <div style={{ width: "100%", display: "flex", justifyContent: "center" }}>
+        <TabSearchBar
+          activeQuery={search}
+          disabled={loading}
+          placeholder="Search by candidate name, occupation, college, or location..."
+          ariaLabel="Search public profiles"
+          onSubmitSearch={(q) => {
+            setSearch(q);
+            setPage(1);
+          }}
+          onClearSearch={() => {
+            setSearch("");
+            setPage(1);
+          }}
+          testIdPrefix="feed-search"
+        />
       </div>
 
       {loading ? (
-        <div className={styles.emptyState}>Loading verified profiles...</div>
+        <LoadingOverlay
+          visible={true}
+          message={search.trim() ? `Searching profiles for "${search.trim()}"...` : "Loading verified profiles..."}
+          mode="inline"
+        />
       ) : profiles.length === 0 ? (
         <div className={styles.emptyState}>
           <Sparkles size={32} style={{ margin: "0 auto 1rem auto", opacity: 0.5 }} />
@@ -158,41 +208,16 @@ export function PublicFeedClient({
         </div>
       )}
 
-      {selectedProfile && selectedGrouped && (
-        <div className={styles.modalOverlay} onClick={() => setSelectedProfile(null)}>
-          <div
-            className={styles.modalContent}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Profile for ${selectedProfile.name}`}
-          >
-            <div className={styles.modalHeader}>
-              <span className={styles.profileIdText}>{selectedProfile.profileId}</span>
-              <button
-                type="button"
-                className={styles.modalCloseButton}
-                aria-label="Close profile"
-                onClick={() => setSelectedProfile(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <BiodataProfileView
-              name={selectedGrouped.name}
-              profileType={selectedProfileType}
-              subtitle={selectedTerminology.verifiedProfileTitle}
-              candidateDetails={selectedGrouped.candidateDetails}
-              employmentRows={selectedGrouped.employmentDetails}
-              educationRows={selectedGrouped.educationDetails}
-              familyDetails={selectedGrouped.familyDetails}
-              contactDetails={selectedGrouped.contactDetails}
-              showContactActions={true}
-            />
-          </div>
-        </div>
-      )}
+      {/* SINGLE Shared Profile View Modal */}
+      <ProfileViewModal
+        profile={selectedCardDto}
+        viewerRole="PUBLIC"
+        showContactOption={false}
+        showNotesSection={false}
+        showStatusBadge={true}
+        showLinkageBadge={false}
+        onClose={() => setSelectedProfile(null)}
+      />
     </div>
   );
 }

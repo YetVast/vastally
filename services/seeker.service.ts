@@ -287,7 +287,7 @@ export class SeekerService {
         visibility,
         createdAt: now,
         updatedAt: now,
-        status: isPrivateProfile ? "PRIVATE" : "UNVERIFIED",
+        status: isPrivateProfile ? "PRIVATE" : "NOT_VERIFIED",
         tags,
         moderationHistory: [],
         details: initialDetails,
@@ -699,13 +699,13 @@ export class SeekerService {
   }
 
   /**
-   * Deactivates (`IGNORED`) or reactivates (`UNVERIFIED` for owners, `VERIFIED`/`UNVERIFIED` for UnitAdmin)
+   * Deactivates (`IGNORED`) or reactivates (`NOT_VERIFIED` for owners, `VERIFIED`/`NOT_VERIFIED` for UnitAdmin)
    * a candidate profile and safely replaces `primaryProfileId` if the primary profile was deactivated.
    */
   async updateSeekerStatus(
     seekerUniqueId: string,
     user: VastSessionUser,
-    nextStatus: "UNVERIFIED" | "VERIFIED" | "IGNORED",
+    nextStatus: "NOT_VERIFIED" | "VERIFIED" | "IGNORED",
     unit?: UnitDataScope | null
   ): Promise<{ seeker: SeekerRecord; primaryProfileId: string | null }> {
     assertAuthenticated(user);
@@ -787,13 +787,13 @@ export class SeekerService {
   }
 
   /**
-   * UnitAdmin-only: updates moderation status (`UNVERIFIED` | `VERIFIED` | `IGNORED`) on a
+   * UnitAdmin-only: updates moderation status (`NOT_VERIFIED` | `VERIFIED` | `IGNORED`) on a
    * non-private `SeekerRecord` with audit trail preservation. Strictly rejects private profiles.
    */
   async updateSeekerModerationStatus(
     seekerUniqueId: string,
     adminUser: VastSessionUser,
-    nextStatus: "UNVERIFIED" | "VERIFIED" | "IGNORED",
+    nextStatus: "NOT_VERIFIED" | "VERIFIED" | "IGNORED",
     reason?: string,
     unit?: UnitDataScope | null
   ): Promise<SeekerRecord> {
@@ -837,7 +837,7 @@ export class SeekerService {
       fromStatus:
         existing.status === "VERIFIED" || existing.status === "IGNORED"
           ? existing.status
-          : ("UNVERIFIED" as const),
+          : ("NOT_VERIFIED" as const),
       toStatus: nextStatus,
       reason: reason?.trim() || undefined,
     };

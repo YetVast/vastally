@@ -64,7 +64,7 @@ function mapSeekerToUnified(s: SeekerRecord, unit: UnitRecord): UnifiedAdminProf
       formatBirthDateTimeDisplay(s.dateOfBirth, s.timeOfBirth) ||
       formatBirthYearMonth(s.dateOfBirth) ||
       "—",
-    ownerDisplay: s.ownerEmail || s.ownerUserId || "Pending link",
+    ownerDisplay: s.ownerEmail || s.ownerUserId || "Not linked",
     createdByLabel: isSeekerCreatedByAdmin(s) ? "UnitAdmin" : "Seeker",
     status: normalizeModerationStatus(s.status),
     createdAt: s.createdAt,
@@ -151,6 +151,8 @@ export class AdminProfilesService {
     unit: UnitRecord,
     params?: {
       status?: ProfileStatus | "";
+      profileType?: "Bride" | "Groom" | "";
+      createdBy?: "UnitAdmin" | "Seeker" | "";
       search?: string;
       page?: number;
       limit?: number;
@@ -202,22 +204,48 @@ export class AdminProfilesService {
 
     const counts: UnifiedAdminProfileCounts = {
       totalProfiles: unified.length,
-      pendingProfiles: unified.filter((u) => u.status === "UNVERIFIED").length,
+      pendingProfiles: unified.filter((u) => u.status === "NOT_VERIFIED").length,
       verifiedProfiles: unified.filter((u) => u.status === "VERIFIED").length,
       ignoredProfiles: unified.filter((u) => u.status === "IGNORED").length,
     };
 
     const statusFilter = params?.status || "";
+    const profileTypeFilter = params?.profileType || "";
+    const createdByFilter = params?.createdBy || "";
     const searchNorm = (params?.search || "").trim().toLowerCase();
 
     const filtered = unified.filter((item) => {
       if (statusFilter && item.status !== statusFilter) return false;
+      if (profileTypeFilter && item.profileType !== profileTypeFilter) return false;
+      if (createdByFilter && item.createdByLabel !== createdByFilter) return false;
       if (searchNorm) {
         const hitName = item.profileName.toLowerCase().includes(searchNorm);
         const hitOwner = item.ownerDisplay.toLowerCase().includes(searchNorm);
         const hitType = item.profileType.toLowerCase().includes(searchNorm);
         const hitCreator = item.createdByLabel.toLowerCase().includes(searchNorm);
-        if (!hitName && !hitOwner && !hitType && !hitCreator) return false;
+        const hitId = item.profileId.toLowerCase().includes(searchNorm);
+        const hitDob = item.dateOfBirthDisplay.toLowerCase().includes(searchNorm);
+        const hitDetails =
+          item.cardDto.candidateDetails.some((d) =>
+            d.value.toLowerCase().includes(searchNorm)
+          ) ||
+          item.cardDto.employment.some(
+            (e) =>
+              (e.designation || "").toLowerCase().includes(searchNorm) ||
+              (e.employer || "").toLowerCase().includes(searchNorm) ||
+              (e.location || "").toLowerCase().includes(searchNorm)
+          ) ||
+          item.cardDto.education.some(
+            (ed) =>
+              (ed.qualification || "").toLowerCase().includes(searchNorm) ||
+              (ed.institution || "").toLowerCase().includes(searchNorm)
+          ) ||
+          item.cardDto.familyDetails.some((f) =>
+            f.value.toLowerCase().includes(searchNorm)
+          );
+        if (!hitName && !hitOwner && !hitType && !hitCreator && !hitId && !hitDob && !hitDetails) {
+          return false;
+        }
       }
       return true;
     });
@@ -240,7 +268,7 @@ export class AdminProfilesService {
   }
 
   /**
-   * UnitAdmin-only status transition (`UNVERIFIED` | `VERIFIED` | `IGNORED`) across either
+   * UnitAdmin-only status transition (`NOT_VERIFIED` | `VERIFIED` | `IGNORED`) across either
    * `seekers` (non-private only) or legacy `profiles`, returning updated DTO + counts.
    */
   async updateUnifiedProfileStatus(
@@ -251,8 +279,8 @@ export class AdminProfilesService {
     reason?: string
   ): Promise<{ profile: UnifiedAdminProfileDto; counts: UnifiedAdminProfileCounts }> {
     assertAdmin(adminUser);
-    if (nextStatus !== "UNVERIFIED" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
-      const err = new Error('Status must be "UNVERIFIED", "VERIFIED", or "IGNORED".') as Error & {
+    if (nextStatus !== "NOT_VERIFIED" && nextStatus !== "VERIFIED" && nextStatus !== "IGNORED") {
+      const err = new Error('Status must be "NOT_VERIFIED", "VERIFIED", or "IGNORED".') as Error & {
         status?: number;
       };
       err.status = 400;

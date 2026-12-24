@@ -382,6 +382,65 @@ function resolveParticipantRoleOrSwapIfUninitialized(
   );
 }
 
+function matchesSearchQuery(
+  profile: CandidateProfileCardDto,
+  rawQuery: string
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (profile.fullName.toLowerCase().includes(q)) return true;
+  if (profile.profileId.toLowerCase().includes(q)) return true;
+  if (profile.candidateIdentity.toLowerCase().includes(q)) return true;
+  if ((profile.birthYearMonthDisplay || "").toLowerCase().includes(q)) return true;
+  if (
+    profile.candidateDetails.some(
+      (d) => d.label.toLowerCase().includes(q) || d.value.toLowerCase().includes(q)
+    )
+  ) {
+    return true;
+  }
+  if (
+    profile.employment.some(
+      (e) =>
+        (e.designation || "").toLowerCase().includes(q) ||
+        (e.employer || "").toLowerCase().includes(q) ||
+        (e.location || "").toLowerCase().includes(q) ||
+        (e.duration || "").toLowerCase().includes(q) ||
+        (e.experienceYears || "").toLowerCase().includes(q)
+    )
+  ) {
+    return true;
+  }
+  if (
+    profile.familyDetails.some(
+      (f) => f.label.toLowerCase().includes(q) || f.value.toLowerCase().includes(q)
+    )
+  ) {
+    return true;
+  }
+  if (
+    profile.education.some(
+      (ed) =>
+        (ed.qualification || "").toLowerCase().includes(q) ||
+        (ed.specialization || "").toLowerCase().includes(q) ||
+        (ed.institution || "").toLowerCase().includes(q) ||
+        (ed.graduationYear || "").toLowerCase().includes(q)
+    )
+  ) {
+    return true;
+  }
+  // Security invariant: only search contact details when authorized for this viewer
+  if (
+    profile.contactDetailsVisible &&
+    profile.contactDetails.some(
+      (c) => c.label.toLowerCase().includes(q) || c.value.toLowerCase().includes(q)
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export class AllianceService {
   private async resolveRegistrationForAccount(userId: string, unitId: string) {
     if (!isVmvSeekerPersistenceConfigured()) return null;
@@ -559,6 +618,9 @@ export class AllianceService {
     options: {
       tab: MatchSectionTab;
       filter?: Partial<BirthYearMonthFilter> | null;
+      search?: string;
+      entryType?: "all" | "private" | "matches";
+      linkage?: "all" | "linked" | "unlinked";
     }
   ): Promise<MatchesResponseDto> {
     if (!ctx.session.isValid || !ctx.userId) {
@@ -642,19 +704,58 @@ export class AllianceService {
     authorPrivateItems.sort(sortByUpdatedDesc);
     authorHiddenPrivateItems.sort(sortByUpdatedDesc);
 
+    const searchQuery = (options.search || "").trim();
+    const entryType = options.entryType || "all";
+    const linkage = options.linkage || "all";
+
+    const filterTabItems = (sourceItems: MatchListItemDto[]): MatchListItemDto[] => {
+      return sourceItems.filter((item) => {
+        if (options.tab === "hidden" && options.filter?.mode === "range") {
+          if (!matchesBirthYearMonthFilter(item.profile.dateOfBirth, appliedFilter)) {
+            return false;
+          }
+        }
+        if (
+          (options.tab === "saved" || options.tab === "hidden") &&
+          entryType === "private" &&
+          !item.isPrivateProfile
+        ) {
+          return false;
+        }
+        if (
+          (options.tab === "saved" || options.tab === "hidden") &&
+          entryType === "matches" &&
+          item.isPrivateProfile
+        ) {
+          return false;
+        }
+        if (options.tab === "contacted" && linkage === "linked" && !item.profile.hasLinkedAccount) {
+          return false;
+        }
+        if (options.tab === "contacted" && linkage === "unlinked" && item.profile.hasLinkedAccount) {
+          return false;
+        }
+        if (searchQuery && !matchesSearchQuery(item.profile, searchQuery)) {
+          return false;
+        }
+        return true;
+      });
+    };
+
     if (!own.primaryProfile || !own.primaryProfileId) {
+      const baseItems =
+        options.tab === "saved"
+          ? authorPrivateItems
+          : options.tab === "hidden"
+            ? authorHiddenPrivateItems
+            : [];
       return {
         tab: options.tab,
         primaryProfile: null,
         allOwnProfilesCount: own.profiles.length,
         defaultFilter: null,
         appliedFilter,
-        items:
-          options.tab === "saved"
-            ? authorPrivateItems
-            : options.tab === "hidden"
-              ? authorHiddenPrivateItems
-              : [],
+        items: filterTabItems(baseItems),
         counts: {
           ...emptyCounts,
           saved: authorPrivateItems.length,
@@ -854,7 +955,7 @@ export class AllianceService {
       allOwnProfilesCount: own.profiles.length,
       defaultFilter,
       appliedFilter,
-      items: bucketMap[options.tab],
+      items: filterTabItems(bucketMap[options.tab]),
       counts: {
         open: openItems.length,
         received: receivedItems.length,

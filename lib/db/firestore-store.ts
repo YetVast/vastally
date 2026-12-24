@@ -1,4 +1,8 @@
 import {
+  LEGACY_NOT_VERIFIED_STATUSES,
+  normalizeModerationStatus,
+} from "@/lib/seeker/status";
+import {
   AdminStats,
   ProfileListQuery,
   ProfileListResult,
@@ -65,14 +69,21 @@ export class FirestoreProfileStore implements IProfileStore {
     let q: FirebaseFirestore.Query = this.db.collection(this.collectionName).where("isDeleted", "==", false);
 
     if (query.status) {
-      q = q.where("status", "==", query.status);
+      if (query.status === "NOT_VERIFIED") {
+        q = q.where("status", "in", [...LEGACY_NOT_VERIFIED_STATUSES]);
+      } else {
+        q = q.where("status", "==", query.status);
+      }
     }
 
     q = q.orderBy("createdAt", "desc");
 
     const snap = await q.get();
     let all = snap.docs
-      .map((d) => d.data() as ProfileRecord)
+      .map((d) => {
+        const data = d.data() as ProfileRecord;
+        return { ...data, status: normalizeModerationStatus(data.status) };
+      })
       .filter((p) => (query.includeTest ? true : !p.isTestProfile));
 
     if (query.creationSource) {

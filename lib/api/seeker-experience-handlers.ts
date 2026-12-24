@@ -158,6 +158,13 @@ export async function handleMatchesGet(
   const cutoff = (sp.get("cutoff") || "").trim();
   const start = (sp.get("start") || "").trim();
   const end = (sp.get("end") || "").trim();
+  const search = (sp.get("search") || "").trim();
+  const rawEntryType = (sp.get("entryType") || "all").trim().toLowerCase();
+  const entryType =
+    rawEntryType === "private" || rawEntryType === "matches" ? rawEntryType : "all";
+  const rawLinkage = (sp.get("linkage") || "all").trim().toLowerCase();
+  const linkage =
+    rawLinkage === "linked" || rawLinkage === "unlinked" ? rawLinkage : "all";
 
   try {
     const data = await allianceService.listMatches(resolved.ctx, resolved.unit, {
@@ -169,6 +176,9 @@ export async function handleMatchesGet(
         ...(start ? { startYearMonth: start } : {}),
         ...(end ? { endYearMonth: end } : {}),
       },
+      ...(search ? { search } : {}),
+      entryType,
+      linkage,
     });
     return NextResponse.json(data, { status: 200 });
   } catch (error) {

@@ -671,7 +671,7 @@ export async function renderUnitHomePage(options: {
     seekerService.listOwnSeekers(ctx.user, unit),
   ]);
 
-  const pendingSubmission = initialSubmissions.find((s) => s.status === "UNVERIFIED");
+  const pendingSubmission = initialSubmissions.find((s) => s.status === "NOT_VERIFIED");
 
   // Single unified profile creation workflow lives strictly at /<unitSlug>/addprofile.
   // Unit Home never renders a second Create Bio-Data Profile form.

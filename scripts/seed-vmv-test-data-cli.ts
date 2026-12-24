@@ -235,7 +235,7 @@ async function runDryRun(
   printSummaryTable(rows);
   const byStatus = {
     VERIFIED: rows.filter((r) => r.status === "VERIFIED").length,
-    PENDING: rows.filter((r) => r.status === "PENDING").length,
+    NOT_VERIFIED: rows.filter((r) => r.status === "NOT_VERIFIED").length,
     IGNORED: rows.filter((r) => r.status === "IGNORED").length,
   };
   const byType = {
@@ -390,7 +390,7 @@ async function runSeed(
     );
 
     // Apply target moderation status via the existing seekerService.updateSeekerModerationStatus
-    if (fixture.targetStatus !== "UNVERIFIED") {
+    if (fixture.targetStatus !== "NOT_VERIFIED") {
       updated = await seekerService.updateSeekerModerationStatus(
         updated.seekerUniqueId,
         actorUser,

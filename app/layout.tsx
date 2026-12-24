@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import "@/lib/tokens/tokens.css";
+import "./globals.css";
 import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
+import { LoadingOverlayProvider } from "@/components/ui/LoadingOverlay";
 import { NotificationProvider } from "@/components/ui/NotificationToast";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
@@ -80,25 +82,27 @@ export default async function RootLayout({
         }}
       >
         <NotificationProvider>
-          <Navbar
-            user={authResolved.context?.user ?? null}
-            platformRole={authResolved.context?.platformRole ?? null}
-            assignedUnits={assignedUnits}
-            activeUnits={activeUnits}
-          />
-          <main style={{ flex: 1, padding: "2rem 1.5rem" }}>{children}</main>
-          <footer
-            style={{
-              borderTop: "1px solid var(--border)",
-              padding: "1.5rem",
-              textAlign: "center",
-              fontSize: "0.8rem",
-              color: "var(--muted-foreground)",
-              backgroundColor: "var(--card)",
-            }}
-          >
-            &copy; 2026 Yet Vast Solutions. Vivaha Maha Vedika · VastMatchesVerse Platform.
-          </footer>
+          <LoadingOverlayProvider>
+            <Navbar
+              user={authResolved.context?.user ?? null}
+              platformRole={authResolved.context?.platformRole ?? null}
+              assignedUnits={assignedUnits}
+              activeUnits={activeUnits}
+            />
+            <main className="vmvMainContent">{children}</main>
+            <footer
+              style={{
+                borderTop: "1px solid var(--border)",
+                padding: "1.5rem",
+                textAlign: "center",
+                fontSize: "0.8rem",
+                color: "var(--muted-foreground)",
+                backgroundColor: "var(--card)",
+              }}
+            >
+              &copy; 2026 Yet Vast Solutions. Vivaha Maha Vedika · VastMatchesVerse Platform.
+            </footer>
+          </LoadingOverlayProvider>
         </NotificationProvider>
       </body>
     </html>
