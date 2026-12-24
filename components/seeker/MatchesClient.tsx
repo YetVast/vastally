@@ -74,6 +74,7 @@ export function MatchesClient({
   unitDisplayName,
   apiBasePath,
   matchesBasePath,
+  myProfileHref,
   addProfileHref,
   editBioDataPrefix,
   initialData,
@@ -936,7 +937,7 @@ export function MatchesClient({
           <Loader2 size={24} color="var(--primary)" aria-hidden="true" />
           <span>Loading {currentTabMeta.fullLabel}...</span>
         </div>
-      ) : activeTab !== "saved" && (ownProfilesCount === 0 || !primaryProfile) ? (
+      ) : activeTab !== "saved" && ownProfilesCount === 0 ? (
         <div className={styles.emptyCard}>
           <Sparkles size={32} color="var(--primary)" aria-hidden="true" />
           <h2 className={styles.emptyTitle}>Create a profile to start matching</h2>
@@ -947,6 +948,26 @@ export function MatchesClient({
           <Link href={addProfileHref} className={styles.primaryLinkBtn}>
             Add Profile
           </Link>
+        </div>
+      ) : activeTab !== "saved" && !primaryProfile ? (
+        <div className={styles.emptyCard}>
+          <AlertCircle size={32} color="var(--primary)" aria-hidden="true" />
+          <h2 className={styles.emptyTitle}>No active primary profile</h2>
+          <p style={{ margin: 0, maxWidth: "480px" }}>
+            You have {ownProfilesCount} registered{" "}
+            {ownProfilesCount === 1 ? "profile" : "profiles"}, but{" "}
+            {ownProfilesCount === 1 ? "it is" : "none are"} currently eligible to be set
+            as Primary (for example, deactivated or ignored profiles cannot be used for
+            matching). Reactivate a profile in My Profile or add a new active profile.
+          </p>
+          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
+            <Link href={myProfileHref} className={styles.primaryLinkBtn}>
+              Go to My Profile
+            </Link>
+            <Link href={addProfileHref} className={styles.filterBtnSecondary}>
+              Add Profile
+            </Link>
+          </div>
         </div>
       ) : items.length === 0 ? (
         <div className={styles.emptyCard}>
