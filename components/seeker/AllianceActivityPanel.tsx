@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useNotification } from "@/components/ui/NotificationToast";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
 import styles from "./AllianceActivityPanel.module.css";
 
@@ -41,6 +42,7 @@ export function AllianceActivityPanel({
   commentCsrfToken,
   onCommentsUpdated,
 }: AllianceActivityPanelProps) {
+  const { notify } = useNotification();
   const isPrivateRecord = alliance.recordKind === "PRIVATE_PROFILE";
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -100,8 +102,11 @@ export function AllianceActivityPanel({
         : [...effectivePrivateEntries, data.comment];
       applyUpdatedComments(nextComments);
       setMessage("");
+      notify({ type: "success", message: "Private note added." });
     } catch (err) {
-      setError((err as Error).message || "Unable to save private comment.");
+      const msg = (err as Error).message || "Unable to save private comment.";
+      setError(msg);
+      notify({ type: "error", message: msg });
     } finally {
       setIsSubmitting(false);
     }
@@ -136,8 +141,11 @@ export function AllianceActivityPanel({
       }
       setEditingEntryId(null);
       setEditingText("");
+      notify({ type: "success", message: "Private note updated." });
     } catch (err) {
-      setError((err as Error).message || "Unable to update private comment.");
+      const msg = (err as Error).message || "Unable to update private comment.";
+      setError(msg);
+      notify({ type: "error", message: msg });
     } finally {
       setBusyEntryId(null);
     }
@@ -167,8 +175,11 @@ export function AllianceActivityPanel({
         applyUpdatedComments(data.comments);
       }
       setPendingDeleteEntryId(null);
+      notify({ type: "success", message: "Private note deleted." });
     } catch (err) {
-      setDeleteError((err as Error).message || "Unable to delete private note.");
+      const msg = (err as Error).message || "Unable to delete private note.";
+      setDeleteError(msg);
+      notify({ type: "error", message: msg });
     } finally {
       setBusyEntryId(null);
     }

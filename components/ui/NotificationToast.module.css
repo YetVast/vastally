@@ -1,0 +1,131 @@
+/* Global Top-Center Notification Toast — Pure CSS Modules + VMV Design Tokens */
+
+.toast {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 220;
+  width: min(calc(100vw - 2rem), 480px);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 14px 36px rgba(16, 11, 22, 0.24);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.contentRow {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.8rem 0.9rem;
+}
+
+.iconWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.message {
+  flex: 1 1 auto;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.closeBtn:hover {
+  border-color: var(--brand-border);
+  color: var(--primary);
+}
+
+.progressTrack {
+  width: 100%;
+  height: 4px;
+  background-color: var(--muted);
+  overflow: hidden;
+}
+
+/* Horizontal countdown retreats from right to left over exactly 20s (no numbers) */
+.progressBar {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  animation: vmvToastCountdown 20s linear forwards;
+  background-color: var(--primary);
+}
+
+@keyframes vmvToastCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.success {
+  border-color: var(--success);
+}
+
+.success .iconWrap {
+  color: var(--success);
+}
+
+.success .progressBar {
+  background-color: var(--success);
+}
+
+.error {
+  border-color: var(--destructive);
+}
+
+.error .iconWrap {
+  color: var(--destructive);
+}
+
+.error .progressBar {
+  background-color: var(--destructive);
+}
+
+.warning {
+  border-color: var(--warning);
+}
+
+.warning .iconWrap {
+  color: var(--warning);
+}
+
+.warning .progressBar {
+  background-color: var(--warning);
+}
+
+.info {
+  border-color: var(--brand-border);
+}
+
+.info .iconWrap {
+  color: var(--primary);
+}
+
+.info .progressBar {
+  background-color: var(--primary);
+}

@@ -9,6 +9,7 @@ interface ProfileViewModalProps {
   profile: CandidateProfileCardDto | null;
   onClose: () => void;
   actions?: React.ReactNode;
+  contactSectionAction?: React.ReactNode;
   expandedFooter?: React.ReactNode;
   showStatusBadge?: boolean;
   showLinkageBadge?: boolean;
@@ -17,13 +18,13 @@ interface ProfileViewModalProps {
 
 /**
  * Shared accessible modal wrapping `SeekerProfileView` in `variant="modal"`.
- * No separate "Profile View" heading row — Row 1 is the sticky Profile Identity header
- * containing name, Bride/Groom badge, status badge, birth year/month badge, and Close button.
+ * Displays the profile's actual full name in the sticky identity header (no generic label).
  */
 export function ProfileViewModal({
   profile,
   onClose,
   actions,
+  contactSectionAction,
   expandedFooter,
   showStatusBadge = true,
   showLinkageBadge = true,
@@ -52,7 +53,7 @@ export function ProfileViewModal({
       className={styles.backdrop}
       role="dialog"
       aria-modal="true"
-      aria-label={`Profile details: ${profile.fullName}`}
+      aria-label={profile.fullName}
       data-testid="profile-view-modal"
       onClick={onClose}
     >
@@ -66,6 +67,7 @@ export function ProfileViewModal({
           showLinkageBadge={showLinkageBadge}
           defaultContactOpen={defaultContactOpen}
           actions={actions}
+          contactSectionAction={contactSectionAction}
           expandedFooter={expandedFooter}
           testId={`profile-modal-content-${profile.profileId}`}
         />

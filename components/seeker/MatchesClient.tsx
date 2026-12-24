@@ -7,12 +7,10 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
-  CheckCircle2,
   Eye,
   EyeOff,
   Filter,
   Heart,
-  Info,
   Loader2,
   Pencil,
   PhoneCall,
@@ -23,9 +21,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useNotification } from "@/components/ui/NotificationToast";
 import {
   describeBirthFilter,
   getMaxSelectableBirthYearMonth,
+  parseBirthYearMonth,
 } from "@/lib/seeker/match-filters";
 import type {
   AllianceActionType,
@@ -55,12 +55,6 @@ interface MatchesClientProps {
   profileStatusCsrfToken?: string;
 }
 
-/**
- * Matches page tabs — ALWAYS permanently displayed side-by-side (never a dropdown):
- * 1. Open
- * 2. Received
- * 3. Sent
- */
 const MATCH_TABS: Array<{
   id: Extract<MatchSectionTab, "open" | "received" | "sent">;
   label: string;
@@ -69,34 +63,6 @@ const MATCH_TABS: Array<{
   { id: "received", label: "Received" },
   { id: "sent", label: "Sent" },
 ];
-
-const SECTION_META: Record<MatchSectionTab, { title: string; subtitle: string }> = {
-  open: {
-    title: "Open",
-    subtitle: "Eligible matches based on your active primary profile.",
-  },
-  received: {
-    title: "Received",
-    subtitle: "Interests received from verified Seeker accounts.",
-  },
-  sent: {
-    title: "Sent",
-    subtitle: "Interests you have sent to verified Seeker accounts.",
-  },
-  contacted: {
-    title: "Contacted",
-    subtitle:
-      "Profiles you have contacted through accepted interests or available contact details.",
-  },
-  saved: {
-    title: "Saved Profiles",
-    subtitle: "Your private shortlist and personal candidate profiles.",
-  },
-  hidden: {
-    title: "Hidden Profiles",
-    subtitle: "Profiles hidden only from your account. Click Unhide to restore eligibility.",
-  },
-};
 
 const EMPTY_COUNTS: MatchTabCountsDto = {
   open: 0,
@@ -116,7 +82,6 @@ type PendingConfirmRequest =
       message: string;
       confirmLabel: string;
       variant: "primary" | "danger";
-      openModalAfterContact?: boolean;
     }
   | {
       kind: "delete_private";
@@ -129,8 +94,7 @@ type PendingConfirmRequest =
 
 function buildConfirmDescriptor(
   action: AllianceActionType,
-  profile: CandidateProfileCardDto,
-  openModalAfterContact?: boolean
+  profile: CandidateProfileCardDto
 ): PendingConfirmRequest {
   const name = profile.fullName;
   switch (action) {
@@ -211,10 +175,9 @@ function buildConfirmDescriptor(
         action,
         profile,
         title: "Contact Profile?",
-        message: `Record contact with ${name} and unlock their authorized contact details in your Contacted list?`,
+        message: `Record contact with ${name} and unlock their authorized contact details inside this Profile View?`,
         confirmLabel: "Contact",
         variant: "primary",
-        openModalAfterContact,
       };
   }
 }
@@ -236,6 +199,7 @@ export function MatchesClient({
   commentCsrfToken,
   profileStatusCsrfToken,
 }: MatchesClientProps) {
+  const { notify } = useNotification();
   const resolvedEditPrefix =
     editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
 
@@ -250,6 +214,7 @@ export function MatchesClient({
       ? initialData.appliedFilter
       : { mode: "all" }
   );
+  const [quickFilterActive, setQuickFilterActive] = useState(false);
   const [items, setItems] = useState<MatchListItemDto[]>(initialData.items);
   const [counts, setCounts] = useState<MatchTabCountsDto>({
     ...EMPTY_COUNTS,
@@ -261,16 +226,14 @@ export function MatchesClient({
 
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
-
   const [loading, setLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
 
-  // Shared Profile View modal state
-  const [modalProfileId, setModalProfileId] = useState<string | null>(null);
+  // Snapshot keeps Profile View modal open with live updated state even if an action
+  // (e.g. Hide, Unhide, Remove from Saved) removes the item from the background list!
+  const [modalItemSnapshot, setModalItemSnapshot] = useState<MatchListItemDto | null>(null);
   const [openModalWithContactExpanded, setOpenModalWithContactExpanded] = useState(false);
 
-  // Reusable global confirmation modal state
+  // Global confirmation modal state (always layered ABOVE Profile View modal)
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
@@ -286,7 +249,39 @@ export function MatchesClient({
     initialData.appliedFilter.endYearMonth ?? ""
   );
   const [filterError, setFilterError] = useState<string>(initialData.filterError || "");
-  const isCustomRangeActive = appliedFilter.mode === "range";
+  const isCustomRangeActive = appliedFilter.mode === "range" && !quickFilterActive;
+
+  // Dynamic birth-date quick filter derived strictly from active primary profile DOB
+  const primaryBirthYm = useMemo(
+    () =>
+      primaryProfile && primaryProfile.status !== "IGNORED"
+        ? parseBirthYearMonth(primaryProfile.dateOfBirth)
+        : null,
+    [primaryProfile]
+  );
+  const quickFilterConfig = useMemo(() => {
+    if (!primaryProfile || primaryProfile.status === "IGNORED" || !primaryBirthYm) {
+      return null;
+    }
+    if (primaryProfile.profileType === "GROOM") {
+      return {
+        label: "Born After My DOB",
+        filter: {
+          mode: "range" as const,
+          startYearMonth: primaryBirthYm.isoKey,
+          endYearMonth: maxAllowedBirthYm,
+        },
+      };
+    }
+    return {
+      label: "Born Before My DOB",
+      filter: {
+        mode: "range" as const,
+        startYearMonth: "1947-08",
+        endYearMonth: primaryBirthYm.isoKey,
+      },
+    };
+  }, [primaryProfile, primaryBirthYm, maxAllowedBirthYm]);
 
   useEffect(() => {
     notifyNavbarTab(activeTab);
@@ -335,7 +330,6 @@ export function MatchesClient({
   const fetchMatches = useCallback(
     async (tab: MatchSectionTab, filter: BirthYearMonthFilter): Promise<boolean> => {
       setLoading(true);
-      setErrorMessage("");
       try {
         const qs = buildFilterQuery(tab, filter);
         const res = await fetch(`${apiBasePath}/matches?${qs}`, { cache: "no-store" });
@@ -357,13 +351,16 @@ export function MatchesClient({
         setFilterError(data.filterError || "");
         return !data.filterError;
       } catch (err) {
-        setErrorMessage((err as Error).message || "Unable to load matches.");
+        notify({
+          type: "error",
+          message: (err as Error).message || "Unable to load matches.",
+        });
         return false;
       } finally {
         setLoading(false);
       }
     },
-    [apiBasePath, buildFilterQuery]
+    [apiBasePath, buildFilterQuery, notify]
   );
 
   // Sync tab & data when SSR props change (e.g. clicking Navbar options)
@@ -375,11 +372,12 @@ export function MatchesClient({
         ? initialData.appliedFilter
         : { mode: "all" }
     );
+    setQuickFilterActive(false);
     setItems(initialData.items);
     setCounts({ ...EMPTY_COUNTS, ...initialData.counts });
     setOwnProfilesCount(initialData.allOwnProfilesCount);
     setFilterError(initialData.filterError || "");
-    setModalProfileId(null);
+    setModalItemSnapshot(null);
     setOpenModalWithContactExpanded(false);
     setCustomRangeEnabled(initialData.appliedFilter.mode === "range");
     setRangeStartYm(initialData.appliedFilter.startYearMonth ?? "");
@@ -389,20 +387,35 @@ export function MatchesClient({
   }, [initialData.tab, initialData.items, initialData.primaryProfile?.profileId]);
 
   const handleTabSelect = async (tab: MatchSectionTab) => {
-    setStatusMessage("");
-    setModalProfileId(null);
+    setModalItemSnapshot(null);
     setOpenModalWithContactExpanded(false);
     setActiveTab(tab);
     notifyNavbarTab(tab);
     await fetchMatches(tab, appliedFilter);
   };
 
+  const handleToggleQuickFilter = async () => {
+    if (!quickFilterConfig || loading) return;
+    if (quickFilterActive) {
+      setQuickFilterActive(false);
+      setCustomRangeEnabled(false);
+      setRangeStartYm("");
+      setRangeEndYm("");
+      await fetchMatches(activeTab, { mode: "all" });
+      return;
+    }
+    setFilterError("");
+    setQuickFilterActive(true);
+    setCustomRangeEnabled(false);
+    await fetchMatches(activeTab, quickFilterConfig.filter);
+  };
+
   const handleApplyFilter = async (e: React.FormEvent) => {
     e.preventDefault();
     setFilterError("");
-    setStatusMessage("");
 
     if (!customRangeEnabled) {
+      setQuickFilterActive(false);
       const ok = await fetchMatches(activeTab, { mode: "all" });
       if (ok) {
         setRangeStartYm("");
@@ -427,6 +440,7 @@ export function MatchesClient({
       return;
     }
 
+    setQuickFilterActive(false);
     const next: BirthYearMonthFilter = {
       mode: "range",
       startYearMonth: rangeStartYm,
@@ -438,6 +452,7 @@ export function MatchesClient({
 
   const handleShowAllFilter = async () => {
     setFilterError("");
+    setQuickFilterActive(false);
     setCustomRangeEnabled(false);
     setRangeStartYm("");
     setRangeEndYm("");
@@ -445,26 +460,43 @@ export function MatchesClient({
     if (ok) setFilterDropdownOpen(false);
   };
 
-  const requestAllianceAction = (
-    action: AllianceActionType,
-    targetProfile: CandidateProfileCardDto,
-    options?: { openModalAfterContact?: boolean }
-  ) => {
-    if (!primaryProfile || confirmBusy) return;
-    setConfirmError("");
-    setPendingConfirm(
-      buildConfirmDescriptor(action, targetProfile, options?.openModalAfterContact)
-    );
+  const openProfileViewForItem = (item: MatchListItemDto, expandContact = false) => {
+    setOpenModalWithContactExpanded(expandContact);
+    setModalItemSnapshot(item);
   };
 
-  const requestDeletePrivateProfile = (profile: CandidateProfileCardDto) => {
+  /**
+   * Required Contact / Save / Hide / Interest interaction flow:
+   *  1. Open shared Profile View modal FIRST.
+   *  2. Show confirmation modal ABOVE Profile View modal.
+   *  3. On confirmation, execute operation in background without closing Profile View or redirecting.
+   *  4. Update action state & emit top-center notification toast.
+   */
+  const requestAllianceAction = (
+    action: AllianceActionType,
+    item: MatchListItemDto
+  ) => {
+    if (!primaryProfile || confirmBusy) return;
+    // Always open Profile View modal first before showing confirmation!
+    setModalItemSnapshot((prev) =>
+      prev?.profile.profileId === item.profile.profileId ? prev : item
+    );
+    if (action === "CONTACT") {
+      setOpenModalWithContactExpanded(true);
+    }
+    setConfirmError("");
+    setPendingConfirm(buildConfirmDescriptor(action, item.profile));
+  };
+
+  const requestDeletePrivateProfile = (item: MatchListItemDto) => {
     if (confirmBusy || !profileStatusCsrfToken) return;
+    setModalItemSnapshot(item);
     setConfirmError("");
     setPendingConfirm({
       kind: "delete_private",
-      profile,
+      profile: item.profile,
       title: "Delete Private Profile?",
-      message: `Permanently delete your private profile "${profile.fullName}"? This action cannot be undone.`,
+      message: `Permanently delete your private profile "${item.profile.fullName}"? This action cannot be undone.`,
       confirmLabel: "Confirm Delete",
       variant: "danger",
     });
@@ -474,8 +506,6 @@ export function MatchesClient({
     if (!pendingConfirm || confirmBusy) return;
     setConfirmBusy(true);
     setConfirmError("");
-    setErrorMessage("");
-    setStatusMessage("");
 
     try {
       if (pendingConfirm.kind === "delete_private") {
@@ -483,9 +513,7 @@ export function MatchesClient({
           `${apiBasePath}/seekers/${encodeURIComponent(pendingConfirm.profile.profileId)}`,
           {
             method: "DELETE",
-            headers: {
-              "x-csrf-token": profileStatusCsrfToken || "",
-            },
+            headers: { "x-csrf-token": profileStatusCsrfToken || "" },
           }
         );
         const data = await res.json().catch(() => ({}));
@@ -494,8 +522,11 @@ export function MatchesClient({
         }
         const deletedName = pendingConfirm.profile.fullName;
         setPendingConfirm(null);
-        setModalProfileId(null);
-        setStatusMessage(`Private profile "${deletedName}" deleted.`);
+        setModalItemSnapshot(null);
+        notify({
+          type: "success",
+          message: `Private profile "${deletedName}" deleted.`,
+        });
         await fetchMatches(activeTab, appliedFilter);
         return;
       }
@@ -504,7 +535,7 @@ export function MatchesClient({
         throw new Error("No active primary profile found.");
       }
 
-      const { action, profile: targetProfile, openModalAfterContact } = pendingConfirm;
+      const { action, profile: targetProfile } = pendingConfirm;
       const res = await fetch(`${apiBasePath}/alliances/action`, {
         method: "POST",
         headers: {
@@ -523,32 +554,34 @@ export function MatchesClient({
         throw new Error(data?.error || "Unable to complete action.");
       }
 
+      // Keep user in the EXACT same Profile View modal and update its snapshot in-place!
+      if (data.targetProfile && data.alliance) {
+        setModalItemSnapshot({
+          profile: data.targetProfile as CandidateProfileCardDto,
+          alliance: data.alliance as MatchListItemDto["alliance"],
+        });
+      }
+
       const actionFeedback: Record<AllianceActionType, string> = {
         SEND_INTEREST: `Interest sent to ${targetProfile.fullName}.`,
-        ACCEPT_INTEREST: `Interest accepted for ${targetProfile.fullName}. Contact is now enabled.`,
+        ACCEPT_INTEREST: `Interest accepted for ${targetProfile.fullName}. Contact details are now enabled.`,
         CANCEL_INTEREST: `Pending interest cancelled for ${targetProfile.fullName}.`,
         SAVE: `${targetProfile.fullName} saved privately to Saved Profiles.`,
         UNSAVE: `${targetProfile.fullName} removed from Saved Profiles.`,
         HIDE: `${targetProfile.fullName} moved to Hidden Profiles.`,
         UNHIDE: `${targetProfile.fullName} restored from Hidden Profiles.`,
-        CONTACT: `Contact recorded for ${targetProfile.fullName}.`,
+        CONTACT: `Contact recorded for ${targetProfile.fullName}. Authorized contact details are unlocked.`,
       };
 
       setPendingConfirm(null);
-      setStatusMessage(actionFeedback[action]);
+      notify({ type: "success", message: actionFeedback[action] });
 
-      if (action === "HIDE" || action === "UNHIDE") {
-        setModalProfileId(null);
-      }
-
+      // Refresh background list without switching tabs or closing Profile View!
       await fetchMatches(activeTab, appliedFilter);
-
-      if (action === "CONTACT" && openModalAfterContact) {
-        setOpenModalWithContactExpanded(true);
-        setModalProfileId(targetProfile.profileId);
-      }
     } catch (err) {
-      setConfirmError((err as Error).message || "Unable to complete action.");
+      const msg = (err as Error).message || "Unable to complete action.";
+      setConfirmError(msg);
+      notify({ type: "error", message: msg });
     } finally {
       setConfirmBusy(false);
     }
@@ -571,113 +604,36 @@ export function MatchesClient({
           : item
       )
     );
+    setModalItemSnapshot((prev) =>
+      prev?.alliance?.allianceId === allianceId
+        ? {
+            ...prev,
+            alliance: {
+              ...prev.alliance,
+              myPrivateEntries: nextPrivateEntries,
+            },
+          }
+        : prev
+    );
   };
 
   const isMatchesTabSection =
     activeTab === "open" || activeTab === "received" || activeTab === "sent";
-  const currentSectionMeta = SECTION_META[activeTab];
 
-  const modalItem = modalProfileId
-    ? items.find((i) => i.profile.profileId === modalProfileId) ?? null
-    : null;
+  const activeFilterLabel = quickFilterActive && quickFilterConfig
+    ? `${quickFilterConfig.label} (${primaryBirthYm?.display})`
+    : describeBirthFilter(appliedFilter);
 
-  const renderPrimaryContactOrInterest = (
-    profile: CandidateProfileCardDto,
-    isLinked: boolean,
-    contactEnabled: boolean,
-    isContacted: boolean,
-    context: "open" | "saved" | "hidden"
-  ) => {
-    if (isLinked) {
-      if (context === "hidden") {
-        if (isContacted) {
-          return (
-            <span
-              className={styles.contactedStatusBadge}
-              aria-disabled="true"
-              data-testid="contacted-status-badge"
-            >
-              <PhoneCall size={14} aria-hidden="true" />
-              Contacted
-            </span>
-          );
-        }
-        if (contactEnabled) {
-          return (
-            <button
-              type="button"
-              className={styles.actionBtnPrimary}
-              disabled={confirmBusy}
-              onClick={() =>
-                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
-              }
-            >
-              <PhoneCall size={14} aria-hidden="true" />
-              Contact
-            </button>
-          );
-        }
-        return null;
-      }
-
-      return (
-        <button
-          type="button"
-          className={styles.actionBtnPrimary}
-          disabled={confirmBusy}
-          onClick={() => requestAllianceAction("SEND_INTEREST", profile)}
-        >
-          <Heart size={14} aria-hidden="true" />
-          Send Interest
-        </button>
-      );
-    }
-
-    // Unlinked candidate profile: NEVER show Send Interest!
-    if (isContacted) {
-      return (
-        <span
-          className={styles.contactedStatusBadge}
-          aria-disabled="true"
-          data-testid="contacted-status-badge"
-        >
-          <PhoneCall size={14} aria-hidden="true" />
-          Contacted
-        </span>
-      );
-    }
-    if (profile.hasAvailableContactInfo) {
-      return (
-        <button
-          type="button"
-          className={styles.actionBtnPrimary}
-          disabled={confirmBusy}
-          onClick={() =>
-            requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
-          }
-        >
-          <PhoneCall size={14} aria-hidden="true" />
-          Contact
-        </button>
-      );
-    }
-    return (
-      <span
-        className={styles.noContactNote}
-        role="status"
-        data-testid="no-contact-info-note"
-      >
-        <Info size={13} aria-hidden="true" />
-        No contact info available
-      </span>
-    );
-  };
-
-  const renderSectionActions = (item: MatchListItemDto) => {
+  /**
+   * Renders contextual actions WITHOUT ever showing "No contact info available"
+   * on cards or in the Profile View options row!
+   */
+  const renderCardActions = (item: MatchListItemDto) => {
     const { profile, alliance } = item;
     const isPrivate = Boolean(item.isPrivateProfile || profile.isPrivateProfile);
     const isLinked = Boolean(profile.hasLinkedAccount);
     const isSaved = Boolean(alliance?.mySaved);
+    const isHidden = Boolean(alliance?.myHidden);
     const interestState = alliance?.interestState ?? "NONE";
     const contactEnabled = Boolean(alliance?.contactEnabled || interestState === "ACCEPTED");
     const isContacted = Boolean(alliance?.contacted);
@@ -696,7 +652,7 @@ export function MatchesClient({
             type="button"
             className={styles.actionBtnDanger}
             disabled={confirmBusy}
-            onClick={() => requestDeletePrivateProfile(profile)}
+            onClick={() => requestDeletePrivateProfile(item)}
           >
             <Trash2 size={14} aria-hidden="true" />
             Delete
@@ -705,67 +661,35 @@ export function MatchesClient({
       );
     }
 
-    if (activeTab === "hidden") {
+    if (isHidden || activeTab === "hidden") {
       return (
         <>
           <button
             type="button"
             className={styles.actionBtnPrimary}
             disabled={confirmBusy}
-            onClick={() => requestAllianceAction("UNHIDE", profile)}
+            onClick={() => requestAllianceAction("UNHIDE", item)}
             data-testid="unhide-profile-btn"
           >
             <Eye size={14} aria-hidden="true" />
             Unhide
           </button>
-          {renderPrimaryContactOrInterest(
-            profile,
-            isLinked,
-            contactEnabled,
-            isContacted,
-            "hidden"
-          )}
-        </>
-      );
-    }
-
-    if (activeTab === "open") {
-      return (
-        <>
-          {renderPrimaryContactOrInterest(
-            profile,
-            isLinked,
-            contactEnabled,
-            isContacted,
-            "open"
-          )}
-          <button
-            type="button"
-            className={styles.actionBtnSecondary}
-            disabled={confirmBusy}
-            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
-          >
-            {isSaved ? (
-              <>
-                <BookmarkCheck size={14} aria-hidden="true" />
-                Remove from Saved
-              </>
-            ) : (
-              <>
-                <Bookmark size={14} aria-hidden="true" />
-                Save
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            className={styles.actionBtnDanger}
-            disabled={confirmBusy}
-            onClick={() => requestAllianceAction("HIDE", profile)}
-          >
-            <EyeOff size={14} aria-hidden="true" />
-            Hide
-          </button>
+          {isContacted ? (
+            <span className={styles.contactedStatusBadge} data-testid="contacted-status-badge">
+              <PhoneCall size={14} aria-hidden="true" />
+              Contacted
+            </span>
+          ) : (isLinked && contactEnabled) || (!isLinked && profile.hasAvailableContactInfo) ? (
+            <button
+              type="button"
+              className={styles.actionBtnSecondary}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("CONTACT", item)}
+            >
+              <PhoneCall size={14} aria-hidden="true" />
+              Contact
+            </button>
+          ) : null}
         </>
       );
     }
@@ -776,14 +700,14 @@ export function MatchesClient({
           {interestState === "ACCEPTED" ? (
             <span className={styles.acceptedHintBadge}>
               <Check size={13} aria-hidden="true" />
-              Accepted · Contact Enabled
+              Accepted
             </span>
           ) : (
             <button
               type="button"
               className={styles.actionBtnSuccess}
               disabled={confirmBusy}
-              onClick={() => requestAllianceAction("ACCEPT_INTEREST", profile)}
+              onClick={() => requestAllianceAction("ACCEPT_INTEREST", item)}
             >
               <Check size={14} aria-hidden="true" />
               Accept Interest
@@ -794,9 +718,7 @@ export function MatchesClient({
               type="button"
               className={styles.actionBtnPrimary}
               disabled={confirmBusy}
-              onClick={() =>
-                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
-              }
+              onClick={() => requestAllianceAction("CONTACT", item)}
             >
               <PhoneCall size={14} aria-hidden="true" />
               Contact
@@ -806,7 +728,7 @@ export function MatchesClient({
             type="button"
             className={styles.actionBtnSecondary}
             disabled={confirmBusy}
-            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", item)}
           >
             {isSaved ? (
               <>
@@ -824,7 +746,7 @@ export function MatchesClient({
             type="button"
             className={styles.actionBtnDanger}
             disabled={confirmBusy}
-            onClick={() => requestAllianceAction("HIDE", profile)}
+            onClick={() => requestAllianceAction("HIDE", item)}
           >
             <EyeOff size={14} aria-hidden="true" />
             Hide
@@ -841,7 +763,7 @@ export function MatchesClient({
               type="button"
               className={styles.actionBtnDanger}
               disabled={confirmBusy}
-              onClick={() => requestAllianceAction("CANCEL_INTEREST", profile)}
+              onClick={() => requestAllianceAction("CANCEL_INTEREST", item)}
             >
               <XCircle size={14} aria-hidden="true" />
               Cancel Interest
@@ -851,7 +773,7 @@ export function MatchesClient({
             type="button"
             className={styles.actionBtnSecondary}
             disabled={confirmBusy}
-            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+            onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", item)}
           >
             {isSaved ? (
               <>
@@ -866,87 +788,61 @@ export function MatchesClient({
             )}
           </button>
           {isContacted ? (
-            <span
-              className={styles.contactedStatusBadge}
-              aria-disabled="true"
-              data-testid="contacted-status-badge"
-            >
+            <span className={styles.contactedStatusBadge} data-testid="contacted-status-badge">
               <PhoneCall size={14} aria-hidden="true" />
               Contacted
             </span>
-          ) : (
+          ) : contactEnabled ? (
             <button
               type="button"
               className={styles.actionBtnPrimary}
-              disabled={confirmBusy || !contactEnabled}
-              title={
-                contactEnabled
-                  ? "Mark contact initiated"
-                  : "Contact is enabled after interest is accepted"
-              }
-              onClick={() =>
-                requestAllianceAction("CONTACT", profile, { openModalAfterContact: true })
-              }
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("CONTACT", item)}
             >
               <PhoneCall size={14} aria-hidden="true" />
               Contact
             </button>
-          )}
+          ) : null}
         </>
       );
     }
 
-    if (activeTab === "saved") {
-      return (
-        <>
-          {!isLinked || interestState === "NONE" || interestState === "CANCELLED"
-            ? renderPrimaryContactOrInterest(
-                profile,
-                isLinked,
-                contactEnabled,
-                isContacted,
-                "saved"
-              )
-            : null}
-          <button
-            type="button"
-            className={styles.actionBtnSecondary}
-            disabled={confirmBusy}
-            onClick={() => requestAllianceAction("UNSAVE", profile)}
-          >
-            <BookmarkCheck size={14} aria-hidden="true" />
-            Remove from Saved
-          </button>
-          <button
-            type="button"
-            className={styles.actionBtnDanger}
-            disabled={confirmBusy}
-            onClick={() => requestAllianceAction("HIDE", profile)}
-          >
-            <EyeOff size={14} aria-hidden="true" />
-            Hide
-          </button>
-        </>
-      );
-    }
-
-    // Contacted: non-clickable status badge
+    // Open & Saved cards
     return (
       <>
-        <span
-          className={styles.contactedStatusBadge}
-          role="status"
-          aria-label="Contacted"
-          data-testid="contacted-status-badge"
-        >
-          <PhoneCall size={14} aria-hidden="true" />
-          Contacted
-        </span>
+        {isLinked ? (
+          interestState === "NONE" || interestState === "CANCELLED" ? (
+            <button
+              type="button"
+              className={styles.actionBtnPrimary}
+              disabled={confirmBusy}
+              onClick={() => requestAllianceAction("SEND_INTEREST", item)}
+            >
+              <Heart size={14} aria-hidden="true" />
+              Send Interest
+            </button>
+          ) : null
+        ) : isContacted ? (
+          <span className={styles.contactedStatusBadge} data-testid="contacted-status-badge">
+            <PhoneCall size={14} aria-hidden="true" />
+            Contacted
+          </span>
+        ) : profile.hasAvailableContactInfo ? (
+          <button
+            type="button"
+            className={styles.actionBtnPrimary}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("CONTACT", item)}
+          >
+            <PhoneCall size={14} aria-hidden="true" />
+            Contact
+          </button>
+        ) : null}
         <button
           type="button"
           className={styles.actionBtnSecondary}
           disabled={confirmBusy}
-          onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", profile)}
+          onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", item)}
         >
           {isSaved ? (
             <>
@@ -964,7 +860,7 @@ export function MatchesClient({
           type="button"
           className={styles.actionBtnDanger}
           disabled={confirmBusy}
-          onClick={() => requestAllianceAction("HIDE", profile)}
+          onClick={() => requestAllianceAction("HIDE", item)}
         >
           <EyeOff size={14} aria-hidden="true" />
           Hide
@@ -973,11 +869,146 @@ export function MatchesClient({
     );
   };
 
+  /**
+   * Modal Options Row actions (placed BETWEEN "Contact Details (N)" and rightmost "Notes").
+   * Never duplicates Contact Details button!
+   */
+  const renderModalOptionsActions = (item: MatchListItemDto) => {
+    const { profile, alliance } = item;
+    const isPrivate = Boolean(item.isPrivateProfile || profile.isPrivateProfile);
+    const isLinked = Boolean(profile.hasLinkedAccount);
+    const isSaved = Boolean(alliance?.mySaved);
+    const isHidden = Boolean(alliance?.myHidden);
+    const interestState = alliance?.interestState ?? "NONE";
+
+    if (isPrivate) {
+      return (
+        <>
+          <Link
+            href={`${resolvedEditPrefix}/${encodeURIComponent(profile.profileId)}?from=saved`}
+            className={styles.actionBtnPrimary}
+          >
+            <Pencil size={14} aria-hidden="true" />
+            Edit Bio-Data
+          </Link>
+          <button
+            type="button"
+            className={styles.actionBtnDanger}
+            disabled={confirmBusy}
+            onClick={() => requestDeletePrivateProfile(item)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            Delete
+          </button>
+        </>
+      );
+    }
+
+    return (
+      <>
+        {isLinked && !isHidden && (interestState === "NONE" || interestState === "CANCELLED") && (
+          <button
+            type="button"
+            className={styles.actionBtnPrimary}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("SEND_INTEREST", item)}
+          >
+            <Heart size={14} aria-hidden="true" />
+            Send Interest
+          </button>
+        )}
+        {isLinked && !isHidden && activeTab === "received" && interestState === "SENT" && (
+          <button
+            type="button"
+            className={styles.actionBtnSuccess}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("ACCEPT_INTEREST", item)}
+          >
+            <Check size={14} aria-hidden="true" />
+            Accept Interest
+          </button>
+        )}
+        {isLinked && !isHidden && interestState === "SENT" && alliance?.role === "sender" && (
+          <button
+            type="button"
+            className={styles.actionBtnDanger}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("CANCEL_INTEREST", item)}
+          >
+            <XCircle size={14} aria-hidden="true" />
+            Cancel Interest
+          </button>
+        )}
+        <button
+          type="button"
+          className={styles.actionBtnSecondary}
+          disabled={confirmBusy}
+          onClick={() => requestAllianceAction(isSaved ? "UNSAVE" : "SAVE", item)}
+        >
+          {isSaved ? (
+            <>
+              <BookmarkCheck size={14} aria-hidden="true" />
+              Remove from Saved
+            </>
+          ) : (
+            <>
+              <Bookmark size={14} aria-hidden="true" />
+              Save
+            </>
+          )}
+        </button>
+        {isHidden ? (
+          <button
+            type="button"
+            className={styles.actionBtnPrimary}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("UNHIDE", item)}
+            data-testid="unhide-profile-btn"
+          >
+            <Eye size={14} aria-hidden="true" />
+            Unhide
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={styles.actionBtnDanger}
+            disabled={confirmBusy}
+            onClick={() => requestAllianceAction("HIDE", item)}
+          >
+            <EyeOff size={14} aria-hidden="true" />
+            Hide
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const renderModalContactAction = (item: MatchListItemDto) => {
+    const { profile, alliance } = item;
+    if (item.isPrivateProfile || profile.isPrivateProfile) return undefined;
+    if (alliance?.contacted) return undefined;
+    const isLinked = Boolean(profile.hasLinkedAccount);
+    const contactEnabled = Boolean(alliance?.contactEnabled || alliance?.interestState === "ACCEPTED");
+    const canConfirmContact = isLinked ? contactEnabled : Boolean(profile.hasAvailableContactInfo);
+    if (!canConfirmContact) return undefined;
+    return (
+      <button
+        type="button"
+        className={styles.actionBtnPrimary}
+        disabled={confirmBusy}
+        onClick={() => requestAllianceAction("CONTACT", item)}
+      >
+        <PhoneCall size={14} aria-hidden="true" />
+        Contact
+      </button>
+    );
+  };
+
   const privateProfileHref = `${addProfileHref}${addProfileHref.includes("?") ? "&" : "?"}mode=private`;
 
   return (
     <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
-      {isMatchesTabSection ? (
+      {isMatchesTabSection && (
         /* Permanently displayed 3-tab Matches row: Open | Received | Sent (NEVER a dropdown) */
         <nav
           className={styles.tabBarAlwaysVisible}
@@ -1000,31 +1031,10 @@ export function MatchesClient({
             );
           })}
         </nav>
-      ) : (
-        <div className={styles.standaloneHeader} data-testid={`section-header-${activeTab}`}>
-          <div className={styles.standaloneHeaderLeft}>
-            <div className={styles.standaloneIconWrap} aria-hidden="true">
-              {activeTab === "contacted" ? (
-                <PhoneCall size={18} />
-              ) : activeTab === "saved" ? (
-                <Bookmark size={18} />
-              ) : (
-                <EyeOff size={18} />
-              )}
-            </div>
-            <div>
-              <h1 className={styles.standaloneTitle}>
-                {currentSectionMeta.title}{" "}
-                <span className={styles.standaloneCount}>{counts[activeTab]}</span>
-              </h1>
-              <p className={styles.standaloneSubtitle}>{currentSectionMeta.subtitle}</p>
-            </div>
-          </div>
-        </div>
       )}
 
-      {/* Compact Listing Toolbar: Show All / Custom Range Filter dropdown + Add Private Profile */}
-      {activeTab !== "hidden" && (
+      {/* Listing toolbar: omitted on Contacted (title-only list) and Hidden */}
+      {activeTab !== "hidden" && activeTab !== "contacted" && (
         <div className={styles.listingToolbar}>
           <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
             <button
@@ -1045,8 +1055,24 @@ export function MatchesClient({
               )}
             </button>
 
+            {/* Dynamic DOB quick filter on Open tab ONLY (hidden when no eligible primary exists) */}
+            {activeTab === "open" && quickFilterConfig && (
+              <button
+                type="button"
+                className={`${styles.quickFilterButton} ${
+                  quickFilterActive ? styles.filterToggleButtonActive : ""
+                }`}
+                aria-pressed={quickFilterActive}
+                onClick={handleToggleQuickFilter}
+                disabled={loading}
+                data-testid="dob-quick-filter-btn"
+              >
+                {quickFilterConfig.label}
+              </button>
+            )}
+
             <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
-              {describeBirthFilter(appliedFilter)}
+              {activeFilterLabel}
             </span>
 
             {filterDropdownOpen && (
@@ -1158,25 +1184,11 @@ export function MatchesClient({
         </div>
       )}
 
-      {statusMessage && (
-        <div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
-          <CheckCircle2 size={16} aria-hidden="true" />
-          <span>{statusMessage}</span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className={`${styles.banner} ${styles.bannerError}`} role="alert">
-          <AlertCircle size={16} aria-hidden="true" />
-          <span>{errorMessage}</span>
-        </div>
-      )}
-
       {/* Content Area */}
       {loading ? (
         <div className={styles.loadingCard} role="status">
           <Loader2 size={24} color="var(--primary)" aria-hidden="true" />
-          <span>Loading {currentSectionMeta.title}...</span>
+          <span>Loading profiles...</span>
         </div>
       ) : activeTab !== "saved" && ownProfilesCount === 0 ? (
         <div className={styles.emptyCard}>
@@ -1198,8 +1210,7 @@ export function MatchesClient({
             You have {ownProfilesCount} registered{" "}
             {ownProfilesCount === 1 ? "profile" : "profiles"}, but{" "}
             {ownProfilesCount === 1 ? "it is" : "none are"} currently eligible to be set
-            as Primary (for example, deactivated or ignored profiles cannot be used for
-            matching). Reactivate a profile in My Profile or add a new active profile.
+            as Primary. Reactivate a profile in My Profile or add a new active profile.
           </p>
           <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
             <Link href={myProfileHref} className={styles.primaryLinkBtn}>
@@ -1212,30 +1223,37 @@ export function MatchesClient({
         </div>
       ) : items.length === 0 ? (
         <div className={styles.emptyCard}>
-          <h2 className={styles.emptyTitle}>No profiles in {currentSectionMeta.title}</h2>
+          <h2 className={styles.emptyTitle}>No profiles found</h2>
           <p style={{ margin: 0, maxWidth: "460px" }}>
             {activeTab === "saved"
               ? "Save profiles from Open or click Add Private Profile to keep personal candidate notes visible only to you."
               : activeTab === "hidden"
-                ? "Profiles you hide from Open or Saved will appear here. Only you can see your hidden profiles, and you can restore them anytime with Unhide."
+                ? "No hidden profiles. Profiles you hide will appear here and can be restored anytime."
                 : activeTab === "contacted"
-                  ? "Profiles you contact through an accepted interest or available contact details will appear here."
-                  : "Try adjusting your birth year/month filter or click Show All to view all eligible profiles."}
+                  ? "No contacted profiles yet."
+                  : "Try adjusting your filter or click Show All to view all eligible profiles."}
           </p>
           {activeTab === "saved" ? (
             <Link href={privateProfileHref} className={styles.primaryLinkBtn}>
               <Plus size={15} aria-hidden="true" />
               Add Private Profile
             </Link>
-          ) : (
-            <button
-              type="button"
-              className={styles.filterBtnSecondary}
-              onClick={() => handleTabSelect("open")}
-            >
-              Browse Open Profiles
-            </button>
-          )}
+          ) : null}
+        </div>
+      ) : activeTab === "contacted" ? (
+        /* Contacted tab: strictly identity/title rows only (no photos, biodata, or action buttons) */
+        <div className={styles.listStackCompact} data-testid="matches-list-contacted">
+          {items.map((item) => (
+            <SeekerProfileView
+              key={item.profile.profileId}
+              profile={item.profile}
+              titleOnly={true}
+              showProfileTypeBadge={true}
+              showStatusBadge={true}
+              showLinkageBadge={!item.isPrivateProfile}
+              onNameClick={() => openProfileViewForItem(item, false)}
+            />
+          ))}
         </div>
       ) : (
         <div className={styles.listStack} data-testid={`matches-list-${activeTab}`}>
@@ -1246,41 +1264,46 @@ export function MatchesClient({
               hideInlineDetails={true}
               showProfileTypeBadge={true}
               showStatusBadge={true}
-              onNameClick={(clickedProfile) => {
-                setOpenModalWithContactExpanded(false);
-                setModalProfileId(clickedProfile.profileId);
-              }}
-              actions={renderSectionActions(item)}
+              showLinkageBadge={!item.isPrivateProfile}
+              onNameClick={() => openProfileViewForItem(item, false)}
+              actions={renderCardActions(item)}
             />
           ))}
         </div>
       )}
 
-      {/* Shared 6-Row Profile View Modal */}
+      {/* Shared Profile View Modal (remains open during background Save/Hide/Contact!) */}
       <ProfileViewModal
-        profile={modalItem?.profile ?? null}
+        key={
+          modalItemSnapshot
+            ? `${modalItemSnapshot.profile.profileId}-${openModalWithContactExpanded ? "c1" : "c0"}`
+            : "modal-closed"
+        }
+        profile={modalItemSnapshot?.profile ?? null}
         onClose={() => {
-          setModalProfileId(null);
+          setModalItemSnapshot(null);
           setOpenModalWithContactExpanded(false);
         }}
         showStatusBadge={true}
-        showLinkageBadge={!modalItem?.isPrivateProfile}
+        showLinkageBadge={!modalItemSnapshot?.isPrivateProfile}
         defaultContactOpen={openModalWithContactExpanded}
-        actions={modalItem ? renderSectionActions(modalItem) : undefined}
+        actions={modalItemSnapshot ? renderModalOptionsActions(modalItemSnapshot) : undefined}
+        contactSectionAction={
+          modalItemSnapshot ? renderModalContactAction(modalItemSnapshot) : undefined
+        }
         expandedFooter={
-          modalItem?.alliance ? (
+          modalItemSnapshot?.alliance ? (
             <AllianceActivityPanel
-              alliance={modalItem.alliance}
+              alliance={modalItemSnapshot.alliance}
               apiBasePath={apiBasePath}
               commentCsrfToken={commentCsrfToken}
               onCommentsUpdated={handleCommentsUpdated}
             />
           ) : undefined
         }
-        key={modalItem ? `${modalItem.profile.profileId}-${openModalWithContactExpanded ? "c1" : "c0"}` : "modal-closed"}
       />
 
-      {/* Global Reusable In-App Confirmation Modal */}
+      {/* Global Reusable In-App Confirmation Modal (layered ABOVE Profile View modal) */}
       <ConfirmModal
         open={Boolean(pendingConfirm)}
         title={pendingConfirm?.title || "Confirm Action"}

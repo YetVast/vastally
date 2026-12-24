@@ -8,6 +8,40 @@
   gap: 1rem;
 }
 
+.quickFilterButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 38px;
+  padding: 0 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.quickFilterButton:hover:not(:disabled) {
+  background-color: var(--secondary);
+  border-color: var(--brand-border);
+}
+
+.quickFilterButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.listStackCompact {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
 /* Always-visible 3-tab Matches row: Open | Received | Sent (never a dropdown) */
 .tabBarAlwaysVisible,
 .tabBarDesktop {

@@ -1146,7 +1146,10 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     expect(contactedMatchesHtml).toContain("Priya Nair");
     expect(contactedMatchesHtml).toContain('data-testid="profile-name-trigger"');
-    expect(contactedMatchesHtml).toContain('data-testid="section-header-contacted"');
+    // Contacted tab: title rows only — NO intro header, NO photos, NO biodata, NO action buttons!
+    expect(contactedMatchesHtml).not.toContain('data-testid="section-header-contacted"');
+    expect(contactedMatchesHtml).not.toContain('data-testid="profile-view-row-photos"');
+    expect(contactedMatchesHtml).not.toContain('data-testid="profile-view-row-actions"');
     expect(contactedMatchesHtml).not.toContain('data-testid="matches-mobile-dropdown-btn"');
 
     // 7. AllianceActivityPanel renders shared vs private entries cleanly
@@ -1210,7 +1213,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     expect(profileViewCss).toContain("position: sticky;");
     expect(profileViewCss).toContain("grid-template-columns: 30% 70%;");
-    expect(profileViewCss).toContain(".photoEmptyStateCentered");
+    expect(profileViewCss).toContain(".photoEmptyStateCenteredModal");
     expect(profileViewCss).toContain(".lightboxFullscreen");
 
     const squareUploaderCss = await fs.readFile(

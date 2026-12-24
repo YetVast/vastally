@@ -12,8 +12,8 @@
 }
 
 .dialog {
-  width: min(100%, 760px);
-  max-height: 90vh;
+  width: min(100%, 780px);
+  max-height: 94vh;
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);

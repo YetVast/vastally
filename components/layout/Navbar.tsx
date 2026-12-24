@@ -19,6 +19,7 @@ import {
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
 import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
+import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Navbar.module.css";
 
 export interface NavbarUnitSummary {
@@ -501,6 +502,7 @@ export function Navbar({
         </nav>
 
         <div className={styles.authControls}>
+          <ThemeToggle />
           {user ? (
             <details ref={profileMenuRef} className={styles.profileMenu}>
               <summary className={styles.userBadge} aria-label="Account menu">

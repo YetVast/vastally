@@ -1,9 +1,10 @@
-:root {
+:root,
+:root[data-theme="light"] {
   /* YVS Canonical Brand Colors */
   --yvs-yellow: #FFFF11;
   --yvs-indigo: #4B0084;
 
-  /* YVS Light Theme (Default) */
+  /* YVS Light Theme (Always Default — never inherits prefers-color-scheme) */
   --background: #FFFFFF;
   --foreground: #17121C;
   --card: #FFFFFF;
@@ -42,31 +43,29 @@
   --shadow-md: 0 4px 6px -1px rgba(23, 18, 28, 0.08), 0 2px 4px -1px rgba(23, 18, 28, 0.04);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #09060D;
-    --foreground: #F8F5FA;
-    --card: #100B16;
-    --card-foreground: #F8F5FA;
-    --muted: #17121F;
-    --muted-foreground: #B9AFBF;
-    --border: #3A2450;
-    --input: #3A2450;
-    --primary: #FFFF11;
-    --primary-foreground: #160020;
-    --secondary: #21152A;
-    --secondary-foreground: #F8F5FA;
-    --accent: #FFFF11;
-    --accent-foreground: #160020;
-    --destructive: #FF6B6B;
-    --destructive-foreground: #240006;
-    --success: #55D98A;
-    --success-foreground: #06180D;
-    --warning: #FFC44D;
-    --warning-foreground: #241400;
-    --ring: #FFFF11;
-    --brand-border: #4B0084;
-    --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
-    --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
-  }
+:root[data-theme="dark"] {
+  --background: #09060D;
+  --foreground: #F8F5FA;
+  --card: #100B16;
+  --card-foreground: #F8F5FA;
+  --muted: #17121F;
+  --muted-foreground: #B9AFBF;
+  --border: #3A2450;
+  --input: #3A2450;
+  --primary: #FFFF11;
+  --primary-foreground: #160020;
+  --secondary: #21152A;
+  --secondary-foreground: #F8F5FA;
+  --accent: #FFFF11;
+  --accent-foreground: #160020;
+  --destructive: #FF6B6B;
+  --destructive-foreground: #240006;
+  --success: #55D98A;
+  --success-foreground: #06180D;
+  --warning: #FFC44D;
+  --warning-foreground: #241400;
+  --ring: #FFFF11;
+  --brand-border: #6D28A8;
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.45), 0 2px 4px -1px rgba(0, 0, 0, 0.25);
 }

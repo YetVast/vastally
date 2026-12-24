@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "@/lib/tokens/tokens.css";
 import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
+import { NotificationProvider } from "@/components/ui/NotificationToast";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import { resolveDefaultLegacyUnit, resolveUnitById } from "@/lib/vmv/unit-resolver";
@@ -59,8 +60,13 @@ export default async function RootLayout({
     }
   }
 
+  const themeBootScript = `try{var t=localStorage.getItem("vmv-theme");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(e){document.documentElement.setAttribute("data-theme","light");}`;
+
   return (
-    <html lang="en">
+    <html lang="en" data-theme="light" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body
         style={{
           margin: 0,
@@ -73,25 +79,27 @@ export default async function RootLayout({
           flexDirection: "column",
         }}
       >
-        <Navbar
-          user={authResolved.context?.user ?? null}
-          platformRole={authResolved.context?.platformRole ?? null}
-          assignedUnits={assignedUnits}
-          activeUnits={activeUnits}
-        />
-        <main style={{ flex: 1, padding: "2rem 1.5rem" }}>{children}</main>
-        <footer
-          style={{
-            borderTop: "1px solid var(--border)",
-            padding: "1.5rem",
-            textAlign: "center",
-            fontSize: "0.8rem",
-            color: "var(--muted-foreground)",
-            backgroundColor: "var(--card)",
-          }}
-        >
-          &copy; 2026 Yet Vast Solutions. VastMatchesVerse Platform.
-        </footer>
+        <NotificationProvider>
+          <Navbar
+            user={authResolved.context?.user ?? null}
+            platformRole={authResolved.context?.platformRole ?? null}
+            assignedUnits={assignedUnits}
+            activeUnits={activeUnits}
+          />
+          <main style={{ flex: 1, padding: "2rem 1.5rem" }}>{children}</main>
+          <footer
+            style={{
+              borderTop: "1px solid var(--border)",
+              padding: "1.5rem",
+              textAlign: "center",
+              fontSize: "0.8rem",
+              color: "var(--muted-foreground)",
+              backgroundColor: "var(--card)",
+            }}
+          >
+            &copy; 2026 Yet Vast Solutions. VastMatchesVerse Platform.
+          </footer>
+        </NotificationProvider>
       </body>
     </html>
   );

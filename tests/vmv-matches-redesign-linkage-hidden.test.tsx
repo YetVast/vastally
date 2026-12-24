@@ -36,7 +36,11 @@ import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { NotificationToast } from "@/components/ui/NotificationToast";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { buildProfilePhotoFileName } from "@/lib/seeker/file-validation";
+import fs from "fs";
+import path from "path";
 import {
   getMaxSelectableBirthYearMonth,
   validateBirthYearMonthFilter,
@@ -341,8 +345,23 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     );
     expect(openHtml).toContain("Send Interest");
     expect(openHtml).toContain("Contact");
-    expect(openHtml).toContain('data-testid="no-contact-info-note"');
+    // Requirement 2: "No contact info available" must NEVER appear inside profile cards
+    expect(openHtml).not.toContain("No contact info available");
+    expect(openHtml).not.toContain('data-testid="no-contact-info-note"');
     expect(openHtml).toContain('data-testid="profile-name-trigger"');
+    // Requirement 9: Quick filter button for Groom primary profile
+    expect(openHtml).toContain("Born After My DOB");
+    // Requirement 1: Exact identity order (Name -> DOB -> Type -> Status -> Linkage)
+    const namePos = openHtml.indexOf("Kavya WithContact</span>");
+    const dobPos = openHtml.indexOf("1997-Mar</span>");
+    const typePos = openHtml.indexOf("Bride</span>");
+    const statusPos = openHtml.indexOf("Pending</span>");
+    const linkPos = openHtml.indexOf("Unlinked</span>");
+    expect(namePos).toBeGreaterThan(-1);
+    expect(dobPos).toBeGreaterThan(namePos);
+    expect(typePos).toBeGreaterThan(dobPos);
+    expect(statusPos).toBeGreaterThan(typePos);
+    expect(linkPos).toBeGreaterThan(statusPos);
 
     // 6. Server MUST reject SEND_INTEREST on unlinked target (even with ownerEmail set!)
     const badInterest = await postAction(groomSeeker, {
@@ -460,11 +479,28 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       )
     ).toBe(true);
 
-    // 11. Shared 6-Row ProfileViewModal renders sticky identity header (no separate "Profile View" heading),
-    //     centered empty photo state, Row 3 Options, Row 4 Contact, Row 5 More Details, Row 6 Private Notes and Activity
+    // 11. Shared ProfileViewModal: actual profile name (no "Profile View"), exact order, carousel,
+    //     Options order (Contact Details (N) ... Notes rightmost), no "Collapsed" label
+    const multiPhotoProfile = {
+      ...contactBody.targetProfile,
+      photos: [
+        {
+          fileId: "ph1",
+          originalFileName: "photo1.jpg",
+          mimeType: "image/jpeg",
+          previewUrl: "/api/units/alpha/matches/photos/p1/ph1",
+        },
+        {
+          fileId: "ph2",
+          originalFileName: "photo2.png",
+          mimeType: "image/png",
+          previewUrl: "/api/units/alpha/matches/photos/p1/ph2",
+        },
+      ],
+    };
     const modalHtml = renderToStaticMarkup(
       React.createElement(ProfileViewModal, {
-        profile: contactBody.targetProfile,
+        profile: multiPhotoProfile,
         onClose: () => {},
         defaultContactOpen: true,
         actions: React.createElement("button", { type: "button" }, "Save"),
@@ -472,15 +508,22 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     );
     expect(modalHtml).toContain('data-testid="profile-view-modal"');
     expect(modalHtml).not.toContain(">Profile View<");
+    expect(modalHtml).not.toContain(">Collapsed<");
     expect(modalHtml).toContain('data-testid="profile-view-row-identity"');
     expect(modalHtml).toContain('data-testid="profile-view-modal-close"');
-    expect(modalHtml).toContain('data-testid="profile-view-row-photos"');
-    expect(modalHtml).toContain('data-testid="photos-empty-centered"');
-    expect(modalHtml).toContain("No photos added yet.");
+    expect(modalHtml).toContain('data-testid="photo-carousel"');
+    expect(modalHtml).toContain('data-testid="carousel-prev-btn"');
+    expect(modalHtml).toContain('data-testid="carousel-next-btn"');
+    expect(modalHtml).toContain("1 / 2");
     expect(modalHtml).toContain('data-testid="profile-view-row-options"');
-    expect(modalHtml).toContain('data-testid="profile-option-notes-btn"');
-    expect(modalHtml).toContain('data-testid="profile-option-contact-btn"');
-    expect(modalHtml).toContain('data-testid="profile-view-row-contact"');
+    expect(modalHtml).toContain("Contact Details (2)");
+    // Notes button MUST be rightmost option (after Contact Details and Save)
+    const optContactIdx = modalHtml.indexOf('data-testid="profile-option-contact-btn"');
+    const optSaveIdx = modalHtml.indexOf(">Save</button>");
+    const optNotesIdx = modalHtml.indexOf('data-testid="profile-option-notes-btn"');
+    expect(optContactIdx).toBeGreaterThan(-1);
+    expect(optSaveIdx).toBeGreaterThan(optContactIdx);
+    expect(optNotesIdx).toBeGreaterThan(optSaveIdx);
     expect(modalHtml).toContain('data-testid="profile-contact-details-panel"');
     expect(modalHtml).toContain('data-testid="profile-view-row-details"');
     expect(modalHtml).toContain('data-testid="profile-view-row-notes"');
@@ -489,6 +532,44 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(modalHtml).toContain('href="tel:+919876543210"');
     expect(modalHtml).toContain('href="https://wa.me/919876543210"');
     expect(modalHtml).toContain('href="mailto:family.contact%40example.com"');
+
+    // Global NotificationToast: top-center, close button, progress bar without countdown numbers
+    const toastHtml = renderToStaticMarkup(
+      React.createElement(NotificationToast, {
+        notification: { id: 1, type: "success", message: "Profile saved." },
+        onClose: () => {},
+      })
+    );
+    expect(toastHtml).toContain('data-testid="global-notification-toast"');
+    expect(toastHtml).toContain('data-testid="global-notification-close"');
+    expect(toastHtml).toContain('data-testid="global-notification-progress"');
+    expect(toastHtml).toContain("Profile saved.");
+    expect(toastHtml).not.toContain("20s");
+
+    // ThemeToggle defaults to Light (Sun icon) and tokens.css never uses prefers-color-scheme
+    const themeHtml = renderToStaticMarkup(React.createElement(ThemeToggle));
+    expect(themeHtml).toContain('data-testid="theme-toggle-btn"');
+    expect(themeHtml).toContain('data-theme-state="light"');
+    expect(themeHtml).toContain("lucide-sun");
+    const tokensCss = fs.readFileSync(
+      path.join(process.cwd(), "lib", "tokens", "tokens.css"),
+      "utf-8"
+    );
+    expect(tokensCss).not.toContain("@media (prefers-color-scheme");
+    expect(tokensCss).toContain(':root[data-theme="dark"]');
+
+    // Required minimum heights verified in CSS module
+    const profileCss = fs.readFileSync(
+      path.join(process.cwd(), "components", "seeker", "SeekerProfileView.module.css"),
+      "utf-8"
+    );
+    expect(profileCss).toContain("min-height: 500px;");
+    expect(profileCss).toContain("min-height: 75px;");
+    expect(profileCss).toContain("min-height: 350px;");
+    expect(profileCss).toContain("min-height: 200px;");
+    expect(profileCss).toContain("min-height: 50px;");
+    expect(profileCss).toContain("min-height: 70px;");
+    expect(profileCss).toContain("min-height: min(700px, 94vh);");
 
     // ContactActionLinks standalone check for email
     const emailLinks = renderToStaticMarkup(

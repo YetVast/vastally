@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
   Lock,
@@ -14,40 +15,40 @@ import {
   X,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
-import type { CandidateProfileCardDto, MatchPhotoDto } from "@/types/alliance";
+import type { CandidateProfileCardDto } from "@/types/alliance";
 import styles from "./SeekerProfileView.module.css";
 
 interface SeekerProfileViewProps {
   profile: CandidateProfileCardDto;
   /** Shows primary star badge on Row 1 when true */
   isPrimary?: boolean;
-  /**
-   * When true, renders ONLY Row 1 initially (used for compact lists).
-   * Clicking Row 1 toggles the full 4-row Profile View + footer.
-   */
+  /** When true, renders ONLY the clickable identity/title row (used on Contacted tab) */
+  titleOnly?: boolean;
+  /** Legacy collapsible card mode (used where appropriate) */
   collapsedToIdentity?: boolean;
   defaultIdentityExpanded?: boolean;
   onIdentityToggle?: (expanded: boolean) => void;
   /**
    * When provided, clicking ANYWHERE on the identity/title row opens the shared
-   * Profile View modal. Action buttons use `stopPropagation()` so they never trigger this.
+   * Profile View modal. Action buttons call `stopPropagation()` so they never trigger this.
    */
   onNameClick?: (profile: CandidateProfileCardDto) => void;
   /**
    * Rendering mode:
-   * - "card": compact listing card (default)
-   * - "modal": 6-row Profile View modal layout with sticky identity header
+   * - "card": listing card with specified min-heights (500px w/ photos, 200px w/o photos)
+   * - "modal": full Profile View modal (700px min-height w/ photos, sticky identity header)
    */
   variant?: "card" | "modal";
-  /** Optional close handler rendered as the extreme-right Close button in modal identity header */
+  /** Close handler rendered at extreme right in modal & full-screen preview */
   onClose?: () => void;
-  /** Optionally hide inline Row 3 details on compact cards when a modal displays full bio-data */
+  /** Optionally hide inline More Details on compact cards */
   hideInlineDetails?: boolean;
-  /** Contextual action controls (Send Interest, Save, Hide, Unhide, etc.) */
+  /** Contextual actions (Save, Hide, Unhide, Send Interest, etc.) */
   actions?: React.ReactNode;
-  /** Private Notes and Activity slot rendered in Row 6 (shared state with Notes option) */
+  /** Optional Contact action button rendered inside the expanded Contact Details section */
+  contactSectionAction?: React.ReactNode;
+  /** Private Notes and Activity slot rendered in Row 6 (shared state with Options -> Notes) */
   expandedFooter?: React.ReactNode;
-  /** Optional: allow opening Contact Details automatically (still false by default) */
   defaultContactOpen?: boolean;
   showProfileTypeBadge?: boolean;
   showStatusBadge?: boolean;
@@ -96,20 +97,24 @@ function ExpandableBioSection({
 }
 
 /**
- * Shared Profile View component reused across My Profile, all listing cards,
- * and the 6-row Profile View modal.
+ * Shared Profile View component reused across Open, Received, Sent, Contacted,
+ * Saved, Hidden Profiles, and My Profile.
  *
- * Modal layout:
- *  Row 1 — Static/sticky Profile Identity header (name, Bride/Groom, status, birth YYYY-Mmm badge, Close)
- *  Row 2 — Photo Gallery (~50% height, centered empty state, full-screen preview w/ identity row)
- *  Row 3 — Options row (Notes, Contact + contextual actions)
- *  Row 4 — Expandable Contact Details (collapsed by default)
- *  Row 5 — Expandable More Details (collapsed by default; independently expandable 30:70 sections)
- *  Row 6 — Expandable Private Notes and Activity (shared state with Options -> Notes)
+ * Identity Header Order:
+ *  1. Full name
+ *  2. Date of birth (YYYY-MMM)
+ *  3. Profile type (Bride/Groom)
+ *  4. Verification status (Verified/Pending/Ignored)
+ *  5. Linked / Unlinked status (where applicable)
+ *  + Close button at extreme right (modal / fullscreen photo preview)
+ *
+ * Modal Options Order:
+ *  Contact Details (N) | [contextual actions: Save, Hide, ...] | Notes (rightmost)
  */
 export function SeekerProfileView({
   profile,
   isPrimary = false,
+  titleOnly = false,
   collapsedToIdentity = false,
   defaultIdentityExpanded = false,
   onIdentityToggle,
@@ -118,10 +123,11 @@ export function SeekerProfileView({
   onClose,
   hideInlineDetails = false,
   actions,
+  contactSectionAction,
   expandedFooter,
   defaultContactOpen = false,
-  showProfileTypeBadge = false,
-  showStatusBadge = false,
+  showProfileTypeBadge = true,
+  showStatusBadge = true,
   showLinkageBadge = false,
   testId,
 }: SeekerProfileViewProps) {
@@ -131,24 +137,44 @@ export function SeekerProfileView({
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
   const [notesOpen, setNotesOpen] = useState(false);
-  const [activePhoto, setActivePhoto] = useState<MatchPhotoDto | null>(null);
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
 
+  const hasPhotos = profile.photos.length > 0;
+  const safePhotoIndex = hasPhotos ? Math.min(photoIndex, profile.photos.length - 1) : 0;
+  const currentPhoto = hasPhotos ? profile.photos[safePhotoIndex]! : null;
+  const hasMultiplePhotos = profile.photos.length > 1;
+
   useEffect(() => {
-    if (!activePhoto) return;
+    setPhotoIndex(0);
+  }, [profile.profileId]);
+
+  useEffect(() => {
+    if (!fullscreenOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setActivePhoto(null);
+        setFullscreenOpen(false);
+      } else if (e.key === "ArrowLeft" && hasMultiplePhotos) {
+        e.preventDefault();
+        setPhotoIndex((prev) => (prev - 1 + profile.photos.length) % profile.photos.length);
+      } else if (e.key === "ArrowRight" && hasMultiplePhotos) {
+        e.preventDefault();
+        setPhotoIndex((prev) => (prev + 1) % profile.photos.length);
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [activePhoto]);
+  }, [fullscreenOpen, hasMultiplePhotos, profile.photos.length]);
 
   const isModal = variant === "modal";
-  const showFullCard = isModal || !collapsedToIdentity || identityExpanded;
+  const showFullCard = !titleOnly && (isModal || !collapsedToIdentity || identityExpanded);
+
+  const visibleContactCount = profile.contactDetailsVisible
+    ? profile.contactDetails.length
+    : 0;
 
   const extraBioCount =
     profile.candidateDetails.length +
@@ -156,8 +182,19 @@ export function SeekerProfileView({
     profile.education.length +
     profile.familyDetails.length;
 
-  const totalCardDetailsCount =
-    extraBioCount + (profile.contactDetailsVisible ? profile.contactDetails.length : 0);
+  const totalCardDetailsCount = extraBioCount + visibleContactCount;
+
+  const handlePrevPhoto = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!hasMultiplePhotos) return;
+    setPhotoIndex((prev) => (prev - 1 + profile.photos.length) % profile.photos.length);
+  };
+
+  const handleNextPhoto = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!hasMultiplePhotos) return;
+    setPhotoIndex((prev) => (prev + 1) % profile.photos.length);
+  };
 
   const handleToggleIdentity = () => {
     const next = !identityExpanded;
@@ -179,34 +216,39 @@ export function SeekerProfileView({
         ? styles.statusIgnored
         : styles.statusPending;
 
+  // Exact identity header order:
+  // 1. Full name -> 2. DOB (YYYY-MMM) -> 3. Profile type -> 4. Verification status -> 5. Linked/Unlinked
   const renderIdentityRowContent = (opts?: {
     showCloseButton?: boolean;
     onCloseClick?: () => void;
     closeAriaLabel?: string;
     closeTestId?: string;
+    isModalHeader?: boolean;
   }) => (
     <div
-      className={`${styles.identityRow} ${!showFullCard ? styles.identityRowCompactOnly : ""} ${
+      className={`${styles.identityRow} ${
+        opts?.isModalHeader ? styles.identityRowModal : styles.identityRowCard
+      } ${!showFullCard ? styles.identityRowCompactOnly : ""} ${
         opts?.showCloseButton ? styles.identityRowSticky : ""
-      } ${onNameClick && !isModal ? styles.identityRowClickable : ""}`}
+      } ${onNameClick && !isModal && !opts?.showCloseButton ? styles.identityRowClickable : ""}`}
       data-testid="profile-view-row-identity"
       onClick={
-        onNameClick && !isModal
+        onNameClick && !isModal && !opts?.showCloseButton
           ? (e) => {
               e.stopPropagation();
               onNameClick(profile);
             }
           : undefined
       }
-      role={onNameClick && !isModal ? "button" : undefined}
-      tabIndex={onNameClick && !isModal ? 0 : undefined}
+      role={onNameClick && !isModal && !opts?.showCloseButton ? "button" : undefined}
+      tabIndex={onNameClick && !isModal && !opts?.showCloseButton ? 0 : undefined}
       aria-label={
-        onNameClick && !isModal
+        onNameClick && !isModal && !opts?.showCloseButton
           ? `Open profile details for ${profile.fullName}`
           : undefined
       }
       onKeyDown={
-        onNameClick && !isModal
+        onNameClick && !isModal && !opts?.showCloseButton
           ? (e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
@@ -218,16 +260,28 @@ export function SeekerProfileView({
       }
     >
       <div className={styles.identityMetaGroup} data-testid="profile-view-name-col">
-        {onNameClick && !isModal ? (
+        {/* 1. Full name */}
+        {onNameClick && !isModal && !opts?.showCloseButton ? (
           <span className={styles.fullNameButton} data-testid="profile-name-trigger">
             {profile.fullName}
           </span>
         ) : (
           <span className={styles.fullName}>{profile.fullName}</span>
         )}
+
+        {/* 2. Date of birth (YYYY-MMM) */}
+        <span className={styles.birthBadge} data-testid="profile-view-birth-col">
+          {profile.birthYearMonthDisplay || "—"}
+        </span>
+
+        {/* 3. Profile type (Bride/Groom) */}
         {showProfileTypeBadge && (
-          <span className={styles.profileTypeChip}>{profile.candidateIdentity}</span>
+          <span className={styles.profileTypeChip} data-testid="profile-type-badge">
+            {profile.candidateIdentity}
+          </span>
         )}
+
+        {/* 4. Verification status */}
         {showStatusBadge && (
           <span
             className={`${styles.statusBadge} ${statusClass}`}
@@ -236,12 +290,8 @@ export function SeekerProfileView({
             {statusLabel}
           </span>
         )}
-        <span
-          className={styles.birthBadge}
-          data-testid="profile-view-birth-col"
-        >
-          {profile.birthYearMonthDisplay || "—"}
-        </span>
+
+        {/* 5. Linked / Unlinked status where applicable */}
         {showLinkageBadge &&
           typeof profile.hasLinkedAccount === "boolean" &&
           (profile.hasLinkedAccount ? (
@@ -255,6 +305,7 @@ export function SeekerProfileView({
               Unlinked
             </span>
           ))}
+
         {isPrimary && (
           <span className={styles.primaryBadge} data-testid="primary-profile-badge">
             <Star size={11} aria-hidden="true" />
@@ -270,7 +321,7 @@ export function SeekerProfileView({
       </div>
 
       <div className={styles.identityRightCol}>
-        {collapsedToIdentity && !onNameClick && !isModal && (
+        {collapsedToIdentity && !onNameClick && !isModal && !titleOnly && (
           <span className={styles.compactChevron} aria-hidden="true">
             {identityExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
@@ -293,6 +344,150 @@ export function SeekerProfileView({
       </div>
     </div>
   );
+
+  const renderCarousel = (mode: "card" | "modal") => {
+    const isModalMode = mode === "modal";
+    if (!hasPhotos || !currentPhoto) {
+      return (
+        <div
+          className={
+            isModalMode ? styles.photoEmptyStateCenteredModal : styles.photoEmptyStateCenteredCard
+          }
+          data-testid="photos-empty-centered"
+        >
+          <ImageIcon size={isModalMode ? 26 : 16} aria-hidden="true" />
+          <span>No photos added yet.</span>
+        </div>
+      );
+    }
+
+    const failed = Boolean(failedPhotoIds[currentPhoto.fileId]);
+    return (
+      <div
+        className={isModalMode ? styles.carouselModal : styles.carouselCard}
+        data-testid="photo-carousel"
+        role="region"
+        aria-label={`${profile.fullName} photos (${safePhotoIndex + 1} of ${profile.photos.length})`}
+      >
+        <button
+          type="button"
+          className={styles.carouselImageButton}
+          onClick={(e) => {
+            e.stopPropagation();
+            setFullscreenOpen(true);
+          }}
+          aria-label={`Open full-screen preview of ${currentPhoto.originalFileName}`}
+          data-testid="carousel-photo-trigger"
+        >
+          {failed ? (
+            <ImageIcon size={32} color="var(--muted-foreground)" aria-hidden="true" />
+          ) : (
+            <img
+              src={currentPhoto.previewUrl}
+              alt={currentPhoto.originalFileName}
+              className={styles.carouselImg}
+              onError={() =>
+                setFailedPhotoIds((prev) => ({
+                  ...prev,
+                  [currentPhoto.fileId]: true,
+                }))
+              }
+            />
+          )}
+        </button>
+
+        {hasMultiplePhotos && (
+          <>
+            <button
+              type="button"
+              className={`${styles.carouselArrowBtn} ${styles.carouselArrowLeft}`}
+              onClick={handlePrevPhoto}
+              aria-label="Previous photo"
+              data-testid="carousel-prev-btn"
+            >
+              <ChevronLeft size={20} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`${styles.carouselArrowBtn} ${styles.carouselArrowRight}`}
+              onClick={handleNextPhoto}
+              aria-label="Next photo"
+              data-testid="carousel-next-btn"
+            >
+              <ChevronRight size={20} aria-hidden="true" />
+            </button>
+            <span className={styles.carouselCounter} data-testid="carousel-counter">
+              {safePhotoIndex + 1} / {profile.photos.length}
+            </span>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderFullscreenPreview = () => {
+    if (!fullscreenOpen || !currentPhoto) return null;
+    const failed = Boolean(failedPhotoIds[currentPhoto.fileId]);
+    return (
+      <div
+        className={styles.lightboxBackdrop}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${profile.fullName} — Photo preview`}
+        data-testid="fullscreen-photo-preview"
+        onClick={(e) => {
+          e.stopPropagation();
+          setFullscreenOpen(false);
+        }}
+      >
+        <div className={styles.lightboxFullscreen} onClick={(e) => e.stopPropagation()}>
+          {renderIdentityRowContent({
+            showCloseButton: true,
+            onCloseClick: () => setFullscreenOpen(false),
+            closeAriaLabel: "Close photo preview",
+            closeTestId: "fullscreen-photo-close",
+            isModalHeader: true,
+          })}
+          <div className={styles.lightboxBodyFullscreen}>
+            {failed ? (
+              <ImageIcon size={40} color="var(--muted-foreground)" aria-hidden="true" />
+            ) : (
+              <img
+                src={currentPhoto.previewUrl}
+                alt={currentPhoto.originalFileName}
+                className={styles.lightboxImgFullscreen}
+              />
+            )}
+            {hasMultiplePhotos && (
+              <>
+                <button
+                  type="button"
+                  className={`${styles.carouselArrowBtn} ${styles.carouselArrowLeft}`}
+                  onClick={handlePrevPhoto}
+                  aria-label="Previous photo"
+                  data-testid="fullscreen-prev-btn"
+                >
+                  <ChevronLeft size={24} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.carouselArrowBtn} ${styles.carouselArrowRight}`}
+                  onClick={handleNextPhoto}
+                  aria-label="Next photo"
+                  data-testid="fullscreen-next-btn"
+                >
+                  <ChevronRight size={24} aria-hidden="true" />
+                </button>
+                <span className={styles.carouselCounter}>
+                  {safePhotoIndex + 1} / {profile.photos.length}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderCandidateDetailsContent = () => (
     <dl className={styles.detailsList}>
@@ -389,91 +584,57 @@ export function SeekerProfileView({
     </dl>
   );
 
+  // Title-only compact card (Contacted tab)
+  if (titleOnly) {
+    return (
+      <article
+        className={`${styles.card} ${styles.cardTitleOnly}`}
+        data-testid={testId || `profile-view-${profile.profileId}`}
+        aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
+      >
+        {renderIdentityRowContent()}
+      </article>
+    );
+  }
+
+  // Full Profile View modal
   if (isModal) {
     return (
       <article
-        className={`${styles.card} ${styles.cardModal}`}
+        className={`${styles.card} ${styles.cardModal} ${
+          hasPhotos ? styles.cardModalWithPhotos : ""
+        }`}
         data-testid={testId || `profile-modal-content-${profile.profileId}`}
         aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
       >
-        {/* ROW 1 — Static / Sticky Profile Identity Header */}
+        {/* ROW 1 — Static / Sticky Profile Identity Header (min-height: 70px) */}
         {renderIdentityRowContent({
           showCloseButton: Boolean(onClose),
           onCloseClick: onClose,
           closeAriaLabel: "Close profile view",
           closeTestId: "profile-view-modal-close",
+          isModalHeader: true,
         })}
 
-        {/* Scrollable body for Rows 2 through 6 */}
+        {/* Independently scrollable content area */}
         <div className={styles.modalScrollBody} data-testid="profile-modal-scroll-body">
-          {/* ROW 2 — Photo Gallery (~50% height, centered empty state) */}
+          {/* ROW 2 — Single-photo Carousel Gallery (min-height: 500px when photos exist) */}
           <div
-            className={`${styles.photosRow} ${styles.photosRowModal}`}
+            className={`${styles.photosRow} ${
+              hasPhotos ? styles.photosRowModalWithPhotos : styles.photosRowModalEmpty
+            }`}
             data-testid="profile-view-row-photos"
           >
-            {profile.photos.length === 0 ? (
-              <div className={styles.photoEmptyStateCentered} data-testid="photos-empty-centered">
-                <ImageIcon size={24} aria-hidden="true" />
-                <span>No photos added yet.</span>
-              </div>
-            ) : (
-              <div
-                className={styles.photosGalleryModal}
-                role="region"
-                aria-label={`${profile.fullName} photos`}
-              >
-                {profile.photos.map((photo) => {
-                  const failed = Boolean(failedPhotoIds[photo.fileId]);
-                  return (
-                    <button
-                      key={photo.fileId}
-                      type="button"
-                      className={styles.photoThumbModal}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActivePhoto(photo);
-                      }}
-                      aria-label={`View photo ${photo.originalFileName}`}
-                    >
-                      {failed ? (
-                        <ImageIcon size={26} color="var(--muted-foreground)" aria-hidden="true" />
-                      ) : (
-                        <img
-                          src={photo.previewUrl}
-                          alt={photo.originalFileName}
-                          className={styles.photoThumbImg}
-                          loading="lazy"
-                          onError={() =>
-                            setFailedPhotoIds((prev) => ({
-                              ...prev,
-                              [photo.fileId]: true,
-                            }))
-                          }
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {renderCarousel("modal")}
           </div>
 
-          {/* ROW 3 — Options Row (Notes, Contact, and contextual actions) */}
-          <div className={styles.optionsRow} data-testid="profile-view-row-options">
-            <div className={styles.optionsGroup}>
-              <button
-                type="button"
-                className={`${styles.optionBtn} ${notesOpen ? styles.optionBtnActive : ""}`}
-                aria-expanded={notesOpen}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setNotesOpen((prev) => !prev);
-                }}
-                data-testid="profile-option-notes-btn"
-              >
-                <MessageSquare size={14} aria-hidden="true" />
-                <span>Notes</span>
-              </button>
+          {/* ROW 3 — Options Row (exact order: Contact Details (N) | Save | Hide | ... | Notes rightmost) */}
+          <div
+            className={styles.optionsRowModal}
+            data-testid="profile-view-row-options"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.optionsLeftGroup}>
               <button
                 type="button"
                 className={`${styles.optionBtn} ${contactOpen ? styles.optionBtnActive : ""}`}
@@ -485,68 +646,58 @@ export function SeekerProfileView({
                 data-testid="profile-option-contact-btn"
               >
                 <PhoneCall size={14} aria-hidden="true" />
-                <span>Contact Details</span>
+                <span>Contact Details ({visibleContactCount})</span>
               </button>
+              {actions}
             </div>
-            {actions && (
-              <div
-                className={styles.modalContextualActions}
-                data-testid="profile-view-row-actions"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {actions}
-              </div>
-            )}
-          </div>
 
-          {/* ROW 4 — Expandable Contact Details (collapsed by default) */}
-          <div className={styles.sectionBlock} data-testid="profile-view-row-contact">
             <button
               type="button"
-              className={styles.detailsToggle}
-              aria-expanded={contactOpen}
+              className={`${styles.optionBtn} ${styles.optionBtnNotes} ${
+                notesOpen ? styles.optionBtnActive : ""
+              }`}
+              aria-expanded={notesOpen}
               onClick={(e) => {
                 e.stopPropagation();
-                setContactOpen((prev) => !prev);
+                setNotesOpen((prev) => !prev);
               }}
-              data-testid="profile-contact-details-toggle"
+              data-testid="profile-option-notes-btn"
             >
-              <span className={styles.detailsToggleLeft}>
-                {contactOpen ? (
-                  <ChevronDown size={16} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={16} aria-hidden="true" />
-                )}
-                <span>Contact Details</span>
-              </span>
-              <span className={styles.detailsCountBadge}>
-                {profile.contactDetailsVisible && profile.contactDetails.length > 0
-                  ? `${profile.contactDetails.length} item${profile.contactDetails.length === 1 ? "" : "s"}`
-                  : "Collapsed"}
-              </span>
+              <MessageSquare size={14} aria-hidden="true" />
+              <span>Notes</span>
             </button>
-            {contactOpen && (
+          </div>
+
+          {/* Expanded Contact Details panel (controlled strictly by Options -> Contact Details (N); no duplicate header!) */}
+          {contactOpen && (
+            <div
+              className={styles.sectionBlock}
+              data-testid="profile-view-row-contact"
+            >
               <div className={styles.detailsPanel} data-testid="profile-contact-details-panel">
                 {!profile.contactDetailsVisible ? (
-                  <p className={styles.noDetailsNote}>
-                    {profile.hasLinkedAccount
-                      ? "Contact details are visible once interest has been accepted."
-                      : profile.hasAvailableContactInfo
-                        ? "Click Contact to view authorized contact details for this profile."
-                        : "No contact information is available for this profile."}
-                  </p>
+                  <div className={styles.contactEmptyStack}>
+                    <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
+                      {profile.hasLinkedAccount
+                        ? "Contact details are visible once interest has been accepted."
+                        : profile.hasAvailableContactInfo
+                          ? "Confirm Contact to unlock authorized contact details for this profile."
+                          : "No contact info available."}
+                    </p>
+                    {contactSectionAction}
+                  </div>
                 ) : profile.contactDetails.length === 0 ? (
-                  <p className={styles.noDetailsNote}>
-                    No contact information is available for this profile.
+                  <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
+                    No contact info available.
                   </p>
                 ) : (
                   renderContactContent()
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* ROW 5 — Expandable More Details (collapsed by default; independently expandable 30:70 sections) */}
+          {/* More Details expandable row (min-height: 50px, collapsed by default) */}
           <div className={styles.sectionBlock} data-testid="profile-view-row-details">
             <button
               type="button"
@@ -567,7 +718,7 @@ export function SeekerProfileView({
                 <span>More Details</span>
               </span>
               <span className={styles.detailsCountBadge}>
-                {extraBioCount > 0 ? `${extraBioCount} item${extraBioCount === 1 ? "" : "s"}` : "None"}
+                {extraBioCount > 0 ? `${extraBioCount}` : "0"}
               </span>
             </button>
             {moreDetailsOpen && (
@@ -620,7 +771,7 @@ export function SeekerProfileView({
             )}
           </div>
 
-          {/* ROW 6 — Expandable Private Notes and Activity (shared state with Options -> Notes) */}
+          {/* Private Notes and Activity expandable row (min-height: 50px, shares state with Options -> Notes) */}
           <div className={styles.sectionBlock} data-testid="profile-view-row-notes">
             <button
               type="button"
@@ -660,48 +811,21 @@ export function SeekerProfileView({
           </div>
         </div>
 
-        {/* Full-screen photo preview displaying the profile identity row at the top */}
-        {activePhoto && (
-          <div
-            className={styles.lightboxBackdrop}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Photo preview: ${activePhoto.originalFileName}`}
-            data-testid="fullscreen-photo-preview"
-            onClick={(e) => {
-              e.stopPropagation();
-              setActivePhoto(null);
-            }}
-          >
-            <div className={styles.lightboxFullscreen} onClick={(e) => e.stopPropagation()}>
-              {renderIdentityRowContent({
-                showCloseButton: true,
-                onCloseClick: () => setActivePhoto(null),
-                closeAriaLabel: "Close photo preview",
-                closeTestId: "fullscreen-photo-close",
-              })}
-              <div className={styles.lightboxBodyFullscreen}>
-                <img
-                  src={activePhoto.previewUrl}
-                  alt={activePhoto.originalFileName}
-                  className={styles.lightboxImgFullscreen}
-                />
-              </div>
-            </div>
-          </div>
-        )}
+        {renderFullscreenPreview()}
       </article>
     );
   }
 
-  // Standard compact card mode (Matches listings & My Profile)
+  // Listing Card Mode (min-height: 500px w/ photos, 200px w/o photos)
   return (
     <article
-      className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""}`}
+      className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""} ${
+        hasPhotos ? styles.cardWithPhotos : styles.cardWithoutPhotos
+      }`}
       data-testid={testId || `profile-view-${profile.profileId}`}
       aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
     >
-      {/* ROW 1 — Entire identity row clickable when onNameClick is provided */}
+      {/* ROW 1 — Identity / Title Row (min-height: 75px) */}
       {collapsedToIdentity && !onNameClick ? (
         <button
           type="button"
@@ -718,56 +842,17 @@ export function SeekerProfileView({
 
       {showFullCard && (
         <>
-          {/* ROW 2 — Photos */}
-          <div className={styles.photosRow} data-testid="profile-view-row-photos">
-            {profile.photos.length === 0 ? (
-              <div className={styles.photoEmptyState}>
-                <ImageIcon size={16} aria-hidden="true" />
-                <span>No photos added yet.</span>
-              </div>
-            ) : (
-              <div
-                className={styles.photosRail}
-                role="region"
-                aria-label={`${profile.fullName} photos`}
-              >
-                {profile.photos.map((photo) => {
-                  const failed = Boolean(failedPhotoIds[photo.fileId]);
-                  return (
-                    <button
-                      key={photo.fileId}
-                      type="button"
-                      className={styles.photoThumbButton}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActivePhoto(photo);
-                      }}
-                      aria-label={`View photo ${photo.originalFileName}`}
-                    >
-                      {failed ? (
-                        <ImageIcon size={22} color="var(--muted-foreground)" aria-hidden="true" />
-                      ) : (
-                        <img
-                          src={photo.previewUrl}
-                          alt={photo.originalFileName}
-                          className={styles.photoThumbImg}
-                          loading="lazy"
-                          onError={() =>
-                            setFailedPhotoIds((prev) => ({
-                              ...prev,
-                              [photo.fileId]: true,
-                            }))
-                          }
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          {/* ROW 2 — Photo Carousel (min-height: 350px w/ photos, 50px w/o photos) */}
+          <div
+            className={`${styles.photosRow} ${
+              hasPhotos ? styles.photosRowCardWithPhotos : styles.photosRowCardEmpty
+            }`}
+            data-testid="profile-view-row-photos"
+          >
+            {renderCarousel("card")}
           </div>
 
-          {/* ROW 3 — Inline More Details (hidden on Matches cards where modal displays details) */}
+          {/* Optional inline More Details (e.g. My Profile) */}
           {!hideInlineDetails && (
             <div className={styles.detailsRow} data-testid="profile-view-row-details">
               <button
@@ -789,9 +874,7 @@ export function SeekerProfileView({
                   <span>More Details</span>
                 </span>
                 <span className={styles.detailsCountBadge}>
-                  {totalCardDetailsCount > 0
-                    ? `${totalCardDetailsCount} item${totalCardDetailsCount === 1 ? "" : "s"}`
-                    : "None"}
+                  {totalCardDetailsCount}
                 </span>
               </button>
 
@@ -844,10 +927,10 @@ export function SeekerProfileView({
             </div>
           )}
 
-          {/* Contextual Actions */}
+          {/* ROW 3 — Options Row (min-height: 75px) */}
           {actions && (
             <div
-              className={styles.actionsRow}
+              className={styles.actionsRowCard}
               data-testid="profile-view-row-actions"
               onClick={(e) => e.stopPropagation()}
             >
@@ -863,36 +946,7 @@ export function SeekerProfileView({
         </>
       )}
 
-      {/* Full-screen photo preview from card thumbnail */}
-      {activePhoto && (
-        <div
-          className={styles.lightboxBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Photo preview: ${activePhoto.originalFileName}`}
-          data-testid="fullscreen-photo-preview"
-          onClick={(e) => {
-            e.stopPropagation();
-            setActivePhoto(null);
-          }}
-        >
-          <div className={styles.lightboxFullscreen} onClick={(e) => e.stopPropagation()}>
-            {renderIdentityRowContent({
-              showCloseButton: true,
-              onCloseClick: () => setActivePhoto(null),
-              closeAriaLabel: "Close photo preview",
-              closeTestId: "fullscreen-photo-close",
-            })}
-            <div className={styles.lightboxBodyFullscreen}>
-              <img
-                src={activePhoto.previewUrl}
-                alt={activePhoto.originalFileName}
-                className={styles.lightboxImgFullscreen}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {renderFullscreenPreview()}
     </article>
   );
 }
