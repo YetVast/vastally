@@ -9,11 +9,13 @@
   align-items: center;
   justify-content: center;
   padding: 1rem;
+  overflow: hidden;
 }
 
 .dialog {
   width: min(100%, 780px);
-  max-height: 94vh;
+  min-height: 800px;
+  max-height: min(94vh, 94dvh);
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
@@ -23,13 +25,32 @@
   overflow: hidden;
 }
 
-@media (max-width: 580px) {
+/* Keep modal usable on shorter desktop/laptop viewports without clipping header */
+@media (max-height: 832px) and (min-width: 641px) {
+  .dialog {
+    min-height: min(800px, calc(100vh - 2rem));
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+  }
+}
+
+/* Mobile: near-full-screen vertical flex modal with fixed header + single scroll body */
+@media (max-width: 640px) {
   .backdrop {
-    padding: 0.4rem;
+    padding: 0;
+    align-items: stretch;
   }
 
   .dialog {
-    max-height: 96vh;
-    border-radius: var(--radius-lg);
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 100vh;
+    min-height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 }

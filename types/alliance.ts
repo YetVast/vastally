@@ -198,7 +198,7 @@ export interface CandidateProfileCardDto {
   birthYearMonthDisplay: string;
   /** Normalized YYYY-MM key (used for filter matching without day/time comparison) */
   birthYearMonthKey: string;
-  status: "PENDING" | "VERIFIED" | "IGNORED";
+  status: "PENDING" | "VERIFIED" | "IGNORED" | "PRIVATE";
   isPrimary?: boolean;
   isPrivateProfile?: boolean;
   visibility?: "PUBLIC" | "PRIVATE";

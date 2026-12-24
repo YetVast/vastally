@@ -8,7 +8,12 @@ import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 export function isEligiblePrimaryProfile(
   profile: Pick<SeekerRecord, "isDeleted" | "status" | "visibility" | "creationSource">
 ): boolean {
-  return !profile.isDeleted && profile.status !== "IGNORED" && !isPrivateSeekerProfile(profile);
+  return (
+    !profile.isDeleted &&
+    profile.status !== "IGNORED" &&
+    profile.status !== "PRIVATE" &&
+    !isPrivateSeekerProfile(profile)
+  );
 }
 
 /**

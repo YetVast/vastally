@@ -34,6 +34,7 @@ import { GET as matchesGet } from "@/app/api/units/[unitSlug]/matches/route";
 import { POST as allianceActionPost } from "@/app/api/units/[unitSlug]/alliances/action/route";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
+import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { NotificationToast } from "@/components/ui/NotificationToast";
@@ -558,18 +559,48 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(tokensCss).not.toContain("@media (prefers-color-scheme");
     expect(tokensCss).toContain(':root[data-theme="dark"]');
 
-    // Required minimum heights verified in CSS module
+    // Required minimum heights & non-overlapping vertical flex scroll architecture verified in CSS modules
     const profileCss = fs.readFileSync(
       path.join(process.cwd(), "components", "seeker", "SeekerProfileView.module.css"),
       "utf-8"
     );
-    expect(profileCss).toContain("min-height: 500px;");
+    const modalCss = fs.readFileSync(
+      path.join(process.cwd(), "components", "seeker", "ProfileViewModal.module.css"),
+      "utf-8"
+    );
+    expect(modalCss).toContain("min-height: 800px;");
+    expect(modalCss).toContain("height: 100dvh;");
+    expect(profileCss).toContain("min-height: 600px;");
+    expect(profileCss).toContain("min-height: 400px;");
     expect(profileCss).toContain("min-height: 75px;");
-    expect(profileCss).toContain("min-height: 350px;");
+    expect(profileCss).toContain("min-height: 70px;");
     expect(profileCss).toContain("min-height: 200px;");
     expect(profileCss).toContain("min-height: 50px;");
-    expect(profileCss).toContain("min-height: 70px;");
-    expect(profileCss).toContain("min-height: min(700px, 94vh);");
+    expect(profileCss).toContain("min-height: 60px;");
+    expect(profileCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
+
+    // Photo loading indicator appears instead of empty state when photosLoading=true
+    const loadingPhotosHtml = renderToStaticMarkup(
+      React.createElement(SeekerProfileView, {
+        profile: { ...multiPhotoProfile, photos: [] },
+        variant: "modal",
+        photosLoading: true,
+      })
+    );
+    expect(loadingPhotosHtml).toContain('data-testid="photos-loading-indicator"');
+    expect(loadingPhotosHtml).toContain("Loading photos...");
+    expect(loadingPhotosHtml).not.toContain("No photos added yet.");
+
+    // Photo loading overlay also renders alongside carousel <img> before load completes
+    const carouselLoadingHtml = renderToStaticMarkup(
+      React.createElement(SeekerProfileView, {
+        profile: multiPhotoProfile,
+        variant: "modal",
+      })
+    );
+    expect(carouselLoadingHtml).toContain('data-testid="photos-loading-indicator"');
+    expect(carouselLoadingHtml).toContain("Loading photos...");
+    expect(carouselLoadingHtml).toContain('src="/api/units/alpha/matches/photos/p1/ph1"');
 
     // ContactActionLinks standalone check for email
     const emailLinks = renderToStaticMarkup(

@@ -187,6 +187,13 @@ export type SeekerProfileType = "BRIDE" | "GROOM";
 /** Visibility of a Seeker candidate profile (`PRIVATE` is author-only, excluded from matching & UnitAdmin) */
 export type SeekerVisibility = "PUBLIC" | "PRIVATE";
 
+/**
+ * Authoritative status for a Seeker candidate profile.
+ * Private profiles strictly hold `"PRIVATE"` and must NEVER hold moderation statuses
+ * (`"PENDING"`, `"VERIFIED"`, or `"IGNORED"`).
+ */
+export type SeekerProfileStatus = "PENDING" | "VERIFIED" | "IGNORED" | "PRIVATE";
+
 /** Metadata for a single uploaded photo/bio-data file stored in central GitHub storage */
 export interface SeekerUploadedFile {
   /** Stable unique identifier for this uploaded file */
@@ -303,7 +310,7 @@ export interface SeekerRecord {
   updatedAt: string; // ISO 8601 UTC
 
   // Existing profile/biodata fields
-  status: "PENDING" | "VERIFIED" | "IGNORED";
+  status: SeekerProfileStatus;
   tags: string[];
   moderationHistory: import("./profile").ModerationAuditEntry[];
   details: import("./profile").ProfileDetailItem[];

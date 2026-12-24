@@ -470,12 +470,18 @@ export function projectDetailsFromBiodata(biodata: StructuredBiodata): ProfileDe
  * and are excluded from public matching, My Profile primary context, and UnitAdmin views.
  */
 export function isPrivateSeekerProfile(
-  seeker: Pick<SeekerRecord, "visibility" | "creationSource"> | null | undefined
+  seeker:
+    | (Pick<SeekerRecord, "visibility" | "creationSource"> & {
+        status?: SeekerRecord["status"];
+      })
+    | null
+    | undefined
 ): boolean {
   if (!seeker) return false;
   return (
     seeker.visibility === "PRIVATE" ||
-    seeker.creationSource === "PRIVATE_PROFILE_BY_USER"
+    seeker.creationSource === "PRIVATE_PROFILE_BY_USER" ||
+    seeker.status === "PRIVATE"
   );
 }
 

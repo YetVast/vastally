@@ -180,7 +180,7 @@ export function toCandidateProfileCardDto(
       : {}),
     birthYearMonthDisplay: formatBirthYearMonth(record.dateOfBirth),
     birthYearMonthKey: parsedYm?.isoKey || "",
-    status: record.status,
+    status: isPrivateSeekerProfile(record) ? "PRIVATE" : record.status,
     ...(typeof options.isPrimary === "boolean" ? { isPrimary: options.isPrimary } : {}),
     ...(isPrivateSeekerProfile(record)
       ? { isPrivateProfile: true, visibility: "PRIVATE" as const }

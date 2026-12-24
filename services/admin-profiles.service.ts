@@ -51,6 +51,9 @@ function isSeekerCreatedByAdmin(s: SeekerRecord): boolean {
 }
 
 function mapSeekerToUnified(s: SeekerRecord, unit: UnitRecord): UnifiedAdminProfileDto {
+  if (isPrivateSeekerProfile(s) || s.status === "PRIVATE") {
+    throw new Error("Private profiles cannot be exposed to UnitAdmin.");
+  }
   return {
     profileId: s.seekerUniqueId,
     sourceCollection: "seekers",

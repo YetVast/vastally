@@ -1211,7 +1211,8 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       path.join(process.cwd(), "components/seeker/SeekerProfileView.module.css"),
       "utf-8"
     );
-    expect(profileViewCss).toContain("position: sticky;");
+    expect(profileViewCss).toContain("overflow-y: auto;");
+    expect(profileViewCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
     expect(profileViewCss).toContain("grid-template-columns: 30% 70%;");
     expect(profileViewCss).toContain(".photoEmptyStateCenteredModal");
     expect(profileViewCss).toContain(".lightboxFullscreen");

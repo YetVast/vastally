@@ -25,7 +25,7 @@
 
 /* Profile card minimum dimensions */
 .cardWithPhotos {
-  min-height: 500px;
+  min-height: 600px;
 }
 
 .cardWithoutPhotos {
@@ -36,27 +36,40 @@
   min-height: 75px;
 }
 
-/* Profile View modal minimum dimensions */
+/* Profile View modal: fixed header + single vertical scrolling body below */
 .cardModal {
   border: none;
   border-radius: 0;
   box-shadow: none;
   width: 100%;
-  max-height: 94vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .cardModalWithPhotos {
-  min-height: min(700px, 94vh);
+  min-height: 0;
 }
 
+/* Single vertical scroll container for everything below the fixed identity header.
+   Every direct child uses flex: 0 0 auto so sections NEVER compress or overlap. */
 .modalScrollBody {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
+  background-color: var(--card);
+}
+
+.modalScrollBody > * {
+  flex: 0 0 auto;
 }
 
 /* ROW 1 — STATIC / STICKY PROFILE IDENTITY HEADER */
@@ -91,17 +104,23 @@
 
 .identityRowCard {
   min-height: 75px;
+  flex: 0 0 auto;
 }
 
 .identityRowModal {
   min-height: 70px;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 20;
+  background-color: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding-top: max(0.75rem, env(safe-area-inset-top));
 }
 
 .identityRowSticky {
-  position: sticky;
-  top: 0;
-  z-index: 15;
-  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
   background-color: var(--card);
   border-bottom: 1px solid var(--border);
 }
@@ -219,6 +238,15 @@
   border: 1px solid var(--destructive);
 }
 
+.statusPrivate {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background-color: rgba(161, 92, 0, 0.14);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+}
+
 .linkedBadge,
 .unlinkedBadge {
   display: inline-flex;
@@ -304,9 +332,10 @@
   flex-shrink: 0;
 }
 
-/* ROW 2 — PHOTO CAROUSEL */
+/* ROW 2 — PHOTO CAROUSEL (strictly non-shrinking flex item) */
 .photosRow {
   position: relative;
+  flex: 0 0 auto;
   width: 100%;
   border-bottom: 1px solid var(--border);
   background-color: var(--muted);
@@ -317,8 +346,8 @@
 }
 
 .photosRowCardWithPhotos {
-  min-height: 350px;
-  height: 350px;
+  min-height: 400px;
+  height: 400px;
 }
 
 .photosRowCardEmpty {
@@ -326,12 +355,14 @@
 }
 
 .photosRowModalWithPhotos {
-  min-height: min(500px, 56vh);
-  height: min(500px, 56vh);
+  min-height: 600px;
+  height: 600px;
 }
 
 .photosRowModalEmpty {
-  min-height: 180px;
+  min-height: 88px;
+  height: auto;
+  padding: 0.5rem 0;
 }
 
 .carouselCard,
@@ -339,6 +370,7 @@
   position: relative;
   width: 100%;
   height: 100%;
+  min-height: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -346,8 +378,10 @@
 }
 
 .carouselImageButton {
+  position: relative;
   width: 100%;
   height: 100%;
+  min-height: inherit;
   padding: 0;
   border: none;
   background-color: transparent;
@@ -355,6 +389,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .carouselImg {
@@ -362,6 +397,74 @@
   height: 100%;
   object-fit: contain;
   display: block;
+  transition: opacity 0.18s ease;
+}
+
+.carouselImgLoading {
+  opacity: 0;
+}
+
+.photoLoadingOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  background-color: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.86rem;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.photoLoadingSpinner {
+  color: var(--primary);
+  animation: vmvPhotoSpin 0.85s linear infinite;
+}
+
+@keyframes vmvPhotoSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.photoErrorState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: center;
+  padding: 1rem;
+  color: var(--destructive);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.photoRetryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.photoRetryBtn:hover {
+  border-color: var(--brand-border);
+  color: var(--primary);
 }
 
 .carouselArrowBtn {
@@ -426,24 +529,28 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 0.5rem;
-  font-size: 0.92rem;
+  gap: 0.45rem;
+  font-size: 0.9rem;
   font-weight: 500;
   color: var(--muted-foreground);
   width: 100%;
-  height: 100%;
+  min-height: 88px;
   padding: 1rem;
 }
 
-/* ROW 3 — OPTIONS ROW (Contact Details (N) | Save | Hide | ... | Notes rightmost) */
+/* ROW 3 — OPTIONS ROW (distinct non-overlapping flex section) */
 .optionsRowModal {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.55rem;
-  min-height: 50px;
-  padding: 0.6rem 1rem;
+  min-height: 60px;
+  padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--border);
   background-color: var(--card);
 }
@@ -460,7 +567,9 @@
 .optionBtn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.35rem;
+  min-height: 36px;
   padding: 0.44rem 0.82rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
@@ -471,6 +580,7 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .optionBtn:hover {
@@ -493,6 +603,10 @@
 }
 
 .actionsRowCard {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -502,10 +616,16 @@
   background-color: var(--card);
 }
 
-/* EXPANDABLE SECTIONS (min-height: 50px) */
+/* EXPANDABLE SECTIONS (strictly normal document flow, never overlapping) */
 .sectionBlock,
 .detailsRow {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  height: auto;
+  overflow: visible;
   border-bottom: 1px solid var(--border);
+  background-color: var(--card);
 }
 
 .detailsToggle {
@@ -713,18 +833,24 @@
 }
 
 @media (max-width: 640px) {
-  .cardModalWithPhotos {
-    min-height: min(600px, 96vh);
-  }
-
   .photosRowModalWithPhotos {
-    min-height: min(340px, 48vh);
-    height: min(340px, 48vh);
+    min-height: min(420px, 55dvh);
+    height: min(420px, 55dvh);
   }
 
   .photosRowCardWithPhotos {
-    min-height: 280px;
-    height: 280px;
+    min-height: 360px;
+    height: 360px;
+  }
+
+  .optionsRowModal {
+    flex-direction: row;
+    align-items: center;
+    padding: 0.7rem 0.85rem;
+  }
+
+  .optionBtnNotes {
+    margin-left: 0;
   }
 
   .closeBtnText {
@@ -745,6 +871,14 @@
   .detailItemRow {
     grid-template-columns: 1fr;
     gap: 0.12rem;
+  }
+
+  .optionsRowModal {
+    gap: 0.45rem;
+  }
+
+  .optionsLeftGroup {
+    width: 100%;
   }
 
   .optionBtnNotes {

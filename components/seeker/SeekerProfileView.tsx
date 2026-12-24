@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
+  Loader2,
   Lock,
   MessageSquare,
   PhoneCall,
+  RefreshCw,
   ShieldCheck,
   Star,
   UserX,
@@ -35,10 +38,12 @@ interface SeekerProfileViewProps {
   onNameClick?: (profile: CandidateProfileCardDto) => void;
   /**
    * Rendering mode:
-   * - "card": listing card with specified min-heights (500px w/ photos, 200px w/o photos)
-   * - "modal": full Profile View modal (700px min-height w/ photos, sticky identity header)
+   * - "card": listing card with specified min-heights (600px w/ photos, 200px w/o photos)
+   * - "modal": full Profile View modal (800px min-height on desktop, fixed identity header)
    */
   variant?: "card" | "modal";
+  /** True while photo metadata is still being fetched asynchronously */
+  photosLoading?: boolean;
   /** Close handler rendered at extreme right in modal & full-screen preview */
   onClose?: () => void;
   /** Optionally hide inline More Details on compact cards */
@@ -120,6 +125,7 @@ export function SeekerProfileView({
   onIdentityToggle,
   onNameClick,
   variant = "card",
+  photosLoading = false,
   onClose,
   hideInlineDetails = false,
   actions,
@@ -139,16 +145,38 @@ export function SeekerProfileView({
   const [notesOpen, setNotesOpen] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [loadedPhotoIds, setLoadedPhotoIds] = useState<Record<string, boolean>>({});
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
+  const [retryCounters, setRetryCounters] = useState<Record<string, number>>({});
+  const carouselImgRef = useRef<HTMLImageElement | null>(null);
 
   const hasPhotos = profile.photos.length > 0;
   const safePhotoIndex = hasPhotos ? Math.min(photoIndex, profile.photos.length - 1) : 0;
   const currentPhoto = hasPhotos ? profile.photos[safePhotoIndex]! : null;
   const hasMultiplePhotos = profile.photos.length > 1;
+  const currentRetryCount = currentPhoto ? retryCounters[currentPhoto.fileId] || 0 : 0;
+  const currentPhotoSrc = currentPhoto
+    ? currentRetryCount > 0
+      ? `${currentPhoto.previewUrl}${currentPhoto.previewUrl.includes("?") ? "&" : "?"}retry=${currentRetryCount}`
+      : currentPhoto.previewUrl
+    : "";
 
   useEffect(() => {
     setPhotoIndex(0);
+    setLoadedPhotoIds({});
+    setFailedPhotoIds({});
+    setRetryCounters({});
   }, [profile.profileId]);
+
+  useEffect(() => {
+    if (!currentPhoto) return;
+    const el = carouselImgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoadedPhotoIds((prev) =>
+        prev[currentPhoto.fileId] ? prev : { ...prev, [currentPhoto.fileId]: true }
+      );
+    }
+  }, [currentPhoto, currentRetryCount]);
 
   useEffect(() => {
     if (!fullscreenOpen) return;
@@ -202,15 +230,21 @@ export function SeekerProfileView({
     onIdentityToggle?.(next);
   };
 
-  const statusLabel =
-    profile.status === "VERIFIED"
+  const isPrivateProfile = Boolean(
+    profile.isPrivateProfile || profile.status === "PRIVATE"
+  );
+
+  const statusLabel = isPrivateProfile
+    ? "Private"
+    : profile.status === "VERIFIED"
       ? "Verified"
       : profile.status === "IGNORED"
         ? "Ignored"
         : "Pending";
 
-  const statusClass =
-    profile.status === "VERIFIED"
+  const statusClass = isPrivateProfile
+    ? styles.statusPrivate
+    : profile.status === "VERIFIED"
       ? styles.statusVerified
       : profile.status === "IGNORED"
         ? styles.statusIgnored
@@ -281,18 +315,21 @@ export function SeekerProfileView({
           </span>
         )}
 
-        {/* 4. Verification status */}
+        {/* 4. Status (Private profiles strictly display ONLY "Private", never moderation statuses) */}
         {showStatusBadge && (
           <span
             className={`${styles.statusBadge} ${statusClass}`}
-            data-testid="profile-status-badge"
+            data-testid={isPrivateProfile ? "private-profile-badge" : "profile-status-badge"}
+            data-profile-status={isPrivateProfile ? "PRIVATE" : profile.status}
           >
+            {isPrivateProfile && <Lock size={11} aria-hidden="true" />}
             {statusLabel}
           </span>
         )}
 
         {/* 5. Linked / Unlinked status where applicable */}
         {showLinkageBadge &&
+          !isPrivateProfile &&
           typeof profile.hasLinkedAccount === "boolean" &&
           (profile.hasLinkedAccount ? (
             <span className={styles.linkedBadge} data-testid="profile-linked-badge">
@@ -312,7 +349,7 @@ export function SeekerProfileView({
             Primary
           </span>
         )}
-        {profile.isPrivateProfile && (
+        {isPrivateProfile && !showStatusBadge && (
           <span className={styles.privateBadge} data-testid="private-profile-badge">
             <Lock size={11} aria-hidden="true" />
             Private
@@ -347,6 +384,26 @@ export function SeekerProfileView({
 
   const renderCarousel = (mode: "card" | "modal") => {
     const isModalMode = mode === "modal";
+    if (photosLoading) {
+      return (
+        <div
+          className={
+            isModalMode ? styles.photoEmptyStateCenteredModal : styles.photoEmptyStateCenteredCard
+          }
+          role="status"
+          aria-live="polite"
+          data-testid="photos-loading-indicator"
+        >
+          <Loader2
+            size={isModalMode ? 26 : 18}
+            className={styles.photoLoadingSpinner}
+            aria-hidden="true"
+          />
+          <span>Loading photos...</span>
+        </div>
+      );
+    }
+
     if (!hasPhotos || !currentPhoto) {
       return (
         <div
@@ -355,13 +412,15 @@ export function SeekerProfileView({
           }
           data-testid="photos-empty-centered"
         >
-          <ImageIcon size={isModalMode ? 26 : 16} aria-hidden="true" />
+          <ImageIcon size={isModalMode ? 24 : 16} aria-hidden="true" />
           <span>No photos added yet.</span>
         </div>
       );
     }
 
     const failed = Boolean(failedPhotoIds[currentPhoto.fileId]);
+    const loaded = Boolean(loadedPhotoIds[currentPhoto.fileId]);
+
     return (
       <div
         className={isModalMode ? styles.carouselModal : styles.carouselCard}
@@ -369,32 +428,79 @@ export function SeekerProfileView({
         role="region"
         aria-label={`${profile.fullName} photos (${safePhotoIndex + 1} of ${profile.photos.length})`}
       >
-        <button
-          type="button"
-          className={styles.carouselImageButton}
-          onClick={(e) => {
-            e.stopPropagation();
-            setFullscreenOpen(true);
-          }}
-          aria-label={`Open full-screen preview of ${currentPhoto.originalFileName}`}
-          data-testid="carousel-photo-trigger"
-        >
-          {failed ? (
-            <ImageIcon size={32} color="var(--muted-foreground)" aria-hidden="true" />
-          ) : (
+        {failed ? (
+          <div className={styles.photoErrorState} data-testid="photos-error-state" role="alert">
+            <AlertCircle size={24} aria-hidden="true" />
+            <span>Unable to load photo.</span>
+            <button
+              type="button"
+              className={styles.photoRetryBtn}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFailedPhotoIds((prev) => ({ ...prev, [currentPhoto.fileId]: false }));
+                setLoadedPhotoIds((prev) => ({ ...prev, [currentPhoto.fileId]: false }));
+                setRetryCounters((prev) => ({
+                  ...prev,
+                  [currentPhoto.fileId]: (prev[currentPhoto.fileId] || 0) + 1,
+                }));
+              }}
+              data-testid="photo-retry-btn"
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              Retry
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={styles.carouselImageButton}
+            onClick={(e) => {
+              e.stopPropagation();
+              setFullscreenOpen(true);
+            }}
+            aria-label={`Open full-screen preview of ${currentPhoto.originalFileName}`}
+            data-testid="carousel-photo-trigger"
+          >
+            {!loaded && (
+              <div
+                className={styles.photoLoadingOverlay}
+                role="status"
+                aria-live="polite"
+                data-testid="photos-loading-indicator"
+              >
+                <Loader2
+                  size={isModalMode ? 28 : 22}
+                  className={styles.photoLoadingSpinner}
+                  aria-hidden="true"
+                />
+                <span>Loading photos...</span>
+              </div>
+            )}
             <img
-              src={currentPhoto.previewUrl}
+              ref={carouselImgRef}
+              key={`${currentPhoto.fileId}-${currentRetryCount}`}
+              src={currentPhotoSrc}
               alt={currentPhoto.originalFileName}
-              className={styles.carouselImg}
-              onError={() =>
-                setFailedPhotoIds((prev) => ({
+              className={`${styles.carouselImg} ${!loaded ? styles.carouselImgLoading : ""}`}
+              onLoad={() =>
+                setLoadedPhotoIds((prev) => ({
                   ...prev,
                   [currentPhoto.fileId]: true,
                 }))
               }
+              onError={() => {
+                setLoadedPhotoIds((prev) => ({
+                  ...prev,
+                  [currentPhoto.fileId]: false,
+                }));
+                setFailedPhotoIds((prev) => ({
+                  ...prev,
+                  [currentPhoto.fileId]: true,
+                }));
+              }}
             />
-          )}
-        </button>
+          </button>
+        )}
 
         {hasMultiplePhotos && (
           <>

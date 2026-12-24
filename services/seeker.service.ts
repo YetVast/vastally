@@ -287,7 +287,7 @@ export class SeekerService {
         visibility,
         createdAt: now,
         updatedAt: now,
-        status: "PENDING",
+        status: isPrivateProfile ? "PRIVATE" : "PENDING",
         tags,
         moderationHistory: [],
         details: initialDetails,
@@ -632,7 +632,7 @@ export class SeekerService {
       creationSource: existing.creationSource,
       ...(existing.visibility ? { visibility: existing.visibility } : {}),
       createdAt: existing.createdAt,
-      status: existing.status,
+      status: isPrivateSeekerProfile(existing) ? "PRIVATE" : existing.status,
       tags: existing.tags,
       moderationHistory: existing.moderationHistory,
       isDeleted: false,
@@ -711,6 +711,15 @@ export class SeekerService {
     assertAuthenticated(user);
     const store = this.getStore(unit);
     const existing = await this.getSeekerForEdit(seekerUniqueId, user, unit);
+
+    if (isPrivateSeekerProfile(existing)) {
+      const err = new Error(
+        'Private profiles must always retain "PRIVATE" status and cannot receive moderation statuses.'
+      ) as Error & { status?: number; code?: string };
+      err.status = 400;
+      err.code = "PRIVATE_PROFILE_STATUS_LOCKED";
+      throw err;
+    }
 
     if (nextStatus === "VERIFIED" && !isUnitAdminRole(user.role)) {
       const err = new Error("Only UnitAdmins may mark a profile as verified.") as Error & {
@@ -825,7 +834,7 @@ export class SeekerService {
       actorId: adminUser.yvUserId,
       actorDisplayName: adminUser.displayName || adminUser.email || adminUser.yvUserId,
       timestamp: now,
-      fromStatus: existing.status,
+      fromStatus: existing.status as "PENDING" | "VERIFIED" | "IGNORED",
       toStatus: nextStatus,
       reason: reason?.trim() || undefined,
     };

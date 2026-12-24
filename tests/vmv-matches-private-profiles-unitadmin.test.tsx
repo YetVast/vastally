@@ -466,12 +466,17 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
       React.createElement(SeekerProfileView, {
         profile: {
           ...sampleCard,
+          status: "PRIVATE",
           isPrivateProfile: true,
           visibility: "PRIVATE",
         },
       })
     );
     expect(privateCardHtml).toContain('data-testid="private-profile-badge"');
+    expect(privateCardHtml).toContain('data-profile-status="PRIVATE"');
+    expect(privateCardHtml).not.toContain(">Pending<");
+    expect(privateCardHtml).not.toContain(">Verified<");
+    expect(privateCardHtml).not.toContain(">Ignored<");
 
     const privateActivityHtml = renderToStaticMarkup(
       React.createElement(AllianceActivityPanel, {
@@ -559,7 +564,16 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     const priv1 = (await privPost1.json()).seeker;
     expect(priv1.creationSource).toBe("PRIVATE_PROFILE_BY_USER");
     expect(priv1.visibility).toBe("PRIVATE");
+    expect(priv1.status).toBe("PRIVATE");
     expect(priv1.ownerUserId).toBe(seekerAuthor.yvUserId);
+
+    // Owner/system cannot transition a private profile to moderation statuses
+    await expect(
+      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "PENDING", unitAlpha)
+    ).rejects.toMatchObject({ status: 400, code: "PRIVATE_PROFILE_STATUS_LOCKED" });
+    await expect(
+      seekerService.updateSeekerStatus(priv1.seekerUniqueId, seekerAuthor, "IGNORED", unitAlpha)
+    ).rejects.toMatchObject({ status: 400, code: "PRIVATE_PROFILE_STATUS_LOCKED" });
 
     const privPost2 = await unitSeekersPost(
       new NextRequest(`${APP_ORIGIN}/api/units/alpha/seekers`, {
