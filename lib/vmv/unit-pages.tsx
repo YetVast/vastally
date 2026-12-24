@@ -1278,6 +1278,7 @@ const VALID_MATCH_TABS = new Set<MatchSectionTab>([
   "contacted",
   "sent",
   "saved",
+  "hidden",
 ]);
 
 export async function renderUnitMatchesPage(options: {

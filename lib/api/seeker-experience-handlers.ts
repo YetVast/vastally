@@ -15,6 +15,7 @@ const VALID_TABS = new Set<MatchSectionTab>([
   "contacted",
   "sent",
   "saved",
+  "hidden",
 ]);
 
 const VALID_ACTIONS = new Set<AllianceActionType>([
@@ -147,7 +148,7 @@ export async function handleMatchesGet(
   const rawTab = (sp.get("tab") || "open").trim().toLowerCase() as MatchSectionTab;
   if (!VALID_TABS.has(rawTab)) {
     return NextResponse.json(
-      { error: "Invalid matches tab. Expected open, received, contacted, sent, or saved." },
+      { error: "Invalid matches tab. Expected open, received, contacted, sent, saved, or hidden." },
       { status: 400 }
     );
   }

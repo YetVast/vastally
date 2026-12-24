@@ -104,9 +104,9 @@ export function formatBirthDateTimeDisplay(
 }
 
 /**
- * Derives the default birth year/month cutoff filter from the designated primary profile:
- * - Primary GROOM -> candidates born strictly BEFORE primary's birth year/month.
- * - Primary BRIDE -> candidates born strictly AFTER primary's birth year/month.
+ * Derives the default birth year/month cutoff filter dynamically from the active primary profile:
+ * - Primary BRIDE (searching for GROOM) -> candidates born strictly BEFORE Bride's birth year/month.
+ * - Primary GROOM (searching for BRIDE) -> candidates born strictly AFTER Groom's birth year/month.
  */
 export function deriveDefaultBirthFilter(
   primaryProfile?: { profileType: SeekerProfileType; dateOfBirth: string } | null
@@ -116,7 +116,7 @@ export function deriveDefaultBirthFilter(
   if (!parsed) return null;
 
   const direction: CutoffDirection =
-    primaryProfile.profileType === "GROOM" ? "before" : "after";
+    primaryProfile.profileType === "BRIDE" ? "before" : "after";
 
   return {
     mode: "cutoff",

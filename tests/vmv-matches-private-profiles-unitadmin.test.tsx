@@ -282,17 +282,26 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     );
 
     const primaryNav = navHtml.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-    const navLabels = Array.from(primaryNav.matchAll(/<span[^>]*>([^<]+)<\/span>/g)).map(
-      (m) => m[1]
+    const navLabels = Array.from(primaryNav.matchAll(/<span[^>]*class="[^"]*navTextLabel[^"]*"[^>]*>([^<]+)(?:<span[^>]*>([^<]+)<\/span>)?<\/span>/g)).map(
+      (m) => `${m[1]}${m[2] || ""}`
     );
-    expect(navLabels).toEqual(["Matches", "Contacted", "Saved"]);
+    expect(navLabels).toEqual(["Matches", "Contacted", "Saved", "Hidden Profiles"]);
     expect(primaryNav).toContain('href="/alpha/matches?tab=open"');
     expect(primaryNav).toContain('href="/alpha/matches?tab=contacted"');
     expect(primaryNav).toContain('href="/alpha/matches?tab=saved"');
+    expect(primaryNav).toContain('href="/alpha/matches?tab=hidden"');
     expect(primaryNav).toContain("lucide-heart");
     expect(primaryNav).toContain("lucide-phone-call");
     expect(primaryNav).toContain("lucide-bookmark");
+    expect(primaryNav).toContain("lucide-eye-off");
+    expect(primaryNav).toContain('aria-label="Hidden Profiles menu"');
     expect(primaryNav).not.toContain("My Profile");
+    // Ensure Hidden Profiles dropdown contains ONLY Hidden Profiles (not Contacted or Saved)
+    const hiddenMenuStart = primaryNav.indexOf('role="menu"');
+    const hiddenMenuHtml = primaryNav.slice(hiddenMenuStart);
+    expect(hiddenMenuHtml).toContain("Hidden Profiles");
+    expect(hiddenMenuHtml).not.toContain("Contacted");
+    expect(hiddenMenuHtml).not.toContain("Saved");
 
     // Account dropdown houses My Profile, Add Profile, Account Settings
     const dropdownMatch = navHtml.slice(navHtml.indexOf('role="menu"'));
@@ -358,7 +367,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
           allOwnProfilesCount: 1,
           defaultFilter,
           appliedFilter: defaultFilter,
-          counts: { open: 3, received: 2, sent: 1, contacted: 4, saved: 5 },
+          counts: { open: 3, received: 2, sent: 1, contacted: 4, saved: 5, hidden: 2 },
           items: [],
         },
       })
@@ -369,21 +378,20 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
     expect(openHtml).not.toContain('data-testid="matches-filter-popover"');
     expect(openHtml).not.toContain('data-testid="add-private-profile-btn"');
 
-    // Verify exact tab sequence and preserved counts
-    const openTabIdx = openHtml.indexOf("Open");
-    const recTabIdx = openHtml.indexOf("Received");
-    const sentTabIdx = openHtml.indexOf("Sent");
-    const contTabIdx = openHtml.indexOf("Contacted");
-    const savedTabIdx = openHtml.indexOf("Saved");
+    // Verify Matches tab bar displays STRICTLY 3 tabs: Open Profiles | Received Interests | Sent Interest
+    const matchesTabNav = openHtml.slice(
+      openHtml.indexOf('aria-label="Matches sections"'),
+      openHtml.indexOf("</nav>")
+    );
+    const openTabIdx = matchesTabNav.indexOf("Open");
+    const recTabIdx = matchesTabNav.indexOf("Received");
+    const sentTabIdx = matchesTabNav.indexOf("Sent");
     expect(openTabIdx).toBeGreaterThan(-1);
     expect(recTabIdx).toBeGreaterThan(openTabIdx);
     expect(sentTabIdx).toBeGreaterThan(recTabIdx);
-    expect(contTabIdx).toBeGreaterThan(sentTabIdx);
-    expect(savedTabIdx).toBeGreaterThan(contTabIdx);
-    expect(openHtml).toContain("Profiles");
-    expect(openHtml).toContain("Interests");
-    expect(openHtml).toContain("Sent");
-    expect(openHtml).toContain("Saved");
+    expect(matchesTabNav).not.toContain("Contacted");
+    expect(matchesTabNav).not.toContain("Saved");
+    expect(matchesTabNav).not.toContain("Hidden");
 
     // Saved Profiles shows "+ Add Private Profile" even with 0 public profiles
     const savedHtml = renderToStaticMarkup(
@@ -402,7 +410,7 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
           allOwnProfilesCount: 0,
           defaultFilter: null,
           appliedFilter: { mode: "all" },
-          counts: { open: 0, received: 0, sent: 0, contacted: 0, saved: 1 },
+          counts: { open: 0, received: 0, sent: 0, contacted: 0, saved: 1, hidden: 0 },
           items: [
             {
               profile: {

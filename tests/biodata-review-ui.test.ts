@@ -159,10 +159,17 @@ describe("Final Biodata Editor, Separated Family Details, DnD Ordering, Contact 
     expect(malaysianHtml).toContain('href="tel:+60123456789"');
     expect(malaysianHtml).toContain('href="https://wa.me/60123456789"');
 
-    const invalidHtml = renderToStaticMarkup(
+    const emailHtml = renderToStaticMarkup(
       React.createElement(ContactActionLinks, { value: "candidate@example.com", label: "Email" })
     );
-    expect(invalidHtml).toBe("");
+    expect(emailHtml).toContain('href="mailto:candidate%40example.com"');
+    expect(emailHtml).not.toContain("tel:");
+    expect(emailHtml).not.toContain("wa.me");
+
+    const nonContactHtml = renderToStaticMarkup(
+      React.createElement(ContactActionLinks, { value: "Bengaluru, Karnataka", label: "Address" })
+    );
+    expect(nonContactHtml).toBe("");
 
     const emptyHtml = renderToStaticMarkup(
       React.createElement(ContactActionLinks, { value: "", label: "Phone" })

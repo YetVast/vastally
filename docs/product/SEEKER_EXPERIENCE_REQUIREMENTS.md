@@ -11,28 +11,30 @@
 
 ## 2. Navigation & Routes
 - **Seeker Navbar:**
-  - Primary permanent desktop links (side by side with icons): `Matches` (`?tab=open`), `Contacted` (`?tab=contacted`), `Saved` (`?tab=saved`).
+  - Primary permanent desktop links (side by side with icons): `Matches` (`?tab=open`), `Contacted` (`?tab=contacted`), `Saved` (`?tab=saved`), `Hidden Profiles` dropdown (`?tab=hidden`).
   - Account dropdown (right side): `My Profile` (`/[unitSlug]/profile`, `/profile`), `Add Profile` (`/[unitSlug]/addprofile`, `/addprofile`), `Account Settings` (`/[unitSlug]/settings`, `/settings`).
   - Standalone `My Profile` top-level link is removed; responsive spacing/icon adjustments apply on tablet/mobile.
 - **Page Headers Removed:**
   - Matches page removes the top intro card (heading, description, current profile badge).
   - My Profile page removes the top intro card (heading, description, Open Matches & Add Profile buttons).
-- **Matches Section Order & Behavior:**
-  1. `Open Profiles` (`open`): Full 4-row `SeekerProfileView`; actions: `Send Interest`, `Save`/`Unsave`, `Hide`.
-  2. `Received Interests` (`received`): Full 4-row `SeekerProfileView`; actions: `Accept Interest`, `Save`/`Unsave`, `Hide`.
-  3. `Sent Interest` (`sent`): Initially Row 1 only; click expands full view + `AllianceActivityPanel`; actions: `Cancel Interest`, `Save`/`Unsave`, `Contact` (enabled after accept).
-  4. `Contacted` (`contacted`): Initially Row 1 only; click expands full view + `AllianceActivityPanel`; actions: non-clickable `Contacted` status badge, `Unsave`, `Hide`.
-  5. `Saved Profiles` (`saved`): Initially Row 1 only; includes `+ Add Private Profile` button; displays saved matches AND the author's own private profiles (`PRIVATE_PROFILE_BY_USER`). Public saved actions: `Send Interest`, `Unsave`, `Hide`. Private profile actions: `Edit Bio-Data`, `Delete`, and author-private comments CRUD.
+- **Matches Page Tabs (strictly 3):**
+  1. `Open Profiles` (`open`): Compact card with clickable name → shared Profile View modal; linked actions: `Send Interest`, `Save`/`Unsave`, `Hide`; unlinked actions: `Contact` (or `No contact info available`), `Save`/`Unsave`, `Hide`.
+  2. `Received Interests` (`received`): Compact card with clickable name → shared Profile View modal; actions: `Accept Interest`, `Contact` (after accept), `Save`/`Unsave`, `Hide`.
+  3. `Sent Interest` (`sent`): Compact card with clickable name → shared Profile View modal; actions: `Cancel Interest`, `Save`/`Unsave`, `Contact` (enabled after accept).
+- **Navbar Standalone Sections:**
+  - `Contacted` (`contacted`): Navigated via navbar `Contacted`; clickable name → shared Profile View modal; non-clickable `Contacted` status badge, `Save`/`Unsave`, `Hide`.
+  - `Saved Profiles` (`saved`): Navigated via navbar `Saved`; includes `+ Add Private Profile`; displays saved linked/unlinked profiles and author's private profiles (`PRIVATE_PROFILE_BY_USER`).
+  - `Hidden Profiles` (`hidden`): Navigated via navbar `Hidden Profiles` dropdown; clickable name → shared Profile View modal; `Unhide`, and `Contact`/`Contacted` when appropriate. Never filtered by birth date so hidden items stay discoverable.
 - **Filter Dropdown:**
   - Anchored to a compact `Filter` button on the left of the listing toolbar (stays open while editing).
-  - Apply validates, filters across all five sections, closes dropdown, and activates a green button state.
-  - Reset restores the primary-profile default cutoff, clears the active green state, and closes the dropdown.
+  - Apply validates, filters across matching sections, closes dropdown, and activates a green button state.
+  - Reset restores the dynamic primary-profile default cutoff, clears the active green state, and closes the dropdown.
 
 ## 3. Birth Year/Month Filtering Boundary Contract
 - Comparisons use `year * 12 + (month - 1)` ignoring day and time (no UTC conversion).
-- **Default Cutoff:** Groom → strictly `before` (`<`); Bride → strictly `after` (`>`).
+- **Default Cutoff:** Bride → strictly `before` (`<` Bride's birth year/month); Groom → strictly `after` (`>` Groom's birth year/month).
 - **Custom Range:** Inclusive on both ends (`start <= candidate <= end`). Start > End rejected with validation error.
-- Changing primary updates `defaultFilter` without unexpectedly clobbering an active manual custom filter.
+- Switching primary profile recalculates the dynamic default filter and clears any stale custom filter from the previous primary profile.
 
 ## 4. API Contracts (all mirrored under `/api/units/[unitSlug]/...` and `/api/...`)
 | Method & Path | Purpose | Auth & Privacy |
@@ -42,7 +44,7 @@
 | `PUT /seekers/[seekerUniqueId]` | Save structured biodata, `profileType`, `dateOfBirth`, `timeOfBirth` | Owner or UnitAdmin |
 | `PATCH /seekers/[seekerUniqueId]` | Deactivate (`IGNORED`) / reactivate profile & reconcile primary | Owner or UnitAdmin + CSRF (`VERIFIED` UnitAdmin-only) |
 | `DELETE /seekers/[seekerUniqueId]` | Soft-delete profile & reconcile primary safely | Owner or UnitAdmin + CSRF |
-| `GET /matches?tab=&filterMode=&cutoffDir=&cutoff=&start=&end=` | Filtered list for one of 5 tabs + counts | Active Seeker; excludes own & hidden; omits unaccepted contactDetails & other party's private state |
+| `GET /matches?tab=&filterMode=&cutoffDir=&cutoff=&start=&end=` | Filtered list for one of 6 sections (`open`, `received`, `sent`, `contacted`, `saved`, `hidden`) + counts + `hasLinkedAccount` + `hasAvailableContactInfo` | Active Seeker; excludes own & other users' hidden; omits unaccepted contactDetails & other party's private state |
 | `GET /matches/photos/[candidateProfileId]/[fileId]` | Stream validated image photo only | Active Seeker; rejects PDFs (`403`) & ineligible profiles |
 | `POST /alliances/action` | Typed state-machine mutation (`SEND_INTEREST`, `ACCEPT_INTEREST`, `CANCEL_INTEREST`, `SAVE`, `UNSAVE`, `HIDE`, `UNHIDE`, `CONTACT`) | Active Seeker + CSRF + ownership + transition validation + rejects spoofed IDs |
 | `GET /alliances/[allianceId]/events` | Read `SHARED` system events only | Participant only (`403` non-participant, `404` private-only/cross-unit) |

@@ -57,17 +57,44 @@ export function buildPrivateProfileAllianceId(
   return `priv_${hash}`;
 }
 
+/**
+ * Deterministic collision-free Alliance record ID for viewer-private state (`saved`, `hidden`,
+ * `contacted`, private notes) on an UNLINKED candidate profile (no verified Yet Vast Auth owner).
+ * Scoped strictly to `(unitId, viewerUserId, targetProfileId)` with NO fake receiver identity.
+ */
+export function buildUnlinkedTargetAllianceId(
+  unitId: string,
+  viewerUserId: string,
+  targetProfileId: string
+): string {
+  const hash = crypto
+    .createHash("sha256")
+    .update(`unlinked\0${unitId.trim()}\0${viewerUserId.trim()}\0${targetProfileId.trim()}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `unl_${hash}`;
+}
+
 export function isPrivateProfileAlliance(
   record: Pick<AllianceRecord, "recordKind"> | null | undefined
 ): boolean {
   return record?.recordKind === "PRIVATE_PROFILE";
 }
 
+export function isUnlinkedTargetAlliance(
+  record: Pick<AllianceRecord, "recordKind"> | null | undefined
+): boolean {
+  return record?.recordKind === "UNLINKED_TARGET_STATE";
+}
+
 export function getViewerRoleInAlliance(
   record: Pick<AllianceRecord, "senderId" | "receiverId" | "recordKind">,
   viewerUserId: string
 ): "sender" | "receiver" | null {
-  if (record.recordKind === "PRIVATE_PROFILE") {
+  if (
+    record.recordKind === "PRIVATE_PROFILE" ||
+    record.recordKind === "UNLINKED_TARGET_STATE"
+  ) {
     return record.senderId === viewerUserId ? "sender" : null;
   }
   if (record.senderId === viewerUserId) return "sender";
@@ -79,7 +106,10 @@ export function isUserParticipantInAlliance(
   record: Pick<AllianceRecord, "senderId" | "receiverId" | "recordKind">,
   userId: string
 ): boolean {
-  if (record.recordKind === "PRIVATE_PROFILE") {
+  if (
+    record.recordKind === "PRIVATE_PROFILE" ||
+    record.recordKind === "UNLINKED_TARGET_STATE"
+  ) {
     return record.senderId === userId;
   }
   return record.senderId === userId || record.receiverId === userId;
@@ -128,7 +158,7 @@ export function toAllianceViewerDto(
   const role = getViewerRoleInAlliance(record, viewerUserId);
   if (!role) return null;
 
-  if (viewerProfileId) {
+  if (viewerProfileId && record.recordKind !== "UNLINKED_TARGET_STATE") {
     const ownedProfileId =
       role === "sender" ? record.senderProfileId : record.receiverProfileId;
     if (ownedProfileId !== viewerProfileId) return null;
@@ -141,12 +171,18 @@ export function toAllianceViewerDto(
   // viewing participant has never saved, hidden, or commented privately, return null so
   // the viewer cannot infer that the other participant privately saved or hid them!
   const isPrivateRecord = record.recordKind === "PRIVATE_PROFILE";
+  const isUnlinkedRecord = record.recordKind === "UNLINKED_TARGET_STATE";
   const hasSharedInteraction =
     !isPrivateRecord &&
+    !isUnlinkedRecord &&
     record.orientationInitialized &&
     (record.interestState !== "NONE" || record.contacted || record.contactEnabled);
   const hasViewerOwnPrivateActivity =
-    isPrivateRecord || myState.saved || myState.hidden || myPrivateEntries.length > 0;
+    isPrivateRecord ||
+    myState.saved ||
+    myState.hidden ||
+    (isUnlinkedRecord && record.contacted) ||
+    myPrivateEntries.length > 0;
 
   if (!hasSharedInteraction && !hasViewerOwnPrivateActivity) {
     return null;
@@ -158,7 +194,7 @@ export function toAllianceViewerDto(
     unitId: record.unitId,
     orientationInitialized: record.orientationInitialized,
     role,
-    interestState: record.interestState,
+    interestState: isUnlinkedRecord ? "NONE" : record.interestState,
     contactEnabled: record.contactEnabled,
     contactEnabledAt: record.contactEnabledAt,
     contacted: record.contacted,
@@ -170,7 +206,7 @@ export function toAllianceViewerDto(
     mySavedAt: myState.savedAt,
     myHidden: myState.hidden,
     myHiddenAt: myState.hiddenAt,
-    sharedEvents: isPrivateRecord ? [] : projectSharedEvents(record),
+    sharedEvents: isPrivateRecord || isUnlinkedRecord ? [] : projectSharedEvents(record),
     myPrivateEntries,
     updatedAt: record.updatedAt,
   };
@@ -182,7 +218,11 @@ export function normalizeLoadedAllianceRecord(
 ): AllianceRecord {
   const fallbackIso = raw.createdAt || raw.updatedAt || "1970-01-01T00:00:00.000Z";
   const recordKind =
-    raw.recordKind === "PRIVATE_PROFILE" ? "PRIVATE_PROFILE" : "PAIR_ALLIANCE";
+    raw.recordKind === "PRIVATE_PROFILE"
+      ? "PRIVATE_PROFILE"
+      : raw.recordKind === "UNLINKED_TARGET_STATE"
+        ? "UNLINKED_TARGET_STATE"
+        : "PAIR_ALLIANCE";
 
   const pIds: string[] =
     recordKind === "PRIVATE_PROFILE"
@@ -194,9 +234,18 @@ export function normalizeLoadedAllianceRecord(
             ).filter(Boolean)
           )
         )
-      : Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length === 2
-        ? canonicalizeProfilePair(raw.participantProfileIds[0], raw.participantProfileIds[1])
-        : canonicalizeProfilePair(raw.senderProfileId || "", raw.receiverProfileId || "");
+      : recordKind === "UNLINKED_TARGET_STATE"
+        ? Array.from(
+            new Set(
+              (Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length > 0
+                ? raw.participantProfileIds
+                : [raw.senderProfileId || "", raw.receiverProfileId || ""]
+              ).filter(Boolean)
+            )
+          )
+        : Array.isArray(raw.participantProfileIds) && raw.participantProfileIds.length === 2
+          ? canonicalizeProfilePair(raw.participantProfileIds[0], raw.participantProfileIds[1])
+          : canonicalizeProfilePair(raw.senderProfileId || "", raw.receiverProfileId || "");
 
   const senderState = raw.senderState ?? {
     userId: raw.senderId || "",
@@ -207,7 +256,10 @@ export function normalizeLoadedAllianceRecord(
     hiddenAt: null,
   };
   const receiverState = raw.receiverState ?? {
-    userId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverId || "",
+    userId:
+      recordKind === "PRIVATE_PROFILE" || recordKind === "UNLINKED_TARGET_STATE"
+        ? ""
+        : raw.receiverId || "",
     profileId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverProfileId || "",
     saved: false,
     savedAt: null,
@@ -223,27 +275,37 @@ export function normalizeLoadedAllianceRecord(
       raw.pairKey ||
       (recordKind === "PRIVATE_PROFILE"
         ? `private::${raw.senderProfileId || pIds[0] || ""}`
-        : buildAlliancePairKey(pIds[0] || "", pIds[1] || "")),
+        : recordKind === "UNLINKED_TARGET_STATE"
+          ? `unlinked::${raw.senderId || ""}::${raw.receiverProfileId || pIds[1] || ""}`
+          : buildAlliancePairKey(pIds[0] || "", pIds[1] || "")),
     participantProfileIds: pIds,
     participantUserIds:
-      recordKind === "PRIVATE_PROFILE"
+      recordKind === "PRIVATE_PROFILE" || recordKind === "UNLINKED_TARGET_STATE"
         ? raw.senderId
           ? [raw.senderId]
           : []
         : Array.isArray(raw.participantUserIds)
           ? Array.from(new Set(raw.participantUserIds.filter(Boolean)))
           : Array.from(new Set([raw.senderId || "", raw.receiverId || ""].filter(Boolean))),
-    orientationInitialized: recordKind === "PRIVATE_PROFILE" ? false : Boolean(raw.orientationInitialized),
+    orientationInitialized:
+      recordKind === "PRIVATE_PROFILE" || recordKind === "UNLINKED_TARGET_STATE"
+        ? false
+        : Boolean(raw.orientationInitialized),
     senderId: raw.senderId || "",
-    receiverId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverId || "",
+    receiverId:
+      recordKind === "PRIVATE_PROFILE" || recordKind === "UNLINKED_TARGET_STATE"
+        ? ""
+        : raw.receiverId || "",
     senderProfileId: raw.senderProfileId || "",
     receiverProfileId: recordKind === "PRIVATE_PROFILE" ? "" : raw.receiverProfileId || "",
     interestState:
-      raw.interestState === "SENT" ||
-      raw.interestState === "ACCEPTED" ||
-      raw.interestState === "CANCELLED"
-        ? raw.interestState
-        : "NONE",
+      recordKind === "UNLINKED_TARGET_STATE" || recordKind === "PRIVATE_PROFILE"
+        ? "NONE"
+        : raw.interestState === "SENT" ||
+            raw.interestState === "ACCEPTED" ||
+            raw.interestState === "CANCELLED"
+          ? raw.interestState
+          : "NONE",
     contactEnabled: Boolean(raw.contactEnabled),
     contactEnabledAt: raw.contactEnabledAt ?? null,
     contacted: Boolean(raw.contacted),

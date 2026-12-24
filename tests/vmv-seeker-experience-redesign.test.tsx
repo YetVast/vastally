@@ -436,13 +436,13 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     });
     expect(groomDefault).toEqual({
       mode: "cutoff",
-      direction: "before",
+      direction: "after",
       cutoffYearMonth: "1993-06",
     });
-    // Day ignored: 1993-06-01 is same year-month -> excluded by exclusive "before"
-    expect(matchesBirthYearMonthFilter("1993-06-01", groomDefault!)).toBe(false);
-    expect(matchesBirthYearMonthFilter("1993-05-31", groomDefault!)).toBe(true);
-    expect(matchesBirthYearMonthFilter("1993-07-01", groomDefault!)).toBe(false);
+    // Day ignored: 1993-06-30 is same year-month -> excluded by exclusive "after"
+    expect(matchesBirthYearMonthFilter("1993-06-30", groomDefault!)).toBe(false);
+    expect(matchesBirthYearMonthFilter("1993-07-01", groomDefault!)).toBe(true);
+    expect(matchesBirthYearMonthFilter("1993-05-31", groomDefault!)).toBe(false);
 
     const brideDefault = deriveDefaultBirthFilter({
       profileType: "BRIDE",
@@ -450,11 +450,11 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     });
     expect(brideDefault).toEqual({
       mode: "cutoff",
-      direction: "after",
+      direction: "before",
       cutoffYearMonth: "1995-03",
     });
-    expect(matchesBirthYearMonthFilter("1995-03-31", brideDefault!)).toBe(false);
-    expect(matchesBirthYearMonthFilter("1995-04-01", brideDefault!)).toBe(true);
+    expect(matchesBirthYearMonthFilter("1995-03-01", brideDefault!)).toBe(false);
+    expect(matchesBirthYearMonthFilter("1995-02-28", brideDefault!)).toBe(true);
 
     // Inverted range rejected
     const badRange = validateBirthYearMonthFilter(
@@ -534,8 +534,8 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       { unit: unitAlpha }
     );
 
-    // Default Open Matches for Groom son (1993-06): only Meera (1992-11)!
-    // Kavya (own account!) excluded; Neha (1993-06 same month) excluded; Riya (1995-04 after) excluded!
+    // Default Open Matches for Groom son (1993-06): strictly AFTER 1993-06 -> only Riya (1995-04)!
+    // Kavya (own account!) excluded; Neha (1993-06 same month) excluded; Meera (1992-11 before) excluded!
     await bindSeeker(fatherAccount, unitAlpha);
     const openDefaultRes = await matchesGet(
       new NextRequest(`${APP_ORIGIN}/api/units/alpha/matches?tab=open&filterMode=default`),
@@ -543,17 +543,22 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     );
     const openDefault = await openDefaultRes.json();
     expect(openDefault.primaryProfile.profileId).toBe(son.seekerUniqueId);
+    expect(openDefault.defaultFilter).toEqual({
+      mode: "cutoff",
+      direction: "after",
+      cutoffYearMonth: "1993-06",
+    });
     expect(openDefault.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual([
-      olderBride.seekerUniqueId,
+      youngerBride.seekerUniqueId,
     ]);
     expect(
       openDefault.items.some((i: { profile: { profileId: string } }) => i.profile.profileId === daughter.seekerUniqueId)
     ).toBe(false);
 
-    // Custom range 1993-06 to 1995-12 includes Neha & Riya (inclusive!), excludes Meera & own daughter
+    // Custom range 1992-01 to 1993-06 includes Meera & Neha (inclusive!), excludes Riya & own daughter
     const openRangeRes = await matchesGet(
       new NextRequest(
-        `${APP_ORIGIN}/api/units/alpha/matches?tab=open&filterMode=range&start=1993-06&end=1995-12`
+        `${APP_ORIGIN}/api/units/alpha/matches?tab=open&filterMode=range&start=1992-01&end=1993-06`
       ),
       { params: Promise.resolve({ unitSlug: "alpha" }) }
     );
@@ -561,7 +566,31 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
     const rangeIds = openRange.items
       .map((i: { profile: { profileId: string } }) => i.profile.profileId)
       .sort();
-    expect(rangeIds).toEqual([sameMonthBride.seekerUniqueId, youngerBride.seekerUniqueId].sort());
+    expect(rangeIds).toEqual([olderBride.seekerUniqueId, sameMonthBride.seekerUniqueId].sort());
+
+    // Switching primary profile to BRIDE daughter (1996-01) recalculates default to strictly BEFORE 1996-01!
+    const switchRes = await primaryProfilePatch(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/seeker/primary-profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          origin: APP_ORIGIN,
+          "x-csrf-token": issueCsrfToken(fatherAccount, "seeker-primary-profile"),
+        },
+        body: JSON.stringify({
+          profileId: daughter.seekerUniqueId,
+          csrfToken: issueCsrfToken(fatherAccount, "seeker-primary-profile"),
+        }),
+      }),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    expect(switchRes.status).toBe(200);
+    const switchedPayload = await switchRes.json();
+    expect(switchedPayload.defaultFilter).toEqual({
+      mode: "cutoff",
+      direction: "before",
+      cutoffYearMonth: "1996-01",
+    });
   });
 
   it("enforces full Alliance lifecycle, single record under concurrency, orientation preservation, private Save/Hide, contact enablement, and strict comment/event privacy", async () => {
@@ -1089,7 +1118,7 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
           allOwnProfilesCount: 1,
           defaultFilter: deriveDefaultBirthFilter(cardDto),
           appliedFilter: deriveDefaultBirthFilter(cardDto)!,
-          counts: { open: 0, received: 0, contacted: 1, sent: 0, saved: 0 },
+          counts: { open: 0, received: 0, contacted: 1, sent: 0, saved: 0, hidden: 0 },
           items: [
             {
               profile: { ...cardDto, profileId: "other_1", fullName: "Priya Nair" },
@@ -1120,7 +1149,9 @@ describe("VMV Seeker Experience Redesign — Ownership, Matching, Alliance, Priv
       })
     );
     expect(contactedMatchesHtml).toContain("Priya Nair");
-    expect(contactedMatchesHtml).toContain('data-testid="matches-mobile-dropdown-btn"');
+    expect(contactedMatchesHtml).toContain('data-testid="profile-name-trigger"');
+    expect(contactedMatchesHtml).toContain('data-testid="section-header-contacted"');
+    expect(contactedMatchesHtml).not.toContain('data-testid="matches-mobile-dropdown-btn"');
 
     // 7. AllianceActivityPanel renders shared vs private entries cleanly
     const activityHtml = renderToStaticMarkup(

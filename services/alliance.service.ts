@@ -3,8 +3,10 @@ import {
   buildAlliancePairKey,
   buildDeterministicAllianceId,
   buildPrivateProfileAllianceId,
+  buildUnlinkedTargetAllianceId,
   canonicalizeProfilePair,
   isPrivateProfileAlliance,
+  isUnlinkedTargetAlliance,
   isUserParticipantInAlliance,
   projectPrivateEntriesForAuthor,
   projectSharedEvents,
@@ -47,6 +49,7 @@ import type {
 import type { SeekerRecord, SeekerUploadedFile } from "@/types/seeker";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import type { VmvSeekerRecord } from "@/types/vmv-seeker";
 
 const MAX_PRIVATE_COMMENT_LENGTH = 1000;
 
@@ -114,8 +117,15 @@ function isHiddenBirthRowLabel(label: string): boolean {
   );
 }
 
+function hasUsableContactDetails(record: SeekerRecord): boolean {
+  const sections = normalizeBiodataSections(record.biodata);
+  return sections.contactDetails.some(
+    (c) => c.label.trim().length > 0 && c.value.trim().length > 0
+  );
+}
+
 /**
- * Shared Profile View DTO projection for My Profile and all five Matches sections.
+ * Shared Profile View DTO projection for My Profile and all six Matches/Seeker sections.
  * Never exposes GitHub storage paths, internal upload reservations, or unauthorized contact details.
  */
 export function toCandidateProfileCardDto(
@@ -125,6 +135,8 @@ export function toCandidateProfileCardDto(
     audience: "owner" | "match";
     isPrimary?: boolean;
     contactDetailsVisible: boolean;
+    hasLinkedAccount?: boolean;
+    hasAvailableContactInfo?: boolean;
   }
 ): CandidateProfileCardDto {
   const sections = normalizeBiodataSections(record.biodata);
@@ -192,6 +204,12 @@ export function toCandidateProfileCardDto(
     familyDetails,
     contactDetails,
     contactDetailsVisible: options.contactDetailsVisible,
+    ...(typeof options.hasLinkedAccount === "boolean"
+      ? { hasLinkedAccount: options.hasLinkedAccount }
+      : {}),
+    ...(typeof options.hasAvailableContactInfo === "boolean"
+      ? { hasAvailableContactInfo: options.hasAvailableContactInfo }
+      : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -261,6 +279,59 @@ function createInitialAlliance(params: {
     receiverState: {
       userId: params.receiverId,
       profileId: params.receiverProfileId,
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    sharedEvents: [],
+    privateEntries: [],
+    createdAt: params.nowIso,
+    updatedAt: params.nowIso,
+  };
+}
+
+function createInitialUnlinkedStateRecord(params: {
+  allianceId: string;
+  unitId: string;
+  viewerUserId: string;
+  actorProfileId: string;
+  targetProfileId: string;
+  nowIso: string;
+}): AllianceRecord {
+  return {
+    allianceId: params.allianceId,
+    recordKind: "UNLINKED_TARGET_STATE",
+    unitId: params.unitId,
+    pairKey: `unlinked::${params.viewerUserId}::${params.targetProfileId}`,
+    participantProfileIds: [params.actorProfileId, params.targetProfileId],
+    participantUserIds: [params.viewerUserId],
+    orientationInitialized: false,
+    senderId: params.viewerUserId,
+    receiverId: "",
+    senderProfileId: params.actorProfileId,
+    receiverProfileId: params.targetProfileId,
+    interestState: "NONE",
+    contactEnabled: false,
+    contactEnabledAt: null,
+    contacted: false,
+    contactedAt: null,
+    contactedByUserId: null,
+    contactedByProfileId: null,
+    interestSentAt: null,
+    interestAcceptedAt: null,
+    interestCancelledAt: null,
+    senderState: {
+      userId: params.viewerUserId,
+      profileId: params.actorProfileId,
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    receiverState: {
+      userId: "",
+      profileId: params.targetProfileId,
       saved: false,
       savedAt: null,
       hidden: false,
@@ -502,6 +573,7 @@ export class AllianceService {
       contacted: 0,
       sent: 0,
       saved: 0,
+      hidden: 0,
     };
 
     const dataPlane = getUnitDataPlane(unit);
@@ -569,10 +641,24 @@ export class AllianceService {
     const oppositeType = primaryType === "BRIDE" ? "GROOM" : "BRIDE";
     const ownProfileIdSet = new Set(own.rawProfiles.map((r) => r.seekerUniqueId));
 
-    const [allCandidatesRaw, alliancesForPrimary] = await Promise.all([
-      dataPlane.seekers.listSeekers(),
-      dataPlane.alliances.listAlliancesForProfile(primaryProfileId),
-    ]);
+    const [allCandidatesRaw, alliancesForPrimary, alliancesForUser, activeSeekersInUnit] =
+      await Promise.all([
+        dataPlane.seekers.listSeekers(),
+        dataPlane.alliances.listAlliancesForProfile(primaryProfileId),
+        dataPlane.alliances.listAlliancesForUser(ctx.userId),
+        isVmvSeekerPersistenceConfigured()
+          ? getVmvSeekerStore()
+              .listSeekersByUnit(unit.unitId, { status: "ACTIVE" })
+              .catch(() => [] as VmvSeekerRecord[])
+          : Promise.resolve([] as VmvSeekerRecord[]),
+      ]);
+
+    const activeRegByUserId = new Map<string, VmvSeekerRecord>();
+    for (const reg of activeSeekersInUnit) {
+      if (reg.unitId === unit.unitId && reg.status === "ACTIVE" && reg.yvUserId) {
+        activeRegByUserId.set(reg.yvUserId.trim().toLowerCase(), reg);
+      }
+    }
 
     const candidateById = new Map<string, SeekerRecord>();
     for (const rec of allCandidatesRaw) {
@@ -590,7 +676,7 @@ export class AllianceService {
     const allianceByOtherProfileId = new Map<string, AllianceRecord>();
     for (const al of alliancesForPrimary) {
       if (al.unitId !== unit.unitId) continue;
-      if (isPrivateProfileAlliance(al)) continue;
+      if (isPrivateProfileAlliance(al) || isUnlinkedTargetAlliance(al)) continue;
       if (!isUserParticipantInAlliance(al, ctx.userId)) continue;
       const otherProfileId =
         al.senderProfileId === primaryProfileId
@@ -598,39 +684,71 @@ export class AllianceService {
           : al.senderProfileId;
       allianceByOtherProfileId.set(otherProfileId, al);
     }
+    // Include viewer-private UNLINKED_TARGET_STATE records (survives primary-profile switches!)
+    for (const al of alliancesForUser) {
+      if (al.unitId !== unit.unitId) continue;
+      if (!isUnlinkedTargetAlliance(al)) continue;
+      if (al.senderId !== ctx.userId) continue;
+      const targetId = al.receiverProfileId;
+      if (targetId && !allianceByOtherProfileId.has(targetId)) {
+        allianceByOtherProfileId.set(targetId, al);
+      }
+    }
 
     const openItems: MatchListItemDto[] = [];
     const receivedItems: MatchListItemDto[] = [];
     const contactedItems: MatchListItemDto[] = [];
     const sentItems: MatchListItemDto[] = [];
     const savedItems: MatchListItemDto[] = [];
+    const hiddenItems: MatchListItemDto[] = [];
 
     for (const candidate of candidateById.values()) {
       // Never show the account's own candidate profiles as external matches!
       if (ownProfileIdSet.has(candidate.seekerUniqueId)) continue;
       if (isOwnedByAccount(candidate, ctx.userId, ctx.user.email)) continue;
 
-      // Apply birth year/month filter uniformly across all 5 Matches sections
-      if (!matchesBirthYearMonthFilter(candidate.dateOfBirth, appliedFilter)) {
-        continue;
-      }
+      // Strictly verify account linkage from server-side identity & active vmv_seekers record.
+      // Email alone is NEVER proof of account linkage.
+      const ownerUid = candidate.ownerUserId?.trim();
+      const hasLinkedAccount = Boolean(
+        ownerUid && activeRegByUserId.has(ownerUid.toLowerCase())
+      );
+      const hasAvailableContactInfo = hasUsableContactDetails(candidate);
 
       const rawAlliance = allianceByOtherProfileId.get(candidate.seekerUniqueId) ?? null;
       const viewerAlliance: AllianceViewerDto | null = rawAlliance
         ? toAllianceViewerDto(rawAlliance, ctx.userId, primaryProfileId)
         : null;
 
-      // Private Hide unilaterally suppresses this candidate from ALL of the viewer's lists
-      if (viewerAlliance?.myHidden) continue;
+      // Contact visibility:
+      // - Linked candidate: strictly gated until interest ACCEPTED (contactEnabled) or contacted.
+      // - Unlinked candidate: revealed only once the viewer initiates Contact (no premature leak).
+      const contactVisible = hasLinkedAccount
+        ? Boolean(
+            viewerAlliance &&
+              (viewerAlliance.contactEnabled || viewerAlliance.contacted)
+          )
+        : Boolean(viewerAlliance && viewerAlliance.contacted);
 
-      const contactVisible = Boolean(
-        viewerAlliance &&
-          (viewerAlliance.contactEnabled || viewerAlliance.contacted)
-      );
       const profileDto = toCandidateProfileCardDto(candidate, unit, {
         audience: "match",
         contactDetailsVisible: contactVisible,
+        hasLinkedAccount,
+        hasAvailableContactInfo,
       });
+
+      // Private Hide unilaterally suppresses this candidate from ALL other lists,
+      // and surfaces it in the viewer's dedicated Hidden Profiles section regardless
+      // of the active birth filter so the user can always locate & Unhide it.
+      if (viewerAlliance?.myHidden) {
+        hiddenItems.push({ profile: profileDto, alliance: viewerAlliance });
+        continue;
+      }
+
+      // Apply birth year/month filter uniformly across Open, Received, Sent, Contacted, and Saved
+      if (!matchesBirthYearMonthFilter(candidate.dateOfBirth, appliedFilter)) {
+        continue;
+      }
 
       // Saved Matches (private to the acting participant)
       if (viewerAlliance?.mySaved) {
@@ -643,9 +761,11 @@ export class AllianceService {
         continue;
       }
 
-      // Received Interest (incoming interest SENT or ACCEPTED awaiting contact)
+      // Received Interest (linked incoming interest SENT or ACCEPTED awaiting contact)
       if (
+        hasLinkedAccount &&
         viewerAlliance &&
+        !isUnlinkedTargetAlliance(rawAlliance) &&
         viewerAlliance.role === "receiver" &&
         (viewerAlliance.interestState === "SENT" ||
           viewerAlliance.interestState === "ACCEPTED")
@@ -654,9 +774,11 @@ export class AllianceService {
         continue;
       }
 
-      // Sent Interest (outgoing interest SENT or ACCEPTED awaiting contact)
+      // Sent Interest (linked outgoing interest SENT or ACCEPTED awaiting contact)
       if (
+        hasLinkedAccount &&
         viewerAlliance &&
+        !isUnlinkedTargetAlliance(rawAlliance) &&
         viewerAlliance.role === "sender" &&
         (viewerAlliance.interestState === "SENT" ||
           viewerAlliance.interestState === "ACCEPTED")
@@ -665,7 +787,7 @@ export class AllianceService {
         continue;
       }
 
-      // Open Matches: eligible opposite-profile-type candidates without active interest
+      // Open Profiles: eligible opposite-profile-type candidates without active interest
       if (candidate.profileType === oppositeType) {
         openItems.push({ profile: profileDto, alliance: viewerAlliance });
       }
@@ -682,6 +804,7 @@ export class AllianceService {
     sentItems.sort(byUpdatedDesc);
     savedItems.sort(byUpdatedDesc);
     contactedItems.sort(byUpdatedDesc);
+    hiddenItems.sort(byUpdatedDesc);
 
     const combinedSavedItems = [...authorPrivateItems, ...savedItems];
 
@@ -691,6 +814,7 @@ export class AllianceService {
       contacted: contactedItems,
       sent: sentItems,
       saved: combinedSavedItems,
+      hidden: hiddenItems,
     };
 
     return {
@@ -706,6 +830,7 @@ export class AllianceService {
         contacted: contactedItems.length,
         sent: sentItems.length,
         saved: combinedSavedItems.length,
+        hidden: hiddenItems.length,
       },
       ...(!filterValidation.valid && filterValidation.error
         ? { filterError: filterValidation.error }
@@ -713,26 +838,35 @@ export class AllianceService {
     };
   }
 
-  private async resolveTargetAccountUserId(
+  /**
+   * Server-verified account linkage check.
+   *
+   * Strictly distinguishes between:
+   *  1. Candidate profile existing
+   *  2. Candidate profile having an assigned email address (NEVER sufficient!)
+   *  3. Candidate profile linked to a verified Yet Vast Auth `ownerUserId`
+   *  4. That `ownerUserId` having an ACTIVE `vmv_seekers` registration in this exact unit
+   */
+  private async resolveVerifiedTargetLinkage(
     target: SeekerRecord,
     unitId: string
-  ): Promise<string> {
-    if (target.ownerUserId && target.ownerUserId.trim()) {
-      return target.ownerUserId.trim();
+  ): Promise<{ linked: true; yvUserId: string } | { linked: false; yvUserId: null }> {
+    const ownerUid = target.ownerUserId?.trim();
+    if (!ownerUid) {
+      return { linked: false, yvUserId: null };
     }
-    if (target.ownerEmail && isVmvSeekerPersistenceConfigured()) {
-      const reg = await getVmvSeekerStore()
-        .getSeekerByEmailAndUnit(target.ownerEmail.trim().toLowerCase(), unitId)
-        .catch(() => null);
-      if (reg?.yvUserId) {
-        return reg.yvUserId;
+    if (!isVmvSeekerPersistenceConfigured()) {
+      return { linked: false, yvUserId: null };
+    }
+    try {
+      const reg = await getVmvSeekerStore().getSeekerByUserAndUnit(ownerUid, unitId);
+      if (reg && reg.unitId === unitId && reg.status === "ACTIVE" && reg.yvUserId) {
+        return { linked: true, yvUserId: reg.yvUserId };
       }
+      return { linked: false, yvUserId: null };
+    } catch {
+      return { linked: false, yvUserId: null };
     }
-    throw createHttpError(
-      "This candidate profile is not yet linked to an active Yet Vast account.",
-      409,
-      "TARGET_ACCOUNT_UNLINKED"
-    );
   }
 
   /**
@@ -828,10 +962,198 @@ export class AllianceService {
       );
     }
 
-    const targetOwnerUserId = await this.resolveTargetAccountUserId(
-      targetProfile,
-      unit.unitId
-    );
+    const linkage = await this.resolveVerifiedTargetLinkage(targetProfile, unit.unitId);
+    const hasAvailableContactInfo = hasUsableContactDetails(targetProfile);
+
+    // Non-negotiable server-side account-linkage enforcement:
+    // Unlinked candidate profiles can NEVER send or receive interests.
+    // They remain saveable, hideable, unhideable, and contactable (only when authorized
+    // contact info actually exists) via viewer-private UNLINKED_TARGET_STATE records with
+    // NO fabricated receiverId and NO fake interest events.
+    if (!linkage.linked) {
+      if (
+        params.action === "SEND_INTEREST" ||
+        params.action === "ACCEPT_INTEREST" ||
+        params.action === "CANCEL_INTEREST"
+      ) {
+        throw createHttpError(
+          "This candidate profile is not linked to a verified active Seeker account and cannot receive or send interests.",
+          409,
+          "TARGET_ACCOUNT_UNLINKED"
+        );
+      }
+
+      if (params.action === "CONTACT" && !hasAvailableContactInfo) {
+        throw createHttpError(
+          "No contact information is available for this profile.",
+          409,
+          "NO_CONTACT_INFO_AVAILABLE"
+        );
+      }
+
+      const unlinkedAllianceId = buildUnlinkedTargetAllianceId(
+        unit.unitId,
+        ctx.userId,
+        targetProfileId
+      );
+      const nowIso = (params.now ?? new Date()).toISOString();
+
+      const outcome = await dataPlane.alliances.upsertAllianceAtomic({
+        allianceId: unlinkedAllianceId,
+        unitId: unit.unitId,
+        profileIdA: actorProfileId,
+        profileIdB: targetProfileId,
+        mutate: (existing) => {
+          const base =
+            existing ??
+            createInitialUnlinkedStateRecord({
+              allianceId: unlinkedAllianceId,
+              unitId: unit.unitId,
+              viewerUserId: ctx.userId,
+              actorProfileId,
+              targetProfileId,
+              nowIso,
+            });
+          if (base.senderId !== ctx.userId || base.unitId !== unit.unitId) {
+            throw createHttpError("Forbidden: Relationship ownership mismatch.", 403);
+          }
+
+          const next: AllianceRecord = {
+            ...base,
+            senderState: { ...base.senderState },
+            receiverState: { ...base.receiverState },
+            sharedEvents: [],
+            privateEntries: [...base.privateEntries],
+            updatedAt: nowIso,
+          };
+
+          switch (params.action) {
+            case "SAVE": {
+              if (next.senderState.saved) return { alliance: existing ?? next };
+              next.senderState.saved = true;
+              next.senderState.savedAt = nowIso;
+              next.privateEntries.push(
+                makeTimelineEntry({
+                  authorId: ctx.userId,
+                  authorProfileId: actorProfileId,
+                  visibility: "PRIVATE",
+                  eventType: "PROFILE_SAVED",
+                  message: "Saved this profile.",
+                  nowIso,
+                })
+              );
+              return { alliance: next };
+            }
+            case "UNSAVE": {
+              if (!next.senderState.saved) return { alliance: existing ?? next };
+              next.senderState.saved = false;
+              next.senderState.savedAt = null;
+              next.privateEntries.push(
+                makeTimelineEntry({
+                  authorId: ctx.userId,
+                  authorProfileId: actorProfileId,
+                  visibility: "PRIVATE",
+                  eventType: "PROFILE_UNSAVED",
+                  message: "Removed this profile from Saved Profiles.",
+                  nowIso,
+                })
+              );
+              return { alliance: next };
+            }
+            case "HIDE": {
+              if (next.senderState.hidden) return { alliance: existing ?? next };
+              next.senderState.hidden = true;
+              next.senderState.hiddenAt = nowIso;
+              next.privateEntries.push(
+                makeTimelineEntry({
+                  authorId: ctx.userId,
+                  authorProfileId: actorProfileId,
+                  visibility: "PRIVATE",
+                  eventType: "PROFILE_HIDDEN",
+                  message: "Hid this profile from your match lists.",
+                  nowIso,
+                })
+              );
+              return { alliance: next };
+            }
+            case "UNHIDE": {
+              if (!next.senderState.hidden) return { alliance: existing ?? next };
+              next.senderState.hidden = false;
+              next.senderState.hiddenAt = null;
+              next.privateEntries.push(
+                makeTimelineEntry({
+                  authorId: ctx.userId,
+                  authorProfileId: actorProfileId,
+                  visibility: "PRIVATE",
+                  eventType: "PROFILE_UNHIDDEN",
+                  message: "Restored this profile to your match lists.",
+                  nowIso,
+                })
+              );
+              return { alliance: next };
+            }
+            case "CONTACT": {
+              if (next.contacted) return { alliance: existing ?? next };
+              next.contactEnabled = true;
+              next.contactEnabledAt = next.contactEnabledAt || nowIso;
+              next.contacted = true;
+              next.contactedAt = nowIso;
+              next.contactedByUserId = ctx.userId;
+              next.contactedByProfileId = actorProfileId;
+              next.privateEntries.push(
+                makeTimelineEntry({
+                  authorId: ctx.userId,
+                  authorProfileId: actorProfileId,
+                  visibility: "PRIVATE",
+                  eventType: "CONTACTED",
+                  message: `Contact details viewed / contact recorded for ${targetProfile.fullName}.`,
+                  nowIso,
+                })
+              );
+              return { alliance: next };
+            }
+            default: {
+              throw createHttpError("Unsupported action for unlinked profile.", 400);
+            }
+          }
+        },
+      });
+
+      const dto = toAllianceViewerDto(outcome.alliance, ctx.userId, actorProfileId) ?? {
+        allianceId: outcome.alliance.allianceId,
+        recordKind: "UNLINKED_TARGET_STATE" as const,
+        unitId: outcome.alliance.unitId,
+        orientationInitialized: false,
+        role: "sender" as const,
+        interestState: "NONE" as const,
+        contactEnabled: outcome.alliance.contactEnabled,
+        contactEnabledAt: outcome.alliance.contactEnabledAt,
+        contacted: outcome.alliance.contacted,
+        contactedAt: outcome.alliance.contactedAt,
+        interestSentAt: null,
+        interestAcceptedAt: null,
+        interestCancelledAt: null,
+        mySaved: outcome.alliance.senderState.saved,
+        mySavedAt: outcome.alliance.senderState.savedAt,
+        myHidden: outcome.alliance.senderState.hidden,
+        myHiddenAt: outcome.alliance.senderState.hiddenAt,
+        sharedEvents: [],
+        myPrivateEntries: projectPrivateEntriesForAuthor(outcome.alliance, ctx.userId),
+        updatedAt: outcome.alliance.updatedAt,
+      };
+
+      return {
+        alliance: dto,
+        targetProfile: toCandidateProfileCardDto(targetProfile, unit, {
+          audience: "match",
+          contactDetailsVisible: Boolean(dto.contacted),
+          hasLinkedAccount: false,
+          hasAvailableContactInfo,
+        }),
+      };
+    }
+
+    const targetOwnerUserId = linkage.yvUserId;
     if (targetOwnerUserId === ctx.userId) {
       throw createHttpError(
         "Cannot perform match actions against your own account's candidate profile.",
@@ -1168,6 +1490,8 @@ export class AllianceService {
         targetProfile: toCandidateProfileCardDto(targetProfile, unit, {
           audience: "match",
           contactDetailsVisible: false,
+          hasLinkedAccount: true,
+          hasAvailableContactInfo,
         }),
       };
     }
@@ -1179,6 +1503,8 @@ export class AllianceService {
         contactDetailsVisible: Boolean(
           viewerDto.contactEnabled || viewerDto.contacted
         ),
+        hasLinkedAccount: true,
+        hasAvailableContactInfo,
       }),
     };
   }
@@ -1218,7 +1544,7 @@ export class AllianceService {
     allianceId: string
   ): Promise<{ allianceId: string; events: AllianceTimelineEntry[] }> {
     const record = await this.getAuthorizedAllianceForParticipant(ctx, unit, allianceId);
-    if (isPrivateProfileAlliance(record)) {
+    if (isPrivateProfileAlliance(record) || isUnlinkedTargetAlliance(record)) {
       throw createHttpError("Alliance record not found.", 404);
     }
     // Do not leak a private-only Alliance created solely by the opposite participant
@@ -1507,8 +1833,22 @@ export class AllianceService {
         );
         if (al && isUserParticipantInAlliance(al, ctx.userId)) {
           const dto = toAllianceViewerDto(al, ctx.userId, own.primaryProfileId);
-          if (dto && !dto.myHidden) {
+          if (dto) {
             isAllianceParticipant = true;
+          }
+        }
+        if (!isAllianceParticipant) {
+          const unlId = buildUnlinkedTargetAllianceId(
+            unit.unitId,
+            ctx.userId,
+            candidate.seekerUniqueId
+          );
+          const unlAl = await dataPlane.alliances.getAllianceById(unlId);
+          if (unlAl && unlAl.unitId === unit.unitId && unlAl.senderId === ctx.userId) {
+            const dto = toAllianceViewerDto(unlAl, ctx.userId, own.primaryProfileId);
+            if (dto) {
+              isAllianceParticipant = true;
+            }
           }
         }
       }

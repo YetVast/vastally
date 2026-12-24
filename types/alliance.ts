@@ -32,7 +32,8 @@ export type MatchSectionTab =
   | "received"
   | "contacted"
   | "sent"
-  | "saved";
+  | "saved"
+  | "hidden";
 
 export interface AllianceParticipantState {
   /** Authenticated Yet Vast Auth account owner (`yvUserId`) */
@@ -75,7 +76,10 @@ export interface AllianceTimelineEntry {
  * - Once `orientationInitialized` is `true` (when interest is first initiated), the
  *   initiating `sender` -> `receiver` orientation is preserved permanently.
  */
-export type AllianceRecordKind = "PAIR_ALLIANCE" | "PRIVATE_PROFILE";
+export type AllianceRecordKind =
+  | "PAIR_ALLIANCE"
+  | "PRIVATE_PROFILE"
+  | "UNLINKED_TARGET_STATE";
 
 export interface AllianceRecord {
   /** Deterministic collision-free ID scoped to unit + profile pair (or unit + author + private profile) */
@@ -208,6 +212,10 @@ export interface CandidateProfileCardDto {
   /** Included ONLY for the profile owner or accepted/contacted Alliance participants */
   contactDetails: ProfileDetailRowDto[];
   contactDetailsVisible: boolean;
+  /** True ONLY when server verifies target candidate belongs to an active linked Yet Vast Auth account & active VMV Seeker registration in this unit */
+  hasLinkedAccount?: boolean;
+  /** True when the candidate profile has usable contact details available (phone, WhatsApp, or email) */
+  hasAvailableContactInfo?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -240,6 +248,7 @@ export interface MatchTabCountsDto {
   contacted: number;
   sent: number;
   saved: number;
+  hidden: number;
 }
 
 export interface MatchesResponseDto {

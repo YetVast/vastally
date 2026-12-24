@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bookmark,
   ChevronDown,
+  EyeOff,
   Heart,
   LogOut,
   PhoneCall,
@@ -31,6 +32,162 @@ interface NavbarProps {
   platformRole?: CanonicalVastRole | null;
   assignedUnits?: NavbarUnitSummary[];
   activeUnits?: NavbarUnitSummary[];
+}
+
+function readTabFromLocationSearch(): string | null {
+  if (typeof window === "undefined") return null;
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return tab ? tab.trim().toLowerCase() : null;
+}
+
+function SeekerPrimaryNavLinks({
+  pathname,
+  seekerMatchesBaseHref,
+}: {
+  pathname: string;
+  seekerMatchesBaseHref: string;
+}) {
+  const hiddenMenuRef = useRef<HTMLDetailsElement>(null);
+  const [clientTab, setClientTab] = useState<string | null>(null);
+
+  useEffect(() => {
+    setClientTab(readTabFromLocationSearch());
+    const onTabChange = (event: Event) => {
+      const custom = event as CustomEvent<{ tab?: string }>;
+      setClientTab(custom.detail?.tab ? custom.detail.tab.toLowerCase() : readTabFromLocationSearch());
+    };
+    const onPopState = () => setClientTab(readTabFromLocationSearch());
+    window.addEventListener("vmv:matches-tab-change", onTabChange);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("vmv:matches-tab-change", onTabChange);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    if (hiddenMenuRef.current) hiddenMenuRef.current.open = false;
+  }, [pathname, clientTab]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (hiddenMenuRef.current?.open && !hiddenMenuRef.current.contains(event.target)) {
+        hiddenMenuRef.current.open = false;
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && hiddenMenuRef.current) {
+        hiddenMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  const isOnMatchesRoute = pathname.startsWith(seekerMatchesBaseHref);
+  const lowerPath = pathname.toLowerCase();
+  const pathSection = lowerPath.endsWith("/matches/contacted")
+    ? "contacted"
+    : lowerPath.endsWith("/matches/saved")
+      ? "saved"
+      : lowerPath.endsWith("/matches/hidden")
+        ? "hidden"
+        : lowerPath.endsWith("/matches/received")
+          ? "received"
+          : lowerPath.endsWith("/matches/sent")
+            ? "sent"
+            : null;
+  const activeMatchesTab = isOnMatchesRoute
+    ? (clientTab || pathSection || "open").toLowerCase()
+    : null;
+
+  const isContactedActive = activeMatchesTab === "contacted";
+  const isSavedActive = activeMatchesTab === "saved";
+  const isHiddenActive = activeMatchesTab === "hidden";
+  const isMatchesActive =
+    isOnMatchesRoute && !isContactedActive && !isSavedActive && !isHiddenActive;
+
+  return (
+    <>
+      <Link
+        href={`${seekerMatchesBaseHref}?tab=open`}
+        aria-label="Matches"
+        aria-current={isMatchesActive ? "page" : undefined}
+        title="Matches"
+        className={`${styles.navLink} ${isMatchesActive ? styles.activeNavLink : ""}`}
+        onClick={() => setClientTab("open")}
+      >
+        <Heart size={16} aria-hidden="true" />
+        <span className={styles.navTextLabel}>Matches</span>
+      </Link>
+      <span className={styles.seekerNavDivider} aria-hidden="true" />
+      <Link
+        href={`${seekerMatchesBaseHref}?tab=contacted`}
+        aria-label="Contacted"
+        aria-current={isContactedActive ? "page" : undefined}
+        title="Contacted"
+        className={`${styles.navLink} ${isContactedActive ? styles.activeNavLink : ""}`}
+        onClick={() => setClientTab("contacted")}
+      >
+        <PhoneCall size={16} aria-hidden="true" />
+        <span className={styles.navTextLabel}>Contacted</span>
+      </Link>
+      <span className={styles.seekerNavDivider} aria-hidden="true" />
+      <Link
+        href={`${seekerMatchesBaseHref}?tab=saved`}
+        aria-label="Saved"
+        aria-current={isSavedActive ? "page" : undefined}
+        title="Saved"
+        className={`${styles.navLink} ${isSavedActive ? styles.activeNavLink : ""}`}
+        onClick={() => setClientTab("saved")}
+      >
+        <Bookmark size={16} aria-hidden="true" />
+        <span className={styles.navTextLabel}>Saved</span>
+      </Link>
+      <span className={styles.seekerNavDivider} aria-hidden="true" />
+      <details ref={hiddenMenuRef} className={styles.seekerDropdown}>
+        <summary
+          aria-label="Hidden Profiles menu"
+          title="Hidden Profiles"
+          className={`${styles.navLink} ${styles.seekerSummaryLink} ${
+            isHiddenActive ? styles.activeNavLink : ""
+          }`}
+        >
+          <EyeOff size={16} aria-hidden="true" />
+          <span className={styles.navTextLabel}>
+            Hidden<span className={styles.navSecondWord}> Profiles</span>
+          </span>
+          <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
+        </summary>
+        <div
+          className={styles.seekerDropdownPanel}
+          role="menu"
+          aria-label="Hidden Profiles menu"
+        >
+          <Link
+            href={`${seekerMatchesBaseHref}?tab=hidden`}
+            role="menuitem"
+            aria-current={isHiddenActive ? "page" : undefined}
+            className={`${styles.profileMenuItem} ${
+              isHiddenActive ? styles.profileMenuItemActive : ""
+            }`}
+            onClick={() => {
+              setClientTab("hidden");
+              if (hiddenMenuRef.current) hiddenMenuRef.current.open = false;
+            }}
+          >
+            <EyeOff size={15} aria-hidden="true" />
+            <span>Hidden Profiles</span>
+          </Link>
+        </div>
+      </details>
+    </>
+  );
 }
 
 function initialsFromTitle(title: string): string {
@@ -221,8 +378,6 @@ export function Navbar({
   const seekerSettingsHref = `${seekerBase}/settings`;
   const seekerMatchesBaseHref = `${seekerBase}/matches`;
 
-  const isSeekerMatchesActive = pathname.startsWith(seekerMatchesBaseHref);
-
   const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
 
   return (
@@ -265,38 +420,10 @@ export function Navbar({
               </Link>
             </>
           ) : isSeekerUser ? (
-            <>
-              {/* Permanent Seeker Matches navigation options: Matches | Contacted | Saved */}
-              <Link
-                href={`${seekerMatchesBaseHref}?tab=open`}
-                aria-label="Matches"
-                title="Matches"
-                className={`${styles.navLink} ${isSeekerMatchesActive ? styles.activeNavLink : ""}`}
-              >
-                <Heart size={16} aria-hidden="true" />
-                <span className={styles.navTextLabel}>Matches</span>
-              </Link>
-              <span className={styles.seekerNavDivider} aria-hidden="true" />
-              <Link
-                href={`${seekerMatchesBaseHref}?tab=contacted`}
-                aria-label="Contacted"
-                title="Contacted"
-                className={styles.navLink}
-              >
-                <PhoneCall size={16} aria-hidden="true" />
-                <span className={styles.navTextLabel}>Contacted</span>
-              </Link>
-              <span className={styles.seekerNavDivider} aria-hidden="true" />
-              <Link
-                href={`${seekerMatchesBaseHref}?tab=saved`}
-                aria-label="Saved"
-                title="Saved"
-                className={styles.navLink}
-              >
-                <Bookmark size={16} aria-hidden="true" />
-                <span className={styles.navTextLabel}>Saved</span>
-              </Link>
-            </>
+            <SeekerPrimaryNavLinks
+              pathname={pathname}
+              seekerMatchesBaseHref={seekerMatchesBaseHref}
+            />
           ) : isHomeRoute ? (
             user ? (
               effectivePlatformRole === "VMV_ADMIN" ? (

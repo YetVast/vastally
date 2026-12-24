@@ -6,7 +6,9 @@ import {
   ChevronRight,
   Image as ImageIcon,
   Lock,
+  ShieldCheck,
   Star,
+  UserX,
   X,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
@@ -18,26 +20,79 @@ interface SeekerProfileViewProps {
   /** Shows primary star badge on Row 1 when true */
   isPrimary?: boolean;
   /**
-   * When true, renders ONLY Row 1 initially (used for Sent Interest, Saved Matches,
-   * and Contacted lists). Clicking Row 1 toggles the full 4-row Profile View + footer.
+   * When true, renders ONLY Row 1 initially (used for compact lists).
+   * Clicking Row 1 toggles the full 4-row Profile View + footer.
    */
   collapsedToIdentity?: boolean;
   defaultIdentityExpanded?: boolean;
   onIdentityToggle?: (expanded: boolean) => void;
+  /**
+   * When provided, clicking the profile name opens the shared Profile View modal
+   * instead of toggling inline expansion.
+   */
+  onNameClick?: (profile: CandidateProfileCardDto) => void;
+  /**
+   * Rendering mode:
+   * - "card": compact 4-row listing card (default)
+   * - "modal": full Profile View inside modal with individually expandable bio-data sections
+   */
+  variant?: "card" | "modal";
+  /** Optionally hide inline Row 3 details on compact cards when a modal displays full bio-data */
+  hideInlineDetails?: boolean;
   /** Row 4 contextual action controls */
   actions?: React.ReactNode;
   /** Optional content rendered directly below Row 4 when expanded (e.g. AllianceActivityPanel) */
   expandedFooter?: React.ReactNode;
   showProfileTypeBadge?: boolean;
+  showStatusBadge?: boolean;
+  showLinkageBadge?: boolean;
   testId?: string;
 }
 
+function ExpandableBioSection({
+  title,
+  count,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  count: number;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={styles.bioAccordion}>
+      <button
+        type="button"
+        className={styles.bioAccordionToggle}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className={styles.detailsToggleLeft}>
+          {open ? (
+            <ChevronDown size={15} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={15} aria-hidden="true" />
+          )}
+          <span className={styles.detailsSectionTitle}>{title}</span>
+        </span>
+        <span className={styles.detailsCountBadge}>
+          {count} item{count === 1 ? "" : "s"}
+        </span>
+      </button>
+      {open && <div className={styles.bioAccordionBody}>{children}</div>}
+    </div>
+  );
+}
+
 /**
- * Shared 4-row Candidate Profile View reused across My Profile and all five Matches sections.
+ * Shared 4-row Candidate Profile View reused across My Profile, all Matches / Contacted /
+ * Saved / Hidden listings, and the shared Profile View modal.
  *
- * Row 1 — Candidate Identity (70% Full Name | 30% Birth YYYY-Mmm, hidden horizontal scroll)
- * Row 2 — Photos (horizontal scroll, no auto-scroll, image-only lightbox preview)
- * Row 3 — More Details (expandable dropdown, collapsed by default)
+ * Row 1 — Candidate Identity (Full Name, Bride/Groom label, Birth YYYY-Mmm, status badges)
+ * Row 2 — Photos (horizontal scroll, original aspect ratio, click to preview larger)
+ * Row 3 — Bio-Data (expandable dropdown / sections, contact details subject to authorization)
  * Row 4 — Contextual Actions
  */
 export function SeekerProfileView({
@@ -46,9 +101,14 @@ export function SeekerProfileView({
   collapsedToIdentity = false,
   defaultIdentityExpanded = false,
   onIdentityToggle,
+  onNameClick,
+  variant = "card",
+  hideInlineDetails = false,
   actions,
   expandedFooter,
   showProfileTypeBadge = false,
+  showStatusBadge = false,
+  showLinkageBadge = false,
   testId,
 }: SeekerProfileViewProps) {
   const [identityExpanded, setIdentityExpanded] = useState(
@@ -61,13 +121,18 @@ export function SeekerProfileView({
   useEffect(() => {
     if (!activePhoto) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setActivePhoto(null);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setActivePhoto(null);
+      }
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [activePhoto]);
 
-  const showFullCard = !collapsedToIdentity || identityExpanded;
+  const isModal = variant === "modal";
+  const showFullCard = isModal || !collapsedToIdentity || identityExpanded;
 
   const extraCount =
     profile.candidateDetails.length +
@@ -82,16 +147,64 @@ export function SeekerProfileView({
     onIdentityToggle?.(next);
   };
 
+  const statusLabel =
+    profile.status === "VERIFIED"
+      ? "Verified"
+      : profile.status === "IGNORED"
+        ? "Ignored"
+        : "Pending";
+
+  const statusClass =
+    profile.status === "VERIFIED"
+      ? styles.statusVerified
+      : profile.status === "IGNORED"
+        ? styles.statusIgnored
+        : styles.statusPending;
+
+  const nameElement = onNameClick ? (
+    <button
+      type="button"
+      className={styles.fullNameButton}
+      data-testid="profile-name-trigger"
+      onClick={(e) => {
+        e.stopPropagation();
+        onNameClick(profile);
+      }}
+    >
+      {profile.fullName}
+    </button>
+  ) : (
+    <span className={styles.fullName}>{profile.fullName}</span>
+  );
+
   const identityInner = (
     <div
       className={`${styles.identityRow} ${!showFullCard ? styles.identityRowCompactOnly : ""}`}
       data-testid="profile-view-row-identity"
     >
       <div className={styles.nameCol} data-testid="profile-view-name-col">
-        <span className={styles.fullName}>{profile.fullName}</span>
+        {nameElement}
         {showProfileTypeBadge && (
           <span className={styles.profileTypeChip}>{profile.candidateIdentity}</span>
         )}
+        {showStatusBadge && (
+          <span className={`${styles.statusBadge} ${statusClass}`} data-testid="profile-status-badge">
+            {statusLabel}
+          </span>
+        )}
+        {showLinkageBadge &&
+          typeof profile.hasLinkedAccount === "boolean" &&
+          (profile.hasLinkedAccount ? (
+            <span className={styles.linkedBadge} data-testid="profile-linked-badge">
+              <ShieldCheck size={11} aria-hidden="true" />
+              Linked
+            </span>
+          ) : (
+            <span className={styles.unlinkedBadge} data-testid="profile-unlinked-badge">
+              <UserX size={11} aria-hidden="true" />
+              Unlinked
+            </span>
+          ))}
         {isPrimary && (
           <span className={styles.primaryBadge} data-testid="primary-profile-badge">
             <Star size={11} aria-hidden="true" />
@@ -110,7 +223,7 @@ export function SeekerProfileView({
         <span className={styles.birthText}>
           {profile.birthYearMonthDisplay || "—"}
         </span>
-        {collapsedToIdentity && (
+        {collapsedToIdentity && !onNameClick && (
           <span className={styles.compactChevron} aria-hidden="true">
             {identityExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
@@ -119,14 +232,82 @@ export function SeekerProfileView({
     </div>
   );
 
+  const renderCandidateDetailsContent = () => (
+    <dl className={styles.detailsList}>
+      {profile.candidateDetails.map((row) => (
+        <div key={row.id} className={styles.detailItemRow}>
+          <dt className={styles.detailLabel}>{row.label}</dt>
+          <dd className={styles.detailValue}>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+
+  const renderEmploymentContent = () =>
+    profile.employment.map((emp) => (
+      <div key={emp.id} className={styles.structuredCard}>
+        <span className={styles.structuredCardTitle}>{emp.designation}</span>
+        {(emp.employer || emp.location) && (
+          <span className={styles.structuredCardMeta}>
+            {[emp.employer, emp.location].filter(Boolean).join(", ")}
+          </span>
+        )}
+        {(emp.duration || emp.experienceYears) && (
+          <span className={styles.structuredCardMeta}>
+            {emp.duration || emp.experienceYears}
+          </span>
+        )}
+      </div>
+    ));
+
+  const renderEducationContent = () =>
+    profile.education.map((edu) => (
+      <div key={edu.id} className={styles.structuredCard}>
+        <span className={styles.structuredCardTitle}>
+          {edu.qualification}
+          {edu.specialization ? ` — ${edu.specialization}` : ""}
+        </span>
+        {(edu.institution || edu.graduationYear) && (
+          <span className={styles.structuredCardMeta}>
+            {[edu.institution, edu.graduationYear].filter(Boolean).join(" • ")}
+          </span>
+        )}
+      </div>
+    ));
+
+  const renderFamilyContent = () => (
+    <dl className={styles.detailsList}>
+      {profile.familyDetails.map((row) => (
+        <div key={row.id} className={styles.detailItemRow}>
+          <dt className={styles.detailLabel}>{row.label}</dt>
+          <dd className={styles.detailValue}>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+
+  const renderContactContent = () => (
+    <dl className={styles.detailsList}>
+      {profile.contactDetails.map((row) => (
+        <div key={row.id} className={styles.detailItemRow}>
+          <dt className={styles.detailLabel}>{row.label}</dt>
+          <dd className={styles.detailValue}>
+            <span>{row.value}</span>
+            <ContactActionLinks value={row.value} label={row.label} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+
   return (
     <article
-      className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""}`}
+      className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""} ${isModal ? styles.cardModal : ""}`}
       data-testid={testId || `profile-view-${profile.profileId}`}
       aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
     >
       {/* ROW 1 — Candidate Identity */}
-      {collapsedToIdentity ? (
+      {collapsedToIdentity && !onNameClick && !isModal ? (
         <button
           type="button"
           className={styles.identityRowButton}
@@ -142,7 +323,7 @@ export function SeekerProfileView({
 
       {showFullCard && (
         <>
-          {/* ROW 2 — Photos (horizontal scrolling, no automatic scrolling) */}
+          {/* ROW 2 — Photos (horizontal scrolling, original aspect ratio, click for preview) */}
           <div className={styles.photosRow} data-testid="profile-view-row-photos">
             {profile.photos.length === 0 ? (
               <div className={styles.photoEmptyState}>
@@ -161,8 +342,11 @@ export function SeekerProfileView({
                     <button
                       key={photo.fileId}
                       type="button"
-                      className={styles.photoThumbButton}
-                      onClick={() => setActivePhoto(photo)}
+                      className={`${styles.photoThumbButton} ${isModal ? styles.photoThumbModal : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActivePhoto(photo);
+                      }}
                       aria-label={`View photo ${photo.originalFileName}`}
                     >
                       {failed ? (
@@ -188,144 +372,161 @@ export function SeekerProfileView({
             )}
           </div>
 
-          {/* ROW 3 — More Details (collapsed by default) */}
-          <div className={styles.detailsRow} data-testid="profile-view-row-details">
-            <button
-              type="button"
-              className={styles.detailsToggle}
-              aria-expanded={moreDetailsOpen}
-              aria-controls={`more-details-${profile.profileId}`}
-              onClick={() => setMoreDetailsOpen((prev) => !prev)}
-            >
-              <span className={styles.detailsToggleLeft}>
-                {moreDetailsOpen ? (
-                  <ChevronDown size={16} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={16} aria-hidden="true" />
-                )}
-                <span>More Details</span>
-              </span>
-              <span className={styles.detailsCountBadge}>
-                {extraCount > 0 ? `${extraCount} item${extraCount === 1 ? "" : "s"}` : "None"}
-              </span>
-            </button>
+          {/* ROW 3 — Bio-Data (expandable sections in modal; More Details dropdown on cards) */}
+          {!hideInlineDetails && (
+            <div className={styles.detailsRow} data-testid="profile-view-row-details">
+              {isModal ? (
+                <div className={styles.modalBioStack} data-testid="profile-view-details-panel">
+                  {extraCount === 0 ? (
+                    <p className={styles.noDetailsNote}>
+                      No additional biodata details have been added yet.
+                    </p>
+                  ) : (
+                    <>
+                      {profile.candidateDetails.length > 0 && (
+                        <ExpandableBioSection
+                          title="Candidate Details"
+                          count={profile.candidateDetails.length}
+                          defaultOpen={true}
+                        >
+                          {renderCandidateDetailsContent()}
+                        </ExpandableBioSection>
+                      )}
+                      {profile.employment.length > 0 && (
+                        <ExpandableBioSection
+                          title="Employment Details"
+                          count={profile.employment.length}
+                          defaultOpen={false}
+                        >
+                          {renderEmploymentContent()}
+                        </ExpandableBioSection>
+                      )}
+                      {profile.education.length > 0 && (
+                        <ExpandableBioSection
+                          title="Education Details"
+                          count={profile.education.length}
+                          defaultOpen={false}
+                        >
+                          {renderEducationContent()}
+                        </ExpandableBioSection>
+                      )}
+                      {profile.familyDetails.length > 0 && (
+                        <ExpandableBioSection
+                          title="Family Details"
+                          count={profile.familyDetails.length}
+                          defaultOpen={false}
+                        >
+                          {renderFamilyContent()}
+                        </ExpandableBioSection>
+                      )}
+                      {profile.contactDetailsVisible && profile.contactDetails.length > 0 && (
+                        <ExpandableBioSection
+                          title="Contact Details"
+                          count={profile.contactDetails.length}
+                          defaultOpen={true}
+                        >
+                          {renderContactContent()}
+                        </ExpandableBioSection>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={styles.detailsToggle}
+                    aria-expanded={moreDetailsOpen}
+                    aria-controls={`more-details-${profile.profileId}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMoreDetailsOpen((prev) => !prev);
+                    }}
+                  >
+                    <span className={styles.detailsToggleLeft}>
+                      {moreDetailsOpen ? (
+                        <ChevronDown size={16} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={16} aria-hidden="true" />
+                      )}
+                      <span>More Details</span>
+                    </span>
+                    <span className={styles.detailsCountBadge}>
+                      {extraCount > 0 ? `${extraCount} item${extraCount === 1 ? "" : "s"}` : "None"}
+                    </span>
+                  </button>
 
-            {moreDetailsOpen && (
-              <div
-                id={`more-details-${profile.profileId}`}
-                className={styles.detailsPanel}
-                data-testid="profile-view-details-panel"
-              >
-                {extraCount === 0 ? (
-                  <p className={styles.noDetailsNote}>
-                    No additional biodata details have been added yet.
-                  </p>
-                ) : (
-                  <>
-                    {profile.candidateDetails.length > 0 && (
-                      <div className={styles.detailsSection}>
-                        <h4 className={styles.detailsSectionTitle}>Personal Details</h4>
-                        <dl className={styles.detailsList}>
-                          {profile.candidateDetails.map((row) => (
-                            <div key={row.id} className={styles.detailItemRow}>
-                              <dt className={styles.detailLabel}>{row.label}</dt>
-                              <dd className={styles.detailValue}>{row.value}</dd>
+                  {moreDetailsOpen && (
+                    <div
+                      id={`more-details-${profile.profileId}`}
+                      className={styles.detailsPanel}
+                      data-testid="profile-view-details-panel"
+                    >
+                      {extraCount === 0 ? (
+                        <p className={styles.noDetailsNote}>
+                          No additional biodata details have been added yet.
+                        </p>
+                      ) : (
+                        <>
+                          {profile.candidateDetails.length > 0 && (
+                            <div className={styles.detailsSection}>
+                              <h4 className={styles.detailsSectionTitle}>Personal Details</h4>
+                              {renderCandidateDetailsContent()}
                             </div>
-                          ))}
-                        </dl>
-                      </div>
-                    )}
+                          )}
 
-                    {profile.employment.length > 0 && (
-                      <div className={styles.detailsSection}>
-                        <h4 className={styles.detailsSectionTitle}>Employment</h4>
-                        {profile.employment.map((emp) => (
-                          <div key={emp.id} className={styles.structuredCard}>
-                            <span className={styles.structuredCardTitle}>
-                              {emp.designation}
-                            </span>
-                            {(emp.employer || emp.location) && (
-                              <span className={styles.structuredCardMeta}>
-                                {[emp.employer, emp.location].filter(Boolean).join(", ")}
-                              </span>
-                            )}
-                            {(emp.duration || emp.experienceYears) && (
-                              <span className={styles.structuredCardMeta}>
-                                {emp.duration || emp.experienceYears}
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {profile.education.length > 0 && (
-                      <div className={styles.detailsSection}>
-                        <h4 className={styles.detailsSectionTitle}>Education</h4>
-                        {profile.education.map((edu) => (
-                          <div key={edu.id} className={styles.structuredCard}>
-                            <span className={styles.structuredCardTitle}>
-                              {edu.qualification}
-                              {edu.specialization ? ` — ${edu.specialization}` : ""}
-                            </span>
-                            {(edu.institution || edu.graduationYear) && (
-                              <span className={styles.structuredCardMeta}>
-                                {[edu.institution, edu.graduationYear]
-                                  .filter(Boolean)
-                                  .join(" • ")}
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {profile.familyDetails.length > 0 && (
-                      <div className={styles.detailsSection}>
-                        <h4 className={styles.detailsSectionTitle}>Family Details</h4>
-                        <dl className={styles.detailsList}>
-                          {profile.familyDetails.map((row) => (
-                            <div key={row.id} className={styles.detailItemRow}>
-                              <dt className={styles.detailLabel}>{row.label}</dt>
-                              <dd className={styles.detailValue}>{row.value}</dd>
+                          {profile.employment.length > 0 && (
+                            <div className={styles.detailsSection}>
+                              <h4 className={styles.detailsSectionTitle}>Employment</h4>
+                              {renderEmploymentContent()}
                             </div>
-                          ))}
-                        </dl>
-                      </div>
-                    )}
+                          )}
 
-                    {profile.contactDetailsVisible && profile.contactDetails.length > 0 && (
-                      <div className={styles.detailsSection}>
-                        <h4 className={styles.detailsSectionTitle}>Contact Details</h4>
-                        <dl className={styles.detailsList}>
-                          {profile.contactDetails.map((row) => (
-                            <div key={row.id} className={styles.detailItemRow}>
-                              <dt className={styles.detailLabel}>{row.label}</dt>
-                              <dd className={styles.detailValue}>
-                                <span>{row.value}</span>
-                                <ContactActionLinks value={row.value} label={row.label} />
-                              </dd>
+                          {profile.education.length > 0 && (
+                            <div className={styles.detailsSection}>
+                              <h4 className={styles.detailsSectionTitle}>Education</h4>
+                              {renderEducationContent()}
                             </div>
-                          ))}
-                        </dl>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+                          )}
+
+                          {profile.familyDetails.length > 0 && (
+                            <div className={styles.detailsSection}>
+                              <h4 className={styles.detailsSectionTitle}>Family Details</h4>
+                              {renderFamilyContent()}
+                            </div>
+                          )}
+
+                          {profile.contactDetailsVisible && profile.contactDetails.length > 0 && (
+                            <div className={styles.detailsSection}>
+                              <h4 className={styles.detailsSectionTitle}>Contact Details</h4>
+                              {renderContactContent()}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {/* ROW 4 — Contextual Actions */}
           {actions && (
-            <div className={styles.actionsRow} data-testid="profile-view-row-actions">
+            <div
+              className={styles.actionsRow}
+              data-testid="profile-view-row-actions"
+              onClick={(e) => e.stopPropagation()}
+            >
               {actions}
             </div>
           )}
 
           {/* Optional expanded activity/comments slot (kept below Row 4) */}
           {expandedFooter && (
-            <div className={styles.expandedFooter}>{expandedFooter}</div>
+            <div className={styles.expandedFooter} onClick={(e) => e.stopPropagation()}>
+              {expandedFooter}
+            </div>
           )}
         </>
       )}
@@ -336,7 +537,10 @@ export function SeekerProfileView({
           role="dialog"
           aria-modal="true"
           aria-label={`Photo preview: ${activePhoto.originalFileName}`}
-          onClick={() => setActivePhoto(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePhoto(null);
+          }}
         >
           <div className={styles.lightboxDialog} onClick={(e) => e.stopPropagation()}>
             <div className={styles.lightboxHeader}>
@@ -344,7 +548,10 @@ export function SeekerProfileView({
               <button
                 type="button"
                 className={styles.lightboxCloseBtn}
-                onClick={() => setActivePhoto(null)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActivePhoto(null);
+                }}
                 aria-label="Close photo preview"
               >
                 <X size={15} aria-hidden="true" />
