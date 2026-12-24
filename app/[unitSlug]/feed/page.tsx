@@ -47,6 +47,7 @@ export default async function UnitFeedPage({
 
   return (
     <PublicFeedClient
+      unitSlug={unit.slug}
       unitDisplayName={unit.displayName}
       apiBasePath={`/api/units/${encodeURIComponent(unit.slug)}`}
     />

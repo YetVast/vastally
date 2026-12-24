@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
@@ -18,17 +19,22 @@ import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
 import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
+import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { issueCsrfToken } from "@/lib/auth/csrf";
 import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
-import { resolveUnitById, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
+import { resolveDefaultLegacyUnit, resolveUnitById, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { allianceService } from "@/services/alliance.service";
+import {
+  getSharedProfileForViewer,
+  getSharedProfileMetadata,
+} from "@/services/shared-profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { seekerService } from "@/services/seeker.service";
 import { submissionService } from "@/services/submission.service";
@@ -1276,6 +1282,7 @@ export async function renderUnitMyProfilePage(options: {
 
   return (
     <MyProfilesClient
+      unitSlug={unit.slug}
       unitDisplayName={unit.displayName}
       apiBasePath={paths.apiBasePath}
       addProfileHref={paths.addProfileHref}
@@ -1350,6 +1357,7 @@ export async function renderUnitMatchesPage(options: {
 
   return (
     <MatchesClient
+      unitSlug={unit.slug}
       unitDisplayName={unit.displayName}
       apiBasePath={paths.apiBasePath}
       matchesBasePath={paths.matchesHref}
@@ -1482,4 +1490,244 @@ export async function loadActiveUnitLayoutData(unitSlug: string): Promise<{
     crossUnitBlocked,
     unitAdminUnauthorized,
   };
+}
+
+function safeDecodeRouteSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw.trim();
+  }
+}
+
+function renderSharedProfileAccessDeniedCard(returnHref: string, isNotFound = false) {
+  return (
+    <div
+      style={{
+        maxWidth: "560px",
+        margin: "4rem auto",
+        backgroundColor: "var(--card)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-xl)",
+        padding: "2.5rem 2rem",
+        textAlign: "center",
+        boxShadow: "var(--shadow-sm)",
+      }}
+      role="alert"
+      data-testid={isNotFound ? "shared-profile-not-found" : "shared-profile-access-denied"}
+    >
+      <div
+        style={{
+          width: "56px",
+          height: "56px",
+          borderRadius: "50%",
+          backgroundColor: "rgba(198, 40, 40, 0.12)",
+          color: "var(--destructive)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          margin: "0 auto 1rem auto",
+        }}
+      >
+        {isNotFound ? <FileQuestion size={28} /> : <ShieldAlert size={28} />}
+      </div>
+      <h1 style={{ fontSize: "1.4rem", fontWeight: 700, margin: "0 0 0.5rem 0" }}>
+        {isNotFound ? "Profile Not Found" : "Access Denied"}
+      </h1>
+      <p
+        style={{
+          color: "var(--muted-foreground)",
+          fontSize: "0.94rem",
+          lineHeight: 1.6,
+          margin: "0 0 1.5rem 0",
+        }}
+      >
+        {isNotFound
+          ? "This shared profile link is no longer available."
+          : "You do not have permission to view this profile."}
+      </p>
+      <Link
+        href={returnHref}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "0.65rem 1.25rem",
+          backgroundColor: "var(--primary)",
+          color: "var(--primary-foreground)",
+          borderRadius: "var(--radius-md)",
+          fontSize: "0.9rem",
+          fontWeight: 600,
+          textDecoration: "none",
+        }}
+      >
+        Return
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * Generates server-verified metadata for `/[unitSlug]/profile/[profileId]`.
+ * Private profiles strictly enforce author-only authorization before returning any metadata.
+ */
+export async function buildSharedProfilePageMetadata(options: {
+  unitSlug: string | null;
+  profileId: string;
+  isLegacyDefault?: boolean;
+}): Promise<Metadata> {
+  const generic: Metadata = {
+    title: "Shared Profile — Vivaha Maha Vedika",
+    description: "Sign in to view this profile.",
+    robots: { index: false, follow: false, nocache: true },
+    openGraph: {
+      title: "Shared Profile — Vivaha Maha Vedika",
+      description: "Sign in to view this profile.",
+      type: "website",
+    },
+  };
+
+  let unit: UnitRecord | null = null;
+  if (options.isLegacyDefault) {
+    unit = await resolveDefaultLegacyUnit();
+  } else if (options.unitSlug) {
+    unit = await resolveUnitBySlug(options.unitSlug);
+  }
+
+  if (!unit) {
+    return {
+      title: "Profile Unavailable — Vivaha Maha Vedika",
+      description: "This profile is not available.",
+      robots: { index: false, follow: false, nocache: true },
+    };
+  }
+
+  const resolved = await resolveServerAuthContext({ unit });
+  const cleanProfileId = safeDecodeRouteSegment(options.profileId);
+  const meta = await getSharedProfileMetadata(resolved.context, unit, cleanProfileId);
+
+  if (!meta.allowOpenGraphProfile) {
+    return {
+      ...generic,
+      title: meta.title,
+      description: meta.description,
+      openGraph: {
+        title: meta.title,
+        description: meta.description,
+        type: "website",
+      },
+    };
+  }
+
+  return {
+    title: meta.title,
+    description: meta.description,
+    robots: { index: false, follow: false, nocache: meta.nocache },
+    openGraph: {
+      title: meta.title,
+      description: meta.description,
+      type: "profile",
+    },
+  };
+}
+
+/**
+ * Renders the standalone shared profile route `/[unitSlug]/profile/[profileId]`.
+ * Reuses the single shared ProfileViewModal / SeekerProfileView component with zero
+ * Matches list, Contacted list, Saved/Hidden lists, or UnitAdmin dashboard content.
+ */
+export async function renderSharedProfilePage(options: {
+  unitSlug: string | null;
+  profileId: string;
+  isLegacyDefault?: boolean;
+}) {
+  const cleanProfileId = safeDecodeRouteSegment(options.profileId);
+  if (!cleanProfileId) {
+    notFound();
+  }
+
+  const resolved = options.isLegacyDefault
+    ? await resolveServerAuthContext({
+        unit: await resolveDefaultLegacyUnit(),
+      })
+    : await resolveServerAuthContext({ unitSlug: options.unitSlug });
+
+  if (resolved.unitNotFound || !resolved.unit) {
+    notFound();
+  }
+
+  const unit = resolved.unit;
+  const paths = buildUnitPaths(unit, options.isLegacyDefault ? null : unit.slug);
+  const sharedPath = `/${encodeURIComponent(unit.slug)}/profile/${encodeURIComponent(cleanProfileId)}`;
+  const ctx = resolved.context;
+
+  // Case B: Unauthenticated visitor — redirect to Yet Vast Auth login preserving the shared profile URL.
+  if (!ctx) {
+    let returnTo = sharedPath;
+    const persistedUnit = await resolveUnitBySlug(unit.slug);
+    if (persistedUnit) {
+      returnTo = `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter?next=${encodeURIComponent(sharedPath)}`;
+    }
+    redirect(`/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`);
+  }
+
+  if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {
+    return renderUnitUnavailableCard(unit);
+  }
+
+  // Revalidate Seeker unit context when not UnitAdmin/VMVAdmin (preserves sharedPath on return).
+  if (!options.isLegacyDefault || (await resolveUnitBySlug(unit.slug))) {
+    const guard = await evaluateSeekerUnitPageGuard({
+      ctx,
+      unit,
+      paths: { ...paths, isLegacyRoute: false },
+      currentPath: sharedPath,
+    });
+    if (!guard.ok) {
+      return guard.node;
+    }
+  } else {
+    const guard = await evaluateSeekerUnitPageGuard({
+      ctx,
+      unit,
+      paths,
+      currentPath: sharedPath,
+    });
+    if (!guard.ok) {
+      return guard.node;
+    }
+  }
+
+  const returnHref =
+    ctx.unitRole === "UNIT_ADMIN"
+      ? paths.adminDashboardHref
+      : `${paths.matchesHref}?tab=open`;
+
+  const result = await getSharedProfileForViewer(ctx, unit, cleanProfileId);
+  if (!result.ok) {
+    if (result.reason === "UNIT_UNAVAILABLE") {
+      return renderUnitUnavailableCard(unit);
+    }
+    if (result.reason === "UNAUTHENTICATED") {
+      redirect(`/api/auth/signin?returnTo=${encodeURIComponent(sharedPath)}`);
+    }
+    return renderSharedProfileAccessDeniedCard(returnHref, result.reason === "NOT_FOUND");
+  }
+
+  return (
+    <SharedProfileClient
+      initialProfile={result.profile}
+      initialAlliance={result.alliance}
+      viewerRole={result.viewerRole}
+      isPrivateProfile={result.isPrivateProfile}
+      canEdit={result.canEdit}
+      editHref={result.editHref}
+      actorProfileId={result.actorProfileId}
+      apiBasePath={paths.apiBasePath}
+      returnHref={returnHref}
+      shareUnit={{ unitSlug: unit.slug, unitDisplayName: unit.displayName }}
+      actionCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-action")}
+      commentCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-comment")}
+    />
+  );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
+import type { ShareUnitContext } from "@/lib/seeker/share";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import { SeekerProfileView } from "./SeekerProfileView";
 import styles from "./ProfileViewModal.module.css";
@@ -17,6 +18,10 @@ interface ProfileViewModalProps {
   showContactOption?: boolean;
   onContactOptionClick?: () => void;
   contactSectionAction?: React.ReactNode;
+  /** Show the Share button at the extreme right of the Options Row (defaults to true when shareUnit or onShareClick is provided). */
+  showShareOption?: boolean;
+  shareUnit?: ShareUnitContext | null;
+  onShareClick?: (profile: CandidateProfileCardDto) => void;
   /** Show the expandable Private Notes and Activity section (defaults to true when notes content is supplied). */
   showNotesSection?: boolean;
   /** Expandable Private Notes & Activity timeline body (without composer when notesFooter is supplied). */
@@ -36,10 +41,12 @@ interface ProfileViewModalProps {
 }
 
 /**
- * SINGLE shared Profile View modal for the entire VMV platform (Seeker, UnitAdmin, and Public views).
+ * SINGLE shared Profile View modal for the entire VMV platform (Seeker, UnitAdmin, Shared, and Public views).
  *
- * - Standardized 80dvh height with ~10% vertical spacing above & below, respecting mobile safe areas.
- * - Adjusts dynamically when the mobile virtual keyboard shrinks `visualViewport`.
+ * - Conditional dimensions based on photo availability:
+ *   - No photos: min-height 60dvh, ~10dvh gap above, remaining vertical space below.
+ *   - With photos: min-height 85dvh, ~5dvh gap above and ~10dvh gap below, 500px min photo section.
+ * - Respects mobile safe areas and adjusts dynamically when `visualViewport` shrinks (virtual keyboard).
  * - Fixed identity header at top (single Close X button at extreme right).
  * - Independently scrollable body between header and optional static notes footer.
  * - Prevents background page scrolling while open.
@@ -52,6 +59,9 @@ export function ProfileViewModal({
   showContactOption,
   onContactOptionClick,
   contactSectionAction,
+  showShareOption,
+  shareUnit,
+  onShareClick,
   showNotesSection,
   expandedFooter,
   notesFooter,
@@ -95,6 +105,7 @@ export function ProfileViewModal({
 
   if (!profile) return null;
 
+  const hasPhotos = profile.photos.length > 0;
   const resolvedShowContactOption =
     showContactOption !== undefined ? showContactOption : viewerRole === "SEEKER";
   const resolvedShowNotesSection =
@@ -107,22 +118,28 @@ export function ProfileViewModal({
     visualHeight !== null
       ? {
           height: `${Math.max(240, Math.round(visualHeight * 0.9))}px`,
+          minHeight: `${Math.max(200, Math.round(visualHeight * 0.6))}px`,
           maxHeight: `${Math.max(240, visualHeight - 16)}px`,
         }
       : undefined;
 
   return (
     <div
-      className={styles.backdrop}
+      className={`${styles.backdrop} ${
+        hasPhotos ? styles.backdropWithPhotos : styles.backdropNoPhotos
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={profile.fullName}
       data-testid={testId}
       data-viewer-role={viewerRole}
+      data-has-photos={hasPhotos ? "true" : "false"}
       onClick={onClose}
     >
       <div
-        className={styles.dialog}
+        className={`${styles.dialog} ${
+          hasPhotos ? styles.dialogWithPhotos : styles.dialogNoPhotos
+        }`}
         style={dialogInlineStyle}
         onClick={(e) => e.stopPropagation()}
       >
@@ -136,6 +153,9 @@ export function ProfileViewModal({
           showLinkageBadge={showLinkageBadge}
           defaultContactOpen={defaultContactOpen}
           showContactOption={resolvedShowContactOption}
+          showShareOption={showShareOption}
+          shareUnit={shareUnit}
+          onShareClick={onShareClick}
           showNotesSection={resolvedShowNotesSection}
           forceNotesOpen={forceNotesOpen}
           actions={actions}

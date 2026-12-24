@@ -13,6 +13,7 @@ import type { PublicProfileItem, PublicProfileListResult } from "@/types/profile
 import styles from "@/app/feed/feed.module.css";
 
 interface PublicFeedClientProps {
+  unitSlug?: string;
   unitDisplayName?: string;
   apiBasePath?: string;
 }
@@ -58,10 +59,20 @@ function mapPublicProfileToCardDto(item: PublicProfileItem): CandidateProfileCar
 }
 
 export function PublicFeedClient({
+  unitSlug,
   unitDisplayName = "VMV",
   apiBasePath = "/api",
 }: PublicFeedClientProps) {
   const { showError } = useLoadingOverlay();
+  const resolvedUnitSlug = useMemo(() => {
+    if (unitSlug && unitSlug.trim()) return unitSlug.trim().toLowerCase();
+    const m = apiBasePath.match(/\/api\/units\/([^/]+)/i);
+    return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : "vastalliance";
+  }, [unitSlug, apiBasePath]);
+  const shareUnit = useMemo(
+    () => ({ unitSlug: resolvedUnitSlug, unitDisplayName }),
+    [resolvedUnitSlug, unitDisplayName]
+  );
   const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -149,7 +160,12 @@ export function PublicFeedClient({
       ) : (
         <div className={styles.profilesGrid}>
           {profiles.map((p) => (
-            <div key={p.profileId} className={styles.profileCard}>
+            <div
+              key={p.profileId}
+              className={styles.profileCard}
+              style={{ cursor: "pointer" }}
+              onClick={() => setSelectedProfile(p)}
+            >
               <div className={styles.cardHeader}>
                 <div>
                   <h3 className={styles.candidateName}>{p.name}</h3>
@@ -174,7 +190,10 @@ export function PublicFeedClient({
                 <button
                   type="button"
                   className={styles.viewProfileButton}
-                  onClick={() => setSelectedProfile(p)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedProfile(p);
+                  }}
                 >
                   <Eye size={14} /> View Profile
                 </button>
@@ -216,6 +235,7 @@ export function PublicFeedClient({
         showNotesSection={false}
         showStatusBadge={true}
         showLinkageBadge={false}
+        shareUnit={shareUnit}
         onClose={() => setSelectedProfile(null)}
       />
     </div>

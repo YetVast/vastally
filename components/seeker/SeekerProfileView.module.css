@@ -23,6 +23,15 @@
   box-shadow: 0 0 0 1px var(--brand-border), var(--shadow-sm);
 }
 
+.cardClickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cardClickable:hover {
+  border-color: var(--brand-border);
+}
+
 /* Profile card minimum dimensions (75px identity + 500px photo + 75px options = 650px) */
 .cardWithPhotos {
   min-height: 650px;
@@ -364,14 +373,14 @@
 }
 
 .photosRowModalWithPhotos {
-  height: min(500px, 46dvh);
-  min-height: 240px;
+  min-height: 500px;
+  height: 500px;
 }
 
 .photosRowModalEmpty {
-  min-height: 88px;
+  min-height: 140px;
   height: auto;
-  padding: 0.5rem 0;
+  padding: 1.5rem 1rem;
 }
 
 .carouselCard,
@@ -543,8 +552,8 @@
   font-weight: 500;
   color: var(--muted-foreground);
   width: 100%;
-  min-height: 88px;
-  padding: 1rem;
+  min-height: 140px;
+  padding: 1.25rem 1rem;
 }
 
 /* ROW 3 — OPTIONS ROW (Notes permanently pinned at extreme right across desktop & mobile) */
@@ -622,6 +631,12 @@
   flex: 0 0 auto;
   margin-left: auto;
   align-self: flex-start;
+}
+
+.optionBtnShare {
+  flex: 0 0 auto;
+  margin-left: auto;
+  align-self: center;
 }
 
 .actionsRowCard {
@@ -817,22 +832,22 @@
   background-color: var(--muted);
 }
 
-/* FULL-SCREEN PHOTO PREVIEW — Matches standardized 80dvh modal & 10% vertical spacing */
+/* FULL-SCREEN PHOTO PREVIEW — Matches photo-enabled 85dvh modal (~5dvh top / ~10dvh bottom) */
 .lightboxBackdrop {
   position: fixed;
   inset: 0;
   z-index: 130;
   background-color: rgba(16, 11, 22, 0.9);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   padding:
-    max(10vh, env(safe-area-inset-top))
+    max(5vh, env(safe-area-inset-top))
     max(1rem, env(safe-area-inset-right))
     max(10vh, env(safe-area-inset-bottom))
     max(1rem, env(safe-area-inset-left));
   padding:
-    max(10dvh, env(safe-area-inset-top))
+    max(5dvh, env(safe-area-inset-top))
     max(1rem, env(safe-area-inset-right))
     max(10dvh, env(safe-area-inset-bottom))
     max(1rem, env(safe-area-inset-left));
@@ -842,12 +857,13 @@
 
 .lightboxFullscreen {
   width: min(100%, 780px);
-  height: 80vh;
-  height: 80dvh;
+  min-height: 85vh;
+  min-height: 85dvh;
+  height: 85vh;
+  height: 85dvh;
   max-height: calc(
-    100dvh - max(20dvh, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)))
+    100dvh - max(5dvh, env(safe-area-inset-top)) - max(10dvh, env(safe-area-inset-bottom))
   );
-  min-height: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--card);
@@ -879,7 +895,7 @@
 @media (max-width: 640px) {
   .lightboxBackdrop {
     padding:
-      max(10dvh, env(safe-area-inset-top))
+      max(5dvh, env(safe-area-inset-top))
       max(0.5rem, env(safe-area-inset-right))
       max(10dvh, env(safe-area-inset-bottom))
       max(0.5rem, env(safe-area-inset-left));
@@ -887,14 +903,16 @@
 
   .lightboxFullscreen {
     width: 100%;
-    height: 80vh;
-    height: 80dvh;
+    min-height: 85vh;
+    min-height: 85dvh;
+    height: 85vh;
+    height: 85dvh;
     border-radius: var(--radius-lg);
   }
 
   .photosRowModalWithPhotos {
-    height: min(440px, 42dvh);
-    min-height: 220px;
+    min-height: 500px;
+    height: 500px;
   }
 
   .photosRowCardWithPhotos {

@@ -22,6 +22,7 @@ import type {
 import styles from "./MyProfilesClient.module.css";
 
 interface MyProfilesClientProps {
+  unitSlug?: string;
   unitDisplayName: string;
   apiBasePath: string;
   addProfileHref: string;
@@ -34,6 +35,7 @@ interface MyProfilesClientProps {
 }
 
 export function MyProfilesClient({
+  unitSlug,
   unitDisplayName,
   apiBasePath,
   addProfileHref,
@@ -110,6 +112,13 @@ export function MyProfilesClient({
   };
 
   const activePrimary = profiles.find((p) => p.profileId === primaryProfileId) ?? null;
+  const resolvedUnitSlug =
+    unitSlug?.trim().toLowerCase() ||
+    (() => {
+      const m = apiBasePath.match(/\/api\/units\/([^/]+)/i);
+      return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : "vastalliance";
+    })();
+  const shareUnit = { unitSlug: resolvedUnitSlug, unitDisplayName };
 
   return (
     <div className={styles.container}>
@@ -161,6 +170,7 @@ export function MyProfilesClient({
                 profile={profile}
                 isPrimary={isPrimary}
                 showProfileTypeBadge={true}
+                shareUnit={shareUnit}
                 onNameClick={(p) => setSelectedProfile(p)}
                 actions={
                   <>
@@ -215,6 +225,7 @@ export function MyProfilesClient({
         showNotesSection={false}
         showStatusBadge={true}
         showLinkageBadge={false}
+        shareUnit={shareUnit}
         onClose={() => setSelectedProfile(null)}
         actions={
           selectedProfile ? (

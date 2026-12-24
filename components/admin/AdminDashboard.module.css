@@ -155,8 +155,10 @@
   justify-content: center;
 }
 
-/* Filter & Utility Toolbar */
+/* Filter, Utility & Search Toolbar */
 .toolbar {
+  width: 100%;
+  max-width: 100%;
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -167,6 +169,12 @@
   flex-wrap: wrap;
   gap: 0.65rem;
   min-width: 0;
+  box-sizing: border-box;
+}
+
+.toolbarSearchExpanded {
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .filterAnchor {
@@ -299,6 +307,15 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.toolbarRightExpanded {
+  width: 100%;
+  flex: 1 1 100%;
+  margin-left: 0;
+  flex-wrap: nowrap;
 }
 
 .resultCountPill {
@@ -492,6 +509,7 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  cursor: pointer;
 }
 
 .mobileCardTitleRow {

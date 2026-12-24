@@ -9,6 +9,12 @@
   min-width: 0;
 }
 
+.searchRowInline {
+  width: auto;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
 .searchTriggerBtn {
   display: inline-flex;
   align-items: center;
@@ -56,9 +62,11 @@
   white-space: nowrap;
 }
 
-/* Expanded Search Row: X (left) | Large purple-highlighted input | Search submit (right) */
+/* Expanded Search Row: Red X (left) | Large purple-highlighted input | Search submit (right) */
 .expandedForm {
   width: 100%;
+  max-width: 100%;
+  flex: 1 1 100%;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -69,6 +77,7 @@
   background-color: var(--card);
   box-shadow: 0 0 0 3px rgba(75, 0, 132, 0.18);
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 :global(:root[data-theme="dark"]) .expandedForm {
@@ -84,16 +93,15 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
+  border: 1px solid var(--destructive);
+  background-color: var(--destructive);
+  color: var(--destructive-foreground);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: opacity 0.15s ease;
 }
 
 .closeBtn:hover {
-  border-color: var(--destructive);
-  color: var(--destructive);
+  opacity: 0.9;
 }
 
 .searchInput {

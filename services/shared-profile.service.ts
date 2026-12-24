@@ -1,0 +1,399 @@
+import { getUnitDataPlane, getVmvSeekerStore, isVmvSeekerPersistenceConfigured } from "@/lib/db";
+import {
+  buildPrivateProfileAllianceId,
+  buildUnlinkedTargetAllianceId,
+  isUserParticipantInAlliance,
+  toAllianceViewerDto,
+} from "@/lib/db/alliance-helpers";
+import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import { formatBirthYearMonth, parseBirthYearMonth } from "@/lib/seeker/match-filters";
+import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { mapLegacyProfileToCardDto } from "@/services/admin-profiles.service";
+import { allianceService, toCandidateProfileCardDto } from "@/services/alliance.service";
+import { hasAdminPrecedenceForUnit } from "@/services/vmv-seeker.service";
+import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
+import type { SeekerRecord } from "@/types/seeker";
+import type { ServerAuthorizationContext } from "@/types/user";
+import type { UnitRecord } from "@/types/vmv";
+
+export interface SharedProfileMetadataResult {
+  title: string;
+  description: string;
+  allowOpenGraphProfile: boolean;
+  nocache: boolean;
+}
+
+export type SharedProfileResolution =
+  | {
+      ok: true;
+      profile: CandidateProfileCardDto;
+      alliance: AllianceViewerDto | null;
+      viewerRole: "SEEKER" | "UNIT_ADMIN";
+      isOwner: boolean;
+      isPrivateProfile: boolean;
+      canEdit: boolean;
+      editHref: string | null;
+      actorProfileId: string | null;
+      sourceCollection: "seekers" | "profiles";
+    }
+  | {
+      ok: false;
+      reason: "UNAUTHENTICATED" | "UNIT_UNAVAILABLE" | "ACCESS_DENIED" | "NOT_FOUND";
+    };
+
+function isOwnedSeeker(
+  record: SeekerRecord,
+  userId: string,
+  email: string | null
+): boolean {
+  if (record.ownerUserId) {
+    return record.ownerUserId === userId;
+  }
+  if (record.ownerEmail && email) {
+    return record.ownerEmail.trim().toLowerCase() === email.trim().toLowerCase();
+  }
+  return false;
+}
+
+function isStrictPrivateAuthor(
+  record: SeekerRecord,
+  ctx: ServerAuthorizationContext | null
+): boolean {
+  if (!ctx || !ctx.session.isValid || !ctx.userId) return false;
+  return Boolean(record.ownerUserId && record.ownerUserId === ctx.userId);
+}
+
+function hasUsableContactDetails(record: SeekerRecord): boolean {
+  const sections = normalizeBiodataSections(record.biodata);
+  return sections.contactDetails.some(
+    (c) => c.label.trim().length > 0 && c.value.trim().length > 0
+  );
+}
+
+const GENERIC_PRIVATE_OR_RESTRICTED_METADATA: SharedProfileMetadataResult = {
+  title: "Shared Profile — Vivaha Maha Vedika",
+  description: "Sign in to view this profile.",
+  allowOpenGraphProfile: false,
+  nocache: true,
+};
+
+const GENERIC_UNAVAILABLE_METADATA: SharedProfileMetadataResult = {
+  title: "Profile Unavailable — Vivaha Maha Vedika",
+  description: "This profile is not available.",
+  allowOpenGraphProfile: false,
+  nocache: true,
+};
+
+/**
+ * Authorizes page / Open Graph metadata generation for `/[unitSlug]/profile/[profileId]`.
+ *
+ * Critical security guarantees:
+ * - For PRIVATE profiles: NEVER exposes name, DOB, unit name, photos, or existence to
+ *   unauthenticated visitors, social crawlers, other Seekers, UnitAdmins, or VMVAdmins.
+ *   Only the verified author (`ownerUserId === ctx.userId`) receives profile metadata.
+ * - For non-private active profiles: exposes strictly Profile Name, DOB (YYYY-MMM), and
+ *   Unit Name (never contact info, biodata details, photos requiring auth, or owner IDs).
+ */
+export async function getSharedProfileMetadata(
+  ctx: ServerAuthorizationContext | null,
+  unit: UnitRecord,
+  profileId: string
+): Promise<SharedProfileMetadataResult> {
+  const cleanId = (profileId || "").trim();
+  if (!cleanId) return GENERIC_UNAVAILABLE_METADATA;
+
+  if (unit.status !== "ACTIVE" && ctx?.platformRole !== "VMV_ADMIN") {
+    return GENERIC_UNAVAILABLE_METADATA;
+  }
+
+  const dataPlane = getUnitDataPlane(unit);
+  const seeker = await dataPlane.seekers.getSeekerById(cleanId);
+
+  if (seeker) {
+    if (seeker.isDeleted || (seeker.unitId && seeker.unitId !== unit.unitId)) {
+      return GENERIC_UNAVAILABLE_METADATA;
+    }
+
+    // PRIVATE profile: strict author-only rule before returning ANY metadata!
+    if (isPrivateSeekerProfile(seeker)) {
+      if (!isStrictPrivateAuthor(seeker, ctx)) {
+        return GENERIC_PRIVATE_OR_RESTRICTED_METADATA;
+      }
+      const birthYm = formatBirthYearMonth(seeker.dateOfBirth);
+      return {
+        title: seeker.fullName,
+        description: birthYm ? `${birthYm} · ${unit.displayName}` : unit.displayName,
+        allowOpenGraphProfile: false,
+        nocache: true,
+      };
+    }
+
+    // Ignored/deactivated non-private profiles only expose metadata to owner or assigned UnitAdmin
+    if (seeker.status === "IGNORED") {
+      const canSeeIgnored =
+        ctx &&
+        ctx.session.isValid &&
+        (isOwnedSeeker(seeker, ctx.userId, ctx.user.email) ||
+          hasAdminPrecedenceForUnit(ctx, unit));
+      if (!canSeeIgnored) {
+        return GENERIC_UNAVAILABLE_METADATA;
+      }
+    }
+
+    const birthYm = formatBirthYearMonth(seeker.dateOfBirth);
+    return {
+      title: seeker.fullName,
+      description: birthYm ? `${birthYm} · ${unit.displayName}` : unit.displayName,
+      allowOpenGraphProfile: true,
+      nocache: false,
+    };
+  }
+
+  const legacy = await dataPlane.profiles.getProfileById(cleanId);
+  if (!legacy || legacy.isDeleted || legacy.isTestProfile) {
+    return GENERIC_UNAVAILABLE_METADATA;
+  }
+
+  if (legacy.status !== "VERIFIED") {
+    const canSeeNonVerified =
+      ctx &&
+      ctx.session.isValid &&
+      ((legacy.createdByUserId && legacy.createdByUserId === ctx.userId) ||
+        hasAdminPrecedenceForUnit(ctx, unit));
+    if (!canSeeNonVerified) {
+      return GENERIC_UNAVAILABLE_METADATA;
+    }
+  }
+
+  const dobRow = (legacy.details || []).find((d) =>
+    /date\s*of\s*birth|birth\s*date/i.test(d.label)
+  );
+  const parsedYm = parseBirthYearMonth(dobRow?.value);
+  return {
+    title: legacy.name,
+    description: parsedYm ? `${parsedYm.display} · ${unit.displayName}` : unit.displayName,
+    allowOpenGraphProfile: legacy.status === "VERIFIED",
+    nocache: legacy.status !== "VERIFIED",
+  };
+}
+
+/**
+ * Authorizes read-only access to a shared profile for `/[unitSlug]/profile/[profileId]`.
+ * Never mutates profile visibility, status, or Alliance state.
+ *
+ * Security invariants:
+ * - Unauthenticated callers receive `{ ok: false, reason: "UNAUTHENTICATED" }`.
+ * - Unassigned UnitAdmins receive `{ ok: false, reason: "ACCESS_DENIED" }`.
+ * - PRIVATE profiles (`visibility === "PRIVATE"` / `PRIVATE_PROFILE_BY_USER` / `status === "PRIVATE"`):
+ *   STRICTLY ONLY `ownerUserId === ctx.userId` may view. No email fallback, no UnitAdmin bypass,
+ *   no VMVAdmin bypass. Zero profile data returned on denial.
+ * - Non-private Seeker profiles: allowed for owner, assigned UnitAdmin/VMVAdmin, opposite-type
+ *   primary profile holders in the same unit, or existing Alliance participants (including hidden).
+ *   `IGNORED` profiles are restricted to owner and assigned UnitAdmin/VMVAdmin.
+ */
+export async function getSharedProfileForViewer(
+  ctx: ServerAuthorizationContext | null,
+  unit: UnitRecord,
+  profileId: string
+): Promise<SharedProfileResolution> {
+  if (!ctx || !ctx.session.isValid || !ctx.userId) {
+    return { ok: false, reason: "UNAUTHENTICATED" };
+  }
+
+  if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {
+    return { ok: false, reason: "UNIT_UNAVAILABLE" };
+  }
+
+  // Block unassigned UnitAdmins from accessing profiles in another unit
+  if (
+    ctx.platformRole === "UNIT_ADMIN" &&
+    !ctx.assignedUnitIds.includes(unit.unitId)
+  ) {
+    return { ok: false, reason: "ACCESS_DENIED" };
+  }
+
+  const cleanId = (profileId || "").trim();
+  if (!cleanId) {
+    return { ok: false, reason: "NOT_FOUND" };
+  }
+
+  const dataPlane = getUnitDataPlane(unit);
+  const editPrefix = unit.isLegacyDefaultUnit
+    ? "/editBioData"
+    : `/${encodeURIComponent(unit.slug)}/editBioData`;
+
+  const seeker = await dataPlane.seekers.getSeekerById(cleanId);
+  if (seeker) {
+    if (seeker.isDeleted || (seeker.unitId && seeker.unitId !== unit.unitId)) {
+      return { ok: false, reason: "NOT_FOUND" };
+    }
+
+    // CRITICAL: Private profiles are strictly author-only (even UnitAdmins and VMVAdmins are denied).
+    if (isPrivateSeekerProfile(seeker)) {
+      if (!isStrictPrivateAuthor(seeker, ctx)) {
+        return { ok: false, reason: "ACCESS_DENIED" };
+      }
+      const privAllianceId = buildPrivateProfileAllianceId(
+        unit.unitId,
+        ctx.userId,
+        seeker.seekerUniqueId
+      );
+      const privAllianceRaw = await dataPlane.alliances
+        .getAllianceById(privAllianceId)
+        .catch(() => null);
+      const privAllianceDto = privAllianceRaw
+        ? toAllianceViewerDto(privAllianceRaw, ctx.userId, seeker.seekerUniqueId)
+        : null;
+
+      return {
+        ok: true,
+        profile: toCandidateProfileCardDto(seeker, unit, {
+          audience: "owner",
+          isPrimary: false,
+          contactDetailsVisible: true,
+        }),
+        alliance: privAllianceDto,
+        viewerRole: "SEEKER",
+        isOwner: true,
+        isPrivateProfile: true,
+        canEdit: true,
+        editHref: `${editPrefix}/${encodeURIComponent(seeker.seekerUniqueId)}?from=saved`,
+        actorProfileId: seeker.seekerUniqueId,
+        sourceCollection: "seekers",
+      };
+    }
+
+    const isOwner = isOwnedSeeker(seeker, ctx.userId, ctx.user.email);
+    const isAdminHere = hasAdminPrecedenceForUnit(ctx, unit);
+
+    if (isOwner) {
+      return {
+        ok: true,
+        profile: toCandidateProfileCardDto(seeker, unit, {
+          audience: "owner",
+          isPrimary: false,
+          contactDetailsVisible: true,
+        }),
+        alliance: null,
+        viewerRole: "SEEKER",
+        isOwner: true,
+        isPrivateProfile: false,
+        canEdit: true,
+        editHref: `${editPrefix}/${encodeURIComponent(seeker.seekerUniqueId)}`,
+        actorProfileId: seeker.seekerUniqueId,
+        sourceCollection: "seekers",
+      };
+    }
+
+    if (isAdminHere) {
+      return {
+        ok: true,
+        profile: toCandidateProfileCardDto(seeker, unit, {
+          audience: "owner",
+          isPrimary: false,
+          contactDetailsVisible: true,
+        }),
+        alliance: null,
+        viewerRole: "UNIT_ADMIN",
+        isOwner: false,
+        isPrivateProfile: false,
+        canEdit: true,
+        editHref: `${editPrefix}/${encodeURIComponent(seeker.seekerUniqueId)}`,
+        actorProfileId: null,
+        sourceCollection: "seekers",
+      };
+    }
+
+    // External Seeker viewer on a non-private profile
+    if (seeker.status === "IGNORED") {
+      return { ok: false, reason: "ACCESS_DENIED" };
+    }
+
+    const own = await allianceService.getOwnProfilesWithPrimary(ctx, unit);
+    const isOppositeToPrimary = Boolean(
+      own.primaryProfile && own.primaryProfile.profileType !== seeker.profileType
+    );
+
+    let viewerAllianceDto: AllianceViewerDto | null = null;
+    if (own.primaryProfileId) {
+      const pairAl = await dataPlane.alliances
+        .getAllianceByProfilePair(unit.unitId, own.primaryProfileId, seeker.seekerUniqueId)
+        .catch(() => null);
+      if (pairAl && isUserParticipantInAlliance(pairAl, ctx.userId)) {
+        viewerAllianceDto = toAllianceViewerDto(pairAl, ctx.userId, own.primaryProfileId);
+      }
+      if (!viewerAllianceDto) {
+        const unlId = buildUnlinkedTargetAllianceId(
+          unit.unitId,
+          ctx.userId,
+          seeker.seekerUniqueId
+        );
+        const unlAl = await dataPlane.alliances.getAllianceById(unlId).catch(() => null);
+        if (unlAl && unlAl.unitId === unit.unitId && unlAl.senderId === ctx.userId) {
+          viewerAllianceDto = toAllianceViewerDto(unlAl, ctx.userId, own.primaryProfileId);
+        }
+      }
+    }
+
+    if (!isOppositeToPrimary && !viewerAllianceDto) {
+      return { ok: false, reason: "ACCESS_DENIED" };
+    }
+
+    let hasLinkedAccount = false;
+    if (seeker.ownerUserId && isVmvSeekerPersistenceConfigured()) {
+      const reg = await getVmvSeekerStore()
+        .getSeekerByUserAndUnit(seeker.ownerUserId, unit.unitId)
+        .catch(() => null);
+      hasLinkedAccount = Boolean(reg && reg.status === "ACTIVE");
+    }
+
+    const contactDetailsVisible = Boolean(
+      viewerAllianceDto?.contactEnabled || viewerAllianceDto?.contacted
+    );
+
+    return {
+      ok: true,
+      profile: toCandidateProfileCardDto(seeker, unit, {
+        audience: "match",
+        isPrimary: false,
+        contactDetailsVisible,
+        hasLinkedAccount,
+        hasAvailableContactInfo: hasUsableContactDetails(seeker),
+      }),
+      alliance: viewerAllianceDto,
+      viewerRole: "SEEKER",
+      isOwner: false,
+      isPrivateProfile: false,
+      canEdit: false,
+      editHref: null,
+      actorProfileId: own.primaryProfileId,
+      sourceCollection: "seekers",
+    };
+  }
+
+  // Fallback: legacy `profiles` collection
+  const legacy = await dataPlane.profiles.getProfileById(cleanId);
+  if (!legacy || legacy.isDeleted || legacy.isTestProfile) {
+    return { ok: false, reason: "NOT_FOUND" };
+  }
+
+  const isLegacyOwner = Boolean(legacy.createdByUserId && legacy.createdByUserId === ctx.userId);
+  const isAdminHere = hasAdminPrecedenceForUnit(ctx, unit);
+
+  if (legacy.status !== "VERIFIED" && !isLegacyOwner && !isAdminHere) {
+    return { ok: false, reason: "ACCESS_DENIED" };
+  }
+
+  return {
+    ok: true,
+    profile: mapLegacyProfileToCardDto(legacy),
+    alliance: null,
+    viewerRole: isAdminHere ? "UNIT_ADMIN" : "SEEKER",
+    isOwner: isLegacyOwner,
+    isPrivateProfile: false,
+    canEdit: false,
+    editHref: null,
+    actorProfileId: null,
+    sourceCollection: "profiles",
+  };
+}

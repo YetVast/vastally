@@ -15,14 +15,16 @@ interface TabSearchBarProps {
   onExpandedChange?: (expanded: boolean) => void;
   onSubmitSearch: (query: string) => void;
   onClearSearch: () => void;
+  /** When true, renders the collapsed button inline so it shares a horizontal row with Filter controls. */
+  inline?: boolean;
   testIdPrefix?: string;
 }
 
 /**
  * Shared expandable search control used across every Seeker tab and UnitAdmin dashboard.
  *
- * - Collapsed: centered search icon button in the first row.
- * - Expanded: X/Close (extreme left) | large purple-highlighted auto-focused input | Search button (extreme right).
+ * - Collapsed: Search button inline with Filter controls (or centered when standalone).
+ * - Expanded: Red X/Close (extreme left) | full-width purple-highlighted auto-focused input | Search button (extreme right).
  * - Submitting blurs the input to dismiss the mobile keyboard before executing the search.
  */
 export function TabSearchBar({
@@ -34,6 +36,7 @@ export function TabSearchBar({
   onExpandedChange,
   onSubmitSearch,
   onClearSearch,
+  inline = false,
   testIdPrefix = "tab-search",
 }: TabSearchBarProps) {
   const [internalExpanded, setInternalExpanded] = useState(Boolean(activeQuery));
@@ -96,7 +99,12 @@ export function TabSearchBar({
 
   if (!isExpanded) {
     return (
-      <div className={styles.searchRowCollapsed} data-testid={`${testIdPrefix}-collapsed`}>
+      <div
+        className={`${styles.searchRowCollapsed} ${
+          inline ? styles.searchRowInline : ""
+        }`}
+        data-testid={`${testIdPrefix}-collapsed`}
+      >
         <button
           type="button"
           className={`${styles.searchTriggerBtn} ${

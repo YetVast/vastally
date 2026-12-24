@@ -44,6 +44,7 @@ import { SeekerProfileView } from "./SeekerProfileView";
 import styles from "./MatchesClient.module.css";
 
 interface MatchesClientProps {
+  unitSlug?: string;
   unitDisplayName: string;
   apiBasePath: string;
   matchesBasePath: string;
@@ -189,6 +190,7 @@ function notifyNavbarTab(tab: MatchSectionTab) {
 }
 
 export function MatchesClient({
+  unitSlug,
   unitDisplayName,
   apiBasePath,
   matchesBasePath,
@@ -204,6 +206,15 @@ export function MatchesClient({
   const { runWithLoading, showError } = useLoadingOverlay();
   const resolvedEditPrefix =
     editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
+  const resolvedUnitSlug = useMemo(() => {
+    if (unitSlug && unitSlug.trim()) return unitSlug.trim().toLowerCase();
+    const match = matchesBasePath.match(/^\/([^/]+)\/matches(?:\/|$)/i);
+    return match?.[1] ? decodeURIComponent(match[1]).toLowerCase() : "vastalliance";
+  }, [unitSlug, matchesBasePath]);
+  const shareUnit = useMemo(
+    () => ({ unitSlug: resolvedUnitSlug, unitDisplayName }),
+    [resolvedUnitSlug, unitDisplayName]
+  );
 
   const maxAllowedBirthYm = useMemo(() => getMaxSelectableBirthYearMonth(), []);
 
@@ -1242,29 +1253,6 @@ export function MatchesClient({
   return (
     <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
       <div className={styles.stickyControlsBar} data-testid="matches-sticky-controls">
-        {/* FIRST ROW: Centered expandable Search bar (replaces row when expanded) */}
-        <div className={styles.searchHeaderRow} data-testid="matches-search-row">
-          <TabSearchBar
-            activeQuery={searchQuery}
-            expanded={searchExpanded}
-            onExpandedChange={setSearchExpanded}
-            disabled={loading}
-            placeholder={
-              activeTab === "saved"
-                ? "Search saved or private profiles..."
-                : activeTab === "hidden"
-                  ? "Search hidden profiles..."
-                  : activeTab === "contacted"
-                    ? "Search contacted profiles..."
-                    : "Search by name, occupation, education, or location..."
-            }
-            ariaLabel={`Search ${activeTab} profiles`}
-            onSubmitSearch={handleSubmitSearch}
-            onClearSearch={handleClearSearch}
-            testIdPrefix={`tab-search-${activeTab}`}
-          />
-        </div>
-
         {isMatchesTabSection && (
           /* Permanently displayed 3-tab Matches row: Open | Received | Sent (NEVER a dropdown) */
           <nav
@@ -1290,215 +1278,254 @@ export function MatchesClient({
           </nav>
         )}
 
-        {/* Filter controls row on EVERY tab with tab-relevant filters */}
-        <div className={styles.listingToolbar}>
-          <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
-            <button
-              type="button"
-              className={`${styles.filterToggleButton} ${
-                hasAnyActiveFilter ? styles.filterToggleButtonActive : ""
-              }`}
-              aria-expanded={filterDropdownOpen}
-              aria-controls="matches-filter-popover"
-              data-testid="matches-filter-btn"
-              data-filter-active={hasAnyActiveFilter ? "true" : "false"}
-              onClick={() => {
-                setDraftEntryTypeFilter(entryTypeFilter);
-                setDraftLinkageFilter(linkageFilter);
-                setFilterDropdownOpen((prev) => !prev);
-              }}
-            >
-              <Filter size={15} aria-hidden="true" />
-              <span>Filter</span>
-              {hasAnyActiveFilter && (
-                <span className={styles.activeFilterDot} aria-hidden="true" />
-              )}
-            </button>
-
-            {/* Dynamic DOB quick filter strictly on Open tab only */}
-            {activeTab === "open" && quickFilterConfig && (
+        {/* Single horizontal Filter + Search controls row across ALL 6 tabs.
+            When Search expands, Filter and every other control in this row hide. */}
+        <div
+          className={`${styles.listingToolbar} ${
+            searchExpanded ? styles.listingToolbarSearchExpanded : ""
+          }`}
+          data-testid="matches-filter-search-row"
+          data-search-expanded={searchExpanded ? "true" : "false"}
+        >
+          {!searchExpanded && (
+            <div className={styles.filterDropdownAnchor} ref={filterAnchorRef}>
               <button
                 type="button"
-                className={`${styles.quickFilterButton} ${
-                  quickFilterActive ? styles.filterToggleButtonActive : ""
+                className={`${styles.filterToggleButton} ${
+                  hasAnyActiveFilter ? styles.filterToggleButtonActive : ""
                 }`}
-                aria-pressed={quickFilterActive}
-                onClick={handleToggleQuickFilter}
-                disabled={loading}
-                data-testid="dob-quick-filter-btn"
+                aria-expanded={filterDropdownOpen}
+                aria-controls="matches-filter-popover"
+                data-testid="matches-filter-btn"
+                data-filter-active={hasAnyActiveFilter ? "true" : "false"}
+                onClick={() => {
+                  setDraftEntryTypeFilter(entryTypeFilter);
+                  setDraftLinkageFilter(linkageFilter);
+                  setFilterDropdownOpen((prev) => !prev);
+                }}
               >
-                {quickFilterConfig.label}
+                <Filter size={15} aria-hidden="true" />
+                <span>Filter</span>
+                {hasAnyActiveFilter && (
+                  <span className={styles.activeFilterDot} aria-hidden="true" />
+                )}
               </button>
-            )}
 
-            <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
-              {activeFilterLabel}
-            </span>
+              {/* Dynamic DOB quick filter strictly on Open tab only */}
+              {activeTab === "open" && quickFilterConfig && (
+                <button
+                  type="button"
+                  className={`${styles.quickFilterButton} ${
+                    quickFilterActive ? styles.filterToggleButtonActive : ""
+                  }`}
+                  aria-pressed={quickFilterActive}
+                  onClick={handleToggleQuickFilter}
+                  disabled={loading}
+                  data-testid="dob-quick-filter-btn"
+                >
+                  {quickFilterConfig.label}
+                </button>
+              )}
 
-            {filterDropdownOpen && (
-              <form
-                id="matches-filter-popover"
-                className={styles.filterPopover}
-                onSubmit={handleApplyFilter}
-                aria-label="Filter profiles"
-                data-testid="matches-filter-popover"
-              >
-                <div className={styles.filterPopoverHeader}>
-                  <span className={styles.filterPopoverTitle}>
-                    {activeTab === "saved"
-                      ? "Filter Saved Profiles"
-                      : activeTab === "hidden"
-                        ? "Filter Hidden Profiles"
-                        : activeTab === "contacted"
-                          ? "Filter Contacted Profiles"
-                          : "Birth Year / Month Filter"}
-                  </span>
-                  <button
-                    type="button"
-                    className={styles.filterCloseBtn}
-                    aria-label="Close filter dropdown"
-                    onClick={() => setFilterDropdownOpen(false)}
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
-                </div>
+              <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
+                {activeFilterLabel}
+              </span>
 
-                {(activeTab === "saved" || activeTab === "hidden") && (
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="tab-entry-type-filter">
-                      Profile Category
-                    </label>
-                    <select
-                      id="tab-entry-type-filter"
-                      className={styles.filterSelect}
-                      value={draftEntryTypeFilter}
-                      onChange={(e) =>
-                        setDraftEntryTypeFilter(
-                          e.target.value as "all" | "private" | "matches"
-                        )
-                      }
-                      data-testid="entry-type-filter-select"
+              {filterDropdownOpen && (
+                <form
+                  id="matches-filter-popover"
+                  className={styles.filterPopover}
+                  onSubmit={handleApplyFilter}
+                  aria-label="Filter profiles"
+                  data-testid="matches-filter-popover"
+                >
+                  <div className={styles.filterPopoverHeader}>
+                    <span className={styles.filterPopoverTitle}>
+                      {activeTab === "saved"
+                        ? "Filter Saved Profiles"
+                        : activeTab === "hidden"
+                          ? "Filter Hidden Profiles"
+                          : activeTab === "contacted"
+                            ? "Filter Contacted Profiles"
+                            : "Birth Year / Month Filter"}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.filterCloseBtn}
+                      aria-label="Close filter dropdown"
+                      onClick={() => setFilterDropdownOpen(false)}
                     >
-                      <option value="all">
-                        {activeTab === "saved"
-                          ? "All (Saved Matches & Private)"
-                          : "All (Hidden Matches & Private)"}
-                      </option>
-                      <option value="matches">
-                        {activeTab === "saved" ? "Saved Matches Only" : "Hidden Matches Only"}
-                      </option>
-                      <option value="private">Private Profiles Only</option>
-                    </select>
+                      <X size={16} aria-hidden="true" />
+                    </button>
                   </div>
-                )}
 
-                {activeTab === "contacted" && (
-                  <div className={styles.filterField}>
-                    <label className={styles.filterLabel} htmlFor="contacted-linkage-filter">
-                      Account Status
-                    </label>
-                    <select
-                      id="contacted-linkage-filter"
-                      className={styles.filterSelect}
-                      value={draftLinkageFilter}
-                      onChange={(e) =>
-                        setDraftLinkageFilter(
-                          e.target.value as "all" | "linked" | "unlinked"
-                        )
-                      }
-                      data-testid="linkage-filter-select"
+                  {(activeTab === "saved" || activeTab === "hidden") && (
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="tab-entry-type-filter">
+                        Profile Category
+                      </label>
+                      <select
+                        id="tab-entry-type-filter"
+                        className={styles.filterSelect}
+                        value={draftEntryTypeFilter}
+                        onChange={(e) =>
+                          setDraftEntryTypeFilter(
+                            e.target.value as "all" | "private" | "matches"
+                          )
+                        }
+                        data-testid="entry-type-filter-select"
+                      >
+                        <option value="all">
+                          {activeTab === "saved"
+                            ? "All (Saved Matches & Private)"
+                            : "All (Hidden Matches & Private)"}
+                        </option>
+                        <option value="matches">
+                          {activeTab === "saved" ? "Saved Matches Only" : "Hidden Matches Only"}
+                        </option>
+                        <option value="private">Private Profiles Only</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {activeTab === "contacted" && (
+                    <div className={styles.filterField}>
+                      <label className={styles.filterLabel} htmlFor="contacted-linkage-filter">
+                        Account Status
+                      </label>
+                      <select
+                        id="contacted-linkage-filter"
+                        className={styles.filterSelect}
+                        value={draftLinkageFilter}
+                        onChange={(e) =>
+                          setDraftLinkageFilter(
+                            e.target.value as "all" | "linked" | "unlinked"
+                          )
+                        }
+                        data-testid="linkage-filter-select"
+                      >
+                        <option value="all">All Profiles</option>
+                        <option value="linked">Linked Accounts</option>
+                        <option value="unlinked">Unlinked Profiles</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <label className={styles.checkboxRow} htmlFor="match-custom-range-toggle">
+                    <input
+                      id="match-custom-range-toggle"
+                      type="checkbox"
+                      checked={customRangeEnabled}
+                      onChange={(e) => {
+                        setCustomRangeEnabled(e.target.checked);
+                        setFilterError("");
+                      }}
+                      data-testid="custom-range-checkbox"
+                    />
+                    <span>Custom Birth Year / Month Range</span>
+                  </label>
+
+                  {customRangeEnabled && (
+                    <div className={styles.filterRowPair} data-testid="custom-range-pickers">
+                      <div className={styles.filterField}>
+                        <label className={styles.filterLabel} htmlFor="match-range-start">
+                          From (inclusive)
+                        </label>
+                        <input
+                          id="match-range-start"
+                          type="month"
+                          max={maxAllowedBirthYm}
+                          className={styles.filterInput}
+                          value={rangeStartYm}
+                          onChange={(e) => setRangeStartYm(e.target.value)}
+                        />
+                      </div>
+                      <div className={styles.filterField}>
+                        <label className={styles.filterLabel} htmlFor="match-range-end">
+                          To (inclusive)
+                        </label>
+                        <input
+                          id="match-range-end"
+                          type="month"
+                          max={maxAllowedBirthYm}
+                          className={styles.filterInput}
+                          value={rangeEndYm}
+                          onChange={(e) => setRangeEndYm(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {filterError && (
+                    <p className={styles.filterError} role="alert">
+                      {filterError}
+                    </p>
+                  )}
+
+                  <div className={styles.filterActionsRow}>
+                    <button
+                      type="button"
+                      className={styles.filterBtnSecondary}
+                      disabled={loading}
+                      onClick={handleShowAllFilter}
+                      data-testid="filter-show-all-btn"
                     >
-                      <option value="all">All Profiles</option>
-                      <option value="linked">Linked Accounts</option>
-                      <option value="unlinked">Unlinked Profiles</option>
-                    </select>
+                      Reset
+                    </button>
+                    <button
+                      type="submit"
+                      className={styles.filterBtnPrimary}
+                      disabled={loading}
+                      data-testid="filter-apply-btn"
+                    >
+                      Apply Filter
+                    </button>
                   </div>
-                )}
-
-                <label className={styles.checkboxRow} htmlFor="match-custom-range-toggle">
-                  <input
-                    id="match-custom-range-toggle"
-                    type="checkbox"
-                    checked={customRangeEnabled}
-                    onChange={(e) => {
-                      setCustomRangeEnabled(e.target.checked);
-                      setFilterError("");
-                    }}
-                    data-testid="custom-range-checkbox"
-                  />
-                  <span>Custom Birth Year / Month Range</span>
-                </label>
-
-                {customRangeEnabled && (
-                  <div className={styles.filterRowPair} data-testid="custom-range-pickers">
-                    <div className={styles.filterField}>
-                      <label className={styles.filterLabel} htmlFor="match-range-start">
-                        From (inclusive)
-                      </label>
-                      <input
-                        id="match-range-start"
-                        type="month"
-                        max={maxAllowedBirthYm}
-                        className={styles.filterInput}
-                        value={rangeStartYm}
-                        onChange={(e) => setRangeStartYm(e.target.value)}
-                      />
-                    </div>
-                    <div className={styles.filterField}>
-                      <label className={styles.filterLabel} htmlFor="match-range-end">
-                        To (inclusive)
-                      </label>
-                      <input
-                        id="match-range-end"
-                        type="month"
-                        max={maxAllowedBirthYm}
-                        className={styles.filterInput}
-                        value={rangeEndYm}
-                        onChange={(e) => setRangeEndYm(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {filterError && (
-                  <p className={styles.filterError} role="alert">
-                    {filterError}
-                  </p>
-                )}
-
-                <div className={styles.filterActionsRow}>
-                  <button
-                    type="button"
-                    className={styles.filterBtnSecondary}
-                    disabled={loading}
-                    onClick={handleShowAllFilter}
-                    data-testid="filter-show-all-btn"
-                  >
-                    Reset
-                  </button>
-                  <button
-                    type="submit"
-                    className={styles.filterBtnPrimary}
-                    disabled={loading}
-                    data-testid="filter-apply-btn"
-                  >
-                    Apply Filter
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-
-          {activeTab === "saved" && (
-            <Link
-              href={privateProfileHref}
-              className={styles.addPrivateProfileBtn}
-              data-testid="add-private-profile-btn"
-            >
-              <Plus size={15} aria-hidden="true" />
-              Add Private Profile
-            </Link>
+                </form>
+              )}
+            </div>
           )}
+
+          <div
+            className={`${styles.toolbarRightActions} ${
+              searchExpanded ? styles.toolbarRightActionsExpanded : ""
+            }`}
+          >
+            {!searchExpanded && activeTab === "saved" && (
+              <Link
+                href={privateProfileHref}
+                className={styles.addPrivateProfileBtn}
+                data-testid="add-private-profile-btn"
+              >
+                <Plus size={15} aria-hidden="true" />
+                Add Private Profile
+              </Link>
+            )}
+
+            <TabSearchBar
+              inline={!searchExpanded}
+              activeQuery={searchQuery}
+              expanded={searchExpanded}
+              onExpandedChange={(next) => {
+                setSearchExpanded(next);
+                if (next) setFilterDropdownOpen(false);
+              }}
+              disabled={loading}
+              placeholder={
+                activeTab === "saved"
+                  ? "Search saved or private profiles..."
+                  : activeTab === "hidden"
+                    ? "Search hidden profiles..."
+                    : activeTab === "contacted"
+                      ? "Search contacted profiles..."
+                      : "Search by name, occupation, education, or location..."
+              }
+              ariaLabel={`Search ${activeTab} profiles`}
+              onSubmitSearch={handleSubmitSearch}
+              onClearSearch={handleClearSearch}
+              testIdPrefix={`tab-search-${activeTab}`}
+            />
+          </div>
         </div>
       </div>
 
@@ -1580,6 +1607,7 @@ export function MatchesClient({
               showProfileTypeBadge={true}
               showStatusBadge={true}
               showLinkageBadge={!item.isPrivateProfile}
+              shareUnit={shareUnit}
               onNameClick={() => openProfileViewForItem(item, false)}
               actions={renderCardActions(item)}
             />
@@ -1598,6 +1626,7 @@ export function MatchesClient({
         viewerRole="SEEKER"
         showContactOption={true}
         showNotesSection={true}
+        shareUnit={shareUnit}
         forceNotesOpen={noteAddedTick > 0}
         onClose={() => {
           setModalItemSnapshot(null);

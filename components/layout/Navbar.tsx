@@ -195,6 +195,15 @@ export function Navbar({
   const isVmvRoute = firstSegment === "vmv-admin";
   const isUnitAdminRoute = firstSegment === "unitadmin" || firstSegment === "editunit";
   const isReservedPlatformPath = !firstSegment || RESERVED_UNIT_SLUGS.has(firstSegment);
+  const isSharedProfileRoute =
+    segments.length === 3 &&
+    segments[1]?.toLowerCase() === "profile" &&
+    (!isReservedPlatformPath || firstSegment === "vastalliance");
+
+  if (isSharedProfileRoute) {
+    return null;
+  }
+
   const matchedActiveUnit = !isReservedPlatformPath
     ? activeUnits.find((u) => u.slug === firstSegment)
     : undefined;

@@ -64,6 +64,10 @@ export function AdminDashboard({
   const resolvedAddProfileHref =
     addProfileHref ?? (unitSlug ? `/${unitSlug}/addprofile` : "/addprofile");
   const resolvedTestHrefBase = testHrefBase ?? "/unitadmin/test";
+  const shareUnit = {
+    unitSlug: (unitSlug || "vastalliance").trim().toLowerCase(),
+    unitDisplayName: resolvedDisplayName,
+  };
 
   const [counts, setCounts] = useState<UnifiedAdminProfileCounts>({
     totalProfiles: initialStats?.totalProfiles ?? 0,
@@ -377,162 +381,179 @@ export function AdminDashboard({
         })}
       </div>
 
-      {/* First Row: Centered Expandable Search Bar */}
-      <div className={styles.searchRow}>
-        <TabSearchBar
-          activeQuery={searchQuery}
-          expanded={searchExpanded}
-          onExpandedChange={setSearchExpanded}
-          disabled={loading}
-          placeholder="Search by profile name, type, owner, occupation, or DOB..."
-          ariaLabel="Search unit profiles"
-          onSubmitSearch={(q) => {
-            setSearchQuery(q);
-            setPage(1);
-          }}
-          onClearSearch={() => {
-            setSearchQuery("");
-            setPage(1);
-          }}
-          testIdPrefix="admin-tab-search"
-        />
-      </div>
+      {/* Filter Controls, Utility & Search Row (Search expands to occupy the full row) */}
+      <div
+        className={`${styles.toolbar} ${
+          searchExpanded ? styles.toolbarSearchExpanded : ""
+        }`}
+        data-testid="admin-filter-search-row"
+        data-search-expanded={searchExpanded ? "true" : "false"}
+      >
+        {!searchExpanded && (
+          <div className={styles.filterAnchor} ref={filterAnchorRef}>
+            <button
+              type="button"
+              className={`${styles.filterBtn} ${hasActiveFilters ? styles.filterBtnActive : ""}`}
+              aria-expanded={filterOpen}
+              aria-controls="admin-filter-popover"
+              data-testid="admin-filter-btn"
+              onClick={() => {
+                setDraftStatusFilter(statusFilter);
+                setDraftProfileTypeFilter(profileTypeFilter);
+                setDraftCreatedByFilter(createdByFilter);
+                setFilterOpen((prev) => !prev);
+              }}
+            >
+              <Filter size={15} aria-hidden="true" />
+              <span>Filter</span>
+            </button>
 
-      {/* Filter Controls & Utility Row */}
-      <div className={styles.toolbar}>
-        <div className={styles.filterAnchor} ref={filterAnchorRef}>
-          <button
-            type="button"
-            className={`${styles.filterBtn} ${hasActiveFilters ? styles.filterBtnActive : ""}`}
-            aria-expanded={filterOpen}
-            aria-controls="admin-filter-popover"
-            data-testid="admin-filter-btn"
-            onClick={() => {
-              setDraftStatusFilter(statusFilter);
-              setDraftProfileTypeFilter(profileTypeFilter);
-              setDraftCreatedByFilter(createdByFilter);
-              setFilterOpen((prev) => !prev);
+            <span className={styles.resultCountPill} data-testid="admin-result-count">
+              {totalCount} result{totalCount === 1 ? "" : "s"}
+            </span>
+
+            {filterOpen && (
+              <form
+                id="admin-filter-popover"
+                className={styles.filterPopover}
+                onSubmit={handleApplyFilters}
+                aria-label="Filter profiles"
+                data-testid="admin-filter-popover"
+              >
+                <div className={styles.filterPopoverHeader}>
+                  <span className={styles.filterPopoverTitle}>Filter Profiles</span>
+                  <button
+                    type="button"
+                    className={styles.filterCloseBtn}
+                    aria-label="Close filter dropdown"
+                    onClick={() => setFilterOpen(false)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label className={styles.filterLabel} htmlFor="admin-filter-status">
+                    Status
+                  </label>
+                  <select
+                    id="admin-filter-status"
+                    className={styles.filterSelect}
+                    value={draftStatusFilter}
+                    onChange={(e) =>
+                      setDraftStatusFilter(e.target.value as ProfileStatus | "")
+                    }
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="NOT_VERIFIED">Not Verified</option>
+                    <option value="VERIFIED">Verified</option>
+                    <option value="IGNORED">Ignored</option>
+                  </select>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label className={styles.filterLabel} htmlFor="admin-filter-type">
+                    Profile Type
+                  </label>
+                  <select
+                    id="admin-filter-type"
+                    className={styles.filterSelect}
+                    value={draftProfileTypeFilter}
+                    onChange={(e) =>
+                      setDraftProfileTypeFilter(e.target.value as "" | "Bride" | "Groom")
+                    }
+                  >
+                    <option value="">All Types</option>
+                    <option value="Bride">Bride</option>
+                    <option value="Groom">Groom</option>
+                  </select>
+                </div>
+
+                <div className={styles.filterField}>
+                  <label className={styles.filterLabel} htmlFor="admin-filter-creator">
+                    Created By
+                  </label>
+                  <select
+                    id="admin-filter-creator"
+                    className={styles.filterSelect}
+                    value={draftCreatedByFilter}
+                    onChange={(e) =>
+                      setDraftCreatedByFilter(e.target.value as "" | "UnitAdmin" | "Seeker")
+                    }
+                  >
+                    <option value="">All Sources</option>
+                    <option value="UnitAdmin">UnitAdmin</option>
+                    <option value="Seeker">Seeker</option>
+                  </select>
+                </div>
+
+                <div className={styles.filterActions}>
+                  <button
+                    type="button"
+                    className={styles.filterResetBtn}
+                    onClick={handleResetFilters}
+                  >
+                    Reset
+                  </button>
+                  <button type="submit" className={styles.filterApplyBtn}>
+                    Apply Filter
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        <div
+          className={`${styles.toolbarRight} ${
+            searchExpanded ? styles.toolbarRightExpanded : ""
+          }`}
+        >
+          {!searchExpanded && (
+            <>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                title="Refresh profiles"
+                aria-label="Refresh profiles"
+                disabled={loading}
+                onClick={() => fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true })}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+              </button>
+              {testDataEnabled && (
+                <Link
+                  href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=profiles`}
+                  className={styles.iconBtn}
+                >
+                  <FlaskConical size={14} aria-hidden="true" />
+                  Test Data
+                </Link>
+              )}
+            </>
+          )}
+
+          <TabSearchBar
+            inline={!searchExpanded}
+            activeQuery={searchQuery}
+            expanded={searchExpanded}
+            onExpandedChange={(next) => {
+              setSearchExpanded(next);
+              if (next) setFilterOpen(false);
             }}
-          >
-            <Filter size={15} aria-hidden="true" />
-            <span>Filter</span>
-          </button>
-
-          <span className={styles.resultCountPill} data-testid="admin-result-count">
-            {totalCount} result{totalCount === 1 ? "" : "s"}
-          </span>
-
-          {filterOpen && (
-            <form
-              id="admin-filter-popover"
-              className={styles.filterPopover}
-              onSubmit={handleApplyFilters}
-              aria-label="Filter profiles"
-              data-testid="admin-filter-popover"
-            >
-              <div className={styles.filterPopoverHeader}>
-                <span className={styles.filterPopoverTitle}>Filter Profiles</span>
-                <button
-                  type="button"
-                  className={styles.filterCloseBtn}
-                  aria-label="Close filter dropdown"
-                  onClick={() => setFilterOpen(false)}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className={styles.filterField}>
-                <label className={styles.filterLabel} htmlFor="admin-filter-status">
-                  Status
-                </label>
-                <select
-                  id="admin-filter-status"
-                  className={styles.filterSelect}
-                  value={draftStatusFilter}
-                  onChange={(e) =>
-                    setDraftStatusFilter(e.target.value as ProfileStatus | "")
-                  }
-                >
-                  <option value="">All Statuses</option>
-                  <option value="NOT_VERIFIED">Not Verified</option>
-                  <option value="VERIFIED">Verified</option>
-                  <option value="IGNORED">Ignored</option>
-                </select>
-              </div>
-
-              <div className={styles.filterField}>
-                <label className={styles.filterLabel} htmlFor="admin-filter-type">
-                  Profile Type
-                </label>
-                <select
-                  id="admin-filter-type"
-                  className={styles.filterSelect}
-                  value={draftProfileTypeFilter}
-                  onChange={(e) =>
-                    setDraftProfileTypeFilter(e.target.value as "" | "Bride" | "Groom")
-                  }
-                >
-                  <option value="">All Types</option>
-                  <option value="Bride">Bride</option>
-                  <option value="Groom">Groom</option>
-                </select>
-              </div>
-
-              <div className={styles.filterField}>
-                <label className={styles.filterLabel} htmlFor="admin-filter-creator">
-                  Created By
-                </label>
-                <select
-                  id="admin-filter-creator"
-                  className={styles.filterSelect}
-                  value={draftCreatedByFilter}
-                  onChange={(e) =>
-                    setDraftCreatedByFilter(e.target.value as "" | "UnitAdmin" | "Seeker")
-                  }
-                >
-                  <option value="">All Sources</option>
-                  <option value="UnitAdmin">UnitAdmin</option>
-                  <option value="Seeker">Seeker</option>
-                </select>
-              </div>
-
-              <div className={styles.filterActions}>
-                <button
-                  type="button"
-                  className={styles.filterResetBtn}
-                  onClick={handleResetFilters}
-                >
-                  Reset
-                </button>
-                <button type="submit" className={styles.filterApplyBtn}>
-                  Apply Filter
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-
-        <div className={styles.toolbarRight}>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            title="Refresh profiles"
-            aria-label="Refresh profiles"
             disabled={loading}
-            onClick={() => fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true })}
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-          </button>
-          {testDataEnabled && (
-            <Link
-              href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=profiles`}
-              className={styles.iconBtn}
-            >
-              <FlaskConical size={14} aria-hidden="true" />
-              Test Data
-            </Link>
-          )}
+            placeholder="Search by profile name, type, owner, occupation, or DOB..."
+            ariaLabel="Search unit profiles"
+            onSubmitSearch={(q) => {
+              setSearchQuery(q);
+              setPage(1);
+            }}
+            onClearSearch={() => {
+              setSearchQuery("");
+              setPage(1);
+            }}
+            testIdPrefix="admin-tab-search"
+          />
         </div>
       </div>
 
@@ -609,13 +630,16 @@ export function AdminDashboard({
               </div>
             ) : (
               profiles.map((p) => (
-                <article key={p.profileId} className={styles.mobileProfileCard}>
+                <article
+                  key={p.profileId}
+                  className={styles.mobileProfileCard}
+                  onClick={() => handleOpenRow(p)}
+                >
                   <div
                     className={styles.mobileCardTitleRow}
                     role="button"
                     tabIndex={0}
                     aria-label={`Open profile details for ${p.profileName}`}
-                    onClick={() => handleOpenRow(p)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
@@ -690,6 +714,7 @@ export function AdminDashboard({
         showNotesSection={false}
         showStatusBadge={true}
         showLinkageBadge={false}
+        shareUnit={shareUnit}
         testId="unitadmin-profile-modal"
         onClose={() => setSelectedProfile(null)}
         actions={

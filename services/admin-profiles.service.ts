@@ -77,13 +77,51 @@ function mapSeekerToUnified(s: SeekerRecord, unit: UnitRecord): UnifiedAdminProf
   };
 }
 
-function mapLegacyProfileToUnified(p: ProfileRecord): UnifiedAdminProfileDto {
+export function mapLegacyProfileToCardDto(p: ProfileRecord): CandidateProfileCardDto {
   const inferredType = inferProfileTypeFromDetails(p.details);
   const grouped = groupProfileDetailsIntoFourSections(p.name, p.details || []);
   const dobRow = (p.details || []).find((d) =>
     /date\s*of\s*birth|birth\s*date/i.test(d.label)
   );
   const parsedYm = parseBirthYearMonth(dobRow?.value);
+
+  return {
+    profileId: p.profileId,
+    profileType: inferredType === "GROOM" ? "GROOM" : "BRIDE",
+    candidateIdentity: inferredType === "GROOM" ? "Groom" : "Bride",
+    fullName: p.name,
+    dateOfBirth: dobRow?.value || "",
+    birthYearMonthDisplay: parsedYm?.display || (dobRow?.value ? dobRow.value : ""),
+    birthYearMonthKey: parsedYm?.isoKey || "",
+    status: normalizeModerationStatus(p.status),
+    visibility: "PUBLIC",
+    photos: [],
+    candidateDetails: grouped.candidateDetails.filter(
+      (d) =>
+        d.label.trim().toLowerCase() !== "profile type" &&
+        d.label.trim().toLowerCase() !== "gender"
+    ),
+    employment: grouped.employmentDetails.map((e) => ({
+      id: e.id,
+      designation: e.value ? `${e.label}: ${e.value}` : e.label,
+    })),
+    education: grouped.educationDetails.map((e) => ({
+      id: e.id,
+      qualification: e.value ? `${e.label}: ${e.value}` : e.label,
+    })),
+    familyDetails: grouped.familyDetails,
+    contactDetails: grouped.contactDetails,
+    contactDetailsVisible: true,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+function mapLegacyProfileToUnified(p: ProfileRecord): UnifiedAdminProfileDto {
+  const inferredType = inferProfileTypeFromDetails(p.details);
+  const dobRow = (p.details || []).find((d) =>
+    /date\s*of\s*birth|birth\s*date/i.test(d.label)
+  );
   const isAdmin = p.creationSource === "ADMIN" || p.creationSource === "UNIT_ADMIN";
 
   return {
@@ -103,37 +141,7 @@ function mapLegacyProfileToUnified(p: ProfileRecord): UnifiedAdminProfileDto {
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     legacyProfile: p,
-    cardDto: {
-      profileId: p.profileId,
-      profileType: inferredType === "GROOM" ? "GROOM" : "BRIDE",
-      candidateIdentity:
-        inferredType === "GROOM" ? "Groom" : "Bride",
-      fullName: p.name,
-      dateOfBirth: dobRow?.value || "",
-      birthYearMonthDisplay: parsedYm?.display || (dobRow?.value ? dobRow.value : ""),
-      birthYearMonthKey: parsedYm?.isoKey || "",
-      status: normalizeModerationStatus(p.status),
-      visibility: "PUBLIC",
-      photos: [],
-      candidateDetails: grouped.candidateDetails.filter(
-        (d) =>
-          d.label.trim().toLowerCase() !== "profile type" &&
-          d.label.trim().toLowerCase() !== "gender"
-      ),
-      employment: grouped.employmentDetails.map((e) => ({
-        id: e.id,
-        designation: e.value ? `${e.label}: ${e.value}` : e.label,
-      })),
-      education: grouped.educationDetails.map((e) => ({
-        id: e.id,
-        qualification: e.value ? `${e.label}: ${e.value}` : e.label,
-      })),
-      familyDetails: grouped.familyDetails,
-      contactDetails: grouped.contactDetails,
-      contactDetailsVisible: true,
-      createdAt: p.createdAt,
-      updatedAt: p.updatedAt,
-    },
+    cardDto: mapLegacyProfileToCardDto(p),
   };
 }
 

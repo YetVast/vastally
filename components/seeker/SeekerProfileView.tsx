@@ -11,15 +11,18 @@ import {
   Lock,
   PhoneCall,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Star,
   UserX,
   X,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
+import type { ShareUnitContext } from "@/lib/seeker/share";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import type { CandidateProfileCardDto } from "@/types/alliance";
+import { ShareProfileModal } from "./ShareProfileModal";
 import styles from "./SeekerProfileView.module.css";
 
 interface SeekerProfileViewProps {
@@ -40,7 +43,7 @@ interface SeekerProfileViewProps {
   /**
    * Rendering mode:
    * - "card": listing card
-   * - "modal": unified 80dvh Profile View modal with fixed header & optional static notes footer
+   * - "modal": unified conditional Profile View modal (60dvh no-photo / 85dvh with-photo)
    */
   variant?: "card" | "modal";
   /** True while photo metadata is still being fetched asynchronously */
@@ -57,6 +60,10 @@ interface SeekerProfileViewProps {
   onContactOptionClick?: () => void;
   /** Optional Contact action button rendered inside the expanded Contact section */
   contactSectionAction?: React.ReactNode;
+  /** Show the Share button at the extreme right of the Options Row (defaults to true when shareUnit or onShareClick is provided). */
+  showShareOption?: boolean;
+  shareUnit?: ShareUnitContext | null;
+  onShareClick?: (profile: CandidateProfileCardDto) => void;
   /** Show the expandable Private Notes and Activity section (defaults to true when notes content is passed). */
   showNotesSection?: boolean;
   /** Force-expand Private Notes section when a note is appended from the static footer. */
@@ -144,6 +151,9 @@ export function SeekerProfileView({
   showContactOption = true,
   onContactOptionClick,
   contactSectionAction,
+  showShareOption,
+  shareUnit,
+  onShareClick,
   showNotesSection,
   forceNotesOpen = false,
   expandedFooter,
@@ -162,6 +172,7 @@ export function SeekerProfileView({
   const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [loadedPhotoIds, setLoadedPhotoIds] = useState<Record<string, boolean>>({});
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
   const [retryCounters, setRetryCounters] = useState<Record<string, number>>({});
@@ -195,6 +206,8 @@ export function SeekerProfileView({
 
   useEffect(() => {
     setPhotoIndex(0);
+    setFullscreenOpen(false);
+    setShareModalOpen(false);
     setLoadedPhotoIds({});
     setFailedPhotoIds({});
     setRetryCounters({});
@@ -231,6 +244,35 @@ export function SeekerProfileView({
 
   const isModal = variant === "modal";
   const showFullCard = !titleOnly && (isModal || !collapsedToIdentity || identityExpanded);
+  const showShare =
+    showShareOption !== undefined
+      ? showShareOption && Boolean(onShareClick || shareUnit)
+      : Boolean(onShareClick || shareUnit);
+
+  const handleOpenShare = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onShareClick) {
+      onShareClick(profile);
+    } else if (shareUnit) {
+      setShareModalOpen(true);
+    }
+  };
+
+  const renderShareButton = () => {
+    if (!showShare) return null;
+    return (
+      <button
+        type="button"
+        className={`${styles.optionBtn} ${styles.optionBtnShare}`}
+        onClick={handleOpenShare}
+        aria-label={`Share profile for ${profile.fullName}`}
+        data-testid="profile-option-share-btn"
+      >
+        <Share2 size={14} aria-hidden="true" />
+        <span>Share</span>
+      </button>
+    );
+  };
 
   const visibleContactCount = profile.contactDetailsVisible
     ? profile.contactDetails.length
@@ -484,11 +526,20 @@ export function SeekerProfileView({
             type="button"
             className={styles.carouselImageButton}
             onClick={(e) => {
-              e.stopPropagation();
-              setFullscreenOpen(true);
+              if (isModalMode) {
+                e.stopPropagation();
+                setFullscreenOpen(true);
+              } else if (onNameClick) {
+                e.stopPropagation();
+                onNameClick(profile);
+              }
             }}
-            aria-label={`Open full-screen preview of ${currentPhoto.originalFileName}`}
-            data-testid="carousel-photo-trigger"
+            aria-label={
+              isModalMode
+                ? `Open full-screen preview of ${currentPhoto.originalFileName}`
+                : `Open profile view for ${profile.fullName}`
+            }
+            data-testid={isModalMode ? "carousel-photo-trigger" : "card-photo-profile-trigger"}
           >
             {!loaded && (
               <div
@@ -772,8 +823,8 @@ export function SeekerProfileView({
             {renderCarousel("modal")}
           </div>
 
-          {/* ROW 3 — Profile Options Row (Contact + contextual actions; NO Notes button, NO duplicate Close button) */}
-          {(showContactOption || actions) && (
+          {/* ROW 3 — Profile Options Row (Contact + contextual actions + rightmost Share) */}
+          {(showContactOption || actions || showShare) && (
             <div
               className={styles.optionsRowModal}
               data-testid="profile-view-row-options"
@@ -802,6 +853,7 @@ export function SeekerProfileView({
                 )}
                 {actions}
               </div>
+              {renderShareButton()}
             </div>
           )}
 
@@ -960,18 +1012,27 @@ export function SeekerProfileView({
         )}
 
         {renderFullscreenPreview()}
+        {shareUnit && !onShareClick && (
+          <ShareProfileModal
+            open={shareModalOpen}
+            profile={profile}
+            unit={shareUnit}
+            onClose={() => setShareModalOpen(false)}
+          />
+        )}
       </article>
     );
   }
 
-  // Listing Card Mode (min-height: 500px w/ photos, 200px w/o photos)
+  // Listing Card Mode (clicking anywhere on card including photo opens Profile View, NEVER Photo View)
   return (
     <article
       className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""} ${
         hasPhotos ? styles.cardWithPhotos : styles.cardWithoutPhotos
-      }`}
+      } ${onNameClick ? styles.cardClickable : ""}`}
       data-testid={testId || `profile-view-${profile.profileId}`}
       aria-label={`${profile.fullName} (${profile.candidateIdentity})`}
+      onClick={onNameClick ? () => onNameClick(profile) : undefined}
     >
       {/* ROW 1 — Identity / Title Row (min-height: 75px) */}
       {collapsedToIdentity && !onNameClick ? (
@@ -1075,14 +1136,15 @@ export function SeekerProfileView({
             </div>
           )}
 
-          {/* ROW 3 — Options Row (min-height: 75px) */}
-          {actions && (
+          {/* ROW 3 — Options Row (min-height: 75px, Share always rightmost when enabled) */}
+          {(actions || showShare) && (
             <div
               className={styles.actionsRowCard}
               data-testid="profile-view-row-actions"
               onClick={(e) => e.stopPropagation()}
             >
               {actions}
+              {renderShareButton()}
             </div>
           )}
 
@@ -1094,7 +1156,14 @@ export function SeekerProfileView({
         </>
       )}
 
-      {renderFullscreenPreview()}
+      {shareUnit && !onShareClick && (
+        <ShareProfileModal
+          open={shareModalOpen}
+          profile={profile}
+          unit={shareUnit}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
     </article>
   );
 }

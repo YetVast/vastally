@@ -33,5 +33,11 @@ export default async function PublicFeedPage() {
     }
   }
 
-  return <PublicFeedClient unitDisplayName="VMV" apiBasePath="/api" />;
+  return (
+    <PublicFeedClient
+      unitSlug="vastalliance"
+      unitDisplayName="VMV"
+      apiBasePath="/api"
+    />
+  );
 }
