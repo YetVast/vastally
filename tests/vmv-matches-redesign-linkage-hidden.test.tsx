@@ -481,7 +481,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     ).toBe(true);
 
     // 11. Shared ProfileViewModal: actual profile name (no "Profile View"), exact order, carousel,
-    //     Options order (Contact Details (N) ... Notes rightmost), no "Collapsed" label
+    //     Options order (Contact [no count] ... Notes pinned extreme right), All Details, no "Collapsed" label
     const multiPhotoProfile = {
       ...contactBody.targetProfile,
       photos: [
@@ -517,8 +517,12 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(modalHtml).toContain('data-testid="carousel-next-btn"');
     expect(modalHtml).toContain("1 / 2");
     expect(modalHtml).toContain('data-testid="profile-view-row-options"');
-    expect(modalHtml).toContain("Contact Details (2)");
-    // Notes button MUST be rightmost option (after Contact Details and Save)
+    expect(modalHtml).toContain(">Contact</span>");
+    expect(modalHtml).not.toContain("Contact Details (");
+    expect(modalHtml).toContain('data-testid="profile-contact-details-toggle"');
+    expect(modalHtml).toContain(">All Details</span>");
+    expect(modalHtml).not.toContain(">More Details</span>");
+    // Notes button MUST be rightmost option (after Contact and Save)
     const optContactIdx = modalHtml.indexOf('data-testid="profile-option-contact-btn"');
     const optSaveIdx = modalHtml.indexOf(">Save</button>");
     const optNotesIdx = modalHtml.indexOf('data-testid="profile-option-notes-btn"');
@@ -569,7 +573,8 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       "utf-8"
     );
     expect(modalCss).toContain("min-height: 800px;");
-    expect(modalCss).toContain("height: 100dvh;");
+    expect(modalCss).toContain("4.5rem");
+    expect(modalCss).toContain("height: 100%;");
     expect(profileCss).toContain("min-height: 600px;");
     expect(profileCss).toContain("min-height: 400px;");
     expect(profileCss).toContain("min-height: 75px;");
@@ -577,7 +582,47 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(profileCss).toContain("min-height: 200px;");
     expect(profileCss).toContain("min-height: 50px;");
     expect(profileCss).toContain("min-height: 60px;");
+    expect(profileCss).toContain("flex-wrap: nowrap;");
+    expect(profileCss).not.toContain("margin-left: 0;");
     expect(profileCss).toContain(".modalScrollBody > * {\n  flex: 0 0 auto;\n}");
+
+    // Saved private profile renders Edit button (no separate Delete or Edit Bio-Data on options row)
+    const savedPrivateHtml = renderToStaticMarkup(
+      React.createElement(MatchesClient, {
+        unitDisplayName: "Alpha Unit",
+        apiBasePath: "/api/units/alpha",
+        matchesBasePath: "/alpha/matches",
+        myProfileHref: "/alpha/profile",
+        addProfileHref: "/alpha/addprofile",
+        actionCsrfToken: "tok",
+        commentCsrfToken: "tok",
+        initialData: {
+          tab: "saved",
+          primaryProfile: null,
+          allOwnProfilesCount: 0,
+          defaultFilter: null,
+          appliedFilter: { mode: "all" },
+          items: [
+            {
+              profile: {
+                ...multiPhotoProfile,
+                profileId: "priv_saved_ui",
+                fullName: "Meera Saved",
+                status: "PRIVATE",
+                isPrivateProfile: true,
+                visibility: "PRIVATE",
+              },
+              alliance: null,
+              isPrivateProfile: true,
+            },
+          ],
+          counts: { open: 0, received: 0, contacted: 0, sent: 0, saved: 1, hidden: 0 },
+        },
+      })
+    );
+    expect(savedPrivateHtml).toContain('data-testid="saved-edit-btn"');
+    expect(savedPrivateHtml).not.toContain("Edit Bio-Data");
+    expect(savedPrivateHtml).not.toContain(">Delete</button>");
 
     // Photo loading indicator appears instead of empty state when photosLoading=true
     const loadingPhotosHtml = renderToStaticMarkup(

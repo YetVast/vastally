@@ -48,8 +48,10 @@ interface SeekerProfileViewProps {
   onClose?: () => void;
   /** Optionally hide inline More Details on compact cards */
   hideInlineDetails?: boolean;
-  /** Contextual actions (Save, Hide, Unhide, Send Interest, etc.) */
+  /** Contextual actions (Save, Hide, Unhide, Send Interest, Edit, etc.) */
   actions?: React.ReactNode;
+  /** Optional handler when clicking Options -> Contact triggers confirmation flow */
+  onContactOptionClick?: () => void;
   /** Optional Contact action button rendered inside the expanded Contact Details section */
   contactSectionAction?: React.ReactNode;
   /** Private Notes and Activity slot rendered in Row 6 (shared state with Options -> Notes) */
@@ -129,6 +131,7 @@ export function SeekerProfileView({
   onClose,
   hideInlineDetails = false,
   actions,
+  onContactOptionClick,
   contactSectionAction,
   expandedFooter,
   defaultContactOpen = false,
@@ -734,7 +737,7 @@ export function SeekerProfileView({
             {renderCarousel("modal")}
           </div>
 
-          {/* ROW 3 — Options Row (exact order: Contact Details (N) | Save | Hide | ... | Notes rightmost) */}
+          {/* ROW 3 — Options Row (Contact | [contextual actions] | Notes pinned extreme right) */}
           <div
             className={styles.optionsRowModal}
             data-testid="profile-view-row-options"
@@ -747,12 +750,17 @@ export function SeekerProfileView({
                 aria-expanded={contactOpen}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setContactOpen((prev) => !prev);
+                  if (onContactOptionClick) {
+                    setContactOpen(true);
+                    onContactOptionClick();
+                  } else {
+                    setContactOpen((prev) => !prev);
+                  }
                 }}
                 data-testid="profile-option-contact-btn"
               >
                 <PhoneCall size={14} aria-hidden="true" />
-                <span>Contact Details ({visibleContactCount})</span>
+                <span>Contact</span>
               </button>
               {actions}
             </div>
@@ -774,12 +782,28 @@ export function SeekerProfileView({
             </button>
           </div>
 
-          {/* Expanded Contact Details panel (controlled strictly by Options -> Contact Details (N); no duplicate header!) */}
-          {contactOpen && (
-            <div
-              className={styles.sectionBlock}
-              data-testid="profile-view-row-contact"
+          {/* Expandable Contact Details section (shares state with Options -> Contact) */}
+          <div className={styles.sectionBlock} data-testid="profile-view-row-contact">
+            <button
+              type="button"
+              className={styles.detailsToggle}
+              aria-expanded={contactOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                setContactOpen((prev) => !prev);
+              }}
+              data-testid="profile-contact-details-toggle"
             >
+              <span className={styles.detailsToggleLeft}>
+                {contactOpen ? (
+                  <ChevronDown size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={16} aria-hidden="true" />
+                )}
+                <span>Contact Details</span>
+              </span>
+            </button>
+            {contactOpen && (
               <div className={styles.detailsPanel} data-testid="profile-contact-details-panel">
                 {!profile.contactDetailsVisible ? (
                   <div className={styles.contactEmptyStack}>
@@ -800,10 +824,10 @@ export function SeekerProfileView({
                   renderContactContent()
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* More Details expandable row (min-height: 50px, collapsed by default) */}
+          {/* All Details expandable row (auto-expands every detail category when opened) */}
           <div className={styles.sectionBlock} data-testid="profile-view-row-details">
             <button
               type="button"
@@ -821,7 +845,7 @@ export function SeekerProfileView({
                 ) : (
                   <ChevronRight size={16} aria-hidden="true" />
                 )}
-                <span>More Details</span>
+                <span>All Details</span>
               </span>
               <span className={styles.detailsCountBadge}>
                 {extraBioCount > 0 ? `${extraBioCount}` : "0"}
@@ -839,7 +863,7 @@ export function SeekerProfileView({
                       <ExpandableBioSection
                         title="Candidate Details"
                         count={profile.candidateDetails.length}
-                        defaultOpen={false}
+                        defaultOpen={true}
                       >
                         {renderCandidateDetailsContent()}
                       </ExpandableBioSection>
@@ -848,7 +872,7 @@ export function SeekerProfileView({
                       <ExpandableBioSection
                         title="Employment Details"
                         count={profile.employment.length}
-                        defaultOpen={false}
+                        defaultOpen={true}
                       >
                         {renderEmploymentContent()}
                       </ExpandableBioSection>
@@ -857,7 +881,7 @@ export function SeekerProfileView({
                       <ExpandableBioSection
                         title="Education Details"
                         count={profile.education.length}
-                        defaultOpen={false}
+                        defaultOpen={true}
                       >
                         {renderEducationContent()}
                       </ExpandableBioSection>
@@ -866,7 +890,7 @@ export function SeekerProfileView({
                       <ExpandableBioSection
                         title="Family Details"
                         count={profile.familyDetails.length}
-                        defaultOpen={false}
+                        defaultOpen={true}
                       >
                         {renderFamilyContent()}
                       </ExpandableBioSection>
@@ -977,7 +1001,7 @@ export function SeekerProfileView({
                   ) : (
                     <ChevronRight size={16} aria-hidden="true" />
                   )}
-                  <span>More Details</span>
+                  <span>All Details</span>
                 </span>
                 <span className={styles.detailsCountBadge}>
                   {totalCardDetailsCount}

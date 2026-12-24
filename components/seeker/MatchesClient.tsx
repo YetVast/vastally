@@ -84,7 +84,7 @@ type PendingConfirmRequest =
       variant: "primary" | "danger";
     }
   | {
-      kind: "delete_private";
+      kind: "remove_saved_private";
       profile: CandidateProfileCardDto;
       title: string;
       message: string;
@@ -237,6 +237,9 @@ export function MatchesClient({
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
+
+  // Saved Profile Edit popup modal (two choices: Edit Profile / Delete Profile)
+  const [editPopupItem, setEditPopupItem] = useState<MatchListItemDto | null>(null);
 
   // Filter draft controls: Custom Range checkbox + From / To month pickers (default Show All)
   const [customRangeEnabled, setCustomRangeEnabled] = useState<boolean>(
@@ -488,16 +491,25 @@ export function MatchesClient({
     setPendingConfirm(buildConfirmDescriptor(action, item.profile));
   };
 
-  const requestDeletePrivateProfile = (item: MatchListItemDto) => {
-    if (confirmBusy || !profileStatusCsrfToken) return;
+  const openSavedEditPopup = (item: MatchListItemDto) => {
+    if (confirmBusy) return;
+    setModalItemSnapshot((prev) =>
+      prev?.profile.profileId === item.profile.profileId ? prev : item
+    );
+    setEditPopupItem(item);
+  };
+
+  const requestDeleteSavedProfile = (item: MatchListItemDto) => {
+    if (confirmBusy) return;
+    setEditPopupItem(null);
     setModalItemSnapshot(item);
     setConfirmError("");
     setPendingConfirm({
-      kind: "delete_private",
+      kind: "remove_saved_private",
       profile: item.profile,
-      title: "Delete Private Profile?",
-      message: `Permanently delete your private profile "${item.profile.fullName}"? This action cannot be undone.`,
-      confirmLabel: "Confirm Delete",
+      title: "Delete Saved Profile?",
+      message: `Remove "${item.profile.fullName}" from your Saved Profiles list? This only removes your saved record and will NOT delete the original candidate profile, biodata, photos, or documents.`,
+      confirmLabel: "Delete",
       variant: "danger",
     });
   };
@@ -508,24 +520,30 @@ export function MatchesClient({
     setConfirmError("");
 
     try {
-      if (pendingConfirm.kind === "delete_private") {
-        const res = await fetch(
-          `${apiBasePath}/seekers/${encodeURIComponent(pendingConfirm.profile.profileId)}`,
-          {
-            method: "DELETE",
-            headers: { "x-csrf-token": profileStatusCsrfToken || "" },
-          }
-        );
+      if (pendingConfirm.kind === "remove_saved_private") {
+        const res = await fetch(`${apiBasePath}/alliances/action`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-csrf-token": actionCsrfToken,
+          },
+          body: JSON.stringify({
+            action: "UNSAVE",
+            actorProfileId: pendingConfirm.profile.profileId,
+            targetProfileId: pendingConfirm.profile.profileId,
+            csrfToken: actionCsrfToken,
+          }),
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data?.error || "Unable to delete private profile.");
+          throw new Error(data?.error || "Unable to remove saved profile.");
         }
-        const deletedName = pendingConfirm.profile.fullName;
+        const removedName = pendingConfirm.profile.fullName;
         setPendingConfirm(null);
         setModalItemSnapshot(null);
         notify({
           type: "success",
-          message: `Private profile "${deletedName}" deleted.`,
+          message: `"${removedName}" removed from Saved Profiles.`,
         });
         await fetchMatches(activeTab, appliedFilter);
         return;
@@ -640,24 +658,16 @@ export function MatchesClient({
 
     if (isPrivate) {
       return (
-        <>
-          <Link
-            href={`${resolvedEditPrefix}/${encodeURIComponent(profile.profileId)}?from=saved`}
-            className={styles.actionBtnPrimary}
-          >
-            <Pencil size={14} aria-hidden="true" />
-            Edit Bio-Data
-          </Link>
-          <button
-            type="button"
-            className={styles.actionBtnDanger}
-            disabled={confirmBusy}
-            onClick={() => requestDeletePrivateProfile(item)}
-          >
-            <Trash2 size={14} aria-hidden="true" />
-            Delete
-          </button>
-        </>
+        <button
+          type="button"
+          className={styles.actionBtnPrimary}
+          disabled={confirmBusy}
+          onClick={() => openSavedEditPopup(item)}
+          data-testid="saved-edit-btn"
+        >
+          <Pencil size={14} aria-hidden="true" />
+          Edit
+        </button>
       );
     }
 
@@ -883,24 +893,16 @@ export function MatchesClient({
 
     if (isPrivate) {
       return (
-        <>
-          <Link
-            href={`${resolvedEditPrefix}/${encodeURIComponent(profile.profileId)}?from=saved`}
-            className={styles.actionBtnPrimary}
-          >
-            <Pencil size={14} aria-hidden="true" />
-            Edit Bio-Data
-          </Link>
-          <button
-            type="button"
-            className={styles.actionBtnDanger}
-            disabled={confirmBusy}
-            onClick={() => requestDeletePrivateProfile(item)}
-          >
-            <Trash2 size={14} aria-hidden="true" />
-            Delete
-          </button>
-        </>
+        <button
+          type="button"
+          className={styles.actionBtnPrimary}
+          disabled={confirmBusy}
+          onClick={() => openSavedEditPopup(item)}
+          data-testid="saved-edit-btn"
+        >
+          <Pencil size={14} aria-hidden="true" />
+          Edit
+        </button>
       );
     }
 
@@ -983,14 +985,19 @@ export function MatchesClient({
     );
   };
 
-  const renderModalContactAction = (item: MatchListItemDto) => {
+  const canTriggerContactConfirm = (item: MatchListItemDto): boolean => {
     const { profile, alliance } = item;
-    if (item.isPrivateProfile || profile.isPrivateProfile) return undefined;
-    if (alliance?.contacted) return undefined;
+    if (item.isPrivateProfile || profile.isPrivateProfile) return false;
+    if (alliance?.contacted) return false;
     const isLinked = Boolean(profile.hasLinkedAccount);
-    const contactEnabled = Boolean(alliance?.contactEnabled || alliance?.interestState === "ACCEPTED");
-    const canConfirmContact = isLinked ? contactEnabled : Boolean(profile.hasAvailableContactInfo);
-    if (!canConfirmContact) return undefined;
+    const contactEnabled = Boolean(
+      alliance?.contactEnabled || alliance?.interestState === "ACCEPTED"
+    );
+    return isLinked ? contactEnabled : Boolean(profile.hasAvailableContactInfo);
+  };
+
+  const renderModalContactAction = (item: MatchListItemDto) => {
+    if (!canTriggerContactConfirm(item)) return undefined;
     return (
       <button
         type="button"
@@ -1288,6 +1295,11 @@ export function MatchesClient({
         showLinkageBadge={!modalItemSnapshot?.isPrivateProfile}
         defaultContactOpen={openModalWithContactExpanded}
         actions={modalItemSnapshot ? renderModalOptionsActions(modalItemSnapshot) : undefined}
+        onContactOptionClick={
+          modalItemSnapshot && canTriggerContactConfirm(modalItemSnapshot)
+            ? () => requestAllianceAction("CONTACT", modalItemSnapshot)
+            : undefined
+        }
         contactSectionAction={
           modalItemSnapshot ? renderModalContactAction(modalItemSnapshot) : undefined
         }
@@ -1302,6 +1314,61 @@ export function MatchesClient({
           ) : undefined
         }
       />
+
+      {/* Saved Profile Edit Options Modal (Edit Profile / Delete Profile) */}
+      {editPopupItem && (
+        <div
+          className={styles.editPopupBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="saved-edit-popup-title"
+          data-testid="saved-edit-popup-modal"
+          onClick={() => setEditPopupItem(null)}
+        >
+          <div
+            className={styles.editPopupDialog}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.editPopupHeader}>
+              <h2 id="saved-edit-popup-title" className={styles.editPopupTitle}>
+                {editPopupItem.profile.fullName}
+              </h2>
+              <button
+                type="button"
+                className={styles.editPopupCloseBtn}
+                aria-label="Close edit options"
+                onClick={() => setEditPopupItem(null)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <p className={styles.editPopupSubtitle}>
+              Choose an action for this saved profile.
+            </p>
+            <div className={styles.editPopupActions}>
+              <Link
+                href={`${resolvedEditPrefix}/${encodeURIComponent(editPopupItem.profile.profileId)}?from=saved`}
+                className={styles.actionBtnPrimary}
+                data-testid="saved-edit-profile-option"
+                onClick={() => setEditPopupItem(null)}
+              >
+                <Pencil size={14} aria-hidden="true" />
+                Edit Profile
+              </Link>
+              <button
+                type="button"
+                className={styles.actionBtnDanger}
+                disabled={confirmBusy}
+                data-testid="saved-delete-profile-option"
+                onClick={() => requestDeleteSavedProfile(editPopupItem)}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                Delete Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Reusable In-App Confirmation Modal (layered ABOVE Profile View modal) */}
       <ConfirmModal

@@ -42,6 +42,81 @@
   gap: 0.65rem;
 }
 
+/* Saved Profile Edit Options Modal (layered above Profile View modal, below ConfirmModal) */
+.editPopupBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 145;
+  background-color: rgba(16, 11, 22, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.editPopupDialog {
+  width: min(100%, 400px);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 20px 50px rgba(16, 11, 22, 0.35);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.editPopupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.editPopupTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.editPopupCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.editPopupCloseBtn:hover {
+  border-color: var(--brand-border);
+  color: var(--primary);
+}
+
+.editPopupSubtitle {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted-foreground);
+}
+
+.editPopupActions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.editPopupActions > * {
+  width: 100%;
+  justify-content: center;
+}
+
 /* Always-visible 3-tab Matches row: Open | Received | Sent (never a dropdown) */
 .tabBarAlwaysVisible,
 .tabBarDesktop {

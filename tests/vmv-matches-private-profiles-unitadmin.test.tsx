@@ -694,6 +694,43 @@ describe("VMV Turn 2 — Seeker Navbar, Matches UI, Private Profiles & UnitAdmin
       [priv1.seekerUniqueId, priv2.seekerUniqueId].sort()
     );
 
+    // Removing a saved private profile via UNSAVE removes it from Saved WITHOUT deleting the underlying seeker record
+    const unsavePrivRes = await allianceActionPost(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/alliances/action`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: APP_ORIGIN,
+          "x-csrf-token": issueCsrfToken(seekerAuthor, "seeker-alliance-action"),
+        },
+        body: JSON.stringify({
+          action: "UNSAVE",
+          actorProfileId: priv2.seekerUniqueId,
+          targetProfileId: priv2.seekerUniqueId,
+        }),
+      }),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    expect(unsavePrivRes.status).toBe(200);
+    const unsavePrivJson = await unsavePrivRes.json();
+    expect(unsavePrivJson.alliance.mySaved).toBe(false);
+    // Underlying seeker record remains intact (not deleted!)
+    const priv2StillExists = await getUnitDataPlane(unitAlpha).seekers.getSeekerById(
+      priv2.seekerUniqueId
+    );
+    expect(priv2StillExists).not.toBeNull();
+    expect(priv2StillExists?.isDeleted).toBe(false);
+    expect(priv2StillExists?.status).toBe("PRIVATE");
+    // And priv2 is removed from Saved Profiles list
+    const savedAfterUnsave = await matchesGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/alpha/matches?tab=saved&filterMode=all`),
+      { params: Promise.resolve({ unitSlug: "alpha" }) }
+    );
+    const savedAfterJson = await savedAfterUnsave.json();
+    expect(savedAfterJson.items.map((i: { profile: { profileId: string } }) => i.profile.profileId)).toEqual(
+      [priv1.seekerUniqueId]
+    );
+
     // Author CAN view own private profile photo (200), PDF remains blocked (403)
     const authorPhotoRes = await matchPhotoGet(
       new NextRequest(

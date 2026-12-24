@@ -9,6 +9,7 @@ interface ProfileViewModalProps {
   profile: CandidateProfileCardDto | null;
   onClose: () => void;
   actions?: React.ReactNode;
+  onContactOptionClick?: () => void;
   contactSectionAction?: React.ReactNode;
   expandedFooter?: React.ReactNode;
   showStatusBadge?: boolean;
@@ -24,6 +25,7 @@ export function ProfileViewModal({
   profile,
   onClose,
   actions,
+  onContactOptionClick,
   contactSectionAction,
   expandedFooter,
   showStatusBadge = true,
@@ -67,6 +69,7 @@ export function ProfileViewModal({
           showLinkageBadge={showLinkageBadge}
           defaultContactOpen={defaultContactOpen}
           actions={actions}
+          onContactOptionClick={onContactOptionClick}
           contactSectionAction={contactSectionAction}
           expandedFooter={expandedFooter}
           testId={`profile-modal-content-${profile.profileId}`}

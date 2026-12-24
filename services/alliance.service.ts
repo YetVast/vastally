@@ -601,6 +601,11 @@ export class AllianceService {
         priv.seekerUniqueId
       );
       const privAllianceRaw = await dataPlane.alliances.getAllianceById(privAllianceId);
+      // If the owner explicitly removed this private profile from Saved Profiles,
+      // omit it from Saved while preserving the underlying candidate record, biodata, photos, and docs.
+      if (privAllianceRaw && !privAllianceRaw.senderState.saved) {
+        continue;
+      }
       const privAllianceDto = privAllianceRaw
         ? toAllianceViewerDto(privAllianceRaw, ctx.userId, priv.seekerUniqueId)
         : null;
@@ -900,6 +905,131 @@ export class AllianceService {
         "INVALID_PROFILE_IDS"
       );
     }
+    const dataPlane = getUnitDataPlane(unit);
+
+    // Narrow owner-only UNSAVE for a user's own PRIVATE profile inside Saved Profiles.
+    // Only clears `senderState.saved = false` on the PRIVATE_PROFILE alliance record —
+    // NEVER deletes or modifies the underlying seeker record, biodata, photos, or documents.
+    if (params.action === "UNSAVE") {
+      const maybePrivateTarget = await dataPlane.seekers.getSeekerById(targetProfileId);
+      if (
+        maybePrivateTarget &&
+        isInUnit(maybePrivateTarget, unit.unitId) &&
+        !maybePrivateTarget.isDeleted &&
+        isPrivateSeekerProfile(maybePrivateTarget)
+      ) {
+        if (maybePrivateTarget.ownerUserId !== ctx.userId) {
+          throw createHttpError(
+            "Target candidate profile not found.",
+            404,
+            "TARGET_PROFILE_NOT_FOUND"
+          );
+        }
+        const privAllianceId = buildPrivateProfileAllianceId(
+          unit.unitId,
+          ctx.userId,
+          targetProfileId
+        );
+        const nowIso = (params.now ?? new Date()).toISOString();
+        const savedPriv = await dataPlane.alliances.upsertAllianceAtomic<{ deduplicated?: boolean }>({
+          allianceId: privAllianceId,
+          unitId: unit.unitId,
+          profileIdA: targetProfileId,
+          profileIdB: targetProfileId,
+          mutate: (existing) => {
+            const base: AllianceRecord = existing ?? {
+              allianceId: privAllianceId,
+              recordKind: "PRIVATE_PROFILE",
+              unitId: unit.unitId,
+              pairKey: `private::${targetProfileId}`,
+              participantProfileIds: [targetProfileId],
+              participantUserIds: [ctx.userId],
+              orientationInitialized: false,
+              senderId: ctx.userId,
+              receiverId: "",
+              senderProfileId: targetProfileId,
+              receiverProfileId: "",
+              interestState: "NONE",
+              contactEnabled: false,
+              contactEnabledAt: null,
+              contacted: false,
+              contactedAt: null,
+              contactedByUserId: null,
+              contactedByProfileId: null,
+              interestSentAt: null,
+              interestAcceptedAt: null,
+              interestCancelledAt: null,
+              senderState: {
+                userId: ctx.userId,
+                profileId: targetProfileId,
+                saved: true,
+                savedAt: nowIso,
+                hidden: false,
+                hiddenAt: null,
+              },
+              receiverState: {
+                userId: "",
+                profileId: "",
+                saved: false,
+                savedAt: null,
+                hidden: false,
+                hiddenAt: null,
+              },
+              sharedEvents: [],
+              privateEntries: [],
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            if (!base.senderState.saved) {
+              return { alliance: base, result: { deduplicated: true } };
+            }
+            const nextPrivate = [
+              makeTimelineEntry({
+                authorId: ctx.userId,
+                authorProfileId: targetProfileId,
+                visibility: "PRIVATE",
+                eventType: "PROFILE_UNSAVED",
+                message: "Removed private profile from Saved Profiles.",
+                nowIso,
+              }),
+              ...(base.privateEntries || []),
+            ];
+            return {
+              alliance: {
+                ...base,
+                senderState: {
+                  ...base.senderState,
+                  saved: false,
+                  savedAt: null,
+                },
+                privateEntries: nextPrivate,
+                updatedAt: nowIso,
+              },
+              result: { deduplicated: false },
+            };
+          },
+        });
+        const privViewer = toAllianceViewerDto(savedPriv.alliance, ctx.userId, targetProfileId);
+        if (!privViewer) {
+          throw createHttpError(
+            "Unable to project saved private profile state.",
+            500,
+            "PRIVATE_ALLIANCE_PROJECTION_FAILED"
+          );
+        }
+        const privCard = toCandidateProfileCardDto(maybePrivateTarget, unit, {
+          audience: "owner",
+          isPrimary: false,
+          contactDetailsVisible: true,
+        });
+        return {
+          alliance: privViewer,
+          targetProfile: privCard,
+          ...(savedPriv.result?.deduplicated ? { deduplicated: true } : {}),
+        };
+      }
+    }
+
     if (actorProfileId === targetProfileId) {
       throw createHttpError(
         "Cannot create an Alliance between a profile and itself.",
@@ -908,7 +1038,6 @@ export class AllianceService {
       );
     }
 
-    const dataPlane = getUnitDataPlane(unit);
     const [actorProfile, targetProfile] = await Promise.all([
       dataPlane.seekers.getSeekerById(actorProfileId),
       dataPlane.seekers.getSeekerById(targetProfileId),
