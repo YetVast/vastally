@@ -16,6 +16,15 @@ export type VmvSeekerRegistrationSource =
  * - `role` is always `"SEEKER"`; `registrationSource` is internal administrative metadata
  *   only and never changes permissions or capabilities.
  */
+export interface ShareProfilePreferences {
+  /** Portable semantic field keys (`<section>:<normalizedLabel>`) applied across profiles when available */
+  selectedFields: string[];
+  /** Preferred photo file IDs (matched strictly when present on the profile being shared) */
+  selectedPhotoIds: string[];
+  /** ISO 8601 UTC timestamp of last preference save */
+  updatedAt: string;
+}
+
 export interface VmvSeekerRecord {
   /** Matches the Firestore document ID inside `vmv_seekers` */
   seekerId: string;
@@ -61,6 +70,8 @@ export interface VmvSeekerRecord {
   primaryProfileId?: string | null;
   /** ISO 8601 UTC timestamp when `primaryProfileId` was last updated */
   primaryProfileUpdatedAt?: string | null;
+  /** Default Share Profile selection preferences scoped to this authenticated account */
+  shareProfilePreferences?: ShareProfilePreferences | null;
 }
 
 /**
@@ -121,6 +132,7 @@ export interface VmvSeekerSelfDto {
   lastLoginAt: string | null;
   linkedAt: string | null;
   primaryProfileId: string | null;
+  shareProfilePreferences: ShareProfilePreferences | null;
 }
 
 export interface CreatePendingVmvSeekerInput {

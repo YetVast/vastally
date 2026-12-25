@@ -648,6 +648,64 @@ export class InMemoryVmvSeekerStore implements IVmvSeekerStore {
     });
   }
 
+  async updateSharePreferencesInUnitAtomic(
+    params: Parameters<IVmvSeekerStore["updateSharePreferencesInUnitAtomic"]>[0]
+  ): Promise<VmvSeekerStatusUpdateResult> {
+    return this.runSerialized(() => {
+      const raw = this.seekers.get(params.seekerId);
+      if (!raw) {
+        return {
+          ok: false,
+          code: "SEEKER_NOT_FOUND",
+          status: 404,
+          message: "Seeker registration not found.",
+        };
+      }
+      const existing = normalizeLoadedVmvSeeker(params.seekerId, raw);
+      if (existing.unitId !== params.unitId) {
+        return {
+          ok: false,
+          code: "CROSS_UNIT_ACCESS_DENIED",
+          status: 403,
+          message: "Forbidden: Cross-unit preference update denied.",
+        };
+      }
+      if (
+        !existing.yvUserIdNormalized ||
+        existing.yvUserIdNormalized !== params.yvUserId.trim().toLowerCase()
+      ) {
+        return {
+          ok: false,
+          code: "CROSS_UNIT_ACCESS_DENIED",
+          status: 403,
+          message: "Forbidden: You do not own this Seeker registration.",
+        };
+      }
+      if (existing.status !== "ACTIVE") {
+        return {
+          ok: false,
+          code: existing.status === "SUSPENDED" ? "SEEKER_SUSPENDED" : "SEEKER_NOT_ACTIVE",
+          status: 403,
+          message: "Only active Seeker registrations can update share preferences.",
+        };
+      }
+
+      const nowIso = params.now.toISOString();
+      const updated = prepareVmvSeekerForWrite({
+        ...existing,
+        shareProfilePreferences: params.preferences,
+        updatedAt: nowIso,
+      });
+      this.seekers.set(existing.seekerId, JSON.parse(JSON.stringify(updated)));
+      return {
+        ok: true,
+        seeker: JSON.parse(
+          JSON.stringify(normalizeLoadedVmvSeeker(existing.seekerId, updated))
+        ),
+      };
+    });
+  }
+
   async clearAll(): Promise<void> {
     this.seekers.clear();
   }

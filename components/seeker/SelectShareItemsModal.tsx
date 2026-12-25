@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Image as ImageIcon, ListChecks, Lock, X } from "lucide-react";
 import { extractSelectableShareItems } from "@/lib/seeker/share-items";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
+import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedDetailItem, ShareSelectedItems } from "@/types/profile-share";
 import styles from "./SelectShareItemsModal.module.css";
@@ -66,6 +67,8 @@ export function SelectShareItemsModal({
   onApply,
   testId = "select-share-items-modal",
 }: SelectShareItemsModalProps) {
+  useBodyScrollLock(open);
+
   const catalog = useMemo(
     () => (profile ? extractSelectableShareItems(profile) : null),
     [profile]

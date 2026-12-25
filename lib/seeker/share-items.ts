@@ -1,3 +1,4 @@
+import type { EducationEntry, EmploymentEntry } from "@/types/biodata";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type {
   ShareSelectableSectionId,
@@ -5,6 +6,7 @@ import type {
   ShareSelectedItems,
   ShareSelectedPhotoItem,
 } from "@/types/profile-share";
+import type { ShareProfilePreferences } from "@/types/vmv-seeker";
 
 export interface SelectableShareSection {
   id: ShareSelectableSectionId;
@@ -269,37 +271,76 @@ export function sanitizeAndFreezeSelectedItems(
  */
 export function buildSelectiveSharedProfileDto(params: {
   baseCard: CandidateProfileCardDto;
-  selectedItems: ShareSelectedItems;
+  selectedItems: ShareSelectedItems | null;
   scopedPhotos: CandidateProfileCardDto["photos"];
 }): CandidateProfileCardDto {
   const { baseCard, selectedItems, scopedPhotos } = params;
-  const selectedPhotoSet = new Set(selectedItems.photoFileIds);
+  const details = selectedItems?.details ?? [];
+  const selectedPhotoIds = selectedItems?.photoFileIds ?? [];
 
-  const candidateDetails = selectedItems.details
+  const candidateDetails = details
     .filter((d) => d.section === "candidate" || d.section === "other")
     .map((d) => ({ id: d.key, label: d.label, value: d.value }));
 
-  const familyDetails = selectedItems.details
+  const familyDetails = details
     .filter((d) => d.section === "family")
     .map((d) => ({ id: d.key, label: d.label, value: d.value }));
 
-  const contactDetails = selectedItems.details
+  const contactDetails = details
     .filter((d) => d.section === "contact")
     .map((d) => ({ id: d.key, label: d.label, value: d.value }));
 
-  const employment = selectedItems.details
-    .filter((d) => d.section === "employment")
-    .map((d) => ({
-      id: d.key,
-      designation: `${d.label}: ${d.value}`,
-    }));
+  // Reconstruct structured Employment entries so SeekerProfileView renders each field cleanly
+  const employmentMap = new Map<string, EmploymentEntry>();
+  for (const d of details.filter((x) => x.section === "employment")) {
+    const match = d.key.match(/^employment:(.+):(designation|employer|location|duration)$/);
+    const groupId = match?.[1] || d.key;
+    const field = match?.[2];
+    const entry = employmentMap.get(groupId) ?? { id: groupId, designation: "" };
+    if (field === "designation") {
+      entry.designation = d.value;
+    } else if (field === "employer") {
+      entry.employer = d.value;
+    } else if (field === "location") {
+      entry.location = d.value;
+    } else if (field === "duration") {
+      entry.duration = d.value;
+    } else {
+      entry.designation = d.value;
+    }
+    employmentMap.set(groupId, entry);
+  }
 
-  const education = selectedItems.details
-    .filter((d) => d.section === "education")
-    .map((d) => ({
-      id: d.key,
-      qualification: `${d.label}: ${d.value}`,
-    }));
+  // Reconstruct structured Education entries so SeekerProfileView renders each field cleanly
+  const educationMap = new Map<string, EducationEntry>();
+  for (const d of details.filter((x) => x.section === "education")) {
+    const match = d.key.match(
+      /^education:(.+):(qualification|specialization|institution|graduationYear)$/
+    );
+    const groupId = match?.[1] || d.key;
+    const field = match?.[2];
+    const entry = educationMap.get(groupId) ?? { id: groupId, qualification: "" };
+    if (field === "qualification") {
+      entry.qualification = d.value;
+    } else if (field === "specialization") {
+      entry.specialization = d.value;
+    } else if (field === "institution") {
+      entry.institution = d.value;
+    } else if (field === "graduationYear") {
+      entry.graduationYear = d.value;
+    } else {
+      entry.qualification = d.value;
+    }
+    educationMap.set(groupId, entry);
+  }
+
+  // Preserve EXACT author-selected photo ordering (never expose unselected photos)
+  const photoById = new Map(scopedPhotos.map((p) => [p.fileId, p]));
+  const orderedPhotos: CandidateProfileCardDto["photos"] = [];
+  for (const fileId of selectedPhotoIds) {
+    const found = photoById.get(fileId);
+    if (found) orderedPhotos.push(found);
+  }
 
   return {
     profileId: baseCard.profileId,
@@ -313,15 +354,96 @@ export function buildSelectiveSharedProfileDto(params: {
     status: baseCard.status,
     ...(baseCard.isPrivateProfile ? { isPrivateProfile: true } : {}),
     visibility: baseCard.visibility,
-    photos: scopedPhotos.filter((p) => selectedPhotoSet.has(p.fileId)),
+    photos: orderedPhotos,
     candidateDetails,
-    employment,
-    education,
+    employment: Array.from(employmentMap.values()),
+    education: Array.from(educationMap.values()),
     familyDetails,
     contactDetails,
     contactDetailsVisible: contactDetails.length > 0,
     createdAt: baseCard.createdAt,
     updatedAt: baseCard.updatedAt,
+  };
+}
+
+/**
+ * Converts a profile's selected field items into portable semantic keys
+ * (`<section>:<normalizedLabel>`) so saved defaults match equivalent fields
+ * across any profile the user shares in the future.
+ */
+function toPortableFieldKey(item: ShareSelectedDetailItem): string {
+  if (item.section === "employment" || item.section === "education") {
+    const match = item.key.match(/^(employment|education):.+:([a-zA-Z]+)$/);
+    if (match) {
+      return `${match[1]}:${match[2].toLowerCase()}`;
+    }
+  }
+  const normalizedLabel = item.label
+    .replace(/^(Employment|Education)\s+\d+\s*·\s*/i, "")
+    .trim()
+    .toLowerCase();
+  return `${item.section}:${normalizedLabel}`;
+}
+
+export function toPortableSharePreferences(
+  selectedItems: ShareSelectedItems,
+  updatedAt: string
+): ShareProfilePreferences {
+  const fieldSet = new Set<string>();
+  for (const item of selectedItems.details) {
+    const key = toPortableFieldKey(item);
+    if (key) fieldSet.add(key);
+  }
+  const photoIds = Array.from(
+    new Set(selectedItems.photoFileIds.map((id) => id.trim()).filter(Boolean))
+  ).slice(0, MAX_SELECTED_PHOTOS);
+
+  return {
+    selectedFields: Array.from(fieldSet).slice(0, MAX_SELECTED_DETAILS),
+    selectedPhotoIds: photoIds,
+    updatedAt,
+  };
+}
+
+/**
+ * Applies saved account-level Share Profile preferences to a target profile,
+ * selecting ONLY fields and photos that actually exist and are non-empty on that profile.
+ */
+export function applySharePreferencesToProfile(
+  profile: CandidateProfileCardDto,
+  preferences: ShareProfilePreferences | null | undefined
+): ShareSelectedItems | null {
+  if (!preferences) return null;
+  const preferredFields = new Set(
+    (preferences.selectedFields || []).map((f) => f.trim().toLowerCase()).filter(Boolean)
+  );
+  const preferredPhotos = (preferences.selectedPhotoIds || [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (preferredFields.size === 0 && preferredPhotos.length === 0) return null;
+
+  const catalog = extractSelectableShareItems(profile);
+  const matchedDetails: ShareSelectedDetailItem[] = [];
+  for (const section of catalog.sections) {
+    for (const item of section.items) {
+      if (item.value.trim() && preferredFields.has(toPortableFieldKey(item))) {
+        matchedDetails.push(item);
+      }
+    }
+  }
+
+  const availablePhotoIds = new Set(catalog.photos.map((p) => p.fileId));
+  const matchedPhotoIds: string[] = [];
+  for (const id of preferredPhotos) {
+    if (availablePhotoIds.has(id) && !matchedPhotoIds.includes(id)) {
+      matchedPhotoIds.push(id);
+    }
+  }
+
+  if (matchedDetails.length === 0 && matchedPhotoIds.length === 0) return null;
+  return {
+    details: matchedDetails,
+    photoFileIds: matchedPhotoIds,
   };
 }
 

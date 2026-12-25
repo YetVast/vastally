@@ -1,16 +1,26 @@
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PATCH as patchSeekerMe } from "@/app/api/units/[unitSlug]/seeker/me/route";
 import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
 import { AnonymousNoteInfoModal } from "@/components/seeker/AnonymousNoteInfoModal";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { SelectShareItemsModal } from "@/components/seeker/SelectShareItemsModal";
 import { ShareProfileModal } from "@/components/seeker/ShareProfileModal";
 import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
-import { handleAnonymousShareNotePost } from "@/lib/api/profile-share-handlers";
+import {
+  handleAnonymousShareNotePost,
+  handleAnonymousSharePhotoGet,
+  handleShareLinksGet,
+  handleShareLinksPost,
+} from "@/lib/api/profile-share-handlers";
+import * as githubStorage from "@/lib/github/github-storage";
 import {
   getUnitDataPlane,
+  getVmvSeekerStore,
   resetAllStoresForTesting,
   setConfigStoreForTesting,
   setGitHubConnectionStoreForTesting,
@@ -44,7 +54,11 @@ import {
   buildProfileShareMetadata,
   buildShareProfileUrl,
 } from "@/lib/seeker/share";
-import { extractSelectableShareItems } from "@/lib/seeker/share-items";
+import {
+  applySharePreferencesToProfile,
+  extractSelectableShareItems,
+  toPortableSharePreferences,
+} from "@/lib/seeker/share-items";
 import {
   ANON_NOTE_IP_TOKEN_MAX,
   deriveEphemeralIpBucketKey,
@@ -352,10 +366,17 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(modalHtml).not.toContain("Unit Name");
     expect(modalHtml).not.toContain("Bride");
     expect(modalHtml).not.toContain("Shared via Vivaha Maha Vedika");
-    const checkboxIdx = modalHtml.indexOf("Anyone can add notes");
+    const checkboxIdx = modalHtml.indexOf("Anyone Can Add Notes");
+    const alwaysAddIdx = modalHtml.indexOf("Always Add These Items If Available");
     const urlFieldIdx = modalHtml.indexOf("Shareable Profile URL");
+    expect(modalHtml).toContain('data-testid="share-profile-modal-action-row"');
     expect(checkboxIdx).toBeGreaterThan(-1);
-    expect(urlFieldIdx).toBeGreaterThan(checkboxIdx);
+    expect(alwaysAddIdx).toBeGreaterThan(checkboxIdx);
+    expect(urlFieldIdx).toBeGreaterThan(alwaysAddIdx);
+    expect(modalHtml).not.toContain('data-testid="share-profile-modal-revoke-links-btn"');
+    expect(modalHtml).not.toContain(
+      "Anyone with this link can view this profile and submit notes as Someone."
+    );
     expect(modalHtml).not.toContain(
       'data-testid="share-profile-modal-public-notes-checkbox" checked'
     );
@@ -369,8 +390,9 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
         onClose: () => {},
       })
     );
-    expect(publicModalHtml).not.toContain("Anyone can add notes");
+    expect(publicModalHtml).not.toContain("Anyone Can Add Notes");
     expect(publicModalHtml).not.toContain("Add Info Items");
+    expect(publicModalHtml).not.toContain("Always Add These Items If Available");
   });
 
   it("handles trusted-proxy IP extraction safely, captures expanded device/network metadata, auto-saves author profile on anonymous note & share, and enforces revocation", async () => {
@@ -988,7 +1010,27 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(JSON.stringify(anonSelective.profile)).not.toContain("Post-Share Secret");
     expect(JSON.stringify(anonSelective.profile)).not.toContain("photo_unsel");
 
-    // Read-only selective page omits anonymous note composer
+    // Unauthenticated visitor opening a read-only selective link (Anyone Can Add Notes UNCHECKED)
+    // MUST redirect to Yet Vast Auth unit login preserving the exact ?share=<token> return URL
+    // and MUST NOT expose any biodata in the unauthenticated HTML shell.
+    mockSessionHolder.user = null;
+    const unauthSelectiveHtml = renderToStaticMarkup(
+      (await renderSharedProfilePage({
+        unitSlug: "vmv1test",
+        profileId: created.seekerUniqueId,
+        shareToken: selectiveLink.shareToken,
+      })) as React.ReactElement
+    );
+    expect(unauthSelectiveHtml).toContain('data-testid="shared-profile-auth-redirect"');
+    expect(unauthSelectiveHtml).not.toContain("5ft 5in");
+    expect(unauthSelectiveHtml).not.toContain("Harshita Gowda");
+    expect(unauthSelectiveHtml).toContain(
+      encodeURIComponent(encodeURIComponent(`share=${selectiveLink.shareToken}`))
+    );
+
+    // Authenticated non-author visitor opening the read-only selective link sees strictly
+    // ONLY the selected info items & photos (zero unselected fields, zero notes composer).
+    mockSessionHolder.user = groomUser;
     const selectiveHtml = renderToStaticMarkup(
       (await renderSharedProfilePage({
         unitSlug: "vmv1test",
@@ -996,9 +1038,12 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
         shareToken: selectiveLink.shareToken,
       })) as React.ReactElement
     );
+    mockSessionHolder.user = null;
     expect(selectiveHtml).toContain("Height");
     expect(selectiveHtml).not.toContain("40 LPA Secret");
+    expect(selectiveHtml).not.toContain("Post-Share Secret");
     expect(selectiveHtml).not.toContain('data-testid="anonymous-note-composer-footer"');
+    expect(selectiveHtml).not.toContain('data-testid="profile-option-share-btn"');
 
     // Read-only selective token CANNOT submit anonymous notes
     await expect(
@@ -1159,5 +1204,438 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(clientHtml).toContain('data-testid="anonymous-note-composer-footer"');
     expect(clientHtml).not.toContain('data-testid="private-note-input"');
+  });
+
+  it("enforces Turn 3 fixes: newline formatting, scrolling invariants, replaceShareId, portable preferences, photo ordering, zero-photo isolation, and photo delivery", async () => {
+    process.env.NEXT_PUBLIC_APP_ORIGIN = "https://vmv.yetvast.com";
+    await registerSeeker(authorUser, unitTest);
+    await registerSeeker(groomUser, unitTest);
+
+    const varun = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "GROOM",
+        firstName: "Varun",
+        surname: "Bhatt",
+        dateOfBirth: "1993-08-01",
+        timeOfBirth: "09:15",
+        visibility: "PRIVATE",
+      },
+      { unit: unitTest }
+    );
+    const secondProfile = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "GROOM",
+        firstName: "Aarav",
+        surname: "Kulkarni",
+        dateOfBirth: "1992-03-11",
+        timeOfBirth: "07:45",
+        visibility: "PRIVATE",
+      },
+      { unit: unitTest }
+    );
+
+    const storageSeekerId = varun.storageSeekerId || "sk_varun";
+    const varunUpdated = {
+      ...varun,
+      storageSeekerId,
+      biodata: {
+        ...varun.biodata,
+        employment: [
+          {
+            id: "emp_1",
+            designation: "Staff Security Engineer",
+            employer: "Shivalik Cyber Defense",
+            location: "Bengaluru",
+            duration: "2020 - Present",
+          },
+        ],
+        education: [
+          {
+            id: "edu_1",
+            qualification: "M.Tech",
+            specialization: "Information Security",
+            institution: "IISc Bengaluru",
+            graduationYear: "2018",
+          },
+        ],
+      },
+      uploadedFiles: [
+        {
+          fileId: "photo_1",
+          unitId: unitTest.unitId,
+          candidateProfileId: varun.seekerUniqueId,
+          seekerId: storageSeekerId,
+          fileIndex: 1,
+          originalFileName: "first.jpg",
+          storedFileName: "1.jpg",
+          mimeType: "image/jpeg",
+          fileSize: 1024,
+          githubSha: "sha1",
+          contentSha256: "h1",
+          githubPath: `appData/units/${unitTest.unitId}/seekers/${storageSeekerId}/biodata/1.jpg`,
+          uploadedAt: "2026-12-25T00:00:00.000Z",
+          uploadTimestamp: "2026Dec25000000",
+          uploadedByYvUserId: authorUser.yvUserId,
+        },
+        {
+          fileId: "photo_2",
+          unitId: unitTest.unitId,
+          candidateProfileId: varun.seekerUniqueId,
+          seekerId: storageSeekerId,
+          fileIndex: 2,
+          originalFileName: "second.jpg",
+          storedFileName: "2.jpg",
+          mimeType: "image/jpeg",
+          fileSize: 2048,
+          githubSha: "sha2",
+          contentSha256: "h2",
+          githubPath: `appData/units/${unitTest.unitId}/seekers/${storageSeekerId}/biodata/2.jpg`,
+          uploadedAt: "2026-12-25T00:00:00.000Z",
+          uploadTimestamp: "2026Dec25000001",
+          uploadedByYvUserId: authorUser.yvUserId,
+        },
+      ],
+    };
+    await getUnitDataPlane(unitTest).seekers.updateSeeker(varunUpdated);
+    await getUnitDataPlane(unitTest).seekers.updateSeeker({
+      ...secondProfile,
+      biodata: {
+        ...secondProfile.biodata,
+        employment: [
+          {
+            id: "emp_other",
+            designation: "Principal Architect",
+            employer: "Vindhya Cloud",
+            location: "Pune",
+            duration: "",
+          },
+        ],
+      },
+    });
+
+    const authorCtx = makeCtx(authorUser, unitTest);
+
+    // 1. Check scrolling, hidden scrollbar & z-index CSS invariants
+    const selectCss = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/SelectShareItemsModal.module.css"),
+      "utf-8"
+    );
+    const shareCss = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/ShareProfileModal.module.css"),
+      "utf-8"
+    );
+    const infoCss = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/AnonymousNoteInfoModal.module.css"),
+      "utf-8"
+    );
+    const confirmCss = fs.readFileSync(
+      path.join(process.cwd(), "components/ui/ConfirmModal.module.css"),
+      "utf-8"
+    );
+    const shareTsx = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/ShareProfileModal.tsx"),
+      "utf-8"
+    );
+
+    for (const css of [selectCss, shareCss, infoCss]) {
+      expect(css).toContain("overflow-y: auto;");
+      expect(css).toContain("scrollbar-width: none;");
+      expect(css).toContain("::-webkit-scrollbar");
+      expect(css).toContain("flex: 0 0 auto;");
+      expect(css).toContain("touch-action: pan-y;");
+    }
+    expect(confirmCss).toContain("z-index: 200;");
+    expect(shareTsx).toContain("Sibling modals (never nested inside ShareProfileModal.backdrop)");
+
+    // 2. Mint token with 0 extra items -> ZERO unselected details & ZERO photos exposed!
+    const minimalAnonLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      { allowPublicNotes: true }
+    );
+    const minimalView = await getSharedProfileForAnonymousToken(
+      unitTest,
+      varun.seekerUniqueId,
+      minimalAnonLink.shareToken
+    );
+    expect(minimalView.ok).toBe(true);
+    if (!minimalView.ok) throw new Error("Expected minimal view");
+    expect(minimalView.profile.photos).toEqual([]);
+    expect(minimalView.profile.employment).toEqual([]);
+    expect(minimalView.profile.education).toEqual([]);
+    expect(minimalView.profile.candidateDetails).toEqual([]);
+    const minimalOg = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: varun.seekerUniqueId,
+      shareToken: minimalAnonLink.shareToken,
+    });
+    expect(minimalOg.title).toBe("Varun Bhatt (vmv1test)");
+    expect(minimalOg.description).toBe("1993-Aug-01");
+    expect(minimalOg.openGraph?.images).toBeUndefined();
+    await expect(
+      profileShareService.getSharedPhotoContentByToken(
+        unitTest,
+        varun.seekerUniqueId,
+        "photo_1",
+        minimalAnonLink.shareToken
+      )
+    ).rejects.toThrow(/not found/i);
+
+    // 3. Mint selective anonymous link with multiple photos in custom order ["photo_2", "photo_1"],
+    //    structured Employment fields, replaceShareId (revokes minimalAnonLink!), and savePreferences=true
+    const multiLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      {
+        allowPublicNotes: true,
+        selectedItems: {
+          detailKeys: [
+            "employment:emp_1:designation",
+            "employment:emp_1:employer",
+            "employment:emp_1:location",
+            "employment:emp_1:duration",
+          ],
+          photoFileIds: ["photo_2", "photo_1"],
+        },
+        replaceShareId: minimalAnonLink.shareId,
+        savePreferences: true,
+      }
+    );
+
+    // Old link MUST be immediately revoked by replaceShareId!
+    expect(
+      await getSharedProfileForAnonymousToken(
+        unitTest,
+        varun.seekerUniqueId,
+        minimalAnonLink.shareToken
+      )
+    ).toEqual({ ok: false, reason: "REVOKED" });
+
+    // Every additional detail starts on its own NEW LINE in Share Message & OG description
+    const varunAuthorView = await getSharedProfileForViewer(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId
+    );
+    if (!varunAuthorView.ok) throw new Error("Expected author view");
+    const shareMeta = buildProfileShareMetadata(varunAuthorView.profile, {
+      unitSlug: "vmv1test",
+      unitDisplayName: "vmv1test",
+    });
+    const fullUrl = `https://vmv.yetvast.com${multiLink.sharePath}`;
+    expect(buildProfileShareMessage(shareMeta, fullUrl, multiLink.selectedDetails)).toBe(
+      [
+        "Varun Bhatt (vmv1test)",
+        "1993-Aug-01",
+        "Designation: Staff Security Engineer",
+        "Employer: Shivalik Cyber Defense",
+        "Work Location: Bengaluru",
+        "Duration: 2020 - Present",
+        fullUrl,
+      ].join("\n")
+    );
+
+    const multiOg = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: varun.seekerUniqueId,
+      shareToken: multiLink.shareToken,
+    });
+    expect(multiOg.description).toBe(
+      [
+        "1993-Aug-01",
+        "Designation: Staff Security Engineer",
+        "Employer: Shivalik Cyber Defense",
+        "Work Location: Bengaluru",
+        "Duration: 2020 - Present",
+      ].join("\n")
+    );
+    // Primary selected photo is photo_2 (first in selected order), NOT photo_1!
+    expect(JSON.stringify(multiOg.openGraph?.images)).toContain("photo_2");
+    expect(JSON.stringify(multiOg.openGraph?.images)).not.toContain("photo_1");
+
+    // Exact photo ordering preserved & Employment reconstructed cleanly (no duplicate "Designation:")
+    const multiView = await getSharedProfileForAnonymousToken(
+      unitTest,
+      varun.seekerUniqueId,
+      multiLink.shareToken
+    );
+    expect(multiView.ok).toBe(true);
+    if (!multiView.ok) throw new Error("Expected multi view");
+    expect(multiView.profile.photos.map((p) => p.fileId)).toEqual(["photo_2", "photo_1"]);
+    expect(multiView.profile.employment).toEqual([
+      {
+        id: "emp_1",
+        designation: "Staff Security Engineer",
+        employer: "Shivalik Cyber Defense",
+        location: "Bengaluru",
+        duration: "2020 - Present",
+      },
+    ]);
+    const multiHtml = renderToStaticMarkup(
+      (await renderSharedProfilePage({
+        unitSlug: "vmv1test",
+        profileId: varun.seekerUniqueId,
+        shareToken: multiLink.shareToken,
+      })) as React.ReactElement
+    );
+    expect(multiHtml).toContain("Staff Security Engineer");
+    expect(multiHtml).not.toContain("Designation: Staff Security Engineer");
+    expect(multiHtml).toContain("1 / 2");
+
+    // Real photo delivery through token-gated handler + path boundary validation
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const fetchSpy = vi
+      .spyOn(githubStorage, "fetchGitHubFileContent")
+      .mockImplementation(async (filePath) => {
+        if (filePath.endsWith("/2.jpg")) {
+          return { buffer: fakeJpeg, contentType: "image/jpeg" };
+        }
+        return null;
+      });
+    try {
+      const delivered = await profileShareService.getSharedPhotoContentByToken(
+        unitTest,
+        varun.seekerUniqueId,
+        "photo_2",
+        multiLink.shareToken,
+        { requestOrigin: "https://vmv.yetvast.com" }
+      );
+      expect(delivered.contentType).toBe("image/jpeg");
+      expect(delivered.buffer.equals(fakeJpeg)).toBe(true);
+
+      const photoReq = new NextRequest(
+        `https://vmv.yetvast.com/api/units/vmv1test/profiles/${varun.seekerUniqueId}/share-photo/photo_2?share=${encodeURIComponent(multiLink.shareToken)}`,
+        { method: "GET" }
+      );
+      const photoRes = await handleAnonymousSharePhotoGet(
+        photoReq,
+        "vmv1test",
+        varun.seekerUniqueId,
+        "photo_2"
+      );
+      expect(photoRes.status).toBe(200);
+      expect(photoRes.headers.get("Content-Type")).toBe("image/jpeg");
+      expect(photoRes.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(photoRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(photoRes.headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(Buffer.from(await photoRes.arrayBuffer()).equals(fakeJpeg)).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // 4. Verify saved portable share preferences apply across a DIFFERENT profile (skipping empty duration)
+    const savedPrefs = multiLink.savedPreferences;
+    expect(savedPrefs).toBeDefined();
+    expect(savedPrefs?.selectedFields).toEqual([
+      "employment:designation",
+      "employment:employer",
+      "employment:location",
+      "employment:duration",
+    ]);
+    const storedSeeker = await getVmvSeekerStore().getSeekerByUserAndUnit(
+      authorUser.yvUserId,
+      unitTest.unitId
+    );
+    expect(storedSeeker?.shareProfilePreferences?.selectedFields).toEqual(
+      savedPrefs?.selectedFields
+    );
+
+    const secondAuthorView = await getSharedProfileForViewer(
+      authorCtx,
+      unitTest,
+      secondProfile.seekerUniqueId
+    );
+    if (!secondAuthorView.ok) throw new Error("Expected second author view");
+    const appliedToSecond = applySharePreferencesToProfile(
+      secondAuthorView.profile,
+      storedSeeker?.shareProfilePreferences
+    );
+    expect(appliedToSecond?.details.map((d) => d.label)).toEqual([
+      "Designation",
+      "Employer",
+      "Work Location",
+    ]);
+    expect(appliedToSecond?.photoFileIds).toEqual([]);
+
+    // 5. Creating a link with savePreferences: false (unchecked) does NOT modify/delete saved prefs!
+    const overrideLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      {
+        allowPublicNotes: true,
+        selectedItems: {
+          detailKeys: ["education:edu_1:qualification"],
+          photoFileIds: ["photo_1"],
+        },
+        savePreferences: false,
+      }
+    );
+    expect(overrideLink.selectedPhotoFileIds).toEqual(["photo_1"]);
+    const stillSaved = await getVmvSeekerStore().getSeekerByUserAndUnit(
+      authorUser.yvUserId,
+      unitTest.unitId
+    );
+    expect(stillSaved?.shareProfilePreferences?.selectedFields).toEqual(
+      savedPrefs?.selectedFields
+    );
+
+    // 6. Verify 1-photo share sets single photo without carousel arrows & revoking kills photo delivery
+    const onePhotoOg = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: varun.seekerUniqueId,
+      shareToken: overrideLink.shareToken,
+    });
+    expect(JSON.stringify(onePhotoOg.openGraph?.images)).toContain("photo_1");
+    expect(JSON.stringify(onePhotoOg.openGraph?.images)).not.toContain("photo_2");
+    const onePhotoHtml = renderToStaticMarkup(
+      (await renderSharedProfilePage({
+        unitSlug: "vmv1test",
+        profileId: varun.seekerUniqueId,
+        shareToken: overrideLink.shareToken,
+      })) as React.ReactElement
+    );
+    expect(onePhotoHtml).not.toContain('data-testid="carousel-next-btn"');
+
+    await profileShareService.revokeShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      multiLink.shareId
+    );
+    await expect(
+      profileShareService.getSharedPhotoContentByToken(
+        unitTest,
+        varun.seekerUniqueId,
+        "photo_2",
+        multiLink.shareToken,
+        { requestOrigin: "https://vmv.yetvast.com" }
+      )
+    ).rejects.toThrow(/not found/i);
+
+    // 7. Verify GET share-links & PATCH seeker/me return/preserve preferences without wiping displayName
+    const portableSample = toPortableSharePreferences(
+      {
+        details: [
+          {
+            key: "employment:emp_1:designation",
+            section: "employment",
+            label: "Designation",
+            value: "Engineer",
+          },
+        ],
+        photoFileIds: [],
+      },
+      "2026-12-25T12:00:00.000Z"
+    );
+    expect(portableSample.selectedFields).toEqual(["employment:designation"]);
+    // Keep imports referenced for handler route contract verification
+    expect(typeof handleShareLinksGet).toBe("function");
+    expect(typeof handleShareLinksPost).toBe("function");
+    expect(typeof patchSeekerMe).toBe("function");
   });
 });

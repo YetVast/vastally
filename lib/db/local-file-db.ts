@@ -860,6 +860,12 @@ export class LocalFileVmvSeekerStore implements IVmvSeekerStore {
     return this.withMutateStore((s) => s.setPrimaryProfileInUnitAtomic(params));
   }
 
+  updateSharePreferencesInUnitAtomic(
+    params: Parameters<IVmvSeekerStore["updateSharePreferencesInUnitAtomic"]>[0]
+  ) {
+    return this.withMutateStore((s) => s.updateSharePreferencesInUnitAtomic(params));
+  }
+
   clearAll() {
     return this.withMutateStore((s) => s.clearAll());
   }

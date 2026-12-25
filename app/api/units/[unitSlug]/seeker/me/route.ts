@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveUnitSeekerApi } from "@/lib/api/unit-auth";
 import { assertProtectedMutation } from "@/lib/auth/csrf";
 import { issueCsrfToken } from "@/lib/auth/csrf";
+import { getVmvSeekerStore } from "@/lib/db";
 import { toPublicUnitSummary } from "@/lib/vmv/unit-resolver";
 import { vmvSeekerService, VmvSeekerError } from "@/services/vmv-seeker.service";
+import type { ShareProfilePreferences } from "@/types/vmv-seeker";
 
 export const dynamic = "force-dynamic";
 
@@ -82,13 +84,61 @@ export async function PATCH(
   }
 
   try {
-    // Strictly allow updating permitted Seeker displayName only; ignore all other fields.
-    const updated = await vmvSeekerService.updateOwnSeekerProfile(
-      resolved.ctx,
-      resolved.unit,
-      resolved.seeker.seekerId,
-      { displayName: typeof body.displayName === "string" ? body.displayName : null }
-    );
+    // Allow updating displayName and/or shareProfilePreferences independently without
+    // overwriting unrelated settings. Never clear preferences unless explicitly passed null.
+    const hasDisplayName = "displayName" in body;
+    const hasPrefs = "shareProfilePreferences" in body;
+    let updated = vmvSeekerService.toSelfDto(resolved.seeker);
+
+    if (hasDisplayName || !hasPrefs) {
+      updated = await vmvSeekerService.updateOwnSeekerProfile(
+        resolved.ctx,
+        resolved.unit,
+        resolved.seeker.seekerId,
+        { displayName: typeof body.displayName === "string" ? body.displayName : null }
+      );
+    }
+
+    if (hasPrefs) {
+      let nextPrefs: ShareProfilePreferences | null = null;
+      if (body.shareProfilePreferences && typeof body.shareProfilePreferences === "object") {
+        const raw = body.shareProfilePreferences as Partial<ShareProfilePreferences>;
+        const selectedFields = Array.isArray(raw.selectedFields)
+          ? raw.selectedFields.filter((s): s is string => typeof s === "string").slice(0, 120)
+          : [];
+        const selectedPhotoIds = Array.isArray(raw.selectedPhotoIds)
+          ? raw.selectedPhotoIds.filter((s): s is string => typeof s === "string").slice(0, 20)
+          : [];
+        if (selectedFields.length > 0 || selectedPhotoIds.length > 0) {
+          nextPrefs = {
+            selectedFields,
+            selectedPhotoIds,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      } else if (body.shareProfilePreferences !== null) {
+        return NextResponse.json(
+          { error: "Invalid shareProfilePreferences value." },
+          { status: 400, headers: NO_STORE }
+        );
+      }
+
+      const prefRes = await getVmvSeekerStore().updateSharePreferencesInUnitAtomic({
+        seekerId: resolved.seeker.seekerId,
+        unitId: resolved.unit.unitId,
+        yvUserId: resolved.ctx.userId,
+        preferences: nextPrefs,
+        now: new Date(),
+      });
+      if (!prefRes.ok) {
+        return NextResponse.json(
+          { error: prefRes.message, code: prefRes.code },
+          { status: prefRes.status, headers: NO_STORE }
+        );
+      }
+      updated = vmvSeekerService.toSelfDto(prefRes.seeker);
+    }
+
     return NextResponse.json({ seeker: updated }, { status: 200, headers: NO_STORE });
   } catch (error) {
     if (error instanceof VmvSeekerError) {

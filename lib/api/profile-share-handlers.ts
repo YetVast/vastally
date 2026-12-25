@@ -78,15 +78,15 @@ export async function handleShareLinksGet(
   if (!resolved.ok) return resolved.response;
 
   try {
-    const activeLinks = await profileShareService.listActiveShareLinks(
-      resolved.ctx,
-      resolved.unit,
-      profileId
-    );
+    const [activeLinks, savedPreferences] = await Promise.all([
+      profileShareService.listActiveShareLinks(resolved.ctx, resolved.unit, profileId),
+      profileShareService.getSavedSharePreferences(resolved.ctx, resolved.unit),
+    ]);
     return NextResponse.json(
       {
         activeLinks,
         activeCount: activeLinks.length,
+        shareProfilePreferences: savedPreferences,
         csrfToken: issueCsrfToken(resolved.ctx.user, SHARE_LINK_CSRF_SCOPE),
       },
       {
@@ -152,12 +152,31 @@ export async function handleShareLinksPost(
       });
     }
 
+    if (mode === "save_preferences") {
+      const prefs = await profileShareService.saveSharePreferencesForAuthor(
+        resolved.ctx,
+        resolved.unit,
+        profileId,
+        body?.selectedItems
+      );
+      return NextResponse.json(
+        { saved: Boolean(prefs), shareProfilePreferences: prefs },
+        {
+          status: 200,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    }
+
     const allowPublicNotes =
       typeof body?.allowPublicNotes === "boolean" ? body.allowPublicNotes : true;
     const selectedItems =
       body?.selectedItems && typeof body.selectedItems === "object"
         ? body.selectedItems
         : undefined;
+    const replaceShareId =
+      typeof body?.replaceShareId === "string" ? body.replaceShareId : null;
+    const savePreferences = body?.savePreferences === true;
 
     const created = await profileShareService.createPublicNoteShareLink(
       resolved.ctx,
@@ -166,6 +185,8 @@ export async function handleShareLinksPost(
       {
         allowPublicNotes,
         selectedItems,
+        replaceShareId,
+        savePreferences,
       }
     );
     return NextResponse.json(created, {

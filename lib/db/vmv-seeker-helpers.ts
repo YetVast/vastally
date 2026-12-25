@@ -1,8 +1,45 @@
 import type {
+  ShareProfilePreferences,
   VmvSeekerAdminDto,
   VmvSeekerRecord,
   VmvSeekerSelfDto,
 } from "@/types/vmv-seeker";
+
+function normalizeSharePreferences(
+  raw: unknown
+): ShareProfilePreferences | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Partial<ShareProfilePreferences>;
+  const selectedFields = Array.isArray(obj.selectedFields)
+    ? Array.from(
+        new Set(
+          obj.selectedFields
+            .filter((s): s is string => typeof s === "string")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 120)
+    : [];
+  const selectedPhotoIds = Array.isArray(obj.selectedPhotoIds)
+    ? Array.from(
+        new Set(
+          obj.selectedPhotoIds
+            .filter((s): s is string => typeof s === "string")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 20)
+    : [];
+  if (selectedFields.length === 0 && selectedPhotoIds.length === 0) return null;
+  return {
+    selectedFields,
+    selectedPhotoIds,
+    updatedAt:
+      typeof obj.updatedAt === "string" && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : "1970-01-01T00:00:00.000Z",
+  };
+}
 import { stripUndefinedDeep } from "./vmv-document-helpers";
 import type { VmvSeekerListFilter } from "./vmv-seeker-types";
 
@@ -75,6 +112,7 @@ export function normalizeLoadedVmvSeeker(
       typeof raw.primaryProfileUpdatedAt === "string"
         ? raw.primaryProfileUpdatedAt
         : null,
+    shareProfilePreferences: normalizeSharePreferences(raw.shareProfilePreferences),
   };
 }
 
@@ -111,6 +149,7 @@ export function prepareVmvSeekerForWrite(record: VmvSeekerRecord): VmvSeekerReco
         ? record.primaryProfileId.trim()
         : null,
     primaryProfileUpdatedAt: record.primaryProfileUpdatedAt ?? null,
+    shareProfilePreferences: normalizeSharePreferences(record.shareProfilePreferences),
   });
 }
 
@@ -194,6 +233,7 @@ export function toVmvSeekerSelfDto(record: VmvSeekerRecord): VmvSeekerSelfDto {
     lastLoginAt: record.lastLoginAt,
     linkedAt: record.linkedAt,
     primaryProfileId: record.primaryProfileId ?? null,
+    shareProfilePreferences: normalizeSharePreferences(record.shareProfilePreferences),
   };
 }
 

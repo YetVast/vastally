@@ -1,4 +1,5 @@
 import type {
+  ShareProfilePreferences,
   VmvSeekerErrorCode,
   VmvSeekerRecord,
   VmvSeekerRegistrationSource,
@@ -138,6 +139,18 @@ export interface IVmvSeekerStore {
     yvUserId: string;
     primaryProfileId: string | null;
     onlyIfCurrentMatches?: string | null;
+    now: Date;
+  }): Promise<VmvSeekerStatusUpdateResult>;
+
+  /**
+   * Atomically updates `shareProfilePreferences` on the authenticated Seeker's
+   * registration document without modifying unrelated settings.
+   */
+  updateSharePreferencesInUnitAtomic(params: {
+    seekerId: string;
+    unitId: string;
+    yvUserId: string;
+    preferences: ShareProfilePreferences | null;
     now: Date;
   }): Promise<VmvSeekerStatusUpdateResult>;
 

@@ -38,6 +38,41 @@ export function SeekerSettingsClient({
   const [targetSlug, setTargetSlug] = useState(otherActiveUnits[0]?.slug || "");
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState("");
+  const [clearingPrefs, setClearingPrefs] = useState(false);
+  const [prefsNotice, setPrefsNotice] = useState("");
+
+  const handleClearSharePrefs = async () => {
+    setClearingPrefs(true);
+    setPrefsNotice("");
+    setSaveError("");
+    try {
+      const res = await fetch(`/api/units/${encodeURIComponent(unitSlug)}/seeker/me`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-csrf-token": profileCsrfToken,
+        },
+        body: JSON.stringify({
+          shareProfilePreferences: null,
+          csrfToken: profileCsrfToken,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        seeker?: VmvSeekerSelfDto;
+      };
+      if (!res.ok || !data.seeker) {
+        setSaveError(data.error || "Unable to clear default share preferences.");
+      } else {
+        setSeeker(data.seeker);
+        setPrefsNotice("Default share preferences cleared.");
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setClearingPrefs(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +214,41 @@ export function SeekerSettingsClient({
           {saveMessage && <div className={styles.statusMessage}>{saveMessage}</div>}
           {saveError && <div className={styles.errorMessage}>{saveError}</div>}
         </form>
+      </section>
+
+      <section className={styles.card}>
+        <h2 className={styles.heading}>Share Profile Preferences</h2>
+        <p className={styles.subheading}>
+          Default fields and photos automatically selected when you check{" "}
+          <strong>Always Add These Items If Available</strong> inside Share Profile.
+        </p>
+        {seeker.shareProfilePreferences &&
+        (seeker.shareProfilePreferences.selectedFields.length > 0 ||
+          seeker.shareProfilePreferences.selectedPhotoIds.length > 0) ? (
+          <>
+            <p className={styles.subheading} style={{ marginBottom: "0.75rem" }}>
+              {seeker.shareProfilePreferences.selectedFields.length} field
+              {seeker.shareProfilePreferences.selectedFields.length === 1 ? "" : "s"} ·{" "}
+              {seeker.shareProfilePreferences.selectedPhotoIds.length} photo
+              {seeker.shareProfilePreferences.selectedPhotoIds.length === 1 ? "" : "s"} saved
+              as default.
+            </p>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={clearingPrefs}
+              onClick={() => void handleClearSharePrefs()}
+              data-testid="clear-share-prefs-btn"
+            >
+              {clearingPrefs ? "Clearing..." : "Clear Default Share Items"}
+            </button>
+          </>
+        ) : (
+          <p className={styles.subheading} style={{ marginBottom: 0 }}>
+            No default share items saved yet.
+          </p>
+        )}
+        {prefsNotice && <div className={styles.statusMessage}>{prefsNotice}</div>}
       </section>
 
       {otherActiveUnits.length > 0 && (

@@ -16,7 +16,10 @@ import { buildSanitizedDeviceMetadata } from "@/lib/seeker/device-metadata";
 import { isImageUpload } from "@/lib/seeker/file-validation";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { buildShareProfilePath } from "@/lib/seeker/share";
-import { sanitizeAndFreezeSelectedItems } from "@/lib/seeker/share-items";
+import {
+  sanitizeAndFreezeSelectedItems,
+  toPortableSharePreferences,
+} from "@/lib/seeker/share-items";
 import {
   ANON_NOTE_TOKEN_MAX,
   ANON_NOTE_TOKEN_WINDOW_MS,
@@ -44,6 +47,7 @@ import type { ProfileRecord } from "@/types/profile";
 import type { SeekerRecord } from "@/types/seeker";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import type { ShareProfilePreferences } from "@/types/vmv-seeker";
 
 const MAX_ANONYMOUS_NOTE_LENGTH = 1000;
 
@@ -638,6 +642,61 @@ export class ProfileShareService {
    * Persists ONLY the SHA-256 hash server-side and returns the raw token strictly once.
    * Automatically adds the profile to the sharing author's Saved Profiles without duplicates.
    */
+  async getSavedSharePreferences(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord
+  ): Promise<ShareProfilePreferences | null> {
+    if (!ctx.userId || !isVmvSeekerPersistenceConfigured()) return null;
+    try {
+      const reg = await getVmvSeekerStore().getSeekerByUserAndUnit(ctx.userId, unit.unitId);
+      return reg?.shareProfilePreferences ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveSharePreferencesForAuthor(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    profileId: string,
+    selectedItems: unknown,
+    now: Date = new Date()
+  ): Promise<ShareProfilePreferences | null> {
+    if (!ctx.userId || !isVmvSeekerPersistenceConfigured()) return null;
+    const target = await authorizeShareLinkAuthor(ctx, unit, profileId.trim());
+    const authCard = target.seeker
+      ? toCandidateProfileCardDto(target.seeker, unit, {
+          audience: target.isOwnerOrAdmin ? "owner" : "match",
+          contactDetailsVisible: target.isOwnerOrAdmin,
+        })
+      : target.legacy
+        ? (() => {
+            const c = mapLegacyProfileToCardDto(target.legacy);
+            return target.isOwnerOrAdmin
+              ? c
+              : { ...c, contactDetails: [], contactDetailsVisible: false };
+          })()
+        : null;
+    if (!authCard) return null;
+
+    const frozen = sanitizeAndFreezeSelectedItems(authCard, selectedItems);
+    if (!frozen) return null;
+
+    const prefs = toPortableSharePreferences(frozen, now.toISOString());
+    const store = getVmvSeekerStore();
+    const reg = await store.getSeekerByUserAndUnit(ctx.userId, unit.unitId);
+    if (!reg || reg.status !== "ACTIVE") return null;
+
+    const updated = await store.updateSharePreferencesInUnitAtomic({
+      seekerId: reg.seekerId,
+      unitId: unit.unitId,
+      yvUserId: ctx.userId,
+      preferences: prefs,
+      now,
+    });
+    return updated.ok ? updated.seeker.shareProfilePreferences ?? null : null;
+  }
+
   async createPublicNoteShareLink(
     ctx: ServerAuthorizationContext,
     unit: UnitRecord,
@@ -647,6 +706,8 @@ export class ProfileShareService {
       expiresInDays?: number | null;
       allowPublicNotes?: boolean;
       selectedItems?: unknown;
+      replaceShareId?: string | null;
+      savePreferences?: boolean;
     }
   ): Promise<{
     shareId: string;
@@ -655,6 +716,7 @@ export class ProfileShareService {
     scope: ProfileShareScope;
     selectedDetails: ShareSelectedDetailItem[];
     selectedPhotoFileIds: string[];
+    savedPreferences?: ShareProfilePreferences | null;
     autoSaved: boolean;
     expiresAt: string | null;
     createdAt: string;
@@ -739,6 +801,44 @@ export class ProfileShareService {
 
     await getUnitDataPlane(unit).shareTokens.createToken(record);
 
+    // Revoke previously active link when toggling scope or replacing items so stale
+    // anonymous links are never left active unintentionally.
+    if (options?.replaceShareId && options.replaceShareId.trim()) {
+      await this.revokeShareLink(
+        ctx,
+        unit,
+        cleanProfileId,
+        options.replaceShareId.trim(),
+        now
+      ).catch(() => {
+        // Ignore if already revoked or not found
+      });
+    }
+
+    // Persist account-level default share preferences ONLY when explicitly requested
+    let savedPreferences: ShareProfilePreferences | null | undefined;
+    if (options?.savePreferences && frozenSelected && isVmvSeekerPersistenceConfigured()) {
+      try {
+        const store = getVmvSeekerStore();
+        const reg = await store.getSeekerByUserAndUnit(ctx.userId, unit.unitId);
+        if (reg && reg.status === "ACTIVE") {
+          const prefs = toPortableSharePreferences(frozenSelected, nowIso);
+          const updated = await store.updateSharePreferencesInUnitAtomic({
+            seekerId: reg.seekerId,
+            unitId: unit.unitId,
+            yvUserId: ctx.userId,
+            preferences: prefs,
+            now,
+          });
+          if (updated.ok) {
+            savedPreferences = updated.seeker.shareProfilePreferences ?? null;
+          }
+        }
+      } catch {
+        // Non-fatal; active share token is still minted
+      }
+    }
+
     // Automatically add this profile to the sharing author's Saved Profiles (no duplicates)
     const { autoSaved } = await ensureSavedInAuthorAllianceAtomic({
       unit,
@@ -758,6 +858,7 @@ export class ProfileShareService {
       scope,
       selectedDetails: frozenSelected?.details ?? [],
       selectedPhotoFileIds: frozenSelected?.photoFileIds ?? [],
+      ...(savedPreferences !== undefined ? { savedPreferences } : {}),
       autoSaved,
       expiresAt,
       createdAt: nowIso,
@@ -1193,11 +1294,10 @@ export class ProfileShareService {
 
     const { tokenRecord, seeker: candidate } = validation.data;
 
-    // Selective sharing: strictly deny any unselected photo even with a valid token!
-    if (
-      tokenRecord.selectedItems &&
-      !tokenRecord.selectedItems.photoFileIds.includes(fileId)
-    ) {
+    // Strict photo allowlist: when no photos are selected (or photo is unselected),
+    // NEVER allow access even with a valid token.
+    const allowedPhotoIds = tokenRecord.selectedItems?.photoFileIds ?? [];
+    if (!allowedPhotoIds.includes(fileId)) {
       throw createHttpError("Photo not found.", 404, "SHARE_PHOTO_NOT_SELECTED");
     }
 

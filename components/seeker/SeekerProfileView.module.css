@@ -72,10 +72,17 @@
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   display: flex;
   flex-direction: column;
   background-color: var(--card);
   padding-bottom: 1rem;
+}
+
+.modalScrollBody::-webkit-scrollbar {
+  display: none;
 }
 
 .modalStaticFooter {

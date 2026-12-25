@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
@@ -1637,15 +1638,29 @@ export async function buildSharedProfilePageMetadata(options: {
     };
   }
 
-  // Exact two-line shared profile preview (plus selected details and primary selected photo as og:image when chosen)
+  // Exact two-line shared profile preview (plus newline-separated selected details and
+  // absolute primary selected photo as og:image when photos have been selected).
   let ogImageUrl: string | undefined;
   if (meta.ogImagePath) {
-    const configuredOrigin = (
+    let resolvedOrigin = (
       process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() ||
       process.env.APP_ORIGIN?.trim() ||
       ""
     ).replace(/\/+$/, "");
-    ogImageUrl = configuredOrigin ? `${configuredOrigin}${meta.ogImagePath}` : meta.ogImagePath;
+    if (!resolvedOrigin) {
+      try {
+        const hdrs = await headers();
+        const host = hdrs.get("x-forwarded-host")?.trim() || hdrs.get("host")?.trim();
+        const proto =
+          hdrs.get("x-forwarded-proto")?.trim().split(",")[0]?.trim() || "https";
+        if (host) {
+          resolvedOrigin = `${proto}://${host}`;
+        }
+      } catch {
+        // Outside Next.js request context (e.g. unit tests)
+      }
+    }
+    ogImageUrl = resolvedOrigin ? `${resolvedOrigin}${meta.ogImagePath}` : meta.ogImagePath;
   }
 
   return {
@@ -1773,6 +1788,26 @@ export async function renderSharedProfilePage(options: {
             ? "This share link has expired."
             : "This share link is invalid or unavailable.";
       return renderShareLinkUnavailableCard(signInHref, msg);
+    }
+
+    // If Anyone Can Add Notes is NOT enabled on this token (`VIEW_SELECTED_PROFILE`),
+    // unauthenticated visitors MUST authenticate through Yet Vast Auth first and return
+    // to this exact shared profile URL (including `?share=<token>`).
+    if (!anonResult.allowAnonymousNotes && !ctx) {
+      const fullReturnPath = `${sharedPath}?share=${encodeURIComponent(rawShareToken)}`;
+      let returnTo = fullReturnPath;
+      const persistedUnit = await resolveUnitBySlug(unit.slug);
+      if (persistedUnit) {
+        returnTo = `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter?next=${encodeURIComponent(fullReturnPath)}`;
+      }
+      const signInHref = `/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`;
+      return (
+        <SharedProfileAuthRedirect
+          signInHref={signInHref}
+          unitDisplayName={unit.displayName}
+          authError={options.authError}
+        />
+      );
     }
 
     // If the authenticated caller IS the author of this share link (and has normal access),

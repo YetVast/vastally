@@ -618,7 +618,8 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(shareModalHtml).not.toContain("Unit:");
     expect(shareModalHtml).not.toContain("Shared via Vivaha Maha Vedika");
     expect(shareModalHtml).not.toContain("Yet Vast Auth");
-    expect(shareModalHtml).toContain("Anyone can add notes");
+    expect(shareModalHtml).toContain("Anyone Can Add Notes");
+    expect(shareModalHtml).toContain("Always Add These Items If Available");
     expect(shareModalHtml).not.toContain("checked=\"\"");
     expect(shareModalHtml).toContain("/alpha/profile/ANANYAK1997Mar140642A");
     expect(shareModalHtml).toContain("Copy Link");

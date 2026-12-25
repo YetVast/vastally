@@ -109,9 +109,10 @@ function buildMinimalTwoLineMetadata(params: {
     ? `${params.fullName} (${params.unitDisplayName})`
     : params.fullName;
   const extraLines = params.selectedLines || [];
+  // Keep every additional selected key-value pair on its own NEW LINE (never appended to DOB line).
   const description =
     extraLines.length > 0
-      ? [fullDob, ...extraLines].filter(Boolean).join(" · ").slice(0, 300)
+      ? [fullDob, ...extraLines].filter(Boolean).join("\n").slice(0, 600)
       : fullDob || "";
   return {
     title,
@@ -348,18 +349,21 @@ export async function getSharedProfileForAnonymousToken(
       };
     }
 
+    // Strict zero-unselected-data policy: when no additional info items or photos
+    // were explicitly selected, expose ONLY the core identity (name, DOB, status) —
+    // never fall back to exposing all uploaded photos or unselected biodata fields.
+    const minimalDto = buildSelectiveSharedProfileDto({
+      baseCard: baseDto,
+      selectedItems: null,
+      scopedPhotos: [],
+    });
     return {
       ok: true,
-      profile: {
-        ...baseDto,
-        photos: scopedPhotos,
-        contactDetails: [],
-        contactDetailsVisible: false,
-      },
+      profile: minimalDto,
       isPrivateProfile,
       authorUserId: tokenRecord.authorUserId,
       allowAnonymousNotes,
-      isSelectiveShare: false,
+      isSelectiveShare: true,
       hasSelectedContacts: false,
     };
   }
@@ -383,18 +387,18 @@ export async function getSharedProfileForAnonymousToken(
       };
     }
 
+    const minimalLegacyDto = buildSelectiveSharedProfileDto({
+      baseCard: legacyDto,
+      selectedItems: null,
+      scopedPhotos: [],
+    });
     return {
       ok: true,
-      profile: {
-        ...legacyDto,
-        photos: [],
-        contactDetails: [],
-        contactDetailsVisible: false,
-      },
+      profile: minimalLegacyDto,
       isPrivateProfile: false,
       authorUserId: tokenRecord.authorUserId,
       allowAnonymousNotes,
-      isSelectiveShare: false,
+      isSelectiveShare: true,
       hasSelectedContacts: false,
     };
   }
