@@ -1637,7 +1637,17 @@ export async function buildSharedProfilePageMetadata(options: {
     };
   }
 
-  // Exact two-line shared profile preview (no Bride/Groom, no DOB:/Unit: labels, no marketing text or siteName)
+  // Exact two-line shared profile preview (plus selected details and primary selected photo as og:image when chosen)
+  let ogImageUrl: string | undefined;
+  if (meta.ogImagePath) {
+    const configuredOrigin = (
+      process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() ||
+      process.env.APP_ORIGIN?.trim() ||
+      ""
+    ).replace(/\/+$/, "");
+    ogImageUrl = configuredOrigin ? `${configuredOrigin}${meta.ogImagePath}` : meta.ogImagePath;
+  }
+
   return {
     title: meta.title,
     description: meta.description,
@@ -1647,11 +1657,13 @@ export async function buildSharedProfilePageMetadata(options: {
       title: meta.title,
       description: meta.description,
       type: "profile",
+      ...(ogImageUrl ? { images: [{ url: ogImageUrl }] } : {}),
     },
     twitter: {
-      card: "summary",
+      card: ogImageUrl ? "summary_large_image" : "summary",
       title: meta.title,
       description: meta.description,
+      ...(ogImageUrl ? { images: [ogImageUrl] } : {}),
     },
   };
 }
@@ -1791,8 +1803,8 @@ export async function renderSharedProfilePage(options: {
       }
     }
 
-    // Otherwise render strictly anonymous scoped profile-view mode:
-    // zero existing notes, zero account actions, zero edit/save/hide/contact controls.
+    // Otherwise render strictly scoped anonymous share view:
+    // zero unselected fields/photos, zero existing notes, zero account/edit/save/hide/share controls.
     return (
       <SharedProfileClient
         initialProfile={anonResult.profile}
@@ -1809,6 +1821,9 @@ export async function renderSharedProfilePage(options: {
         commentCsrfToken=""
         anonymousShareMode={true}
         anonymousShareToken={rawShareToken}
+        allowAnonymousNotes={anonResult.allowAnonymousNotes}
+        selectiveShareMode={anonResult.isSelectiveShare}
+        hasSelectedContacts={anonResult.hasSelectedContacts}
       />
     );
   }

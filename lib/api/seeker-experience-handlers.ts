@@ -6,6 +6,7 @@ import type {
   BirthFilterMode,
   CutoffDirection,
   MatchSectionTab,
+  MatchSortOption,
 } from "@/types/alliance";
 import { resolveUnitSeekerApi } from "./unit-auth";
 
@@ -165,6 +166,9 @@ export async function handleMatchesGet(
   const rawLinkage = (sp.get("linkage") || "all").trim().toLowerCase();
   const linkage =
     rawLinkage === "linked" || rawLinkage === "unlinked" ? rawLinkage : "all";
+  const rawSort = (sp.get("sort") || "default").trim().toLowerCase();
+  const sort: MatchSortOption =
+    rawSort === "latest_private_note" ? "latest_private_note" : "default";
 
   try {
     const data = await allianceService.listMatches(resolved.ctx, resolved.unit, {
@@ -179,6 +183,7 @@ export async function handleMatchesGet(
       ...(search ? { search } : {}),
       entryType,
       linkage,
+      sort,
     });
     return NextResponse.json(data, { status: 200 });
   } catch (error) {

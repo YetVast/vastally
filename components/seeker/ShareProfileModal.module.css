@@ -100,6 +100,106 @@
   line-height: 1.35;
 }
 
+.selectedPreviewBlock {
+  margin-top: 0.45rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.selectedKvList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.selectedKvRow {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 62%);
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.selectedKvLabel {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.selectedKvValue {
+  margin: 0;
+  color: var(--foreground);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.selectedPhotoNote {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.selectedActionsRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-top: 0.1rem;
+}
+
+.inlineTextBtn,
+.inlineClearBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.inlineTextBtn {
+  color: var(--primary);
+}
+
+.inlineClearBtn {
+  color: var(--destructive);
+}
+
+.addItemsRow {
+  display: flex;
+  align-items: center;
+}
+
+.addItemsBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-height: 36px;
+  padding: 0.4rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--brand-border);
+  background-color: var(--secondary);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.addItemsBtn:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.addItemsBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .privateNotice {
   display: flex;
   align-items: flex-start;

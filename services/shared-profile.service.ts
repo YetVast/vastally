@@ -8,9 +8,16 @@ import {
 import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
 import { formatFullBirthDate } from "@/lib/seeker/match-filters";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import {
+  buildSelectiveSharedProfileDto,
+  formatSelectedDetailsLines,
+} from "@/lib/seeker/share-items";
 import { mapLegacyProfileToCardDto } from "@/services/admin-profiles.service";
 import { allianceService, toCandidateProfileCardDto } from "@/services/alliance.service";
-import { profileShareService } from "@/services/profile-share.service";
+import {
+  profileShareService,
+  scopeAllowsAnonymousNotes,
+} from "@/services/profile-share.service";
 import { hasAdminPrecedenceForUnit } from "@/services/vmv-seeker.service";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import type { SeekerRecord } from "@/types/seeker";
@@ -22,6 +29,8 @@ export interface SharedProfileMetadataResult {
   description: string;
   birthDateDisplay?: string;
   unitName?: string;
+  /** Relative URL path to the token-gated primary selected image (used for og:image). */
+  ogImagePath?: string;
   allowOpenGraphProfile: boolean;
   nocache: boolean;
 }
@@ -92,16 +101,24 @@ function buildMinimalTwoLineMetadata(params: {
   unitDisplayName: string;
   rawDateOfBirth?: string | null;
   nocache: boolean;
+  selectedLines?: string[];
+  ogImagePath?: string;
 }): SharedProfileMetadataResult {
   const fullDob = formatFullBirthDate(params.rawDateOfBirth);
   const title = params.unitDisplayName
     ? `${params.fullName} (${params.unitDisplayName})`
     : params.fullName;
+  const extraLines = params.selectedLines || [];
+  const description =
+    extraLines.length > 0
+      ? [fullDob, ...extraLines].filter(Boolean).join(" · ").slice(0, 300)
+      : fullDob || "";
   return {
     title,
-    description: fullDob || "",
+    description,
     ...(fullDob ? { birthDateDisplay: fullDob } : {}),
     unitName: params.unitDisplayName,
+    ...(params.ogImagePath ? { ogImagePath: params.ogImagePath } : {}),
     allowOpenGraphProfile: true,
     nocache: params.nocache,
   };
@@ -141,23 +158,39 @@ export async function getSharedProfileMetadata(
     if (!tokenCheck.ok) {
       return GENERIC_PRIVATE_OR_RESTRICTED_METADATA;
     }
-    if (tokenCheck.data.seeker) {
+    const { tokenRecord, seeker, legacy, isPrivateProfile } = tokenCheck.data;
+    const selectedLines = tokenRecord.selectedItems
+      ? formatSelectedDetailsLines(tokenRecord.selectedItems.details)
+      : [];
+    const primaryPhotoId = tokenRecord.selectedItems?.photoFileIds?.[0] || null;
+    const apiBase = unit.isLegacyDefaultUnit
+      ? "/api"
+      : `/api/units/${encodeURIComponent(unit.slug)}`;
+    const ogImagePath =
+      seeker && primaryPhotoId
+        ? `${apiBase}/profiles/${encodeURIComponent(seeker.seekerUniqueId)}/share-photo/${encodeURIComponent(primaryPhotoId)}?share=${encodeURIComponent(rawShareToken)}`
+        : undefined;
+
+    if (seeker) {
       return buildMinimalTwoLineMetadata({
-        fullName: tokenCheck.data.seeker.fullName,
+        fullName: seeker.fullName,
         unitDisplayName: unit.displayName,
-        rawDateOfBirth: tokenCheck.data.seeker.dateOfBirth,
-        nocache: tokenCheck.data.isPrivateProfile,
+        rawDateOfBirth: seeker.dateOfBirth,
+        nocache: isPrivateProfile,
+        selectedLines,
+        ogImagePath,
       });
     }
-    if (tokenCheck.data.legacy) {
-      const dobRow = (tokenCheck.data.legacy.details || []).find((d) =>
+    if (legacy) {
+      const dobRow = (legacy.details || []).find((d) =>
         /date\s*of\s*birth|birth\s*date/i.test(d.label)
       );
       return buildMinimalTwoLineMetadata({
-        fullName: tokenCheck.data.legacy.name,
+        fullName: legacy.name,
         unitDisplayName: unit.displayName,
         rawDateOfBirth: dobRow?.value,
         nocache: true,
+        selectedLines,
       });
     }
     return GENERIC_UNAVAILABLE_METADATA;
@@ -258,6 +291,9 @@ export async function getSharedProfileForAnonymousToken(
       profile: CandidateProfileCardDto;
       isPrivateProfile: boolean;
       authorUserId: string;
+      allowAnonymousNotes: boolean;
+      isSelectiveShare: boolean;
+      hasSelectedContacts: boolean;
     }
   | {
       ok: false;
@@ -274,6 +310,9 @@ export async function getSharedProfileForAnonymousToken(
   }
 
   const { tokenRecord, seeker, legacy, isPrivateProfile } = validation.data;
+  const allowAnonymousNotes = scopeAllowsAnonymousNotes(tokenRecord.scope);
+  const selectedItems = tokenRecord.selectedItems ?? null;
+  const isSelectiveShare = Boolean(selectedItems);
   const apiBase = unit.isLegacyDefaultUnit
     ? "/api"
     : `/api/units/${encodeURIComponent(unit.slug)}`;
@@ -291,6 +330,24 @@ export async function getSharedProfileForAnonymousToken(
       ...p,
       previewUrl: `${apiBase}/profiles/${encodeURIComponent(seeker.seekerUniqueId)}/share-photo/${encodeURIComponent(p.fileId)}?share=${encodedToken}`,
     }));
+
+    if (selectedItems) {
+      const selectiveDto = buildSelectiveSharedProfileDto({
+        baseCard: baseDto,
+        selectedItems,
+        scopedPhotos,
+      });
+      return {
+        ok: true,
+        profile: selectiveDto,
+        isPrivateProfile,
+        authorUserId: tokenRecord.authorUserId,
+        allowAnonymousNotes,
+        isSelectiveShare: true,
+        hasSelectedContacts: selectiveDto.contactDetails.length > 0,
+      };
+    }
+
     return {
       ok: true,
       profile: {
@@ -301,11 +358,31 @@ export async function getSharedProfileForAnonymousToken(
       },
       isPrivateProfile,
       authorUserId: tokenRecord.authorUserId,
+      allowAnonymousNotes,
+      isSelectiveShare: false,
+      hasSelectedContacts: false,
     };
   }
 
   if (legacy) {
     const legacyDto = mapLegacyProfileToCardDto(legacy);
+    if (selectedItems) {
+      const selectiveDto = buildSelectiveSharedProfileDto({
+        baseCard: legacyDto,
+        selectedItems,
+        scopedPhotos: [],
+      });
+      return {
+        ok: true,
+        profile: selectiveDto,
+        isPrivateProfile: false,
+        authorUserId: tokenRecord.authorUserId,
+        allowAnonymousNotes,
+        isSelectiveShare: true,
+        hasSelectedContacts: selectiveDto.contactDetails.length > 0,
+      };
+    }
+
     return {
       ok: true,
       profile: {
@@ -316,6 +393,9 @@ export async function getSharedProfileForAnonymousToken(
       },
       isPrivateProfile: false,
       authorUserId: tokenRecord.authorUserId,
+      allowAnonymousNotes,
+      isSelectiveShare: false,
+      hasSelectedContacts: false,
     };
   }
 

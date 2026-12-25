@@ -5,6 +5,7 @@ import {
   CsrfValidationError,
   issueCsrfToken,
 } from "@/lib/auth/csrf";
+import { extractObservedClientIp } from "@/lib/seeker/network-ip";
 import { deriveEphemeralIpBucketKey } from "@/lib/seeker/share-token";
 import { resolveDefaultLegacyUnit, resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { profileShareService } from "@/services/profile-share.service";
@@ -138,10 +139,34 @@ export async function handleShareLinksPost(
       );
     }
 
+    const mode = typeof body?.mode === "string" ? body.mode.trim().toLowerCase() : "";
+    if (mode === "record_share") {
+      const saved = await profileShareService.recordAuthorProfileShare(
+        resolved.ctx,
+        resolved.unit,
+        profileId
+      );
+      return NextResponse.json(saved, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    const allowPublicNotes =
+      typeof body?.allowPublicNotes === "boolean" ? body.allowPublicNotes : true;
+    const selectedItems =
+      body?.selectedItems && typeof body.selectedItems === "object"
+        ? body.selectedItems
+        : undefined;
+
     const created = await profileShareService.createPublicNoteShareLink(
       resolved.ctx,
       resolved.unit,
-      profileId
+      profileId,
+      {
+        allowPublicNotes,
+        selectedItems,
+      }
     );
     return NextResponse.json(created, {
       status: 201,
@@ -276,6 +301,10 @@ export async function handleAnonymousShareNotePost(
       : null;
 
   try {
+    const observedIp = extractObservedClientIp(
+      request.headers,
+      (request as NextRequest & { ip?: string }).ip ?? null
+    );
     const result = await profileShareService.submitAnonymousNote({
       unit,
       profileId,
@@ -283,6 +312,8 @@ export async function handleAnonymousShareNotePost(
       rawMessage,
       honeypot: body.honeypot,
       ipBucketKey: deriveEphemeralIpBucketKey(request.headers),
+      observedIpAddress: observedIp.ipAddress,
+      ipSource: observedIp.source,
       userAgentHeader: request.headers.get("user-agent"),
       refererHeader: request.headers.get("referer"),
       clientMetadata,

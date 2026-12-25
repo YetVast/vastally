@@ -1,5 +1,7 @@
 import { formatBirthYearMonth, formatFullBirthDate } from "@/lib/seeker/match-filters";
+import { formatSelectedDetailsLines } from "@/lib/seeker/share-items";
 import type { CandidateProfileCardDto } from "@/types/alliance";
+import type { ShareSelectedDetailItem } from "@/types/profile-share";
 
 export interface ShareUnitContext {
   unitSlug: string;
@@ -101,23 +103,30 @@ export function buildProfileShareMetadata(
 }
 
 /**
- * Builds the exact two-line shared profile preview text:
- *   <Full Name> (<Unit>)
- *   <YYYY-Mmm-DD>
+ * Builds the exact two-line shared profile preview text, optionally followed by
+ * author-selected key-value detail lines (never Bride/Groom, DOB:, Unit:, or marketing text).
  */
-export function buildProfileShareText(meta: ProfileShareMetadata): string {
-  return [formatSharePreviewTitle(meta), meta.birthDateDisplay].join("\n");
+export function buildProfileShareText(
+  meta: ProfileShareMetadata,
+  selectedDetails?: ShareSelectedDetailItem[] | null
+): string {
+  return [
+    formatSharePreviewTitle(meta),
+    meta.birthDateDisplay,
+    ...formatSelectedDetailsLines(selectedDetails),
+  ].join("\n");
 }
 
 /**
- * Builds the complete share message: the exact two-line profile preview followed by
- * the shareable profile URL on a separate line.
+ * Builds the complete share message: the exact two-line profile preview (plus any
+ * explicitly selected key-value items) followed by the shareable profile URL on a separate line.
  */
 export function buildProfileShareMessage(
   meta: ProfileShareMetadata,
-  shareUrl: string
+  shareUrl: string,
+  selectedDetails?: ShareSelectedDetailItem[] | null
 ): string {
-  return `${buildProfileShareText(meta)}\n${shareUrl}`;
+  return `${buildProfileShareText(meta, selectedDetails)}\n${shareUrl}`;
 }
 
 /**
@@ -174,7 +183,8 @@ export type NativeShareOutcome = "shared" | "cancelled" | "unavailable" | "faile
  */
 export async function invokeNativeProfileShare(
   meta: ProfileShareMetadata,
-  shareUrl: string
+  shareUrl: string,
+  selectedDetails?: ShareSelectedDetailItem[] | null
 ): Promise<NativeShareOutcome> {
   if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
     return "unavailable";
@@ -182,7 +192,7 @@ export async function invokeNativeProfileShare(
 
   const shareData: ShareData = {
     title: formatSharePreviewTitle(meta),
-    text: buildProfileShareText(meta),
+    text: buildProfileShareText(meta, selectedDetails),
     url: shareUrl,
   };
 

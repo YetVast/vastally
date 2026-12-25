@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  ArrowUpDown,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -36,6 +37,7 @@ import type {
   MatchesResponseDto,
   MatchListItemDto,
   MatchSectionTab,
+  MatchSortOption,
   MatchTabCountsDto,
 } from "@/types/alliance";
 import { AllianceActivityPanel, AllianceNoteComposer } from "./AllianceActivityPanel";
@@ -244,7 +246,12 @@ export function MatchesClient({
   );
 
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const [sortOption, setSortOption] = useState<MatchSortOption>(
+    initialData.appliedSort === "latest_private_note" ? "latest_private_note" : "default"
+  );
+  const [sortDropdownOpen, setSortDropdownOpen] = useState(false);
   const filterAnchorRef = useRef<HTMLDivElement>(null);
+  const sortAnchorRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("Loading profiles...");
   const [noteAddedTick, setNoteAddedTick] = useState(0);
@@ -312,19 +319,29 @@ export function MatchesClient({
   }, [activeTab]);
 
   useEffect(() => {
-    if (!filterDropdownOpen) return;
+    if (!filterDropdownOpen && !sortDropdownOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (
+        filterDropdownOpen &&
         filterAnchorRef.current &&
         event.target instanceof Node &&
         !filterAnchorRef.current.contains(event.target)
       ) {
         setFilterDropdownOpen(false);
       }
+      if (
+        sortDropdownOpen &&
+        sortAnchorRef.current &&
+        event.target instanceof Node &&
+        !sortAnchorRef.current.contains(event.target)
+      ) {
+        setSortDropdownOpen(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setFilterDropdownOpen(false);
+        setSortDropdownOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -333,7 +350,7 @@ export function MatchesClient({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [filterDropdownOpen]);
+  }, [filterDropdownOpen, sortDropdownOpen]);
 
   const buildFilterQuery = useCallback(
     (
@@ -343,6 +360,7 @@ export function MatchesClient({
         search?: string;
         entryType?: "all" | "private" | "matches";
         linkage?: "all" | "linked" | "unlinked";
+        sort?: MatchSortOption;
       }
     ) => {
       const sp = new URLSearchParams();
@@ -366,9 +384,13 @@ export function MatchesClient({
       if (tab === "contacted" && effLinkage !== "all") {
         sp.set("linkage", effLinkage);
       }
+      const effSort = opts?.sort ?? sortOption;
+      if (effSort && effSort !== "default") {
+        sp.set("sort", effSort);
+      }
       return sp.toString();
     },
-    [searchQuery, entryTypeFilter, linkageFilter]
+    [searchQuery, entryTypeFilter, linkageFilter, sortOption]
   );
 
   const fetchMatches = useCallback(
@@ -379,6 +401,7 @@ export function MatchesClient({
         search?: string;
         entryType?: "all" | "private" | "matches";
         linkage?: "all" | "linked" | "unlinked";
+        sort?: MatchSortOption;
         message?: string;
         silentOverlay?: boolean;
       }
@@ -401,6 +424,9 @@ export function MatchesClient({
           setAppliedFilter(
             data.appliedFilter?.mode === "range" ? data.appliedFilter : { mode: "all" }
           );
+          if (data.appliedSort) {
+            setSortOption(data.appliedSort);
+          }
           setItems(data.items ?? []);
           setCounts({ ...EMPTY_COUNTS, ...(data.counts ?? {}) });
           setOwnProfilesCount(data.allOwnProfilesCount ?? 0);
@@ -455,9 +481,34 @@ export function MatchesClient({
     setDraftEntryTypeFilter("all");
     setLinkageFilter("all");
     setDraftLinkageFilter("all");
+    setSortOption(
+      initialData.appliedSort === "latest_private_note" ? "latest_private_note" : "default"
+    );
+    setSortDropdownOpen(false);
     notifyNavbarTab(initialData.tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData.tab, initialData.items, initialData.primaryProfile?.profileId]);
+
+  // Immediately refresh Saved Profiles count & list whenever a share link auto-saves a profile
+  useEffect(() => {
+    const onSavedChanged = () => {
+      void fetchMatches(activeTab, appliedFilter, { silentOverlay: true });
+    };
+    window.addEventListener("vmv:saved-profiles-changed", onSavedChanged);
+    return () => window.removeEventListener("vmv:saved-profiles-changed", onSavedChanged);
+  }, [activeTab, appliedFilter, fetchMatches]);
+
+  const handleSelectSort = async (nextSort: MatchSortOption) => {
+    setSortDropdownOpen(false);
+    setSortOption(nextSort);
+    await fetchMatches(activeTab, appliedFilter, {
+      sort: nextSort,
+      message:
+        nextSort === "latest_private_note"
+          ? "Sorting by latest private note..."
+          : "Restoring default order...",
+    });
+  };
 
   const handleTabSelect = async (tab: MatchSectionTab) => {
     setModalItemSnapshot(null);
@@ -1298,6 +1349,7 @@ export function MatchesClient({
                 data-testid="matches-filter-btn"
                 data-filter-active={hasAnyActiveFilter ? "true" : "false"}
                 onClick={() => {
+                  setSortDropdownOpen(false);
                   setDraftEntryTypeFilter(entryTypeFilter);
                   setDraftLinkageFilter(linkageFilter);
                   setFilterDropdownOpen((prev) => !prev);
@@ -1309,6 +1361,66 @@ export function MatchesClient({
                   <span className={styles.activeFilterDot} aria-hidden="true" />
                 )}
               </button>
+
+              <div className={styles.sortDropdownAnchor} ref={sortAnchorRef}>
+                <button
+                  type="button"
+                  className={`${styles.filterToggleButton} ${
+                    sortOption !== "default" ? styles.filterToggleButtonActive : ""
+                  }`}
+                  aria-expanded={sortDropdownOpen}
+                  aria-haspopup="menu"
+                  aria-controls="matches-sort-popover"
+                  data-testid="matches-sort-btn"
+                  data-sort-active={sortOption !== "default" ? "true" : "false"}
+                  onClick={() => {
+                    setFilterDropdownOpen(false);
+                    setSortDropdownOpen((prev) => !prev);
+                  }}
+                >
+                  <ArrowUpDown size={15} aria-hidden="true" />
+                  <span>Sort</span>
+                </button>
+
+                {sortDropdownOpen && (
+                  <div
+                    id="matches-sort-popover"
+                    className={styles.sortPopover}
+                    role="menu"
+                    aria-label="Sort profiles"
+                    data-testid="matches-sort-popover"
+                  >
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={sortOption === "default"}
+                      className={`${styles.sortOptionBtn} ${
+                        sortOption === "default" ? styles.sortOptionBtnActive : ""
+                      }`}
+                      onClick={() => void handleSelectSort("default")}
+                      data-testid="sort-option-default"
+                    >
+                      <span>Default order</span>
+                      {sortOption === "default" && <Check size={14} aria-hidden="true" />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={sortOption === "latest_private_note"}
+                      className={`${styles.sortOptionBtn} ${
+                        sortOption === "latest_private_note" ? styles.sortOptionBtnActive : ""
+                      }`}
+                      onClick={() => void handleSelectSort("latest_private_note")}
+                      data-testid="sort-option-latest-private-note"
+                    >
+                      <span>Latest private note updated first</span>
+                      {sortOption === "latest_private_note" && (
+                        <Check size={14} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {/* Dynamic DOB quick filter strictly on Open tab only */}
               {activeTab === "open" && quickFilterConfig && (
@@ -1498,7 +1610,10 @@ export function MatchesClient({
               expanded={searchExpanded}
               onExpandedChange={(next) => {
                 setSearchExpanded(next);
-                if (next) setFilterDropdownOpen(false);
+                if (next) {
+                  setFilterDropdownOpen(false);
+                  setSortDropdownOpen(false);
+                }
               }}
               disabled={loading}
               placeholder={

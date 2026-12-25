@@ -35,6 +35,8 @@ interface ProfileViewModalProps {
   notesFooter?: React.ReactNode;
   /** Force-expand Private Notes section when a note is appended from the static footer. */
   forceNotesOpen?: boolean;
+  /** Default expansion state for the All Details section (e.g. selective share links). */
+  defaultDetailsOpen?: boolean;
   showStatusBadge?: boolean;
   showLinkageBadge?: boolean;
   defaultContactOpen?: boolean;
@@ -69,6 +71,7 @@ export function ProfileViewModal({
   expandedFooter,
   notesFooter,
   forceNotesOpen = false,
+  defaultDetailsOpen,
   showStatusBadge = true,
   showLinkageBadge = true,
   defaultContactOpen = false,
@@ -165,6 +168,7 @@ export function ProfileViewModal({
           onShareClick={onShareClick}
           showNotesSection={resolvedShowNotesSection}
           forceNotesOpen={forceNotesOpen}
+          defaultDetailsOpen={defaultDetailsOpen}
           actions={actions}
           onContactOptionClick={onContactOptionClick}
           contactSectionAction={contactSectionAction}

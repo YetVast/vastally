@@ -50,6 +50,22 @@ function normalizeLoadedToken(
   raw: Partial<ProfileShareTokenRecord>
 ): ProfileShareTokenRecord {
   const fallbackIso = raw.createdAt || raw.updatedAt || "1970-01-01T00:00:00.000Z";
+  const scope =
+    raw.scope === "VIEW_SELECTED_PROFILE" ||
+    raw.scope === "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
+      ? raw.scope
+      : "VIEW_PROFILE_AND_ADD_NOTES";
+  const selectedItems =
+    raw.selectedItems &&
+    typeof raw.selectedItems === "object" &&
+    Array.isArray(raw.selectedItems.details) &&
+    Array.isArray(raw.selectedItems.photoFileIds)
+      ? {
+          details: raw.selectedItems.details,
+          photoFileIds: raw.selectedItems.photoFileIds,
+        }
+      : null;
+
   return {
     tokenHash: raw.tokenHash || docId,
     shareId: raw.shareId || "",
@@ -57,8 +73,9 @@ function normalizeLoadedToken(
     profileId: raw.profileId || "",
     authorUserId: raw.authorUserId || "",
     authorProfileId: raw.authorProfileId ?? null,
-    scope: "VIEW_PROFILE_AND_ADD_NOTES",
+    scope,
     status: raw.status === "REVOKED" ? "REVOKED" : "ACTIVE",
+    ...(selectedItems ? { selectedItems } : {}),
     expiresAt: raw.expiresAt ?? null,
     submissionCount: typeof raw.submissionCount === "number" ? raw.submissionCount : 0,
     recentSubmissionTimestamps: Array.isArray(raw.recentSubmissionTimestamps)

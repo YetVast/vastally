@@ -37,6 +37,8 @@ export type MatchSectionTab =
   | "saved"
   | "hidden";
 
+export type MatchSortOption = "default" | "latest_private_note";
+
 export interface AllianceParticipantState {
   /** Authenticated Yet Vast Auth account owner (`yvUserId`) */
   userId: string;
@@ -269,6 +271,7 @@ export interface MatchesResponseDto {
   allOwnProfilesCount: number;
   defaultFilter: BirthYearMonthFilter | null;
   appliedFilter: BirthYearMonthFilter;
+  appliedSort?: MatchSortOption;
   items: MatchListItemDto[];
   counts: MatchTabCountsDto;
   filterError?: string;

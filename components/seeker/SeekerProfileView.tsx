@@ -78,6 +78,8 @@ interface SeekerProfileViewProps {
   showNotesSection?: boolean;
   /** Force-expand Private Notes section when a note is appended from the static footer. */
   forceNotesOpen?: boolean;
+  /** Explicit default expansion state for All Details (used by selective share views). */
+  defaultDetailsOpen?: boolean;
   /** Private Notes and Activity timeline slot rendered in the expandable section. */
   expandedFooter?: React.ReactNode;
   /** Static bottom footer (Add Private Note input + Send button), strictly rendered ONLY when provided. */
@@ -167,6 +169,7 @@ export function SeekerProfileView({
   onShareClick,
   showNotesSection,
   forceNotesOpen = false,
+  defaultDetailsOpen,
   expandedFooter,
   notesFooter,
   defaultContactOpen = false,
@@ -182,7 +185,9 @@ export function SeekerProfileView({
   const [identityExpanded, setIdentityExpanded] = useState(
     !collapsedToIdentity || defaultIdentityExpanded
   );
-  const [moreDetailsOpen, setMoreDetailsOpen] = useState(isModal && !hasPhotos);
+  const [moreDetailsOpen, setMoreDetailsOpen] = useState(
+    defaultDetailsOpen !== undefined ? defaultDetailsOpen : isModal && !hasPhotos
+  );
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
   const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -222,11 +227,13 @@ export function SeekerProfileView({
     setPhotoIndex(0);
     setFullscreenOpen(false);
     setShareModalOpen(false);
-    setMoreDetailsOpen(isModal && !hasPhotos);
+    setMoreDetailsOpen(
+      defaultDetailsOpen !== undefined ? defaultDetailsOpen : isModal && !hasPhotos
+    );
     setLoadedPhotoIds({});
     setFailedPhotoIds({});
     setRetryCounters({});
-  }, [profile.profileId, isModal, hasPhotos]);
+  }, [profile.profileId, isModal, hasPhotos, defaultDetailsOpen]);
 
   useEffect(() => {
     if (!currentPhoto) return;

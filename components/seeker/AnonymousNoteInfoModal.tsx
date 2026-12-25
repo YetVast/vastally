@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Info, X } from "lucide-react";
+import { Info, Monitor, Globe, Clock, Shield, X } from "lucide-react";
 import { NOT_AVAILABLE_LABEL } from "@/lib/seeker/device-metadata";
 import type { AnonymousNoteDeviceMetadata } from "@/types/profile-share";
 import styles from "./AnonymousNoteInfoModal.module.css";
@@ -37,10 +37,29 @@ function displayValue(val?: string | null): string {
   return clean || NOT_AVAILABLE_LABEL;
 }
 
+interface InfoRowItem {
+  key: string;
+  label: string;
+  value: string;
+  mono?: boolean;
+  note?: string;
+}
+
+interface InfoSectionGroup {
+  id: string;
+  title: string;
+  sourceLabel: string;
+  sourceVariant: "server" | "browser";
+  icon: React.ReactNode;
+  rows: InfoRowItem[];
+}
+
 /**
- * Reusable application modal showing browser-reported, non-invasive technical metadata
- * for a note submitted through a public-note share link. Never displays IP addresses,
- * never claims values are verified, and never uses browser alerts.
+ * Reusable application modal displaying organized key-value submission, device, browser,
+ * and network details for a note submitted via an anonymous public-note share link.
+ *
+ * Clearly distinguishes server-observed information from browser-reported information.
+ * Never displays MAC/IMEI/serial/UUID hardware identifiers and never uses browser alerts.
  */
 export function AnonymousNoteInfoModal({
   open,
@@ -64,62 +83,150 @@ export function AnonymousNoteInfoModal({
 
   if (!open) return null;
 
-  const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [
+  const sections: InfoSectionGroup[] = [
     {
-      key: "submittedAt",
-      label: "Submission Date & Time",
-      value: formatSubmissionDateTime(metadata?.submittedAt || fallbackSubmittedAt),
+      id: "submission",
+      title: "Submission Information",
+      sourceLabel: "Server-observed",
+      sourceVariant: "server",
+      icon: <Clock size={14} aria-hidden="true" />,
+      rows: [
+        {
+          key: "submittedAt",
+          label: "Submission Timestamp",
+          value: formatSubmissionDateTime(metadata?.submittedAt || fallbackSubmittedAt),
+        },
+      ],
     },
     {
-      key: "deviceCategory",
-      label: "Device Category",
-      value: displayValue(metadata?.deviceCategory),
+      id: "device",
+      title: "Device Information",
+      sourceLabel: "Browser-reported",
+      sourceVariant: "browser",
+      icon: <Monitor size={14} aria-hidden="true" />,
+      rows: [
+        {
+          key: "deviceCategory",
+          label: "Device Category",
+          value: displayValue(metadata?.deviceCategory),
+        },
+        {
+          key: "deviceManufacturer",
+          label: "Device Manufacturer",
+          value: displayValue(metadata?.deviceManufacturer),
+        },
+        {
+          key: "deviceModel",
+          label: "Device Model",
+          value: displayValue(metadata?.deviceModel),
+        },
+        {
+          key: "deviceName",
+          label: "Device Name",
+          value: displayValue(metadata?.deviceName),
+        },
+        {
+          key: "osNameVersion",
+          label: "Operating System",
+          value: displayValue(metadata?.osNameVersion),
+        },
+        {
+          key: "screenDimensions",
+          label: "Screen Width × Height",
+          value: displayValue(metadata?.screenDimensions),
+        },
+        {
+          key: "screenPixelRatio",
+          label: "Screen Pixel Ratio",
+          value: displayValue(metadata?.screenPixelRatio),
+        },
+        {
+          key: "orientation",
+          label: "Device Orientation",
+          value: displayValue(metadata?.orientation),
+        },
+        {
+          key: "touchSupport",
+          label: "Touch Input",
+          value: displayValue(metadata?.touchSupport),
+        },
+        {
+          key: "pointerType",
+          label: "Pointer Type",
+          value: displayValue(metadata?.pointerType),
+        },
+        {
+          key: "colorSchemePreference",
+          label: "Color Scheme Preference",
+          value: displayValue(metadata?.colorSchemePreference),
+        },
+      ],
     },
     {
-      key: "osNameVersion",
-      label: "Operating System",
-      value: displayValue(metadata?.osNameVersion),
+      id: "browser",
+      title: "Browser Information",
+      sourceLabel: "Browser-reported",
+      sourceVariant: "browser",
+      icon: <Globe size={14} aria-hidden="true" />,
+      rows: [
+        {
+          key: "browserNameVersion",
+          label: "Browser",
+          value: displayValue(metadata?.browserNameVersion),
+        },
+        {
+          key: "userAgent",
+          label: "User Agent",
+          value: displayValue(metadata?.userAgent),
+          mono: true,
+        },
+        {
+          key: "viewportDimensions",
+          label: "Viewport Width × Height",
+          value: displayValue(metadata?.viewportDimensions),
+        },
+        {
+          key: "language",
+          label: "Device Language",
+          value: displayValue(metadata?.language),
+        },
+        {
+          key: "languages",
+          label: "Available Languages",
+          value: displayValue(metadata?.languages),
+        },
+        {
+          key: "timeZone",
+          label: "Time Zone",
+          value: displayValue(metadata?.timeZone),
+        },
+        {
+          key: "platform",
+          label: "Browser Platform",
+          value: displayValue(metadata?.platform),
+        },
+        {
+          key: "referrerDomain",
+          label: "Referrer Domain",
+          value: displayValue(metadata?.referrerDomain),
+        },
+      ],
     },
     {
-      key: "browserNameVersion",
-      label: "Browser",
-      value: displayValue(metadata?.browserNameVersion),
-    },
-    {
-      key: "userAgent",
-      label: "User Agent",
-      value: displayValue(metadata?.userAgent),
-      mono: true,
-    },
-    {
-      key: "screenDimensions",
-      label: "Screen Dimensions",
-      value: displayValue(metadata?.screenDimensions),
-    },
-    {
-      key: "viewportDimensions",
-      label: "Viewport Dimensions",
-      value: displayValue(metadata?.viewportDimensions),
-    },
-    {
-      key: "language",
-      label: "Device Language",
-      value: displayValue(metadata?.language),
-    },
-    {
-      key: "timeZone",
-      label: "Time Zone",
-      value: displayValue(metadata?.timeZone),
-    },
-    {
-      key: "touchSupport",
-      label: "Touch Input",
-      value: displayValue(metadata?.touchSupport),
-    },
-    {
-      key: "referrerDomain",
-      label: "Referrer Domain",
-      value: displayValue(metadata?.referrerDomain),
+      id: "network",
+      title: "Network Information",
+      sourceLabel: "Server-observed",
+      sourceVariant: "server",
+      icon: <Shield size={14} aria-hidden="true" />,
+      rows: [
+        {
+          key: "observedIpAddress",
+          label: "Observed Connection IP",
+          value: displayValue(metadata?.observedIpAddress),
+          mono: true,
+          note: "Observed connection IP at submission time, not a verified device identity.",
+        },
+      ],
     },
   ];
 
@@ -158,23 +265,55 @@ export function AnonymousNoteInfoModal({
         </div>
 
         <p className={styles.disclaimer} data-testid={`${testId}-disclaimer`}>
-          Device information reported by the submitting browser. These values are
-          self-reported and are not independently verified.
+          Server-observed fields (timestamp and observed connection IP) are recorded by the
+          server. Device and browser details are reported by the submitting browser and are
+          not independently verified. Hardware identifiers (MAC, IMEI, serial numbers, UUIDs)
+          are never collected.
         </p>
 
-        <dl className={styles.detailsList} data-testid={`${testId}-fields`}>
-          {rows.map((row) => (
-            <div key={row.key} className={styles.detailRow}>
-              <dt className={styles.detailLabel}>{row.label}</dt>
-              <dd
-                className={`${styles.detailValue} ${row.mono ? styles.monoValue : ""}`}
-                data-testid={`${testId}-${row.key}`}
-              >
-                {row.value}
-              </dd>
-            </div>
+        <div className={styles.sectionsStack} data-testid={`${testId}-fields`}>
+          {sections.map((section) => (
+            <section
+              key={section.id}
+              className={styles.sectionCard}
+              data-testid={`${testId}-section-${section.id}`}
+            >
+              <div className={styles.sectionHeader}>
+                <span className={styles.sectionTitleGroup}>
+                  {section.icon}
+                  <h3 className={styles.sectionTitle}>{section.title}</h3>
+                </span>
+                <span
+                  className={`${styles.sourceBadge} ${
+                    section.sourceVariant === "server"
+                      ? styles.sourceServer
+                      : styles.sourceBrowser
+                  }`}
+                >
+                  {section.sourceLabel}
+                </span>
+              </div>
+              <dl className={styles.detailsList}>
+                {section.rows.map((row) => (
+                  <div key={row.key} className={styles.detailRow}>
+                    <dt className={styles.detailLabel}>{row.label}</dt>
+                    <dd className={styles.detailValueWrap}>
+                      <span
+                        className={`${styles.detailValue} ${row.mono ? styles.monoValue : ""}`}
+                        data-testid={`${testId}-${row.key}`}
+                      >
+                        {row.value}
+                      </span>
+                      {row.note && (
+                        <span className={styles.detailHint}>{row.note}</span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
           ))}
-        </dl>
+        </div>
 
         <div className={styles.actions}>
           <button

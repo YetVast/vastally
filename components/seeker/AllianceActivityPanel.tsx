@@ -199,7 +199,7 @@ export function AnonymousNoteComposer({
       await runWithLoading(
         "Submitting note...",
         async () => {
-          const clientMetadata = collectBrowserDeviceMetadata();
+          const clientMetadata = await collectBrowserDeviceMetadata();
           const res = await fetch(
             `${apiBasePath}/profiles/${encodeURIComponent(targetProfileId)}/share-notes`,
             {

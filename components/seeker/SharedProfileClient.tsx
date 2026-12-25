@@ -34,10 +34,16 @@ interface SharedProfileClientProps {
   shareUnit: ShareUnitContext;
   actionCsrfToken: string;
   commentCsrfToken: string;
-  /** True when opened via a valid public-note share capability link (no account required). */
+  /** True when opened via a valid capability share link (no account required). */
   anonymousShareMode?: boolean;
   /** Raw opaque capability token bound strictly to this profile for anonymous note submission. */
   anonymousShareToken?: string;
+  /** True when the token permits submitting anonymous notes (false for read-only selective links). */
+  allowAnonymousNotes?: boolean;
+  /** True when the token restricts visibility strictly to author-selected items and photos. */
+  selectiveShareMode?: boolean;
+  /** True when the author explicitly selected one or more Contact Details rows. */
+  hasSelectedContacts?: boolean;
 }
 
 /**
@@ -46,7 +52,8 @@ interface SharedProfileClientProps {
  * Matches list, Contacted list, Saved/Hidden lists, or UnitAdmin dashboard content.
  *
  * In `anonymousShareMode`, strictly hides existing notes, account controls, Save/Hide/Edit,
- * Contact, and Share actions, exposing only the read-only profile view and anonymous note footer.
+ * Contact actions, and Share actions. When `allowAnonymousNotes` is true, renders the sticky
+ * anonymous note composer; when `selectiveShareMode` is true, auto-expands the selected details.
  */
 export function SharedProfileClient({
   initialProfile,
@@ -63,6 +70,9 @@ export function SharedProfileClient({
   commentCsrfToken,
   anonymousShareMode = false,
   anonymousShareToken = "",
+  allowAnonymousNotes = true,
+  selectiveShareMode = false,
+  hasSelectedContacts = false,
 }: SharedProfileClientProps) {
   const router = useRouter();
   const { notify } = useNotification();
@@ -193,10 +203,14 @@ export function SharedProfileClient({
       <ProfileViewModal
         profile={profile}
         viewerRole={anonymousShareMode ? "PUBLIC" : viewerRole}
-        showContactOption={anonymousShareMode ? false : viewerRole === "SEEKER"}
+        showContactOption={
+          anonymousShareMode ? hasSelectedContacts : viewerRole === "SEEKER"
+        }
+        defaultContactOpen={anonymousShareMode && hasSelectedContacts}
+        defaultDetailsOpen={anonymousShareMode && selectiveShareMode ? true : undefined}
         showShareOption={!anonymousShareMode}
         allowPublicNotesOption={!anonymousShareMode}
-        showNotesSection={true}
+        showNotesSection={anonymousShareMode ? allowAnonymousNotes : true}
         showStatusBadge={true}
         showLinkageBadge={
           !anonymousShareMode && !isPrivateProfile && viewerRole === "SEEKER" && !canEdit
@@ -254,12 +268,14 @@ export function SharedProfileClient({
         }
         notesFooter={
           anonymousShareMode ? (
-            <AnonymousNoteComposer
-              targetProfileId={profile.profileId}
-              apiBasePath={apiBasePath}
-              shareToken={anonymousShareToken}
-              variant="sticky-footer"
-            />
+            allowAnonymousNotes ? (
+              <AnonymousNoteComposer
+                targetProfileId={profile.profileId}
+                apiBasePath={apiBasePath}
+                shareToken={anonymousShareToken}
+                variant="sticky-footer"
+              />
+            ) : undefined
           ) : (
             <AllianceNoteComposer
               allianceId={alliance?.allianceId ?? null}

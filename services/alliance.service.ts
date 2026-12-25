@@ -46,6 +46,7 @@ import type {
   MatchListItemDto,
   MatchPhotoDto,
   MatchSectionTab,
+  MatchSortOption,
   MatchTabCountsDto,
 } from "@/types/alliance";
 import type { SeekerRecord, SeekerUploadedFile } from "@/types/seeker";
@@ -625,11 +626,56 @@ export class AllianceService {
       search?: string;
       entryType?: "all" | "private" | "matches";
       linkage?: "all" | "linked" | "unlinked";
+      sort?: MatchSortOption;
     }
   ): Promise<MatchesResponseDto> {
     if (!ctx.session.isValid || !ctx.userId) {
       throw createHttpError("Authentication required.", 401);
     }
+
+    const appliedSort: MatchSortOption =
+      options.sort === "latest_private_note" ? "latest_private_note" : "default";
+
+    const getLatestPrivateNoteTs = (item: MatchListItemDto): number => {
+      const entries = item.alliance?.myPrivateEntries || [];
+      let latest = 0;
+      for (const entry of entries) {
+        if (
+          entry.visibility !== "PRIVATE" ||
+          (entry.eventType !== "PRIVATE_COMMENT" &&
+            entry.eventType !== "ANONYMOUS_PRIVATE_COMMENT")
+        ) {
+          continue;
+        }
+        const createdMs = Date.parse(entry.createdAt) || 0;
+        const editedRaw = entry.metadata?.editedAt;
+        const editedMs = typeof editedRaw === "string" ? Date.parse(editedRaw) || 0 : 0;
+        const ts = Math.max(createdMs, editedMs);
+        if (ts > latest) latest = ts;
+      }
+      return latest;
+    };
+
+    const applySort = (sourceItems: MatchListItemDto[]): MatchListItemDto[] => {
+      if (appliedSort !== "latest_private_note") return sourceItems;
+      const indexed = sourceItems.map((item, idx) => ({
+        item,
+        idx,
+        noteTs: getLatestPrivateNoteTs(item),
+      }));
+      if (!indexed.some((x) => x.noteTs > 0)) {
+        return sourceItems;
+      }
+      indexed.sort((a, b) => {
+        if (a.noteTs > 0 && b.noteTs > 0) {
+          return b.noteTs - a.noteTs || a.idx - b.idx;
+        }
+        if (a.noteTs > 0) return -1;
+        if (b.noteTs > 0) return 1;
+        return a.idx - b.idx;
+      });
+      return indexed.map((x) => x.item);
+    };
 
     const own = await this.getOwnProfilesWithPrimary(ctx, unit);
     const defaultFilter = own.defaultFilter;
@@ -759,7 +805,8 @@ export class AllianceService {
         allOwnProfilesCount: own.profiles.length,
         defaultFilter: null,
         appliedFilter,
-        items: filterTabItems(baseItems),
+        appliedSort,
+        items: applySort(filterTabItems(baseItems)),
         counts: {
           ...emptyCounts,
           saved: authorPrivateItems.length,
@@ -959,7 +1006,8 @@ export class AllianceService {
       allOwnProfilesCount: own.profiles.length,
       defaultFilter,
       appliedFilter,
-      items: filterTabItems(bucketMap[options.tab]),
+      appliedSort,
+      items: applySort(filterTabItems(bucketMap[options.tab])),
       counts: {
         open: openItems.length,
         received: receivedItems.length,

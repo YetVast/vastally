@@ -16,6 +16,7 @@ import { buildSanitizedDeviceMetadata } from "@/lib/seeker/device-metadata";
 import { isImageUpload } from "@/lib/seeker/file-validation";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { buildShareProfilePath } from "@/lib/seeker/share";
+import { sanitizeAndFreezeSelectedItems } from "@/lib/seeker/share-items";
 import {
   ANON_NOTE_TOKEN_MAX,
   ANON_NOTE_TOKEN_WINDOW_MS,
@@ -28,13 +29,16 @@ import {
   verifyShareTokenSignature,
 } from "@/lib/seeker/share-token";
 import { generatePrefixedId } from "@/lib/utils/uuid";
-import { allianceService } from "@/services/alliance.service";
+import { mapLegacyProfileToCardDto } from "@/services/admin-profiles.service";
+import { allianceService, toCandidateProfileCardDto } from "@/services/alliance.service";
 import { hasAdminPrecedenceForUnit } from "@/services/vmv-seeker.service";
 import type { AllianceRecord, AllianceTimelineEntry } from "@/types/alliance";
 import type {
   AnonymousNoteClientMetadata,
   ProfileShareLinkSummaryDto,
+  ProfileShareScope,
   ProfileShareTokenRecord,
+  ShareSelectedDetailItem,
 } from "@/types/profile-share";
 import type { ProfileRecord } from "@/types/profile";
 import type { SeekerRecord } from "@/types/seeker";
@@ -42,6 +46,19 @@ import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
 const MAX_ANONYMOUS_NOTE_LENGTH = 1000;
+
+const VALID_SHARE_SCOPES = new Set<ProfileShareScope>([
+  "VIEW_PROFILE_AND_ADD_NOTES",
+  "VIEW_SELECTED_PROFILE",
+  "VIEW_SELECTED_PROFILE_AND_ADD_NOTES",
+]);
+
+export function scopeAllowsAnonymousNotes(scope: ProfileShareScope): boolean {
+  return (
+    scope === "VIEW_PROFILE_AND_ADD_NOTES" ||
+    scope === "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
+  );
+}
 
 function createHttpError(message: string, status: number, code?: string): Error {
   const err = new Error(message) as Error & { status?: number; code?: string };
@@ -67,9 +84,14 @@ function isStrictPrivateAuthor(record: SeekerRecord, userId: string): boolean {
 }
 
 function toSummaryDto(record: ProfileShareTokenRecord): ProfileShareLinkSummaryDto {
+  const selectedItemCount = record.selectedItems
+    ? record.selectedItems.details.length + record.selectedItems.photoFileIds.length
+    : 0;
   return {
     shareId: record.shareId,
+    scope: record.scope,
     status: record.status,
+    selectedItemCount,
     expiresAt: record.expiresAt,
     submissionCount: record.submissionCount,
     lastUsedAt: record.lastUsedAt,
@@ -82,12 +104,13 @@ interface AuthorizedShareTarget {
   seeker: SeekerRecord | null;
   legacy: ProfileRecord | null;
   isPrivateProfile: boolean;
+  isOwnerOrAdmin: boolean;
   authorProfileId: string | null;
 }
 
 /**
- * Verifies an authenticated user is authorized to manage public-note share links
- * for a given profile in the specified unit.
+ * Verifies an authenticated user is authorized to manage share links for a given profile
+ * in the specified unit.
  *
  * Security invariants:
  * - PRIVATE profiles: strictly ONLY the verified author (`ownerUserId === ctx.userId`).
@@ -131,6 +154,7 @@ async function authorizeShareLinkAuthor(
         seeker,
         legacy: null,
         isPrivateProfile: true,
+        isOwnerOrAdmin: true,
         authorProfileId: seeker.seekerUniqueId,
       };
     }
@@ -143,6 +167,7 @@ async function authorizeShareLinkAuthor(
         seeker,
         legacy: null,
         isPrivateProfile: false,
+        isOwnerOrAdmin: true,
         authorProfileId: seeker.seekerUniqueId,
       };
     }
@@ -152,6 +177,7 @@ async function authorizeShareLinkAuthor(
         seeker,
         legacy: null,
         isPrivateProfile: false,
+        isOwnerOrAdmin: true,
         authorProfileId: null,
       };
     }
@@ -189,7 +215,7 @@ async function authorizeShareLinkAuthor(
 
     if (!isOppositeToPrimary && !hasExistingAlliance) {
       throw createHttpError(
-        "Forbidden: You are not authorized to share this profile with public notes.",
+        "Forbidden: You are not authorized to share this profile.",
         403,
         "SHARE_ACCESS_DENIED"
       );
@@ -200,6 +226,7 @@ async function authorizeShareLinkAuthor(
       seeker,
       legacy: null,
       isPrivateProfile: false,
+      isOwnerOrAdmin: false,
       authorProfileId: own.primaryProfileId,
     };
   }
@@ -219,8 +246,328 @@ async function authorizeShareLinkAuthor(
     seeker: null,
     legacy,
     isPrivateProfile: false,
+    isOwnerOrAdmin: isLegacyOwner || isAdminHere,
     authorProfileId: null,
   };
+}
+
+async function resolveAuthorAllianceTarget(params: {
+  unit: UnitRecord;
+  profileId: string;
+  authorUserId: string;
+  authorProfileId: string | null;
+  seeker: SeekerRecord | null;
+  isPrivateProfile: boolean;
+}): Promise<{
+  mode: "private_self" | "pair" | "viewer_private";
+  allianceId: string;
+  actorProfileId: string;
+  targetOwnerUserId: string;
+}> {
+  const { unit, profileId, authorUserId, authorProfileId, seeker, isPrivateProfile } = params;
+  const dataPlane = getUnitDataPlane(unit);
+
+  if (isPrivateProfile) {
+    return {
+      mode: "private_self",
+      allianceId: buildPrivateProfileAllianceId(unit.unitId, authorUserId, profileId),
+      actorProfileId: profileId,
+      targetOwnerUserId: "",
+    };
+  }
+
+  if (seeker && authorProfileId) {
+    const isAuthorOwner = Boolean(seeker.ownerUserId && seeker.ownerUserId === authorUserId);
+    if (!isAuthorOwner) {
+      const authorProfile = await dataPlane.seekers.getSeekerById(authorProfileId);
+      const authorProfileValid = Boolean(
+        authorProfile &&
+          !authorProfile.isDeleted &&
+          !isPrivateSeekerProfile(authorProfile) &&
+          authorProfile.ownerUserId === authorUserId &&
+          authorProfile.seekerUniqueId !== profileId
+      );
+      if (authorProfileValid && seeker.ownerUserId && seeker.ownerUserId !== authorUserId) {
+        let targetLinked = false;
+        if (isVmvSeekerPersistenceConfigured()) {
+          const reg = await getVmvSeekerStore()
+            .getSeekerByUserAndUnit(seeker.ownerUserId, unit.unitId)
+            .catch(() => null);
+          targetLinked = Boolean(reg && reg.status === "ACTIVE");
+        }
+        if (targetLinked) {
+          return {
+            mode: "pair",
+            allianceId: buildDeterministicAllianceId(unit.unitId, authorProfileId, profileId),
+            actorProfileId: authorProfileId,
+            targetOwnerUserId: seeker.ownerUserId,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    mode: "viewer_private",
+    allianceId: buildUnlinkedTargetAllianceId(unit.unitId, authorUserId, profileId),
+    actorProfileId: profileId,
+    targetOwnerUserId: "",
+  };
+}
+
+function buildInitialAllianceRecord(params: {
+  mode: "private_self" | "pair" | "viewer_private";
+  allianceId: string;
+  unitId: string;
+  authorUserId: string;
+  actorProfileId: string;
+  targetProfileId: string;
+  targetOwnerUserId: string;
+  nowIso: string;
+}): AllianceRecord {
+  const {
+    mode,
+    allianceId,
+    unitId,
+    authorUserId,
+    actorProfileId,
+    targetProfileId,
+    targetOwnerUserId,
+    nowIso,
+  } = params;
+
+  if (mode === "private_self") {
+    return {
+      allianceId,
+      recordKind: "PRIVATE_PROFILE",
+      unitId,
+      pairKey: `private::${targetProfileId}`,
+      participantProfileIds: [targetProfileId],
+      participantUserIds: [authorUserId],
+      orientationInitialized: false,
+      senderId: authorUserId,
+      receiverId: "",
+      senderProfileId: targetProfileId,
+      receiverProfileId: "",
+      interestState: "NONE",
+      contactEnabled: false,
+      contactEnabledAt: null,
+      contacted: false,
+      contactedAt: null,
+      contactedByUserId: null,
+      contactedByProfileId: null,
+      interestSentAt: null,
+      interestAcceptedAt: null,
+      interestCancelledAt: null,
+      senderState: {
+        userId: authorUserId,
+        profileId: targetProfileId,
+        saved: false,
+        savedAt: null,
+        hidden: false,
+        hiddenAt: null,
+      },
+      receiverState: {
+        userId: "",
+        profileId: "",
+        saved: false,
+        savedAt: null,
+        hidden: false,
+        hiddenAt: null,
+      },
+      sharedEvents: [],
+      privateEntries: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  if (mode === "pair") {
+    const pair = canonicalizeProfilePair(actorProfileId, targetProfileId);
+    return {
+      allianceId,
+      unitId,
+      pairKey: `${pair[0]}::${pair[1]}`,
+      participantProfileIds: pair,
+      participantUserIds: Array.from(new Set([authorUserId, targetOwnerUserId])),
+      orientationInitialized: false,
+      senderId: authorUserId,
+      receiverId: targetOwnerUserId,
+      senderProfileId: actorProfileId,
+      receiverProfileId: targetProfileId,
+      interestState: "NONE",
+      contactEnabled: false,
+      contactEnabledAt: null,
+      contacted: false,
+      contactedAt: null,
+      contactedByUserId: null,
+      contactedByProfileId: null,
+      interestSentAt: null,
+      interestAcceptedAt: null,
+      interestCancelledAt: null,
+      senderState: {
+        userId: authorUserId,
+        profileId: actorProfileId,
+        saved: false,
+        savedAt: null,
+        hidden: false,
+        hiddenAt: null,
+      },
+      receiverState: {
+        userId: targetOwnerUserId,
+        profileId: targetProfileId,
+        saved: false,
+        savedAt: null,
+        hidden: false,
+        hiddenAt: null,
+      },
+      sharedEvents: [],
+      privateEntries: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  return {
+    allianceId,
+    recordKind: "UNLINKED_TARGET_STATE",
+    unitId,
+    pairKey: `unlinked::${authorUserId}::${targetProfileId}`,
+    participantProfileIds: [targetProfileId],
+    participantUserIds: [authorUserId],
+    orientationInitialized: false,
+    senderId: authorUserId,
+    receiverId: "",
+    senderProfileId: targetProfileId,
+    receiverProfileId: targetProfileId,
+    interestState: "NONE",
+    contactEnabled: false,
+    contactEnabledAt: null,
+    contacted: false,
+    contactedAt: null,
+    contactedByUserId: null,
+    contactedByProfileId: null,
+    interestSentAt: null,
+    interestAcceptedAt: null,
+    interestCancelledAt: null,
+    senderState: {
+      userId: authorUserId,
+      profileId: targetProfileId,
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    receiverState: {
+      userId: "",
+      profileId: "",
+      saved: false,
+      savedAt: null,
+      hidden: false,
+      hiddenAt: null,
+    },
+    sharedEvents: [],
+    privateEntries: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Atomically marks a profile saved inside the specified author's private Alliance record
+ * without duplicating records or mutating existing notes, orientation, or hidden flags.
+ */
+async function ensureSavedInAuthorAllianceAtomic(params: {
+  unit: UnitRecord;
+  profileId: string;
+  authorUserId: string;
+  authorProfileId: string | null;
+  seeker: SeekerRecord | null;
+  isPrivateProfile: boolean;
+  reasonMessage: string;
+  nowIso: string;
+  extraPrivateEntry?: AllianceTimelineEntry;
+}): Promise<{ autoSaved: boolean }> {
+  const target = await resolveAuthorAllianceTarget({
+    unit: params.unit,
+    profileId: params.profileId,
+    authorUserId: params.authorUserId,
+    authorProfileId: params.authorProfileId,
+    seeker: params.seeker,
+    isPrivateProfile: params.isPrivateProfile,
+  });
+
+  const outcome = await getUnitDataPlane(params.unit).alliances.upsertAllianceAtomic({
+    allianceId: target.allianceId,
+    unitId: params.unit.unitId,
+    profileIdA: target.mode === "pair" ? target.actorProfileId : params.profileId,
+    profileIdB: params.profileId,
+    mutate: (existing) => {
+      const base =
+        existing ??
+        buildInitialAllianceRecord({
+          mode: target.mode,
+          allianceId: target.allianceId,
+          unitId: params.unit.unitId,
+          authorUserId: params.authorUserId,
+          actorProfileId: target.actorProfileId,
+          targetProfileId: params.profileId,
+          targetOwnerUserId: target.targetOwnerUserId,
+          nowIso: params.nowIso,
+        });
+
+      const isSender =
+        target.mode !== "pair" || base.senderId === params.authorUserId;
+      const nextSenderState = { ...base.senderState };
+      const nextReceiverState = { ...base.receiverState };
+      const myState = isSender ? nextSenderState : nextReceiverState;
+
+      const addedEntries: AllianceTimelineEntry[] = [];
+      let autoSaved = false;
+      if (!myState.saved) {
+        myState.saved = true;
+        myState.savedAt = myState.savedAt || params.nowIso;
+        autoSaved = true;
+        addedEntries.push({
+          entryId: generatePrefixedId("note"),
+          authorId: params.authorUserId,
+          authorProfileId: isSender ? base.senderProfileId : base.receiverProfileId,
+          visibility: "PRIVATE",
+          eventType: "PROFILE_SAVED",
+          message: params.reasonMessage,
+          createdAt: params.nowIso,
+        });
+      }
+      if (params.extraPrivateEntry) {
+        addedEntries.push({
+          ...params.extraPrivateEntry,
+          authorProfileId:
+            target.mode === "pair"
+              ? target.actorProfileId
+              : target.mode === "private_self"
+                ? params.profileId
+                : null,
+        });
+      }
+
+      if (addedEntries.length === 0) {
+        return { alliance: base, result: { autoSaved: false } };
+      }
+
+      return {
+        alliance: {
+          ...base,
+          senderState: nextSenderState,
+          receiverState: nextReceiverState,
+          privateEntries: [...(base.privateEntries || []), ...addedEntries],
+          updatedAt: params.nowIso,
+        },
+        result: { autoSaved },
+      };
+    },
+  });
+
+  return { autoSaved: Boolean(outcome.result?.autoSaved) };
 }
 
 export interface ValidatedShareTokenContext {
@@ -237,8 +584,8 @@ export type ShareTokenValidationResult =
 
 export class ProfileShareService {
   /**
-   * Lists active (non-revoked, non-expired) public-note share links created strictly
-   * by `ctx.userId` for `profileId` inside `unit`. Never returns raw tokens or token hashes.
+   * Lists active (non-revoked, non-expired) share links created strictly by `ctx.userId`
+   * for `profileId` inside `unit`. Never returns raw tokens or token hashes.
    */
   async listActiveShareLinks(
     ctx: ServerAuthorizationContext,
@@ -261,23 +608,101 @@ export class ProfileShareService {
   }
 
   /**
-   * Generates a new cryptographically secure, HMAC-signed public-note share capability link.
+   * Auto-saves a profile into the authenticated sharing author's Saved Profiles
+   * when sharing/copying a normal link without minting a capability token.
+   */
+  async recordAuthorProfileShare(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    profileId: string,
+    now: Date = new Date()
+  ): Promise<{ saved: true; autoSaved: boolean }> {
+    const cleanProfileId = profileId.trim();
+    const target = await authorizeShareLinkAuthor(ctx, unit, cleanProfileId);
+    const { autoSaved } = await ensureSavedInAuthorAllianceAtomic({
+      unit,
+      profileId: cleanProfileId,
+      authorUserId: ctx.userId,
+      authorProfileId: target.authorProfileId,
+      seeker: target.seeker,
+      isPrivateProfile: target.isPrivateProfile,
+      reasonMessage: "Automatically saved this profile when sharing its link.",
+      nowIso: now.toISOString(),
+    });
+    return { saved: true, autoSaved };
+  }
+
+  /**
+   * Generates a new cryptographically secure, HMAC-signed capability share link
+   * (for public notes, selective field/photo sharing, or both).
    * Persists ONLY the SHA-256 hash server-side and returns the raw token strictly once.
+   * Automatically adds the profile to the sharing author's Saved Profiles without duplicates.
    */
   async createPublicNoteShareLink(
     ctx: ServerAuthorizationContext,
     unit: UnitRecord,
     profileId: string,
-    options?: { now?: Date; expiresInDays?: number | null }
+    options?: {
+      now?: Date;
+      expiresInDays?: number | null;
+      allowPublicNotes?: boolean;
+      selectedItems?: unknown;
+    }
   ): Promise<{
     shareId: string;
     shareToken: string;
     sharePath: string;
+    scope: ProfileShareScope;
+    selectedDetails: ShareSelectedDetailItem[];
+    selectedPhotoFileIds: string[];
+    autoSaved: boolean;
     expiresAt: string | null;
     createdAt: string;
   }> {
     const cleanProfileId = profileId.trim();
     const target = await authorizeShareLinkAuthor(ctx, unit, cleanProfileId);
+    const allowPublicNotes = options?.allowPublicNotes !== false;
+
+    // Build authoritative DTO matching caller permissions so unauthorized contact details
+    // can never be frozen into a selective share link by a non-owner/non-admin.
+    let frozenSelected = null;
+    if (options?.selectedItems) {
+      let authCard = null;
+      if (target.seeker) {
+        authCard = toCandidateProfileCardDto(target.seeker, unit, {
+          audience: target.isOwnerOrAdmin ? "owner" : "match",
+          contactDetailsVisible: target.isOwnerOrAdmin,
+        });
+      } else if (target.legacy) {
+        const legacyCard = mapLegacyProfileToCardDto(target.legacy);
+        authCard = target.isOwnerOrAdmin
+          ? legacyCard
+          : { ...legacyCard, contactDetails: [], contactDetailsVisible: false };
+      }
+      if (authCard) {
+        frozenSelected = sanitizeAndFreezeSelectedItems(authCard, options.selectedItems);
+      }
+    }
+
+    const hasSelected = Boolean(
+      frozenSelected &&
+        (frozenSelected.details.length > 0 || frozenSelected.photoFileIds.length > 0)
+    );
+
+    if (!allowPublicNotes && !hasSelected) {
+      throw createHttpError(
+        "Enable Anyone can add notes or select at least one info item to generate a special share link.",
+        400,
+        "NO_SPECIAL_PERMISSION_SELECTED"
+      );
+    }
+
+    const scope: ProfileShareScope = hasSelected
+      ? allowPublicNotes
+        ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
+        : "VIEW_SELECTED_PROFILE"
+      : PUBLIC_NOTES_SCOPE;
+
     const now = options?.now ?? new Date();
     const nowIso = now.toISOString();
     const expiresAt =
@@ -289,7 +714,7 @@ export class ProfileShareService {
       unitId: unit.unitId,
       profileId: cleanProfileId,
       authorUserId: ctx.userId,
-      scope: PUBLIC_NOTES_SCOPE,
+      scope,
     });
 
     const record: ProfileShareTokenRecord = {
@@ -299,8 +724,9 @@ export class ProfileShareService {
       profileId: cleanProfileId,
       authorUserId: ctx.userId,
       authorProfileId: target.authorProfileId,
-      scope: PUBLIC_NOTES_SCOPE,
+      scope,
       status: "ACTIVE",
+      ...(frozenSelected ? { selectedItems: frozenSelected } : {}),
       expiresAt,
       submissionCount: 0,
       recentSubmissionTimestamps: [],
@@ -313,17 +739,33 @@ export class ProfileShareService {
 
     await getUnitDataPlane(unit).shareTokens.createToken(record);
 
+    // Automatically add this profile to the sharing author's Saved Profiles (no duplicates)
+    const { autoSaved } = await ensureSavedInAuthorAllianceAtomic({
+      unit,
+      profileId: cleanProfileId,
+      authorUserId: ctx.userId,
+      authorProfileId: target.authorProfileId,
+      seeker: target.seeker,
+      isPrivateProfile: target.isPrivateProfile,
+      reasonMessage: "Automatically saved this profile when generating a share link.",
+      nowIso,
+    });
+
     return {
       shareId,
       shareToken: rawToken,
       sharePath: buildShareProfilePath(unit.slug, cleanProfileId, rawToken),
+      scope,
+      selectedDetails: frozenSelected?.details ?? [],
+      selectedPhotoFileIds: frozenSelected?.photoFileIds ?? [],
+      autoSaved,
       expiresAt,
       createdAt: nowIso,
     };
   }
 
   /**
-   * Revokes a single public-note share link owned by `ctx.userId` for `profileId`.
+   * Revokes a single share link owned by `ctx.userId` for `profileId`.
    */
   async revokeShareLink(
     ctx: ServerAuthorizationContext,
@@ -378,7 +820,7 @@ export class ProfileShareService {
   }
 
   /**
-   * Revokes ALL active public-note share links owned by `ctx.userId` for `profileId`.
+   * Revokes ALL active share links owned by `ctx.userId` for `profileId`.
    */
   async revokeAllShareLinks(
     ctx: ServerAuthorizationContext,
@@ -432,10 +874,10 @@ export class ProfileShareService {
   }
 
   /**
-   * Strictly validates a raw public-note share token against:
+   * Strictly validates a raw capability share token against:
    * - syntax & length bounds
    * - SHA-256 hash record lookup inside `unit`'s isolated store
-   * - exact `unitId`, `profileId`, and `scope === "VIEW_PROFILE_AND_ADD_NOTES"`
+   * - exact `unitId`, `profileId`, and allowlisted `scope`
    * - `ACTIVE` status and non-revoked / non-expired state
    * - constant-time HMAC-SHA256 signature verification
    * - underlying profile existence and (for PRIVATE profiles) matching author ownership
@@ -464,7 +906,7 @@ export class ProfileShareService {
     if (
       record.unitId !== unit.unitId ||
       record.profileId !== cleanProfileId ||
-      record.scope !== PUBLIC_NOTES_SCOPE
+      !VALID_SHARE_SCOPES.has(record.scope)
     ) {
       return { ok: false, reason: "INVALID" };
     }
@@ -491,7 +933,6 @@ export class ProfileShareService {
         return { ok: false, reason: "UNAVAILABLE" };
       }
       if (isPrivateSeekerProfile(seeker)) {
-        // Private profile share links strictly require the token author to still be the profile owner.
         if (!isStrictPrivateAuthor(seeker, record.authorUserId)) {
           return { ok: false, reason: "INVALID" };
         }
@@ -553,15 +994,8 @@ export class ProfileShareService {
 
   /**
    * Submits an anonymous note strictly authorized by a valid public-note share token.
-   *
-   * Security & privacy guarantees:
-   * - Never creates a fake Yet Vast Auth identity.
-   * - Associates the note strictly with `tokenRecord.authorUserId`'s private notes collection.
-   * - Labels contributor as `"Someone"` and distinguishes via `eventType: "ANONYMOUS_PRIVATE_COMMENT"`
-   *   and `isAnonymous: true`.
-   * - Enforces rate limiting (ephemeral hashed-IP bucket + persisted per-token sliding window).
-   * - Sanitizes note text and enforces max length.
-   * - Never stores exact IP addresses or exposes existing notes, author info, or internal IDs.
+   * Automatically saves the associated profile into the original sharing author's
+   * Saved Profiles without duplicates while preserving existing notes.
    */
   async submitAnonymousNote(params: {
     unit: UnitRecord;
@@ -570,6 +1004,8 @@ export class ProfileShareService {
     rawMessage: string;
     honeypot?: unknown;
     ipBucketKey: string;
+    observedIpAddress?: string | null;
+    ipSource?: "TRUSTED_PROXY" | "DIRECT_CONNECTION" | "UNAVAILABLE";
     userAgentHeader?: string | null;
     refererHeader?: string | null;
     clientMetadata?: AnonymousNoteClientMetadata | null;
@@ -579,7 +1015,6 @@ export class ProfileShareService {
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
 
-    // Spam trap: silently reject automated submissions filling hidden honeypot field
     if (typeof params.honeypot === "string" && params.honeypot.trim().length > 0) {
       throw createHttpError("Unable to submit note.", 400, "SPAM_REJECTED");
     }
@@ -617,7 +1052,15 @@ export class ProfileShareService {
 
     const { tokenRecord, seeker, isPrivateProfile } = validation.data;
 
-    // 1. Ephemeral per-IP & per-(IP, token) rate limit (no raw IP persisted or logged)
+    // Strictly reject read-only selective share tokens from submitting notes
+    if (!scopeAllowsAnonymousNotes(tokenRecord.scope)) {
+      throw createHttpError(
+        "This share link is view-only and does not permit adding notes.",
+        403,
+        "SHARE_SCOPE_READ_ONLY"
+      );
+    }
+
     const ipLimit = checkAndRecordAnonymousNoteIpRateLimit({
       ipBucketKey: params.ipBucketKey,
       tokenHash: tokenRecord.tokenHash,
@@ -635,7 +1078,6 @@ export class ProfileShareService {
 
     const dataPlane = getUnitDataPlane(params.unit);
 
-    // 2. Atomic persisted per-token sliding-window rate limit + active status re-check
     const tokenUpdate = await dataPlane.shareTokens.updateByTokenHashAtomic({
       tokenHash: tokenRecord.tokenHash,
       mutate: (existing) => {
@@ -649,6 +1091,13 @@ export class ProfileShareService {
             "This share link has been revoked and can no longer accept notes.",
             403,
             "SHARE_TOKEN_REVOKED"
+          );
+        }
+        if (!scopeAllowsAnonymousNotes(existing.scope)) {
+          throw createHttpError(
+            "This share link is view-only and does not permit adding notes.",
+            403,
+            "SHARE_SCOPE_READ_ONLY"
           );
         }
         if (existing.expiresAt && Date.parse(existing.expiresAt) <= nowMs) {
@@ -682,64 +1131,19 @@ export class ProfileShareService {
       throw createHttpError("Invalid or unauthorized share link.", 403, "SHARE_TOKEN_INVALID");
     }
 
-    // 3. Determine the exact private notes AllianceRecord owned by the share-link author
-    const authorUserId = tokenRecord.authorUserId;
-    let mode: "private_self" | "pair" | "viewer_private" = "viewer_private";
-    let actorProfileId = cleanProfileId;
-    let targetOwnerUserId = "";
-
-    if (isPrivateProfile) {
-      mode = "private_self";
-    } else if (seeker && tokenRecord.authorProfileId) {
-      const isAuthorOwner = Boolean(
-        seeker.ownerUserId && seeker.ownerUserId === authorUserId
-      );
-      if (!isAuthorOwner) {
-        const authorProfile = await dataPlane.seekers.getSeekerById(
-          tokenRecord.authorProfileId
-        );
-        const authorProfileValid = Boolean(
-          authorProfile &&
-            !authorProfile.isDeleted &&
-            !isPrivateSeekerProfile(authorProfile) &&
-            authorProfile.ownerUserId === authorUserId &&
-            authorProfile.seekerUniqueId !== cleanProfileId
-        );
-        if (authorProfileValid && seeker.ownerUserId && seeker.ownerUserId !== authorUserId) {
-          let targetLinked = false;
-          if (isVmvSeekerPersistenceConfigured()) {
-            const reg = await getVmvSeekerStore()
-              .getSeekerByUserAndUnit(seeker.ownerUserId, params.unit.unitId)
-              .catch(() => null);
-            targetLinked = Boolean(reg && reg.status === "ACTIVE");
-          }
-          if (targetLinked) {
-            mode = "pair";
-            actorProfileId = tokenRecord.authorProfileId;
-            targetOwnerUserId = seeker.ownerUserId;
-          }
-        }
-      }
-    }
-
-    const allianceId =
-      mode === "private_self"
-        ? buildPrivateProfileAllianceId(params.unit.unitId, authorUserId, cleanProfileId)
-        : mode === "pair"
-          ? buildDeterministicAllianceId(params.unit.unitId, actorProfileId, cleanProfileId)
-          : buildUnlinkedTargetAllianceId(params.unit.unitId, authorUserId, cleanProfileId);
-
     const deviceMetadata = buildSanitizedDeviceMetadata({
       submittedAt: nowIso,
       userAgentHeader: params.userAgentHeader,
       refererHeader: params.refererHeader,
+      observedIpAddress: params.observedIpAddress,
+      ipSource: params.ipSource,
       clientMetadata: params.clientMetadata,
     });
 
     const anonymousEntry: AllianceTimelineEntry = {
       entryId: generatePrefixedId("anote"),
-      authorId: authorUserId, // Scopes private note visibility strictly to the link author (no fake Auth identity!)
-      authorProfileId: mode === "pair" ? actorProfileId : mode === "private_self" ? cleanProfileId : null,
+      authorId: tokenRecord.authorUserId, // Scoped strictly to link author (no fake Auth identity!)
+      authorProfileId: null,
       visibility: "PRIVATE",
       eventType: "ANONYMOUS_PRIVATE_COMMENT",
       message: cleanMessage,
@@ -753,165 +1157,27 @@ export class ProfileShareService {
       createdAt: nowIso,
     };
 
-    await dataPlane.alliances.upsertAllianceAtomic({
-      allianceId,
-      unitId: params.unit.unitId,
-      profileIdA: mode === "pair" ? actorProfileId : cleanProfileId,
-      profileIdB: cleanProfileId,
-      mutate: (existing) => {
-        let base: AllianceRecord;
-        if (existing) {
-          base = existing;
-        } else if (mode === "private_self") {
-          base = {
-            allianceId,
-            recordKind: "PRIVATE_PROFILE",
-            unitId: params.unit.unitId,
-            pairKey: `private::${cleanProfileId}`,
-            participantProfileIds: [cleanProfileId],
-            participantUserIds: [authorUserId],
-            orientationInitialized: false,
-            senderId: authorUserId,
-            receiverId: "",
-            senderProfileId: cleanProfileId,
-            receiverProfileId: "",
-            interestState: "NONE",
-            contactEnabled: false,
-            contactEnabledAt: null,
-            contacted: false,
-            contactedAt: null,
-            contactedByUserId: null,
-            contactedByProfileId: null,
-            interestSentAt: null,
-            interestAcceptedAt: null,
-            interestCancelledAt: null,
-            senderState: {
-              userId: authorUserId,
-              profileId: cleanProfileId,
-              saved: true,
-              savedAt: nowIso,
-              hidden: false,
-              hiddenAt: null,
-            },
-            receiverState: {
-              userId: "",
-              profileId: "",
-              saved: false,
-              savedAt: null,
-              hidden: false,
-              hiddenAt: null,
-            },
-            sharedEvents: [],
-            privateEntries: [],
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-        } else if (mode === "pair") {
-          const pair = canonicalizeProfilePair(actorProfileId, cleanProfileId);
-          base = {
-            allianceId,
-            unitId: params.unit.unitId,
-            pairKey: `${pair[0]}::${pair[1]}`,
-            participantProfileIds: pair,
-            participantUserIds: Array.from(new Set([authorUserId, targetOwnerUserId])),
-            orientationInitialized: false,
-            senderId: authorUserId,
-            receiverId: targetOwnerUserId,
-            senderProfileId: actorProfileId,
-            receiverProfileId: cleanProfileId,
-            interestState: "NONE",
-            contactEnabled: false,
-            contactEnabledAt: null,
-            contacted: false,
-            contactedAt: null,
-            contactedByUserId: null,
-            contactedByProfileId: null,
-            interestSentAt: null,
-            interestAcceptedAt: null,
-            interestCancelledAt: null,
-            senderState: {
-              userId: authorUserId,
-              profileId: actorProfileId,
-              saved: false,
-              savedAt: null,
-              hidden: false,
-              hiddenAt: null,
-            },
-            receiverState: {
-              userId: targetOwnerUserId,
-              profileId: cleanProfileId,
-              saved: false,
-              savedAt: null,
-              hidden: false,
-              hiddenAt: null,
-            },
-            sharedEvents: [],
-            privateEntries: [],
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-        } else {
-          base = {
-            allianceId,
-            recordKind: "UNLINKED_TARGET_STATE",
-            unitId: params.unit.unitId,
-            pairKey: `unlinked::${authorUserId}::${cleanProfileId}`,
-            participantProfileIds: [cleanProfileId],
-            participantUserIds: [authorUserId],
-            orientationInitialized: false,
-            senderId: authorUserId,
-            receiverId: "",
-            senderProfileId: cleanProfileId,
-            receiverProfileId: cleanProfileId,
-            interestState: "NONE",
-            contactEnabled: false,
-            contactEnabledAt: null,
-            contacted: false,
-            contactedAt: null,
-            contactedByUserId: null,
-            contactedByProfileId: null,
-            interestSentAt: null,
-            interestAcceptedAt: null,
-            interestCancelledAt: null,
-            senderState: {
-              userId: authorUserId,
-              profileId: cleanProfileId,
-              saved: false,
-              savedAt: null,
-              hidden: false,
-              hiddenAt: null,
-            },
-            receiverState: {
-              userId: "",
-              profileId: "",
-              saved: false,
-              savedAt: null,
-              hidden: false,
-              hiddenAt: null,
-            },
-            sharedEvents: [],
-            privateEntries: [],
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-        }
-
-        return {
-          alliance: {
-            ...base,
-            privateEntries: [...(base.privateEntries || []), anonymousEntry],
-            updatedAt: nowIso,
-          },
-        };
-      },
+    // Atomically append the anonymous note AND auto-save the profile in the author's Saved Profiles
+    await ensureSavedInAuthorAllianceAtomic({
+      unit: params.unit,
+      profileId: cleanProfileId,
+      authorUserId: tokenRecord.authorUserId,
+      authorProfileId: tokenRecord.authorProfileId,
+      seeker,
+      isPrivateProfile,
+      reasonMessage:
+        "Automatically saved this profile when a note was submitted through your share link.",
+      nowIso,
+      extraPrivateEntry: anonymousEntry,
     });
 
     return { ok: true, submittedAt: nowIso };
   }
 
   /**
-   * Streams a validated image photo strictly authorized by a valid public-note share token.
-   * Never exposes PDFs or source documents, and rejects invalid/revoked tokens.
+   * Streams a validated image photo strictly authorized by a valid share token.
+   * For selective share tokens, strictly blocks any photo not explicitly selected by the author.
+   * Never exposes PDFs or source documents.
    */
   async getSharedPhotoContentByToken(
     unit: UnitRecord,
@@ -925,7 +1191,16 @@ export class ProfileShareService {
       throw createHttpError("Photo not found.", 404, "SHARE_PHOTO_DENIED");
     }
 
-    const candidate = validation.data.seeker;
+    const { tokenRecord, seeker: candidate } = validation.data;
+
+    // Selective sharing: strictly deny any unselected photo even with a valid token!
+    if (
+      tokenRecord.selectedItems &&
+      !tokenRecord.selectedItems.photoFileIds.includes(fileId)
+    ) {
+      throw createHttpError("Photo not found.", 404, "SHARE_PHOTO_NOT_SELECTED");
+    }
+
     const matchFile = (candidate.uploadedFiles || []).find((f) => f.fileId === fileId);
     if (!matchFile) {
       throw createHttpError("Photo not found.", 404);

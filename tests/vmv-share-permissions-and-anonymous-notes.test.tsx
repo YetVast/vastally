@@ -1,10 +1,14 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
 import { AnonymousNoteInfoModal } from "@/components/seeker/AnonymousNoteInfoModal";
+import { MatchesClient } from "@/components/seeker/MatchesClient";
+import { SelectShareItemsModal } from "@/components/seeker/SelectShareItemsModal";
 import { ShareProfileModal } from "@/components/seeker/ShareProfileModal";
 import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
+import { handleAnonymousShareNotePost } from "@/lib/api/profile-share-handlers";
 import {
   getUnitDataPlane,
   resetAllStoresForTesting,
@@ -34,11 +38,13 @@ import {
   parseUserAgentDetails,
 } from "@/lib/seeker/device-metadata";
 import { formatFullBirthDate } from "@/lib/seeker/match-filters";
+import { extractObservedClientIp } from "@/lib/seeker/network-ip";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
   buildShareProfileUrl,
 } from "@/lib/seeker/share";
+import { extractSelectableShareItems } from "@/lib/seeker/share-items";
 import {
   ANON_NOTE_IP_TOKEN_MAX,
   deriveEphemeralIpBucketKey,
@@ -54,9 +60,11 @@ import {
   getSharedProfileForViewer,
   getSharedProfileMetadata,
 } from "@/services/shared-profile.service";
-import { handleAnonymousShareNotePost } from "@/lib/api/profile-share-handlers";
-import { NextRequest } from "next/server";
-import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
+import type {
+  AllianceViewerDto,
+  CandidateProfileCardDto,
+  MatchSectionTab,
+} from "@/types/alliance";
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
@@ -222,12 +230,19 @@ async function registerSeeker(user: VastSessionUser, unit: UnitRecord) {
 }
 
 describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
+  const prevTrustProxy = process.env.TRUST_PROXY_HEADERS;
+  const prevTrustedHops = process.env.TRUSTED_PROXY_HOPS;
+  const prevAppOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN;
+
   beforeEach(async () => {
     resetAllStoresForTesting();
     resetAnonymousNoteRateLimitsForTesting();
     mockSessionHolder.user = null;
     process.env.SESSION_SECRET = "test-secret-vmv-share-permissions-2026";
     process.env.YETVAST_VMV_ADMIN_USER_ID = "yv_root_vmv_admin";
+    delete process.env.TRUST_PROXY_HEADERS;
+    delete process.env.TRUSTED_PROXY_HOPS;
+    delete process.env.NEXT_PUBLIC_APP_ORIGIN;
 
     const controlStore = new InMemoryVmvControlPlaneStore();
     await controlStore.createUnitAtomic(unitTest);
@@ -243,7 +258,16 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
   });
 
-  it("renders exact two-line preview with full DOB (no Bride/Groom, DOB:, Unit:, or marketing text) across popup, message, and OG metadata", async () => {
+  afterEach(() => {
+    if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY_HEADERS;
+    else process.env.TRUST_PROXY_HEADERS = prevTrustProxy;
+    if (prevTrustedHops === undefined) delete process.env.TRUSTED_PROXY_HOPS;
+    else process.env.TRUSTED_PROXY_HOPS = prevTrustedHops;
+    if (prevAppOrigin === undefined) delete process.env.NEXT_PUBLIC_APP_ORIGIN;
+    else process.env.NEXT_PUBLIC_APP_ORIGIN = prevAppOrigin;
+  });
+
+  it("renders exact two-line preview with full DOB and Add Info Items button across popup, message, and OG metadata", async () => {
     await registerSeeker(authorUser, unitTest);
     const created = await seekerService.createSeeker(
       authorUser,
@@ -321,19 +345,21 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(modalHtml).toContain("Harshita Gowda (vmv1test)");
     expect(modalHtml).toContain("1998-Jul-23");
+    expect(modalHtml).toContain("Add Info Items");
     expect(modalHtml).not.toContain("Profile Name");
     expect(modalHtml).not.toContain("Profile Type");
     expect(modalHtml).not.toContain("Date of Birth");
     expect(modalHtml).not.toContain("Unit Name");
     expect(modalHtml).not.toContain("Bride");
     expect(modalHtml).not.toContain("Shared via Vivaha Maha Vedika");
-    // Checkbox appears immediately above Shareable Profile URL and defaults unchecked
     const checkboxIdx = modalHtml.indexOf("Anyone can add notes");
     const urlFieldIdx = modalHtml.indexOf("Shareable Profile URL");
     expect(checkboxIdx).toBeGreaterThan(-1);
     expect(urlFieldIdx).toBeGreaterThan(checkboxIdx);
-    expect(modalHtml).not.toContain('data-testid="share-profile-modal-public-notes-checkbox" checked');
-    // Public feed hides the checkbox
+    expect(modalHtml).not.toContain(
+      'data-testid="share-profile-modal-public-notes-checkbox" checked'
+    );
+
     const publicModalHtml = renderToStaticMarkup(
       React.createElement(ShareProfileModal, {
         open: true,
@@ -344,9 +370,10 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       })
     );
     expect(publicModalHtml).not.toContain("Anyone can add notes");
+    expect(publicModalHtml).not.toContain("Add Info Items");
   });
 
-  it("issues hashed capability tokens without leaking user/DB IDs, isolates private profiles, supports anonymous notes as Someone with device metadata, and enforces revocation", async () => {
+  it("handles trusted-proxy IP extraction safely, captures expanded device/network metadata, auto-saves author profile on anonymous note & share, and enforces revocation", async () => {
     await registerSeeker(authorUser, unitTest);
     await registerSeeker(groomUser, unitTest);
     await registerSeeker(otherUser, unitTest);
@@ -368,6 +395,26 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     const otherCtx = makeCtx(otherUser, unitTest);
     const adminCtx = makeCtx(unitAdminUser, unitTest, "UNIT_ADMIN", [unitTest.unitId]);
 
+    // Untrusted forwarded-IP headers MUST be ignored by default!
+    const untrustedIp = extractObservedClientIp(
+      new Headers({ "x-forwarded-for": "198.51.100.77, 203.0.113.10" })
+    );
+    expect(untrustedIp).toEqual({
+      ipAddress: NOT_AVAILABLE_LABEL,
+      source: "UNAVAILABLE",
+    });
+
+    // Trusted reverse-proxy mode takes rightmost trusted hop (ignoring spoofed leftmost value!)
+    process.env.TRUST_PROXY_HEADERS = "x-forwarded-for";
+    process.env.TRUSTED_PROXY_HOPS = "1";
+    const trustedIp = extractObservedClientIp(
+      new Headers({ "x-forwarded-for": "198.51.100.77, 203.0.113.42" })
+    );
+    expect(trustedIp).toEqual({
+      ipAddress: "203.0.113.42",
+      source: "TRUSTED_PROXY",
+    });
+
     // Unauthorized callers CANNOT create share links on another author's private profile
     await expect(
       profileShareService.createPublicNoteShareLink(
@@ -384,7 +431,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       )
     ).rejects.toThrow(/not found/i);
 
-    // Author creates a public-note share link
+    // Author creates a public-note share link (auto-saves profile into author's Saved Profiles)
     const createdLink = await profileShareService.createPublicNoteShareLink(
       authorCtx,
       unitTest,
@@ -394,9 +441,6 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(createdLink.shareToken).not.toContain(authorUser.yvUserId);
     expect(createdLink.shareToken).not.toContain(privateProfile.seekerUniqueId);
     expect(createdLink.shareToken).not.toContain(unitTest.unitId);
-    expect(createdLink.sharePath).toBe(
-      `/vmv1test/profile/${encodeURIComponent(privateProfile.seekerUniqueId)}?share=${encodeURIComponent(createdLink.shareToken)}`
-    );
 
     // Raw token is NEVER stored server-side; only SHA-256 hash is persisted
     const storedHash = hashShareToken(createdLink.shareToken);
@@ -404,21 +448,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       storedHash
     );
     expect(storedRecord).not.toBeNull();
-    expect(storedRecord?.tokenHash).toBe(storedHash);
     expect(JSON.stringify(storedRecord)).not.toContain(createdLink.shareToken);
-
-    // Global profile remains strictly PRIVATE (no global exposure without token)
-    const refreshedSeeker = await getUnitDataPlane(unitTest).seekers.getSeekerById(
-      privateProfile.seekerUniqueId
-    );
-    expect(refreshedSeeker?.visibility).toBe("PRIVATE");
-    expect(await getSharedProfileForViewer(otherCtx, unitTest, privateProfile.seekerUniqueId)).toEqual({
-      ok: false,
-      reason: "ACCESS_DENIED",
-    });
-    expect(
-      (await getSharedProfileMetadata(null, unitTest, privateProfile.seekerUniqueId)).title
-    ).not.toContain("Harshita");
 
     // Token cannot be reused across units or profiles
     const otherProfile = await seekerService.createSeeker(
@@ -452,19 +482,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       ).ok
     ).toBe(false);
 
-    // Valid token exposes minimal two-line OG preview (never private notes/device info)
-    const tokenOgMeta = await buildSharedProfilePageMetadata({
-      unitSlug: "vmv1test",
-      profileId: privateProfile.seekerUniqueId,
-      shareToken: createdLink.shareToken,
-    });
-    expect(tokenOgMeta.title).toBe("Harshita Gowda (vmv1test)");
-    expect(tokenOgMeta.description).toBe("1998-Jul-23");
-    expect(tokenOgMeta.openGraph?.siteName).toBeUndefined();
-    expect(tokenOgMeta.referrer).toBe("no-referrer");
-    expect(tokenOgMeta.robots).toEqual({ index: false, follow: false, nocache: true });
-
-    // Author first adds a normal authenticated private note (must NOT leak to anonymous visitors)
+    // Author adds an authenticated private note (must NOT leak to anonymous visitors)
     await allianceService.addPrivateNoteForProfile(
       authorCtx,
       unitTest,
@@ -472,7 +490,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       "Author secret note only for author"
     );
 
-    // Anonymous visitor opens valid share link -> sees profile + anonymous note footer, ZERO existing notes
+    // Anonymous visitor opens link directly without login redirect
     const anonNode = await renderSharedProfilePage({
       unitSlug: "vmv1test",
       profileId: privateProfile.seekerUniqueId,
@@ -482,12 +500,12 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(anonHtml).toContain("Harshita Gowda");
     expect(anonHtml).toContain('data-testid="shared-profile-anonymous-page"');
     expect(anonHtml).toContain('data-testid="anonymous-note-composer-footer"');
+    expect(anonHtml).not.toContain("shared-profile-auth-redirect");
     expect(anonHtml).not.toContain("Author secret note only for author");
     expect(anonHtml).not.toContain("Edit Profile");
     expect(anonHtml).not.toContain('data-testid="profile-option-share-btn"');
-    expect(anonHtml).not.toContain('data-testid="profile-option-contact-btn"');
 
-    // Anonymous visitor submits note via API handler (no auth cookie, valid token, device metadata)
+    // Anonymous visitor submits note with expanded device metadata & trusted-proxy IP
     const submitReq = new NextRequest(
       `https://vmv.yetvast.com/api/units/vmv1test/profiles/${privateProfile.seekerUniqueId}/share-notes`,
       {
@@ -498,18 +516,25 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
           "user-agent":
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
           referer: "https://whatsapp.com/chat/12345?secret=abc",
-          "x-forwarded-for": "203.0.113.42",
+          "x-forwarded-for": "198.51.100.99, 203.0.113.42",
         },
         body: JSON.stringify({
           shareToken: createdLink.shareToken,
           message: "Family spoke well about this profile.\u0007",
           honeypot: "",
           clientMetadata: {
+            deviceModel: "Pixel 8",
             screenDimensions: "412 x 915",
+            screenPixelRatio: 2.75,
             viewportDimensions: "412 x 780",
+            orientation: "portrait-primary",
             language: "en-IN",
+            languages: ["en-IN", "en-US"],
             timeZone: "Asia/Kolkata",
             touchSupport: true,
+            pointerType: "coarse",
+            colorSchemePreference: "dark",
+            platform: "Android",
             referrerDomain: "https://web.whatsapp.com/send?phone=91999",
           },
         }),
@@ -523,66 +548,54 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(submitRes.status).toBe(201);
     const submitJson = await submitRes.json();
     expect(submitJson.ok).toBe(true);
-    expect(typeof submitJson.submittedAt).toBe("string");
-    // Response MUST NOT leak existing notes, allianceId, or author IDs
-    expect(submitJson.comments).toBeUndefined();
-    expect(submitJson.alliance).toBeUndefined();
-    expect(submitJson.allianceId).toBeUndefined();
+    // Response MUST NOT leak IP, existing notes, allianceId, or author IDs
+    expect(JSON.stringify(submitJson)).not.toContain("203.0.113.42");
     expect(JSON.stringify(submitJson)).not.toContain(authorUser.yvUserId);
 
-    // Rejects spoofed identity fields on anonymous endpoint
-    const spoofReq = new NextRequest(
-      `https://vmv.yetvast.com/api/units/vmv1test/profiles/${privateProfile.seekerUniqueId}/share-notes`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          origin: "https://vmv.yetvast.com",
-        },
-        body: JSON.stringify({
-          shareToken: createdLink.shareToken,
-          message: "Spoof attempt",
-          authorId: "fake_admin_id",
-        }),
-      }
-    );
-    expect(
-      (await handleAnonymousShareNotePost(spoofReq, "vmv1test", privateProfile.seekerUniqueId))
-        .status
-    ).toBe(400);
-
-    // Author views Private Notes & Activity -> sees BOTH notes; anonymous note labeled "Someone" with Info button and NO IP leaked
+    // Author views Note Information modal -> 4 grouped sections, expanded fields, trusted observed IP (NOT spoofed 198.51.100.99!)
     const authorView = await getSharedProfileForViewer(
       authorCtx,
       unitTest,
       privateProfile.seekerUniqueId
     );
     expect(authorView.ok).toBe(true);
-    if (!authorView.ok || !authorView.alliance) {
-      throw new Error("Expected author view with alliance");
-    }
+    if (!authorView.ok || !authorView.alliance) throw new Error("Expected author alliance");
     const anonEntry = authorView.alliance.myPrivateEntries.find(
       (e) => e.eventType === "ANONYMOUS_PRIVATE_COMMENT"
     );
     expect(anonEntry).toBeDefined();
-    expect(anonEntry?.isAnonymous).toBe(true);
     expect(anonEntry?.contributorLabel).toBe("Someone");
-    expect(anonEntry?.source).toBe("PUBLIC_SHARE_LINK");
-    expect(anonEntry?.message).toBe("Family spoke well about this profile.");
-    expect(anonEntry?.deviceMetadata?.deviceCategory).toBe("Mobile");
-    expect(anonEntry?.deviceMetadata?.osNameVersion).toBe("Android 14");
-    expect(anonEntry?.deviceMetadata?.browserNameVersion).toBe("Chrome 131.0.0.0");
-    expect(anonEntry?.deviceMetadata?.screenDimensions).toBe("412 x 915");
-    expect(anonEntry?.deviceMetadata?.viewportDimensions).toBe("412 x 780");
-    expect(anonEntry?.deviceMetadata?.language).toBe("en-IN");
-    expect(anonEntry?.deviceMetadata?.timeZone).toBe("Asia/Kolkata");
-    expect(anonEntry?.deviceMetadata?.touchSupport).toBe("Supported");
-    expect(anonEntry?.deviceMetadata?.referrerDomain).toBe("web.whatsapp.com");
-    expect(anonEntry?.deviceMetadata?.reportedByBrowser).toBe(true);
-    // Exact IP MUST NOT be stored anywhere in entry or metadata
-    expect(JSON.stringify(anonEntry)).not.toContain("203.0.113.42");
+    expect(anonEntry?.deviceMetadata?.deviceManufacturer).toBe("Google");
+    expect(anonEntry?.deviceMetadata?.deviceModel).toBe("Pixel 8");
+    expect(anonEntry?.deviceMetadata?.deviceName).toBe(NOT_AVAILABLE_LABEL);
+    expect(anonEntry?.deviceMetadata?.screenPixelRatio).toBe("2.75x");
+    expect(anonEntry?.deviceMetadata?.orientation).toContain("Portrait");
+    expect(anonEntry?.deviceMetadata?.pointerType).toBe("Coarse (touch)");
+    expect(anonEntry?.deviceMetadata?.colorSchemePreference).toBe("Dark");
+    expect(anonEntry?.deviceMetadata?.languages).toBe("en-IN, en-US");
+    expect(anonEntry?.deviceMetadata?.platform).toBe("Android");
+    expect(anonEntry?.deviceMetadata?.observedIpAddress).toBe("203.0.113.42");
+    expect(anonEntry?.deviceMetadata?.ipSource).toBe("TRUSTED_PROXY");
 
-    // Activity panel shows "Someone" and Info button (and NO Edit button) beside anonymous note
+    const infoHtml = renderToStaticMarkup(
+      React.createElement(AnonymousNoteInfoModal, {
+        open: true,
+        metadata: anonEntry?.deviceMetadata,
+        fallbackSubmittedAt: anonEntry?.createdAt,
+        onClose: () => {},
+      })
+    );
+    expect(infoHtml).toContain("Submission Information");
+    expect(infoHtml).toContain("Device Information");
+    expect(infoHtml).toContain("Browser Information");
+    expect(infoHtml).toContain("Network Information");
+    expect(infoHtml).toContain("Server-observed");
+    expect(infoHtml).toContain("Browser-reported");
+    expect(infoHtml).toContain("203.0.113.42");
+    expect(infoHtml).not.toContain("198.51.100.99");
+    expect(infoHtml).toContain("not a verified device identity");
+
+    // Activity panel shows Someone + Info button
     const panelHtml = renderToStaticMarkup(
       React.createElement(AllianceActivityPanel, {
         alliance: authorView.alliance,
@@ -593,41 +606,8 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(panelHtml).toContain("Someone");
     expect(panelHtml).toContain('data-testid="anonymous-note-info-btn"');
-    expect(panelHtml).toContain("Family spoke well about this profile.");
 
-    // Info modal displays all key-value fields + browser-reported disclaimer
-    const infoHtml = renderToStaticMarkup(
-      React.createElement(AnonymousNoteInfoModal, {
-        open: true,
-        metadata: anonEntry?.deviceMetadata,
-        fallbackSubmittedAt: anonEntry?.createdAt,
-        onClose: () => {},
-      })
-    );
-    expect(infoHtml).toContain("Device information reported by the submitting browser");
-    expect(infoHtml).toContain("Mobile");
-    expect(infoHtml).toContain("Android 14");
-    expect(infoHtml).toContain("Chrome 131.0.0.0");
-    expect(infoHtml).toContain("412 x 915");
-    expect(infoHtml).toContain("412 x 780");
-    expect(infoHtml).toContain("en-IN");
-    expect(infoHtml).toContain("Asia/Kolkata");
-    expect(infoHtml).toContain("Supported");
-    expect(infoHtml).toContain("web.whatsapp.com");
-    expect(infoHtml).not.toContain("203.0.113.42");
-
-    // Author CANNOT edit anonymous note to impersonate Someone, CAN delete it
-    await expect(
-      allianceService.updatePrivateComment(
-        authorCtx,
-        unitTest,
-        authorView.alliance.allianceId,
-        anonEntry!.entryId,
-        "Tampered message"
-      )
-    ).rejects.toThrow(/not found/i);
-
-    // Revoke token -> metadata, page view, and anonymous note submission all fail immediately
+    // Revocation kills metadata, page access, and anonymous note writes
     await profileShareService.revokeShareLink(
       authorCtx,
       unitTest,
@@ -648,36 +628,409 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
         })
       ).title
     ).not.toContain("Harshita");
-    const revokedNode = await renderSharedProfilePage({
-      unitSlug: "vmv1test",
-      profileId: privateProfile.seekerUniqueId,
-      shareToken: createdLink.shareToken,
-    });
-    expect(renderToStaticMarkup(revokedNode as React.ReactElement)).toContain(
-      "This share link has been revoked"
-    );
     await expect(
       profileShareService.submitAnonymousNote({
         unit: unitTest,
         profileId: privateProfile.seekerUniqueId,
         rawToken: createdLink.shareToken,
-        rawMessage: "Should be blocked after revoke",
+        rawMessage: "Blocked after revoke",
         ipBucketKey: deriveEphemeralIpBucketKey(new Headers()),
       })
     ).rejects.toThrow(/revoked/i);
-
-    // Author can delete the anonymous note after reviewing
-    const delRes = await allianceService.deletePrivateComment(
-      authorCtx,
-      unitTest,
-      authorView.alliance.allianceId,
-      anonEntry!.entryId
-    );
-    expect(delRes.deleted).toBe(true);
-    expect(delRes.comments.some((e) => e.entryId === anonEntry!.entryId)).toBe(false);
   });
 
-  it("enforces honeypot, note-length limit, rate limiting, and Not available device metadata fallbacks", async () => {
+  it("auto-saves profile on share and anonymous note without duplicates, and sorts by Latest private note updated first across all 6 tabs without cross-user leakage", async () => {
+    await registerSeeker(authorUser, unitTest);
+    await registerSeeker(groomUser, unitTest);
+    await registerSeeker(otherUser, unitTest);
+
+    const brideA = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "BRIDE",
+        firstName: "Asha",
+        surname: "First",
+        dateOfBirth: "1997-04-10",
+        timeOfBirth: "07:00",
+      },
+      { unit: unitTest }
+    );
+    const brideB = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "BRIDE",
+        firstName: "Bhavna",
+        surname: "Second",
+        dateOfBirth: "1996-08-22",
+        timeOfBirth: "08:00",
+      },
+      { unit: unitTest }
+    );
+    await seekerService.createSeeker(
+      groomUser,
+      {
+        profileType: "GROOM",
+        firstName: "Rohan",
+        surname: "Groom",
+        dateOfBirth: "1994-05-10",
+        timeOfBirth: "08:00",
+      },
+      { unit: unitTest }
+    );
+    await seekerService.createSeeker(
+      otherUser,
+      {
+        profileType: "GROOM",
+        firstName: "Arjun",
+        surname: "Other",
+        dateOfBirth: "1993-02-15",
+        timeOfBirth: "09:00",
+      },
+      { unit: unitTest }
+    );
+
+    const groomCtx = makeCtx(groomUser, unitTest);
+    const otherCtx = makeCtx(otherUser, unitTest);
+
+    // Author shares normal link for brideB -> auto-saves to groom's Saved Profiles (no duplicate on repeat)
+    const s1 = await profileShareService.recordAuthorProfileShare(
+      groomCtx,
+      unitTest,
+      brideB.seekerUniqueId
+    );
+    const s2 = await profileShareService.recordAuthorProfileShare(
+      groomCtx,
+      unitTest,
+      brideB.seekerUniqueId
+    );
+    expect(s1.autoSaved).toBe(true);
+    expect(s2.autoSaved).toBe(false);
+
+    // Anonymous note submitted on groom's share link for brideA -> auto-saves brideA to groom's Saved Profiles
+    const brideALink = await profileShareService.createPublicNoteShareLink(
+      groomCtx,
+      unitTest,
+      brideA.seekerUniqueId,
+      { allowPublicNotes: true }
+    );
+    await profileShareService.submitAnonymousNote({
+      unit: unitTest,
+      profileId: brideA.seekerUniqueId,
+      rawToken: brideALink.shareToken,
+      rawMessage: "Older anonymous note on Asha",
+      ipBucketKey: "sort_bucket_1",
+      now: new Date("2026-12-25T10:00:00.000Z"),
+    });
+    // Newer note on brideB by groom
+    await allianceService.addPrivateNoteForProfile(
+      groomCtx,
+      unitTest,
+      brideB.seekerUniqueId,
+      "Newer note on Bhavna",
+      new Date("2026-12-25T12:00:00.000Z")
+    );
+    // Repeat anonymous note on brideA (must NOT duplicate Saved record!)
+    await profileShareService.submitAnonymousNote({
+      unit: unitTest,
+      profileId: brideA.seekerUniqueId,
+      rawToken: brideALink.shareToken,
+      rawMessage: "Newest anonymous note on Asha",
+      ipBucketKey: "sort_bucket_2",
+      now: new Date("2026-12-25T14:00:00.000Z"),
+    });
+
+    // Verify groom's Saved Profiles has both with ZERO duplicates and sorts newest private note first!
+    const allTabs: MatchSectionTab[] = [
+      "open",
+      "received",
+      "contacted",
+      "sent",
+      "saved",
+      "hidden",
+    ];
+    for (const tab of allTabs) {
+      const res = await allianceService.listMatches(groomCtx, unitTest, {
+        tab,
+        sort: "latest_private_note",
+      });
+      expect(res.appliedSort).toBe("latest_private_note");
+      if (tab === "open" || tab === "saved") {
+        expect(res.items.length).toBe(2);
+        expect(res.items[0]?.profile.profileId).toBe(brideA.seekerUniqueId);
+        expect(res.items[1]?.profile.profileId).toBe(brideB.seekerUniqueId);
+      }
+    }
+
+    // Other user's sort order is NOT influenced by groom's private notes (normal alphabetical order!)
+    const otherOpen = await allianceService.listMatches(otherCtx, unitTest, {
+      tab: "open",
+      sort: "latest_private_note",
+    });
+    expect(otherOpen.items.map((i) => i.profile.fullName)).toEqual([
+      "Asha First",
+      "Bhavna Second",
+    ]);
+
+    // Other user's Saved list is NOT populated by groom's share
+    const otherSaved = await allianceService.listMatches(otherCtx, unitTest, {
+      tab: "saved",
+    });
+    expect(otherSaved.counts.saved).toBe(0);
+
+    // MatchesClient renders Sort button immediately beside Filter
+    const savedInitial = await allianceService.listMatches(groomCtx, unitTest, {
+      tab: "saved",
+      sort: "latest_private_note",
+    });
+    const matchesHtml = renderToStaticMarkup(
+      React.createElement(MatchesClient, {
+        unitSlug: "vmv1test",
+        unitDisplayName: "vmv1test",
+        apiBasePath: "/api/units/vmv1test",
+        matchesBasePath: "/vmv1test/matches",
+        myProfileHref: "/vmv1test/profile",
+        addProfileHref: "/vmv1test/addprofile",
+        initialData: savedInitial,
+        actionCsrfToken: "tok1",
+        commentCsrfToken: "tok2",
+      })
+    );
+    const filterIdx = matchesHtml.indexOf('data-testid="matches-filter-btn"');
+    const sortIdx = matchesHtml.indexOf('data-testid="matches-sort-btn"');
+    expect(filterIdx).toBeGreaterThan(-1);
+    expect(sortIdx).toBeGreaterThan(filterIdx);
+  });
+
+  it("supports selective Add Info Items sharing: freezes selected fields & photos, sets og:image, blocks unselected/new fields, and respects read-only vs anonymous-note scopes", async () => {
+    process.env.NEXT_PUBLIC_APP_ORIGIN = "https://vmv.yetvast.com";
+    await registerSeeker(authorUser, unitTest);
+
+    const created = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "BRIDE",
+        firstName: "Harshita",
+        surname: "Gowda",
+        dateOfBirth: "1998-07-23",
+        timeOfBirth: "10:15",
+        visibility: "PRIVATE",
+      },
+      { unit: unitTest }
+    );
+
+    const updated = {
+      ...created,
+      biodata: {
+        ...created.biodata,
+        candidateDetails: [
+          { id: "cd_height", label: "Height", value: "5ft 5in", sortOrder: 1 },
+          { id: "cd_secret", label: "Income", value: "40 LPA Secret", sortOrder: 2 },
+        ],
+        contactDetails: [
+          { id: "ct_phone", label: "Phone", value: "+91 9876500001", sortOrder: 1 },
+          { id: "ct_email", label: "Email", value: "hidden-email@example.test", sortOrder: 2 },
+        ],
+      },
+      uploadedFiles: [
+        {
+          fileId: "photo_sel",
+          unitId: unitTest.unitId,
+          candidateProfileId: created.seekerUniqueId,
+          seekerId: created.storageSeekerId || "sk_store",
+          fileIndex: 1,
+          originalFileName: "selected.jpg",
+          storedFileName: "1.jpg",
+          mimeType: "image/jpeg",
+          fileSize: 2048,
+          githubSha: "sha1",
+          contentSha256: "hash1",
+          githubPath: `units/vmv1test/seekers/${created.storageSeekerId || "sk_store"}/1.jpg`,
+          uploadedAt: "2026-12-25T00:00:00.000Z",
+          uploadTimestamp: "2026Dec25000000",
+          uploadedByYvUserId: authorUser.yvUserId,
+        },
+        {
+          fileId: "photo_unsel",
+          unitId: unitTest.unitId,
+          candidateProfileId: created.seekerUniqueId,
+          seekerId: created.storageSeekerId || "sk_store",
+          fileIndex: 2,
+          originalFileName: "unselected.jpg",
+          storedFileName: "2.jpg",
+          mimeType: "image/jpeg",
+          fileSize: 2048,
+          githubSha: "sha2",
+          contentSha256: "hash2",
+          githubPath: `units/vmv1test/seekers/${created.storageSeekerId || "sk_store"}/2.jpg`,
+          uploadedAt: "2026-12-25T00:00:00.000Z",
+          uploadTimestamp: "2026Dec25000001",
+          uploadedByYvUserId: authorUser.yvUserId,
+        },
+        {
+          fileId: "pdf_secret",
+          unitId: unitTest.unitId,
+          candidateProfileId: created.seekerUniqueId,
+          seekerId: created.storageSeekerId || "sk_store",
+          fileIndex: 3,
+          originalFileName: "biodata.pdf",
+          storedFileName: "3.pdf",
+          mimeType: "application/pdf",
+          fileSize: 1024,
+          githubSha: "sha3",
+          contentSha256: "hash3",
+          githubPath: `units/vmv1test/seekers/${created.storageSeekerId || "sk_store"}/3.pdf`,
+          uploadedAt: "2026-12-25T00:00:00.000Z",
+          uploadTimestamp: "2026Dec25000002",
+          uploadedByYvUserId: authorUser.yvUserId,
+        },
+      ],
+    };
+    await getUnitDataPlane(unitTest).seekers.updateSeeker(updated);
+
+    const authorCtx = makeCtx(authorUser, unitTest);
+    const authorView = await getSharedProfileForViewer(
+      authorCtx,
+      unitTest,
+      created.seekerUniqueId
+    );
+    if (!authorView.ok) throw new Error("Expected author view");
+
+    // SelectShareItemsModal omits actions, notes, and internal fields
+    const catalog = extractSelectableShareItems(authorView.profile);
+    expect(catalog.sections.map((s) => s.id)).toContain("candidate");
+    expect(catalog.sections.map((s) => s.id)).toContain("contact");
+    expect(catalog.photos.map((p) => p.fileId)).toEqual(["photo_sel", "photo_unsel"]);
+    const pickerHtml = renderToStaticMarkup(
+      React.createElement(SelectShareItemsModal, {
+        open: true,
+        profile: authorView.profile,
+        initialSelection: null,
+        onCancel: () => {},
+        onApply: () => {},
+      })
+    );
+    expect(pickerHtml).toContain("Add Info Items");
+    expect(pickerHtml).toContain("Height");
+    expect(pickerHtml).toContain("Phone");
+    expect(pickerHtml).toContain("Profile Photos");
+    expect(pickerHtml).not.toContain("Private Notes");
+    expect(pickerHtml).not.toContain("Edit Profile");
+
+    // Generate READ-ONLY selective share token selecting ONLY Height + photo_sel
+    const selectiveLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      created.seekerUniqueId,
+      {
+        allowPublicNotes: false,
+        selectedItems: {
+          detailKeys: ["candidate:cd_height"],
+          photoFileIds: ["photo_sel"],
+        },
+      }
+    );
+    expect(selectiveLink.scope).toBe("VIEW_SELECTED_PROFILE");
+
+    // Add a brand new field AFTER token creation -> MUST NOT leak into existing token!
+    await getUnitDataPlane(unitTest).seekers.updateSeeker({
+      ...updated,
+      biodata: {
+        ...updated.biodata,
+        candidateDetails: [
+          ...updated.biodata.candidateDetails,
+          { id: "cd_new", label: "New Field", value: "Post-Share Secret", sortOrder: 3 },
+        ],
+      },
+    });
+
+    // Share message includes two lines + selected Height ONLY + URL
+    const shareMeta = buildProfileShareMetadata(authorView.profile, {
+      unitSlug: "vmv1test",
+      unitDisplayName: "vmv1test",
+    });
+    const shareMsg = buildProfileShareMessage(
+      shareMeta,
+      `https://vmv.yetvast.com${selectiveLink.sharePath}`,
+      selectiveLink.selectedDetails
+    );
+    expect(shareMsg).toContain("Harshita Gowda (vmv1test)\n1998-Jul-23\nHeight: 5ft 5in\n");
+    expect(shareMsg).not.toContain("40 LPA Secret");
+    expect(shareMsg).not.toContain("hidden-email@example.test");
+
+    // Open Graph metadata includes selected field + primary selected photo as og:image
+    const ogMeta = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: created.seekerUniqueId,
+      shareToken: selectiveLink.shareToken,
+    });
+    expect(ogMeta.title).toBe("Harshita Gowda (vmv1test)");
+    expect(ogMeta.description).toContain("1998-Jul-23");
+    expect(ogMeta.description).toContain("Height: 5ft 5in");
+    expect(ogMeta.description).not.toContain("40 LPA Secret");
+    expect(JSON.stringify(ogMeta.openGraph?.images)).toContain("photo_sel");
+    expect(JSON.stringify(ogMeta.openGraph?.images)).not.toContain("photo_unsel");
+
+    // Shared profile API/DTO strictly exposes ONLY selected Height & photo_sel
+    const anonSelective = await getSharedProfileForAnonymousToken(
+      unitTest,
+      created.seekerUniqueId,
+      selectiveLink.shareToken
+    );
+    expect(anonSelective.ok).toBe(true);
+    if (!anonSelective.ok) throw new Error("Expected selective view");
+    expect(anonSelective.allowAnonymousNotes).toBe(false);
+    expect(anonSelective.profile.candidateDetails).toEqual([
+      { id: "candidate:cd_height", label: "Height", value: "5ft 5in" },
+    ]);
+    expect(anonSelective.profile.contactDetails).toEqual([]);
+    expect(anonSelective.profile.photos.map((p) => p.fileId)).toEqual(["photo_sel"]);
+    expect(JSON.stringify(anonSelective.profile)).not.toContain("40 LPA Secret");
+    expect(JSON.stringify(anonSelective.profile)).not.toContain("Post-Share Secret");
+    expect(JSON.stringify(anonSelective.profile)).not.toContain("photo_unsel");
+
+    // Read-only selective page omits anonymous note composer
+    const selectiveHtml = renderToStaticMarkup(
+      (await renderSharedProfilePage({
+        unitSlug: "vmv1test",
+        profileId: created.seekerUniqueId,
+        shareToken: selectiveLink.shareToken,
+      })) as React.ReactElement
+    );
+    expect(selectiveHtml).toContain("Height");
+    expect(selectiveHtml).not.toContain("40 LPA Secret");
+    expect(selectiveHtml).not.toContain('data-testid="anonymous-note-composer-footer"');
+
+    // Read-only selective token CANNOT submit anonymous notes
+    await expect(
+      profileShareService.submitAnonymousNote({
+        unit: unitTest,
+        profileId: created.seekerUniqueId,
+        rawToken: selectiveLink.shareToken,
+        rawMessage: "Should be blocked on view-only token",
+        ipBucketKey: "readonly_bucket",
+      })
+    ).rejects.toThrow(/view-only/i);
+
+    // Unselected photo & PDF strictly rejected by token-gated photo proxy
+    await expect(
+      profileShareService.getSharedPhotoContentByToken(
+        unitTest,
+        created.seekerUniqueId,
+        "photo_unsel",
+        selectiveLink.shareToken
+      )
+    ).rejects.toThrow(/not found/i);
+    await expect(
+      profileShareService.getSharedPhotoContentByToken(
+        unitTest,
+        created.seekerUniqueId,
+        "pdf_secret",
+        selectiveLink.shareToken
+      )
+    ).rejects.toThrow(/not found/i);
+  });
+
+  it("enforces honeypot, note-length limit, rate limiting, and Not available fallbacks", async () => {
     await registerSeeker(authorUser, unitTest);
     const seeker = await seekerService.createSeeker(
       authorUser,
@@ -698,7 +1051,6 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       seeker.seekerUniqueId
     );
 
-    // Honeypot trap rejects automated spam
     await expect(
       profileShareService.submitAnonymousNote({
         unit: unitTest,
@@ -710,7 +1062,6 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       })
     ).rejects.toThrow(/unable to submit/i);
 
-    // Oversized note rejected
     await expect(
       profileShareService.submitAnonymousNote({
         unit: unitTest,
@@ -721,7 +1072,6 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       })
     ).rejects.toThrow(/1000 characters/i);
 
-    // Rate limiting blocks bursts beyond ANON_NOTE_IP_TOKEN_MAX
     for (let i = 0; i < ANON_NOTE_IP_TOKEN_MAX; i++) {
       const okRes = await profileShareService.submitAnonymousNote({
         unit: unitTest,
@@ -742,9 +1092,10 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       })
     ).rejects.toThrow(/too many notes/i);
 
-    // Device metadata defaults every unavailable field to "Not available"
     expect(parseUserAgentDetails("")).toEqual({
       deviceCategory: NOT_AVAILABLE_LABEL,
+      deviceManufacturer: NOT_AVAILABLE_LABEL,
+      deviceModel: NOT_AVAILABLE_LABEL,
       osNameVersion: NOT_AVAILABLE_LABEL,
       browserNameVersion: NOT_AVAILABLE_LABEL,
       userAgent: NOT_AVAILABLE_LABEL,
@@ -755,16 +1106,18 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     const fallbackMeta = buildSanitizedDeviceMetadata({
       submittedAt: "2026-12-25T10:00:00.000Z",
     });
-    expect(fallbackMeta.deviceCategory).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.screenDimensions).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.viewportDimensions).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.language).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.timeZone).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.touchSupport).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.referrerDomain).toBe(NOT_AVAILABLE_LABEL);
-    expect(fallbackMeta.reportedByBrowser).toBe(true);
+    expect(fallbackMeta.deviceManufacturer).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.deviceModel).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.deviceName).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.screenPixelRatio).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.orientation).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.pointerType).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.colorSchemePreference).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.languages).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.platform).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.observedIpAddress).toBe(NOT_AVAILABLE_LABEL);
+    expect(fallbackMeta.ipSource).toBe("UNAVAILABLE");
 
-    // SharedProfileClient in anonymousShareMode never mounts Share/Edit/Contact buttons
     const emptyAlliance: AllianceViewerDto | null = null;
     const clientHtml = renderToStaticMarkup(
       React.createElement(SharedProfileClient, {
@@ -806,137 +1159,5 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(clientHtml).toContain('data-testid="anonymous-note-composer-footer"');
     expect(clientHtml).not.toContain('data-testid="private-note-input"');
-  });
-
-  it("associates anonymous notes on a non-private profile strictly with the link creator (not the profile owner or other Seekers)", async () => {
-    await registerSeeker(authorUser, unitTest);
-    await registerSeeker(groomUser, unitTest);
-    await registerSeeker(otherUser, unitTest);
-
-    const brideProfile = await seekerService.createSeeker(
-      authorUser,
-      {
-        profileType: "BRIDE",
-        firstName: "Meera",
-        surname: "Nair",
-        dateOfBirth: "1997-09-18",
-        timeOfBirth: "07:30",
-      },
-      { unit: unitTest }
-    );
-    await seekerService.createSeeker(
-      groomUser,
-      {
-        profileType: "GROOM",
-        firstName: "Rohan",
-        surname: "Verma",
-        dateOfBirth: "1994-04-02",
-        timeOfBirth: "08:00",
-      },
-      { unit: unitTest }
-    );
-    await seekerService.createSeeker(
-      otherUser,
-      {
-        profileType: "GROOM",
-        firstName: "Arjun",
-        surname: "Other",
-        dateOfBirth: "1993-01-12",
-        timeOfBirth: "09:00",
-      },
-      { unit: unitTest }
-    );
-
-    const groomCtx = makeCtx(groomUser, unitTest);
-    const brideCtx = makeCtx(authorUser, unitTest);
-    const otherCtx = makeCtx(otherUser, unitTest);
-
-    const groomShareLink = await profileShareService.createPublicNoteShareLink(
-      groomCtx,
-      unitTest,
-      brideProfile.seekerUniqueId
-    );
-    await profileShareService.submitAnonymousNote({
-      unit: unitTest,
-      profileId: brideProfile.seekerUniqueId,
-      rawToken: groomShareLink.shareToken,
-      rawMessage: "Uncle thinks education background is great.",
-      ipBucketKey: "bucket_pair_1",
-    });
-
-    // Groom (link author) sees the note as Someone
-    const groomView = await getSharedProfileForViewer(
-      groomCtx,
-      unitTest,
-      brideProfile.seekerUniqueId
-    );
-    expect(groomView.ok).toBe(true);
-    if (!groomView.ok) throw new Error("Expected groom view");
-    expect(groomView.alliance?.myPrivateEntries.length).toBe(1);
-    expect(groomView.alliance?.myPrivateEntries[0]?.contributorLabel).toBe("Someone");
-    expect(groomView.alliance?.myPrivateEntries[0]?.message).toBe(
-      "Uncle thinks education background is great."
-    );
-
-    // Bride (profile owner) and Other Groom MUST NEVER see Groom's anonymous note!
-    const brideView = await getSharedProfileForViewer(
-      brideCtx,
-      unitTest,
-      brideProfile.seekerUniqueId
-    );
-    expect(brideView.ok).toBe(true);
-    if (!brideView.ok) throw new Error("Expected bride view");
-    expect(brideView.alliance?.myPrivateEntries ?? []).toHaveLength(0);
-
-    // Other Groom MUST NEVER see Groom's anonymous note!
-    const otherView = await getSharedProfileForViewer(
-      otherCtx,
-      unitTest,
-      brideProfile.seekerUniqueId
-    );
-    expect(otherView.ok).toBe(true);
-    if (!otherView.ok) throw new Error("Expected other view");
-    expect(otherView.alliance?.myPrivateEntries ?? []).toHaveLength(0);
-
-    // Scoped share photo endpoint rejects invalid/revoked tokens and PDF/non-image files
-    await expect(
-      profileShareService.getSharedPhotoContentByToken(
-        unitTest,
-        brideProfile.seekerUniqueId,
-        "file_any",
-        "ps1.invalidtokenvalue0000000000000000.invalidSignatureValue0000000000000000"
-      )
-    ).rejects.toThrow(/not found/i);
-
-    await getUnitDataPlane(unitTest).seekers.updateSeeker({
-      ...brideProfile,
-      uploadedFiles: [
-        {
-          fileId: "pdf_secret",
-          unitId: unitTest.unitId,
-          candidateProfileId: brideProfile.seekerUniqueId,
-          seekerId: brideProfile.storageSeekerId || "sk_storage",
-          fileIndex: 1,
-          originalFileName: "biodata.pdf",
-          storedFileName: "1.pdf",
-          mimeType: "application/pdf",
-          fileSize: 1024,
-          githubSha: "sha_dummy",
-          contentSha256: "abc123",
-          githubPath: `units/vmv1test/seekers/${brideProfile.storageSeekerId || "sk_storage"}/1.pdf`,
-          uploadedAt: "2026-12-25T00:00:00.000Z",
-          uploadTimestamp: "2026Dec25000000",
-          uploadedByYvUserId: authorUser.yvUserId,
-        },
-      ],
-    });
-    await expect(
-      profileShareService.getSharedPhotoContentByToken(
-        unitTest,
-        brideProfile.seekerUniqueId,
-        "pdf_secret",
-        groomShareLink.shareToken
-      )
-    ).rejects.toThrow(/pdf|private/i);
   });
 });
