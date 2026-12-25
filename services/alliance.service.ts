@@ -23,6 +23,7 @@ import {
   deriveDefaultBirthFilter,
   formatBirthDateTimeDisplay,
   formatBirthYearMonth,
+  formatFullBirthDate,
   matchesBirthYearMonthFilter,
   parseBirthYearMonth,
   validateBirthYearMonthFilter,
@@ -180,6 +181,9 @@ export function toCandidateProfileCardDto(
         }
       : {}),
     birthYearMonthDisplay: formatBirthYearMonth(record.dateOfBirth),
+    ...(formatFullBirthDate(record.dateOfBirth)
+      ? { shareDateOfBirth: formatFullBirthDate(record.dateOfBirth) }
+      : {}),
     birthYearMonthKey: parsedYm?.isoKey || "",
     status: normalizeProfileStatus(record.status, {
       isPrivate: isPrivateSeekerProfile(record),
@@ -2399,7 +2403,8 @@ export class AllianceService {
           (e) =>
             e.entryId === entryId &&
             e.visibility === "PRIVATE" &&
-            e.eventType === "PRIVATE_COMMENT" &&
+            (e.eventType === "PRIVATE_COMMENT" ||
+              e.eventType === "ANONYMOUS_PRIVATE_COMMENT") &&
             e.authorId === ctx.userId
         );
         if (!found) {

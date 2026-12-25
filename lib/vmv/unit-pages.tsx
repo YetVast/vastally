@@ -33,6 +33,7 @@ import { adminConfigService } from "@/services/admin-config.service";
 import { profileService } from "@/services/profile.service";
 import { allianceService } from "@/services/alliance.service";
 import {
+  getSharedProfileForAnonymousToken,
   getSharedProfileForViewer,
   getSharedProfileMetadata,
 } from "@/services/shared-profile.service";
@@ -1576,15 +1577,17 @@ export async function buildSharedProfilePageMetadata(options: {
   unitSlug: string | null;
   profileId: string;
   isLegacyDefault?: boolean;
+  shareToken?: string | null;
 }): Promise<Metadata> {
+  const hasShareToken = Boolean(options.shareToken && options.shareToken.trim());
   const generic: Metadata = {
     title: "Shared Profile — Vivaha Maha Vedika",
     description: "Sign in to view this profile on Vivaha Maha Vedika.",
     robots: { index: false, follow: false, nocache: true },
+    ...(hasShareToken ? { referrer: "no-referrer" as const } : {}),
     openGraph: {
       title: "Shared Profile — Vivaha Maha Vedika",
       description: "Sign in to view this profile on Vivaha Maha Vedika.",
-      siteName: "Vivaha Maha Vedika",
       type: "website",
     },
     twitter: {
@@ -1606,12 +1609,15 @@ export async function buildSharedProfilePageMetadata(options: {
       title: "Profile Unavailable — Vivaha Maha Vedika",
       description: "This profile is not available on Vivaha Maha Vedika.",
       robots: { index: false, follow: false, nocache: true },
+      ...(hasShareToken ? { referrer: "no-referrer" as const } : {}),
     };
   }
 
   const resolved = await resolveServerAuthContext({ unit });
   const cleanProfileId = safeDecodeRouteSegment(options.profileId);
-  const meta = await getSharedProfileMetadata(resolved.context, unit, cleanProfileId);
+  const meta = await getSharedProfileMetadata(resolved.context, unit, cleanProfileId, {
+    shareToken: options.shareToken,
+  });
 
   if (!meta.allowOpenGraphProfile) {
     return {
@@ -1621,7 +1627,6 @@ export async function buildSharedProfilePageMetadata(options: {
       openGraph: {
         title: meta.title,
         description: meta.description,
-        siteName: "Vivaha Maha Vedika",
         type: "website",
       },
       twitter: {
@@ -1632,39 +1637,85 @@ export async function buildSharedProfilePageMetadata(options: {
     };
   }
 
-  const ogTitle = meta.candidateIdentity
-    ? `${meta.title} (${meta.candidateIdentity})`
-    : meta.title;
-  const ogDesc = meta.description;
-
+  // Exact two-line shared profile preview (no Bride/Groom, no DOB:/Unit: labels, no marketing text or siteName)
   return {
-    title: `${ogTitle} — Vivaha Maha Vedika`,
-    description: ogDesc,
-    robots: { index: false, follow: false, nocache: meta.nocache },
+    title: meta.title,
+    description: meta.description,
+    robots: { index: false, follow: false, nocache: meta.nocache || hasShareToken },
+    ...(hasShareToken ? { referrer: "no-referrer" as const } : {}),
     openGraph: {
-      title: ogTitle,
-      description: ogDesc,
-      siteName: "Vivaha Maha Vedika",
+      title: meta.title,
+      description: meta.description,
       type: "profile",
     },
     twitter: {
       card: "summary",
-      title: ogTitle,
-      description: ogDesc,
+      title: meta.title,
+      description: meta.description,
     },
   };
+}
+
+function renderShareLinkUnavailableCard(signInHref?: string, message?: string) {
+  return (
+    <div
+      style={{
+        maxWidth: "520px",
+        margin: "4rem auto",
+        backgroundColor: "var(--card)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-xl)",
+        padding: "2.5rem 2rem",
+        textAlign: "center",
+        boxShadow: "var(--shadow-sm)",
+      }}
+      data-testid="shared-profile-link-invalid"
+    >
+      <h1 style={{ margin: "0 0 0.75rem", fontSize: "1.3rem", fontWeight: 700, color: "var(--foreground)" }}>
+        Share Link Unavailable
+      </h1>
+      <p style={{ margin: "0 0 1.4rem", fontSize: "0.92rem", color: "var(--muted-foreground)", lineHeight: 1.55 }}>
+        {message ||
+          "This share link is invalid, expired, or has been revoked. Request a new link from the person who shared it."}
+      </p>
+      {signInHref && (
+        <a
+          href={signInHref}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "0.65rem 1.25rem",
+            backgroundColor: "var(--primary)",
+            color: "var(--primary-foreground)",
+            borderRadius: "var(--radius-md)",
+            fontSize: "0.9rem",
+            fontWeight: 600,
+            textDecoration: "none",
+          }}
+        >
+          Sign in
+        </a>
+      )}
+    </div>
+  );
 }
 
 /**
  * Renders the standalone shared profile route `/[unitSlug]/profile/[profileId]`.
  * Reuses the single shared ProfileViewModal / SeekerProfileView component with zero
  * Matches list, Contacted list, Saved/Hidden lists, or UnitAdmin dashboard content.
+ *
+ * When a valid public-note `?share=<token>` capability link is supplied, allows viewing
+ * the profile and submitting anonymous notes (without exposing any existing private notes,
+ * account controls, or author identifiers).
  */
 export async function renderSharedProfilePage(options: {
   unitSlug: string | null;
   profileId: string;
   isLegacyDefault?: boolean;
   authError?: string;
+  shareToken?: string | null;
 }) {
   const cleanProfileId = safeDecodeRouteSegment(options.profileId);
   if (!cleanProfileId) {
@@ -1685,11 +1736,85 @@ export async function renderSharedProfilePage(options: {
   const paths = buildUnitPaths(unit, options.isLegacyDefault ? null : unit.slug);
   const sharedPath = `/${encodeURIComponent(unit.slug)}/profile/${encodeURIComponent(cleanProfileId)}`;
   const ctx = resolved.context;
+  const rawShareToken = (options.shareToken || "").trim();
 
-  // Case B: Unauthenticated visitor — render Vivaha Maha Vedika crawler-safe shell that
-  // preserves Open Graph metadata for WhatsApp/Telegram/SMS previews (instead of returning
-  // a 307 straight to Yet Vast Auth), while immediately redirecting real browsers to unit login
-  // and returning to the exact shared profile URL after authentication.
+  // Case A: Explicit public-note capability link (`?share=<token>`)
+  if (rawShareToken) {
+    const anonResult = await getSharedProfileForAnonymousToken(
+      unit,
+      cleanProfileId,
+      rawShareToken
+    );
+    if (!anonResult.ok) {
+      let returnTo = sharedPath;
+      const persistedUnit = await resolveUnitBySlug(unit.slug);
+      if (persistedUnit) {
+        returnTo = `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter?next=${encodeURIComponent(sharedPath)}`;
+      }
+      const signInHref = !ctx
+        ? `/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`
+        : undefined;
+      const msg =
+        anonResult.reason === "REVOKED"
+          ? "This share link has been revoked and can no longer be used."
+          : anonResult.reason === "EXPIRED"
+            ? "This share link has expired."
+            : "This share link is invalid or unavailable.";
+      return renderShareLinkUnavailableCard(signInHref, msg);
+    }
+
+    // If the authenticated caller IS the author of this share link (and has normal access),
+    // show their full authenticated view (including their Private Notes & Activity section).
+    if (ctx && ctx.userId === anonResult.authorUserId) {
+      const authorView = await getSharedProfileForViewer(ctx, unit, cleanProfileId);
+      if (authorView.ok) {
+        const returnHref =
+          ctx.unitRole === "UNIT_ADMIN"
+            ? paths.adminDashboardHref
+            : `${paths.matchesHref}?tab=open`;
+        return (
+          <SharedProfileClient
+            initialProfile={authorView.profile}
+            initialAlliance={authorView.alliance}
+            viewerRole={authorView.viewerRole}
+            isPrivateProfile={authorView.isPrivateProfile}
+            canEdit={authorView.canEdit}
+            editHref={authorView.editHref}
+            actorProfileId={authorView.actorProfileId}
+            apiBasePath={paths.apiBasePath}
+            returnHref={returnHref}
+            shareUnit={{ unitSlug: unit.slug, unitDisplayName: unit.displayName }}
+            actionCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-action")}
+            commentCsrfToken={issueCsrfToken(ctx.user, "seeker-alliance-comment")}
+          />
+        );
+      }
+    }
+
+    // Otherwise render strictly anonymous scoped profile-view mode:
+    // zero existing notes, zero account actions, zero edit/save/hide/contact controls.
+    return (
+      <SharedProfileClient
+        initialProfile={anonResult.profile}
+        initialAlliance={null}
+        viewerRole="SEEKER"
+        isPrivateProfile={anonResult.isPrivateProfile}
+        canEdit={false}
+        editHref={null}
+        actorProfileId={null}
+        apiBasePath={paths.apiBasePath}
+        returnHref={sharedPath}
+        shareUnit={{ unitSlug: unit.slug, unitDisplayName: unit.displayName }}
+        actionCsrfToken=""
+        commentCsrfToken=""
+        anonymousShareMode={true}
+        anonymousShareToken={rawShareToken}
+      />
+    );
+  }
+
+  // Case B: Unauthenticated visitor on normal link — render crawler-safe Vivaha Maha Vedika
+  // shell preserving OG tags and redirecting browsers to unit login with returnTo preserved.
   if (!ctx) {
     let returnTo = sharedPath;
     const persistedUnit = await resolveUnitBySlug(unit.slug);

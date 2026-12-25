@@ -70,6 +70,8 @@ interface SeekerProfileViewProps {
   contactSectionAction?: React.ReactNode;
   /** Show the Share button at the extreme right of the Options Row (defaults to true when shareUnit or onShareClick is provided). */
   showShareOption?: boolean;
+  /** Show the "Anyone can add notes" toggle inside the Share Profile modal (default true). */
+  allowPublicNotesOption?: boolean;
   shareUnit?: ShareUnitContext | null;
   onShareClick?: (profile: CandidateProfileCardDto) => void;
   /** Show the expandable Private Notes and Activity section (defaults to true when notes content is passed). */
@@ -160,6 +162,7 @@ export function SeekerProfileView({
   onContactOptionClick,
   contactSectionAction,
   showShareOption,
+  allowPublicNotesOption = true,
   shareUnit,
   onShareClick,
   showNotesSection,
@@ -1064,6 +1067,7 @@ export function SeekerProfileView({
             open={shareModalOpen}
             profile={profile}
             unit={shareUnit}
+            allowPublicNotesOption={allowPublicNotesOption}
             onClose={() => setShareModalOpen(false)}
           />
         )}
@@ -1208,6 +1212,7 @@ export function SeekerProfileView({
           open={shareModalOpen}
           profile={profile}
           unit={shareUnit}
+          allowPublicNotesOption={allowPublicNotesOption}
           onClose={() => setShareModalOpen(false)}
         />
       )}

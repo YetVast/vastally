@@ -33,6 +33,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /profileShareTokens/{tokenHash} {
+      // Hashed public-note share capability tokens (legacy default unit).
+      // Strictly server-side Firebase Admin SDK only; direct client reads/writes forbidden.
+      allow read, write: if false;
+    }
+
     match /units/{unitId}/{document=**} {
       // Strictly isolated per-unit data-plane subcollections (including units/{unitId}/seekers,
       // units/{unitId}/seeker_name_index, and units/{unitId}/alliances). Server-side Admin SDK only.

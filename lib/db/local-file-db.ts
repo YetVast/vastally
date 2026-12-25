@@ -49,8 +49,14 @@ import type {
   UnitRecord,
 } from "@/types/vmv";
 import type { AllianceRecord } from "@/types/alliance";
+import type { ProfileShareTokenRecord } from "@/types/profile-share";
 import type { AllianceMutationOutcome, IAllianceStore } from "./alliance-types";
+import type {
+  IProfileShareTokenStore,
+  ShareTokenMutationOutcome,
+} from "./profile-share-token-types";
 import { InMemoryAllianceStore } from "./in-memory-alliance-store";
+import { InMemoryProfileShareTokenStore } from "./in-memory-profile-share-token-store";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 
 export interface UnitLocalPartitionSnapshot {
@@ -58,6 +64,7 @@ export interface UnitLocalPartitionSnapshot {
   seekers: Record<string, SeekerRecord>;
   seekerNameIndex: Record<string, string>;
   alliances: Record<string, AllianceRecord>;
+  profileShareTokens?: Record<string, ProfileShareTokenRecord>;
   documentSubmissions: Record<string, DocumentSubmissionRecord>;
   seekerSubmissions: Record<string, SeekerSubmissionRecord>;
   adminNotifications: Record<string, AdminNotification>;
@@ -81,6 +88,7 @@ function createEmptyUnitPartition(): UnitLocalPartitionSnapshot {
     seekers: {},
     seekerNameIndex: {},
     alliances: {},
+    profileShareTokens: {},
     documentSubmissions: {},
     seekerSubmissions: {},
     adminNotifications: {},
@@ -146,6 +154,7 @@ function normalizeSnapshot(raw: unknown): LocalTestDatabaseSnapshot {
     seekers: obj.seekers ?? {},
     seekerNameIndex: obj.seekerNameIndex ?? {},
     alliances: obj.alliances ?? {},
+    profileShareTokens: obj.profileShareTokens ?? {},
     documentSubmissions: obj.documentSubmissions ?? {},
     seekerSubmissions: obj.seekerSubmissions ?? {},
     adminNotifications: obj.adminNotifications ?? {},
@@ -917,6 +926,60 @@ export class LocalFileAllianceStore implements IAllianceStore {
     mutate: (existing: AllianceRecord) => AllianceMutationOutcome<T>;
   }): Promise<AllianceMutationOutcome<T> | null> {
     return this.withMutateStore((s) => s.updateAllianceByIdAtomic(params));
+  }
+
+  clearAll(): Promise<void> {
+    return this.withMutateStore((s) => s.clearAll());
+  }
+}
+
+export class LocalFileProfileShareTokenStore implements IProfileShareTokenStore {
+  constructor(
+    private readonly dbFile: LocalTestDatabaseFile = defaultLocalTestDbFile,
+    private readonly unitId?: string
+  ) {}
+
+  private withReadStore<T>(
+    fn: (store: InMemoryProfileShareTokenStore) => Promise<T>
+  ): Promise<T> {
+    return this.dbFile.read((snap) => {
+      const part = readPartition(snap, this.unitId);
+      const mem = new InMemoryProfileShareTokenStore();
+      mem.importSnapshot(part.profileShareTokens);
+      return fn(mem);
+    });
+  }
+
+  private withMutateStore<T>(
+    fn: (store: InMemoryProfileShareTokenStore) => Promise<T>
+  ): Promise<T> {
+    return this.dbFile.mutate(async (snap) => {
+      const part = getOrCreatePartition(snap, this.unitId);
+      const mem = new InMemoryProfileShareTokenStore();
+      mem.importSnapshot(part.profileShareTokens);
+      const res = await fn(mem);
+      part.profileShareTokens = mem.exportSnapshot();
+      return res;
+    });
+  }
+
+  createToken(record: ProfileShareTokenRecord): Promise<void> {
+    return this.withMutateStore((s) => s.createToken(record));
+  }
+
+  getByTokenHash(tokenHash: string): Promise<ProfileShareTokenRecord | null> {
+    return this.withReadStore((s) => s.getByTokenHash(tokenHash));
+  }
+
+  listByProfile(profileId: string): Promise<ProfileShareTokenRecord[]> {
+    return this.withReadStore((s) => s.listByProfile(profileId));
+  }
+
+  updateByTokenHashAtomic<T = void>(params: {
+    tokenHash: string;
+    mutate: (existing: ProfileShareTokenRecord) => ShareTokenMutationOutcome<T>;
+  }): Promise<ShareTokenMutationOutcome<T> | null> {
+    return this.withMutateStore((s) => s.updateByTokenHashAtomic(params));
   }
 
   clearAll(): Promise<void> {

@@ -1,4 +1,4 @@
-import { formatBirthYearMonth } from "@/lib/seeker/match-filters";
+import { formatBirthYearMonth, formatFullBirthDate } from "@/lib/seeker/match-filters";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 
 export interface ShareUnitContext {
@@ -8,21 +8,29 @@ export interface ShareUnitContext {
 
 export interface ProfileShareMetadata {
   profileName: string;
-  candidateIdentity: "Bride" | "Groom";
-  birthYearMonth: string;
+  /** Full date of birth formatted as `YYYY-Mmm-DD` when available, otherwise `YYYY-Mmm` or `—`. */
+  birthDateDisplay: string;
   unitName: string;
   relativePath: string;
 }
 
 /**
  * Builds the canonical shareable relative URL path for a VMV profile.
- * Contains strictly the public unit slug and stable immutable profile ID —
- * never credentials, tokens, owner user IDs, or internal storage paths.
+ * Normal links contain strictly the public unit slug and stable immutable profile ID.
+ * Optional `shareToken` appends only the opaque HMAC-signed capability token —
+ * never credentials, session tokens, user IDs, or internal database identifiers.
  */
-export function buildShareProfilePath(unitSlug: string, profileId: string): string {
+export function buildShareProfilePath(
+  unitSlug: string,
+  profileId: string,
+  shareToken?: string | null
+): string {
   const cleanSlug = unitSlug.trim().toLowerCase();
   const cleanProfileId = profileId.trim();
-  return `/${encodeURIComponent(cleanSlug)}/profile/${encodeURIComponent(cleanProfileId)}`;
+  const basePath = `/${encodeURIComponent(cleanSlug)}/profile/${encodeURIComponent(cleanProfileId)}`;
+  const cleanToken = (shareToken || "").trim();
+  if (!cleanToken) return basePath;
+  return `${basePath}?share=${encodeURIComponent(cleanToken)}`;
 }
 
 /**
@@ -31,52 +39,79 @@ export function buildShareProfilePath(unitSlug: string, profileId: string): stri
 export function buildShareProfileUrl(
   unitSlug: string,
   profileId: string,
-  origin?: string | null
+  origin?: string | null,
+  shareToken?: string | null
 ): string {
-  const relativePath = buildShareProfilePath(unitSlug, profileId);
+  const relativePath = buildShareProfilePath(unitSlug, profileId, shareToken);
   const cleanOrigin = (origin || "").trim().replace(/\/+$/, "");
   if (!cleanOrigin) return relativePath;
   return `${cleanOrigin}${relativePath}`;
 }
 
 /**
- * Projects safe display metadata for the Share Profile popup and native sharing.
- * Strictly contains: Full profile name, Bride/Groom, DOB (year and month), Unit name, and relative path.
+ * Formats the first line of the simplified shared profile preview (`Full Name (unit)`).
+ */
+export function formatSharePreviewTitle(
+  meta: Pick<ProfileShareMetadata, "profileName" | "unitName">
+): string {
+  return meta.unitName
+    ? `${meta.profileName} (${meta.unitName})`
+    : meta.profileName;
+}
+
+/**
+ * Projects minimal display metadata for the Share Profile popup, generated share message,
+ * and native sharing. Strictly two lines:
+ *   Line 1: Full Name (unit)
+ *   Line 2: Full Date of Birth (YYYY-Mmm-DD when available)
  */
 export function buildProfileShareMetadata(
   profile: Pick<
     CandidateProfileCardDto,
-    "fullName" | "candidateIdentity" | "birthYearMonthDisplay" | "dateOfBirth" | "profileId"
+    | "fullName"
+    | "birthYearMonthDisplay"
+    | "dateOfBirth"
+    | "shareDateOfBirth"
+    | "formattedBirthDateTime"
+    | "profileId"
   >,
-  unit: ShareUnitContext
+  unit: ShareUnitContext,
+  shareToken?: string | null
 ): ProfileShareMetadata {
-  const birthYearMonth =
+  const fullDateCandidates = [
+    formatFullBirthDate(profile.dateOfBirth),
+    formatFullBirthDate(profile.shareDateOfBirth),
+    formatFullBirthDate(profile.formattedBirthDateTime),
+  ];
+  // Prefer a full date including the day (`YYYY-Mmm-DD`) before falling back to `YYYY-Mmm`.
+  const birthDateDisplay =
+    fullDateCandidates.find((d) => /^\d{4}-[A-Za-z]{3}-\d{2}$/.test(d)) ||
+    fullDateCandidates.find(Boolean) ||
     profile.birthYearMonthDisplay?.trim() ||
     formatBirthYearMonth(profile.dateOfBirth) ||
     "—";
+
+  const unitName = unit.unitDisplayName?.trim() || unit.unitSlug.trim();
   return {
-    profileName: profile.fullName,
-    candidateIdentity: profile.candidateIdentity || "Bride",
-    birthYearMonth,
-    unitName: unit.unitDisplayName,
-    relativePath: buildShareProfilePath(unit.unitSlug, profile.profileId),
+    profileName: profile.fullName.trim(),
+    birthDateDisplay,
+    unitName,
+    relativePath: buildShareProfilePath(unit.unitSlug, profile.profileId, shareToken),
   };
 }
 
 /**
- * Builds the Vivaha Maha Vedika share message body (without Yet Vast Auth branding).
+ * Builds the exact two-line shared profile preview text:
+ *   <Full Name> (<Unit>)
+ *   <YYYY-Mmm-DD>
  */
 export function buildProfileShareText(meta: ProfileShareMetadata): string {
-  return [
-    `${meta.profileName} (${meta.candidateIdentity})`,
-    `DOB: ${meta.birthYearMonth}`,
-    `Unit: ${meta.unitName}`,
-    "Shared via Vivaha Maha Vedika",
-  ].join("\n");
+  return [formatSharePreviewTitle(meta), meta.birthDateDisplay].join("\n");
 }
 
 /**
- * Builds the complete clipboard share payload including the direct profile URL.
+ * Builds the complete share message: the exact two-line profile preview followed by
+ * the shareable profile URL on a separate line.
  */
 export function buildProfileShareMessage(
   meta: ProfileShareMetadata,
@@ -146,7 +181,7 @@ export async function invokeNativeProfileShare(
   }
 
   const shareData: ShareData = {
-    title: `${meta.profileName} (${meta.candidateIdentity}) — Vivaha Maha Vedika`,
+    title: formatSharePreviewTitle(meta),
     text: buildProfileShareText(meta),
     url: shareUrl,
   };

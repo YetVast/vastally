@@ -90,3 +90,30 @@ All database queries are executed via the Firebase Admin SDK on the Next.js serv
 - `PATCH /admin/unified-profiles/[profileId]/status` and `seekerService.updateSeekerModerationStatus()` reject private profiles with `404`.
 - `POST /alliances/action` rejects targeting private profiles (`404`), and `GET /alliances/[allianceId]/events` rejects `PRIVATE_PROFILE` records (`404`).
 - `PATCH` and `DELETE` on `/alliances/[allianceId]/comments/[entryId]` require verified participant access plus exact `authorId === ctx.userId` ownership on a `PRIVATE_COMMENT` entry (`403` otherwise) and CSRF validation.
+
+---
+
+## 4. Scoped Share Profile Capability Links & Anonymous Notes (Added 2026-12-25)
+
+### 4.1 Simplified Two-Line Share Preview
+- Open Graph / WhatsApp metadata, generated share messages, and the Share Profile modal preview expose strictly two lines (`<Full Name> (<Unit Name>)` and `<YYYY-Mmm-DD>` using full date of birth when available, omitting `Bride`/`Groom`, `DOB:`, `Unit:`, `og:site_name`, and marketing text).
+- Private profiles without a valid share capability token continue to emit strictly generic metadata with `robots: noindex, nofollow, nocache`.
+- All URLs containing a `?share=<token>` parameter emit `robots: noindex, nofollow, nocache` and `referrer: no-referrer` so capability links are neither search-indexed nor leaked via outbound `Referer` headers.
+
+### 4.2 Public-Note Capability Token Model (`profileShareTokens`)
+- Default Share Profile behavior is unchanged (unchecked `"Anyone can add notes"` generates the normal link requiring authentication).
+- Checking `"Anyone can add notes"` issues a cryptographically random (`192-bit` CSPRNG entropy) HMAC-SHA256-signed token formatted `ps1.<nonce>.<sig>` where the signature binds `(version, nonce, unitId, profileId, authorUserId, scope: "VIEW_PROFILE_AND_ADD_NOTES")`.
+- Raw tokens contain **zero** user IDs, profile IDs, unit IDs, emails, session tokens, or internal database identifiers.
+- Only `tokenHash = SHA-256(rawToken)` is stored server-side in `units/{unitId}/profileShareTokens/{tokenHash}` (or `profileShareTokens/{tokenHash}` for legacy default unit `vastalliance`). Raw tokens are returned once at creation and never persisted.
+- Every read, metadata preview, photo request, and note submission validates syntax, SHA-256 hash record lookup, exact `unitId` + `profileId` + `scope`, `ACTIVE` status, non-revoked/non-expired state, constant-time HMAC signature verification, and profile validity (for `PRIVATE` profiles, verifying `seeker.ownerUserId === tokenRecord.authorUserId`).
+- Token creation/listing/revocation requires authenticated `resolveUnitSeekerApi` + CSRF (`"profile-share-link"`). For `PRIVATE` profiles, only the verified author may create, list, or revoke tokens (`404` for UnitAdmins, VMVAdmins, and other Seekers).
+- Revoking a token (`DELETE .../share-links/[shareId]` or `DELETE .../share-links`) marks `status: "REVOKED"` immediately; subsequent previews, profile loads, photo reads, and note submissions fail closed.
+
+### 4.3 Anonymous Note Isolation, Anti-Abuse & Privacy
+- Anonymous submissions (`POST .../profiles/[profileId]/share-notes`) enforce `assertSameOriginMutation`, hidden honeypot trap, spoofed identity-field rejection, control-character sanitization, `1000`-character limit, ephemeral HMAC-hashed-IP sliding-window limits (`5 / 10m` per IP+token, `15 / 1h` per IP), and atomic persisted per-token limits (`20 / 1h` via `recentSubmissionTimestamps`).
+- Anonymous notes **never** create fake Yet Vast Auth identities. They are persisted inside the original link author's private `AllianceRecord` (`visibility: "PRIVATE"`, `authorId: tokenRecord.authorUserId`, `eventType: "ANONYMOUS_PRIVATE_COMMENT"`, `isAnonymous: true`, `contributorLabel: "Someone"`, `source: "PUBLIC_SHARE_LINK"`).
+- Anonymous visitors never see existing notes, author info, `allianceId`, Save/Hide/Edit/Contact/Share controls, or contact details. Photo previews route exclusively through token-gated image-only `GET .../share-photo/[fileId]?share=<token>` (`Cache-Control: private, no-store`, PDFs rejected `403`).
+- Author's `PATCH` endpoint restricts edits strictly to `PRIVATE_COMMENT` so anonymous `"Someone"` notes cannot be tampered with; `DELETE` permits the owning author to remove anonymous notes from their Private Notes collection.
+- Device metadata captured on anonymous submission is strictly non-invasive and self-reported (`reportedByBrowser: true`); exact IP addresses and hardware identifiers are never stored or displayed. The Info modal labels unavailable fields `"Not available"` and explicitly notes the values are reported by the submitting browser and not verified.
+- Global `PRIVATE` visibility on profiles is never modified by generating a share link; private profiles remain undiscoverable in Matches, Saved (for others), Hidden, Public Feed, and UnitAdmin Dashboard.
+- `firestore.rules` explicitly denies direct client reads/writes on `/profileShareTokens/{tokenHash}` and `/units/{unitId}/{document=**}`.

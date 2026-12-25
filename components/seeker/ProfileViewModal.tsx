@@ -20,6 +20,8 @@ interface ProfileViewModalProps {
   contactSectionAction?: React.ReactNode;
   /** Show the Share button at the extreme right of the Options Row (defaults to true when shareUnit or onShareClick is provided). */
   showShareOption?: boolean;
+  /** Show the "Anyone can add notes" checkbox inside the Share Profile popup (defaults to viewerRole !== "PUBLIC"). */
+  allowPublicNotesOption?: boolean;
   shareUnit?: ShareUnitContext | null;
   onShareClick?: (profile: CandidateProfileCardDto) => void;
   /** Show the expandable Private Notes and Activity section (defaults to true when notes content is supplied). */
@@ -60,6 +62,7 @@ export function ProfileViewModal({
   onContactOptionClick,
   contactSectionAction,
   showShareOption,
+  allowPublicNotesOption,
   shareUnit,
   onShareClick,
   showNotesSection,
@@ -108,6 +111,9 @@ export function ProfileViewModal({
   const hasPhotos = profile.photos.length > 0;
   const resolvedShowContactOption =
     showContactOption !== undefined ? showContactOption : viewerRole === "SEEKER";
+  const resolvedShowShareOption = showShareOption;
+  const resolvedAllowPublicNotesOption =
+    allowPublicNotesOption !== undefined ? allowPublicNotesOption : viewerRole !== "PUBLIC";
   const resolvedShowNotesSection =
     showNotesSection !== undefined
       ? showNotesSection
@@ -153,7 +159,8 @@ export function ProfileViewModal({
           showLinkageBadge={showLinkageBadge}
           defaultContactOpen={defaultContactOpen}
           showContactOption={resolvedShowContactOption}
-          showShareOption={showShareOption}
+          showShareOption={resolvedShowShareOption}
+          allowPublicNotesOption={resolvedAllowPublicNotesOption}
           shareUnit={shareUnit}
           onShareClick={onShareClick}
           showNotesSection={resolvedShowNotesSection}

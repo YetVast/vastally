@@ -1,11 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
+import { Check, Info, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { collectBrowserDeviceMetadata } from "@/lib/seeker/device-metadata";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
+import { AnonymousNoteInfoModal } from "./AnonymousNoteInfoModal";
 import styles from "./AllianceActivityPanel.module.css";
 
 interface AllianceNoteComposerProps {
@@ -158,6 +160,147 @@ export function AllianceNoteComposer({
   );
 }
 
+interface AnonymousNoteComposerProps {
+  targetProfileId: string;
+  apiBasePath: string;
+  shareToken: string;
+  onNoteSubmitted?: (submittedAt: string) => void;
+  variant?: "inline" | "sticky-footer";
+}
+
+/**
+ * Sticky note submission footer rendered strictly for anonymous visitors holding a
+ * valid public-note capability link. Collects only permitted, non-invasive browser
+ * metadata and never displays existing notes or account controls.
+ */
+export function AnonymousNoteComposer({
+  targetProfileId,
+  apiBasePath,
+  shareToken,
+  onNoteSubmitted,
+  variant = "sticky-footer",
+}: AnonymousNoteComposerProps) {
+  const { notify } = useNotification();
+  const { runWithLoading } = useLoadingOverlay();
+  const [message, setMessage] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [submittedNotice, setSubmittedNotice] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = message.trim();
+    if (!trimmed || isSubmitting) return;
+    setIsSubmitting(true);
+    setError("");
+    setSubmittedNotice("");
+    try {
+      await runWithLoading(
+        "Submitting note...",
+        async () => {
+          const clientMetadata = collectBrowserDeviceMetadata();
+          const res = await fetch(
+            `${apiBasePath}/profiles/${encodeURIComponent(targetProfileId)}/share-notes`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                shareToken,
+                message: trimmed,
+                clientMetadata,
+                honeypot,
+              }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || "Unable to submit note.");
+          }
+          setMessage("");
+          const submittedAt =
+            typeof data.submittedAt === "string"
+              ? data.submittedAt
+              : new Date().toISOString();
+          setSubmittedNotice("Your note has been submitted privately.");
+          onNoteSubmitted?.(submittedAt);
+          notify({
+            type: "success",
+            message: "Your note has been submitted privately.",
+          });
+        },
+        {
+          errorTitle: "Unable to Submit Note",
+          key: `anon-note-${targetProfileId}`,
+        }
+      );
+    } catch (err) {
+      const msg = (err as Error).message || "Unable to submit note.";
+      setError(msg);
+      notify({ type: "error", message: msg });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className={variant === "sticky-footer" ? styles.stickyComposerWrap : styles.inlineComposerWrap}
+      data-testid="anonymous-note-composer-footer"
+    >
+      {error && (
+        <p className={styles.errorText} role="alert" data-testid="anonymous-note-error">
+          {error}
+        </p>
+      )}
+      {submittedNotice && !error && (
+        <p className={styles.successText} role="status" data-testid="anonymous-note-success">
+          {submittedNotice}
+        </p>
+      )}
+      <form onSubmit={handleSubmit} className={styles.composerForm}>
+        <input
+          type="text"
+          name="website"
+          value={honeypot}
+          onChange={(e) => setHoneypot(e.target.value)}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className={styles.honeypotField}
+        />
+        <input
+          type="text"
+          className={styles.commentInput}
+          maxLength={1000}
+          placeholder="Add a private note..."
+          aria-label="Add a private note"
+          value={message}
+          disabled={isSubmitting}
+          onChange={(e) => setMessage(e.target.value)}
+          data-testid="anonymous-note-input"
+        />
+        <button
+          type="submit"
+          className={styles.submitBtn}
+          disabled={isSubmitting || !message.trim()}
+          aria-label="Send note"
+          data-testid="anonymous-note-send-btn"
+        >
+          {isSubmitting ? (
+            <Loader2 size={14} className={styles.spin} aria-hidden="true" />
+          ) : (
+            <Send size={14} aria-hidden="true" />
+          )}
+          <span>Send</span>
+        </button>
+      </form>
+    </div>
+  );
+}
+
 interface AllianceActivityPanelProps {
   alliance: AllianceViewerDto;
   apiBasePath: string;
@@ -205,6 +348,7 @@ export function AllianceActivityPanel({
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [pendingDeleteEntryId, setPendingDeleteEntryId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  const [infoEntry, setInfoEntry] = useState<AllianceTimelineEntry | null>(null);
 
   const effectivePrivateEntries = alliance.myPrivateEntries;
 
@@ -329,7 +473,12 @@ export function AllianceActivityPanel({
         <ul className={styles.timelineList}>
           {combinedTimeline.map((entry) => {
             const isShared = entry.visibility === "SHARED";
-            const isEditableComment = !isShared && entry.eventType === "PRIVATE_COMMENT";
+            const isAnonymousNote =
+              !isShared &&
+              (entry.eventType === "ANONYMOUS_PRIVATE_COMMENT" || Boolean(entry.isAnonymous));
+            const isEditableComment =
+              !isShared && !isAnonymousNote && entry.eventType === "PRIVATE_COMMENT";
+            const isDeletableComment = isEditableComment || isAnonymousNote;
             const isEditing = editingEntryId === entry.entryId;
             const isBusy = busyEntryId === entry.entryId;
 
@@ -340,59 +489,83 @@ export function AllianceActivityPanel({
                   isShared ? styles.entryShared : styles.entryPrivate
                 }`}
                 data-visibility={entry.visibility}
+                data-anonymous={isAnonymousNote ? "true" : undefined}
               >
                 <div className={styles.entryMetaRow}>
-                  <span
-                    className={`${styles.visibilityTag} ${
-                      isShared ? styles.tagShared : styles.tagPrivate
-                    }`}
-                  >
-                    {isShared ? (
-                      <>
-                        <Share2 size={10} aria-hidden="true" />
-                        Shared Event
-                      </>
-                    ) : (
-                      <>
-                        <Lock size={10} aria-hidden="true" />
-                        Private Note
-                      </>
+                  <span className={styles.metaBadgeGroup}>
+                    <span
+                      className={`${styles.visibilityTag} ${
+                        isShared ? styles.tagShared : styles.tagPrivate
+                      }`}
+                    >
+                      {isShared ? (
+                        <>
+                          <Share2 size={10} aria-hidden="true" />
+                          Shared Event
+                        </>
+                      ) : (
+                        <>
+                          <Lock size={10} aria-hidden="true" />
+                          Private Note
+                        </>
+                      )}
+                    </span>
+                    {isAnonymousNote && (
+                      <strong
+                        className={styles.contributorAuthor}
+                        data-testid="anonymous-note-author"
+                      >
+                        {entry.contributorLabel || "Someone"}
+                      </strong>
                     )}
                   </span>
                   <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
                     <span className={styles.timestamp}>
                       {formatEventTime(entry.createdAt)}
                     </span>
+                    {isAnonymousNote && (
+                      <button
+                        type="button"
+                        className={styles.infoActionBtn}
+                        aria-label="View note submission information"
+                        title="Info"
+                        onClick={() => setInfoEntry(entry)}
+                        data-testid="anonymous-note-info-btn"
+                      >
+                        <Info size={12} aria-hidden="true" />
+                        <span>Info</span>
+                      </button>
+                    )}
                     {isEditableComment && !isEditing && (
-                      <>
-                        <button
-                          type="button"
-                          className={styles.inlineIconBtn}
-                          disabled={Boolean(busyEntryId)}
-                          aria-label="Edit private note"
-                          title="Edit note"
-                          onClick={() => {
-                            setEditingEntryId(entry.entryId);
-                            setEditingText(entry.message);
-                            setError("");
-                          }}
-                        >
-                          <Pencil size={12} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className={`${styles.inlineIconBtn} ${styles.inlineDeleteBtn}`}
-                          disabled={Boolean(busyEntryId)}
-                          aria-label="Delete private note"
-                          title="Delete note"
-                          onClick={() => {
-                            setDeleteError("");
-                            setPendingDeleteEntryId(entry.entryId);
-                          }}
-                        >
-                          <Trash2 size={12} aria-hidden="true" />
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className={styles.inlineIconBtn}
+                        disabled={Boolean(busyEntryId)}
+                        aria-label="Edit private note"
+                        title="Edit note"
+                        onClick={() => {
+                          setEditingEntryId(entry.entryId);
+                          setEditingText(entry.message);
+                          setError("");
+                        }}
+                      >
+                        <Pencil size={12} aria-hidden="true" />
+                      </button>
+                    )}
+                    {isDeletableComment && !isEditing && (
+                      <button
+                        type="button"
+                        className={`${styles.inlineIconBtn} ${styles.inlineDeleteBtn}`}
+                        disabled={Boolean(busyEntryId)}
+                        aria-label="Delete private note"
+                        title="Delete note"
+                        onClick={() => {
+                          setDeleteError("");
+                          setPendingDeleteEntryId(entry.entryId);
+                        }}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -473,6 +646,13 @@ export function AllianceActivityPanel({
           }
         }}
         testId="delete-note-confirm-modal"
+      />
+
+      <AnonymousNoteInfoModal
+        open={Boolean(infoEntry)}
+        metadata={infoEntry?.deviceMetadata}
+        fallbackSubmittedAt={infoEntry?.createdAt}
+        onClose={() => setInfoEntry(null)}
       />
     </section>
   );

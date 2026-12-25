@@ -558,19 +558,20 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     });
     expect(meta).toEqual({
       profileName: "Ananya Kapoor",
-      candidateIdentity: "Bride",
-      birthYearMonth: "1997-Mar",
+      birthDateDisplay: "1997-Mar-14",
       unitName: "Alpha Unit",
       relativePath: "/alpha/profile/ANANYAK1997Mar140642A",
     });
 
     const shareText = buildProfileShareText(meta);
     const shareMessage = buildProfileShareMessage(meta, absUrl);
-    expect(shareMessage).toContain("Ananya Kapoor (Bride)");
-    expect(shareMessage).toContain("DOB: 1997-Mar");
-    expect(shareMessage).toContain("Unit: Alpha Unit");
-    expect(shareMessage).toContain("Vivaha Maha Vedika");
-    expect(shareMessage).toContain(absUrl);
+    expect(shareText).toBe("Ananya Kapoor (Alpha Unit)\n1997-Mar-14");
+    expect(shareMessage).toBe(`Ananya Kapoor (Alpha Unit)\n1997-Mar-14\n${absUrl}`);
+    expect(shareMessage).not.toContain("Bride");
+    expect(shareMessage).not.toContain("Groom");
+    expect(shareMessage).not.toContain("DOB:");
+    expect(shareMessage).not.toContain("Unit:");
+    expect(shareMessage).not.toContain("Shared via Vivaha Maha Vedika");
     expect(shareMessage).not.toContain("Yet Vast Auth");
     expect(shareText).not.toContain("Yet Vast Auth");
 
@@ -585,7 +586,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       const outcome = await invokeNativeProfileShare(meta, absUrl);
       expect(outcome).toBe("shared");
       expect(shareMock).toHaveBeenCalledWith({
-        title: "Ananya Kapoor (Bride) — Vivaha Maha Vedika",
+        title: "Ananya Kapoor (Alpha Unit)",
         text: shareText,
         url: absUrl,
       });
@@ -596,7 +597,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       });
     }
 
-    // ShareProfileModal displays profile info, Vivaha Maha Vedika message, URL, Copy Link, and Close
+    // ShareProfileModal displays compact two-line preview (no key-value card), checkbox unchecked by default, Share Message, URL, Copy Link, and Close
     const shareModalHtml = renderToStaticMarkup(
       React.createElement(ShareProfileModal, {
         open: true,
@@ -606,12 +607,19 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       })
     );
     expect(shareModalHtml).toContain("Share Profile");
-    expect(shareModalHtml).toContain("Ananya Kapoor");
-    expect(shareModalHtml).toContain("Bride");
-    expect(shareModalHtml).toContain("1997-Mar");
-    expect(shareModalHtml).toContain("Alpha Unit");
-    expect(shareModalHtml).toContain("Shared via Vivaha Maha Vedika");
+    expect(shareModalHtml).toContain("Ananya Kapoor (Alpha Unit)");
+    expect(shareModalHtml).toContain("1997-Mar-14");
+    expect(shareModalHtml).not.toContain("Profile Name");
+    expect(shareModalHtml).not.toContain("Profile Type");
+    expect(shareModalHtml).not.toContain("Date of Birth");
+    expect(shareModalHtml).not.toContain("Unit Name");
+    expect(shareModalHtml).not.toContain("Bride");
+    expect(shareModalHtml).not.toContain("DOB:");
+    expect(shareModalHtml).not.toContain("Unit:");
+    expect(shareModalHtml).not.toContain("Shared via Vivaha Maha Vedika");
     expect(shareModalHtml).not.toContain("Yet Vast Auth");
+    expect(shareModalHtml).toContain("Anyone can add notes");
+    expect(shareModalHtml).not.toContain("checked=\"\"");
     expect(shareModalHtml).toContain("/alpha/profile/ANANYAK1997Mar140642A");
     expect(shareModalHtml).toContain("Copy Link");
     expect(shareModalHtml).toContain("Close");
@@ -722,17 +730,21 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       reason: "ACCESS_DENIED",
     });
 
-    // Non-private metadata uses Vivaha Maha Vedika branding (never Yet Vast Auth!)
+    // Non-private metadata uses simplified exact two-line format (full DOB with day, no Bride/Groom, no labels, no marketing text!)
     const publicNextMeta = await buildSharedProfilePageMetadata({
       unitSlug: "alpha",
       profileId: publicBride.seekerUniqueId,
     });
-    expect(String(publicNextMeta.title)).toContain("Ananya Public (Bride)");
-    expect(String(publicNextMeta.title)).toContain("Vivaha Maha Vedika");
-    expect(String(publicNextMeta.description)).toContain("1997-Mar");
-    expect(String(publicNextMeta.description)).toContain("Alpha Unit");
+    expect(publicNextMeta.title).toBe("Ananya Public (Alpha Unit)");
+    expect(publicNextMeta.description).toBe("1997-Mar-14");
+    expect(publicNextMeta.openGraph?.title).toBe("Ananya Public (Alpha Unit)");
+    expect(publicNextMeta.openGraph?.description).toBe("1997-Mar-14");
+    expect(publicNextMeta.openGraph?.siteName).toBeUndefined();
+    expect(JSON.stringify(publicNextMeta)).not.toContain("Bride");
+    expect(JSON.stringify(publicNextMeta)).not.toContain("DOB:");
+    expect(JSON.stringify(publicNextMeta)).not.toContain("Unit:");
+    expect(JSON.stringify(publicNextMeta)).not.toContain("Vivaha Maha Vedika");
     expect(JSON.stringify(publicNextMeta)).not.toContain("Yet Vast Auth");
-    expect(publicNextMeta.openGraph?.siteName).toBe("Vivaha Maha Vedika");
 
     // Private metadata NEVER leaks personal details unauthenticated or to UnitAdmin
     const privMetaUnauth = await getSharedProfileMetadata(null, unitAlpha, privateProfile.seekerUniqueId);

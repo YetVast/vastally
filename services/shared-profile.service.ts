@@ -6,10 +6,11 @@ import {
   toAllianceViewerDto,
 } from "@/lib/db/alliance-helpers";
 import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
-import { formatBirthYearMonth, parseBirthYearMonth } from "@/lib/seeker/match-filters";
+import { formatFullBirthDate } from "@/lib/seeker/match-filters";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { mapLegacyProfileToCardDto } from "@/services/admin-profiles.service";
 import { allianceService, toCandidateProfileCardDto } from "@/services/alliance.service";
+import { profileShareService } from "@/services/profile-share.service";
 import { hasAdminPrecedenceForUnit } from "@/services/vmv-seeker.service";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import type { SeekerRecord } from "@/types/seeker";
@@ -19,8 +20,7 @@ import type { UnitRecord } from "@/types/vmv";
 export interface SharedProfileMetadataResult {
   title: string;
   description: string;
-  candidateIdentity?: "Bride" | "Groom";
-  birthYearMonth?: string;
+  birthDateDisplay?: string;
   unitName?: string;
   allowOpenGraphProfile: boolean;
   nocache: boolean;
@@ -87,23 +87,81 @@ const GENERIC_UNAVAILABLE_METADATA: SharedProfileMetadataResult = {
   nocache: true,
 };
 
+function buildMinimalTwoLineMetadata(params: {
+  fullName: string;
+  unitDisplayName: string;
+  rawDateOfBirth?: string | null;
+  nocache: boolean;
+}): SharedProfileMetadataResult {
+  const fullDob = formatFullBirthDate(params.rawDateOfBirth);
+  const title = params.unitDisplayName
+    ? `${params.fullName} (${params.unitDisplayName})`
+    : params.fullName;
+  return {
+    title,
+    description: fullDob || "",
+    ...(fullDob ? { birthDateDisplay: fullDob } : {}),
+    unitName: params.unitDisplayName,
+    allowOpenGraphProfile: true,
+    nocache: params.nocache,
+  };
+}
+
 /**
  * Authorizes page / Open Graph metadata generation for `/[unitSlug]/profile/[profileId]`.
  *
  * Critical security guarantees:
- * - For PRIVATE profiles: NEVER exposes name, DOB, unit name, photos, or existence to
- *   unauthenticated visitors, social crawlers, other Seekers, UnitAdmins, or VMVAdmins.
- *   Only the verified author (`ownerUserId === ctx.userId`) receives profile metadata.
- * - For non-private active profiles: exposes strictly Profile Name, DOB (YYYY-MMM), and
- *   Unit Name (never contact info, biodata details, photos requiring auth, or owner IDs).
+ * - Returns strictly the simplified two-line preview for permitted profiles:
+ *     Line 1: `<Full Name> (<Unit Name>)`
+ *     Line 2: `<YYYY-Mmm-DD>` (full DOB including day when available)
+ *   Never exposes Bride/Groom labels, "DOB:", "Unit:", marketing text, private notes,
+ *   contact details, device metadata, or owner user IDs.
+ * - For PRIVATE profiles: NEVER exposes name, DOB, or unit name unless either:
+ *   (a) the caller is the verified author (`ownerUserId === ctx.userId`), or
+ *   (b) a valid, active, unrevoked public-note `shareToken` bound to this exact
+ *       unit + profile + author is supplied.
+ * - When an invalid/revoked `shareToken` is supplied, ALWAYS returns generic metadata.
  */
 export async function getSharedProfileMetadata(
   ctx: ServerAuthorizationContext | null,
   unit: UnitRecord,
-  profileId: string
+  profileId: string,
+  options?: { shareToken?: string | null }
 ): Promise<SharedProfileMetadataResult> {
   const cleanId = (profileId || "").trim();
   if (!cleanId) return GENERIC_UNAVAILABLE_METADATA;
+
+  const rawShareToken = (options?.shareToken || "").trim();
+  if (rawShareToken) {
+    const tokenCheck = await profileShareService.validateShareTokenForAccess(
+      unit,
+      cleanId,
+      rawShareToken
+    );
+    if (!tokenCheck.ok) {
+      return GENERIC_PRIVATE_OR_RESTRICTED_METADATA;
+    }
+    if (tokenCheck.data.seeker) {
+      return buildMinimalTwoLineMetadata({
+        fullName: tokenCheck.data.seeker.fullName,
+        unitDisplayName: unit.displayName,
+        rawDateOfBirth: tokenCheck.data.seeker.dateOfBirth,
+        nocache: tokenCheck.data.isPrivateProfile,
+      });
+    }
+    if (tokenCheck.data.legacy) {
+      const dobRow = (tokenCheck.data.legacy.details || []).find((d) =>
+        /date\s*of\s*birth|birth\s*date/i.test(d.label)
+      );
+      return buildMinimalTwoLineMetadata({
+        fullName: tokenCheck.data.legacy.name,
+        unitDisplayName: unit.displayName,
+        rawDateOfBirth: dobRow?.value,
+        nocache: true,
+      });
+    }
+    return GENERIC_UNAVAILABLE_METADATA;
+  }
 
   if (unit.status !== "ACTIVE" && ctx?.platformRole !== "VMV_ADMIN") {
     return GENERIC_UNAVAILABLE_METADATA;
@@ -122,13 +180,13 @@ export async function getSharedProfileMetadata(
       if (!isStrictPrivateAuthor(seeker, ctx)) {
         return GENERIC_PRIVATE_OR_RESTRICTED_METADATA;
       }
-      const birthYm = formatBirthYearMonth(seeker.dateOfBirth);
-      return {
-        title: seeker.fullName,
-        description: birthYm ? `${birthYm} · ${unit.displayName}` : unit.displayName,
-        allowOpenGraphProfile: false,
+      const authorMeta = buildMinimalTwoLineMetadata({
+        fullName: seeker.fullName,
+        unitDisplayName: unit.displayName,
+        rawDateOfBirth: seeker.dateOfBirth,
         nocache: true,
-      };
+      });
+      return { ...authorMeta, allowOpenGraphProfile: false };
     }
 
     // Ignored/deactivated non-private profiles only expose metadata to owner or assigned UnitAdmin
@@ -143,22 +201,12 @@ export async function getSharedProfileMetadata(
       }
     }
 
-    const birthYm = formatBirthYearMonth(seeker.dateOfBirth);
-    const metaDescParts = [
-      seeker.candidateIdentity,
-      birthYm || undefined,
-      unit.displayName,
-      "Vivaha Maha Vedika",
-    ].filter(Boolean);
-    return {
-      title: seeker.fullName,
-      description: metaDescParts.join(" · "),
-      candidateIdentity: seeker.candidateIdentity,
-      ...(birthYm ? { birthYearMonth: birthYm } : {}),
-      unitName: unit.displayName,
-      allowOpenGraphProfile: true,
+    return buildMinimalTwoLineMetadata({
+      fullName: seeker.fullName,
+      unitDisplayName: unit.displayName,
+      rawDateOfBirth: seeker.dateOfBirth,
       nocache: false,
-    };
+    });
   }
 
   const legacy = await dataPlane.profiles.getProfileById(cleanId);
@@ -180,13 +228,98 @@ export async function getSharedProfileMetadata(
   const dobRow = (legacy.details || []).find((d) =>
     /date\s*of\s*birth|birth\s*date/i.test(d.label)
   );
-  const parsedYm = parseBirthYearMonth(dobRow?.value);
-  return {
-    title: legacy.name,
-    description: parsedYm ? `${parsedYm.display} · ${unit.displayName}` : unit.displayName,
-    allowOpenGraphProfile: legacy.status === "VERIFIED",
+  const meta = buildMinimalTwoLineMetadata({
+    fullName: legacy.name,
+    unitDisplayName: unit.displayName,
+    rawDateOfBirth: dobRow?.value,
     nocache: legacy.status !== "VERIFIED",
+  });
+  return {
+    ...meta,
+    allowOpenGraphProfile: legacy.status === "VERIFIED",
   };
+}
+
+/**
+ * Resolves a narrowly scoped read-only profile DTO for an anonymous visitor possessing
+ * a valid, active, unrevoked public-note share token.
+ *
+ * Security invariants:
+ * - Never exposes contact details, author private notes, Alliance state, or owner IDs.
+ * - Photo URLs point strictly to the token-gated image-only `share-photo` endpoint.
+ */
+export async function getSharedProfileForAnonymousToken(
+  unit: UnitRecord,
+  profileId: string,
+  rawToken: string
+): Promise<
+  | {
+      ok: true;
+      profile: CandidateProfileCardDto;
+      isPrivateProfile: boolean;
+      authorUserId: string;
+    }
+  | {
+      ok: false;
+      reason: "INVALID" | "REVOKED" | "EXPIRED" | "UNAVAILABLE";
+    }
+> {
+  const validation = await profileShareService.validateShareTokenForAccess(
+    unit,
+    profileId,
+    rawToken
+  );
+  if (!validation.ok) {
+    return { ok: false, reason: validation.reason };
+  }
+
+  const { tokenRecord, seeker, legacy, isPrivateProfile } = validation.data;
+  const apiBase = unit.isLegacyDefaultUnit
+    ? "/api"
+    : `/api/units/${encodeURIComponent(unit.slug)}`;
+  const encodedToken = encodeURIComponent(rawToken.trim());
+
+  if (seeker) {
+    const baseDto = toCandidateProfileCardDto(seeker, unit, {
+      audience: "match",
+      isPrimary: false,
+      contactDetailsVisible: false,
+      hasLinkedAccount: false,
+      hasAvailableContactInfo: false,
+    });
+    const scopedPhotos = baseDto.photos.map((p) => ({
+      ...p,
+      previewUrl: `${apiBase}/profiles/${encodeURIComponent(seeker.seekerUniqueId)}/share-photo/${encodeURIComponent(p.fileId)}?share=${encodedToken}`,
+    }));
+    return {
+      ok: true,
+      profile: {
+        ...baseDto,
+        photos: scopedPhotos,
+        contactDetails: [],
+        contactDetailsVisible: false,
+      },
+      isPrivateProfile,
+      authorUserId: tokenRecord.authorUserId,
+    };
+  }
+
+  if (legacy) {
+    const legacyDto = mapLegacyProfileToCardDto(legacy);
+    return {
+      ok: true,
+      profile: {
+        ...legacyDto,
+        photos: [],
+        contactDetails: [],
+        contactDetailsVisible: false,
+      },
+      isPrivateProfile: false,
+      authorUserId: tokenRecord.authorUserId,
+    };
+  }
+
+  return { ok: false, reason: "UNAVAILABLE" };
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { EducationEntry, EmploymentEntry } from "@/types/biodata";
+import type { AnonymousNoteDeviceMetadata } from "@/types/profile-share";
 import type { SeekerProfileType } from "@/types/seeker";
 
 export type AllianceInterestState = "NONE" | "SENT" | "ACCEPTED" | "CANCELLED";
@@ -15,7 +16,8 @@ export type AllianceEventType =
   | "PROFILE_UNSAVED"
   | "PROFILE_HIDDEN"
   | "PROFILE_UNHIDDEN"
-  | "PRIVATE_COMMENT";
+  | "PRIVATE_COMMENT"
+  | "ANONYMOUS_PRIVATE_COMMENT";
 
 export type AllianceActionType =
   | "SEND_INTEREST"
@@ -61,6 +63,14 @@ export interface AllianceTimelineEntry {
   message: string;
   /** Optional structured payload without leaking private state */
   metadata?: Record<string, string | number | boolean | null>;
+  /** True strictly for notes submitted via an anonymous public-note share link */
+  isAnonymous?: boolean;
+  /** Display author label (e.g. "Someone") for anonymous share-link notes */
+  contributorLabel?: string;
+  /** Submission source distinguishing authenticated notes from public-share-link notes */
+  source?: "AUTHENTICATED" | "PUBLIC_SHARE_LINK";
+  /** Browser-reported, non-invasive technical metadata (only present on anonymous notes) */
+  deviceMetadata?: AnonymousNoteDeviceMetadata;
   /** ISO 8601 UTC timestamp */
   createdAt: string;
 }
@@ -196,6 +206,8 @@ export interface CandidateProfileCardDto {
   formattedBirthDateTime?: string;
   /** Formatted YYYY-Mmm (Row 1 right column, e.g. "1991-Jan") */
   birthYearMonthDisplay: string;
+  /** Formatted YYYY-Mmm-DD (full date without time, used strictly for Share Profile previews) */
+  shareDateOfBirth?: string;
   /** Normalized YYYY-MM key (used for filter matching without day/time comparison) */
   birthYearMonthKey: string;
   status: "NOT_VERIFIED" | "VERIFIED" | "IGNORED" | "PRIVATE";

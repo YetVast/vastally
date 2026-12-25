@@ -28,6 +28,9 @@ import { FirestoreVmvSeekerStore } from "./firestore-vmv-seeker-store";
 import { IAllianceStore } from "./alliance-types";
 import { InMemoryAllianceStore } from "./in-memory-alliance-store";
 import { FirestoreAllianceStore } from "./firestore-alliance-store";
+import { IProfileShareTokenStore } from "./profile-share-token-types";
+import { InMemoryProfileShareTokenStore } from "./in-memory-profile-share-token-store";
+import { FirestoreProfileShareTokenStore } from "./firestore-profile-share-token-store";
 import {
   hasVmvFirebaseConfig,
   resolveUnitFirestoreBinding,
@@ -37,6 +40,7 @@ import {
   LocalFileConfigStore,
   LocalFileGitHubConnectionStore,
   LocalFileNotificationStore,
+  LocalFileProfileShareTokenStore,
   LocalFileProfileStore,
   LocalFileSeekerStore,
   LocalFileSeekerSubmissionStore,
@@ -53,6 +57,7 @@ export interface UnitDataPlane {
   profiles: IProfileStore;
   seekers: ISeekerStore;
   alliances: IAllianceStore;
+  shareTokens: IProfileShareTokenStore;
   submissions: ISubmissionStore;
   seekerSubmissions: ISeekerSubmissionStore;
   notifications: INotificationStore;
@@ -74,6 +79,7 @@ let currentConfigStore: IConfigStore | null = null;
 let currentGitHubConnectionStore: IGitHubConnectionStore | null = null;
 let currentSeekerStore: ISeekerStore | null = null;
 let currentAllianceStore: IAllianceStore | null = null;
+let currentProfileShareTokenStore: IProfileShareTokenStore | null = null;
 let currentVmvControlPlaneStore: IVmvControlPlaneStore | null = null;
 let currentVmvSeekerStore: IVmvSeekerStore | null = null;
 
@@ -395,6 +401,22 @@ export function setAllianceStoreForTesting(store: IAllianceStore | null) {
   currentAllianceStore = store;
 }
 
+export function getProfileShareTokenStore(): IProfileShareTokenStore {
+  if (!currentProfileShareTokenStore) {
+    currentProfileShareTokenStore = createStore<IProfileShareTokenStore>(
+      "ProfileShareTokenStore",
+      () => new FirestoreProfileShareTokenStore(),
+      () => new LocalFileProfileShareTokenStore(),
+      () => new InMemoryProfileShareTokenStore()
+    );
+  }
+  return currentProfileShareTokenStore;
+}
+
+export function setProfileShareTokenStoreForTesting(store: IProfileShareTokenStore | null) {
+  currentProfileShareTokenStore = store;
+}
+
 function buildUnitDataPlane(scope: UnitDataScope): UnitDataPlane {
   const firestoreScope = () =>
     resolveUnitFirestoreBinding({
@@ -422,6 +444,12 @@ function buildUnitDataPlane(scope: UnitDataScope): UnitDataPlane {
       () => new FirestoreAllianceStore(firestoreScope()),
       () => new LocalFileAllianceStore(undefined, scope.unitId),
       () => new InMemoryAllianceStore()
+    ),
+    shareTokens: createStore<IProfileShareTokenStore>(
+      `ProfileShareTokenStore(${scope.unitId})`,
+      () => new FirestoreProfileShareTokenStore(firestoreScope()),
+      () => new LocalFileProfileShareTokenStore(undefined, scope.unitId),
+      () => new InMemoryProfileShareTokenStore()
     ),
     submissions: createStore<ISubmissionStore>(
       `SubmissionStore(${scope.unitId})`,
@@ -476,6 +504,7 @@ export function getUnitDataPlane(
       profiles: getProfileStore(),
       seekers: getSeekerStore(),
       alliances: getAllianceStore(),
+      shareTokens: getProfileShareTokenStore(),
       submissions: getSubmissionStore(),
       seekerSubmissions: getSeekerSubmissionStore(),
       notifications: getNotificationStore(),
@@ -512,6 +541,7 @@ export function resetAllStoresForTesting() {
   currentGitHubConnectionStore = null;
   currentSeekerStore = null;
   currentAllianceStore = null;
+  currentProfileShareTokenStore = null;
   currentVmvControlPlaneStore = null;
   currentVmvSeekerStore = null;
   unitDataPlanes.clear();

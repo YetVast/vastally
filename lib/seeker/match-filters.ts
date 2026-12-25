@@ -66,6 +66,41 @@ export function formatBirthYearMonth(rawDate?: string | null): string {
 }
 
 /**
+ * Formats a full date string as `YYYY-Mmm-DD` (e.g. "1998-07-23" -> "1998-Jul-23")
+ * without UTC conversion. Falls back to `YYYY-Mmm` when only year/month are available.
+ */
+export function formatFullBirthDate(rawDate?: string | null): string {
+  if (!rawDate || typeof rawDate !== "string") return "";
+  const trimmed = rawDate.trim();
+  const isoDay = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+  if (isoDay) {
+    const year = parseInt(isoDay[1], 10);
+    const month = parseInt(isoDay[2], 10);
+    const day = parseInt(isoDay[3], 10);
+    if (year >= 1900 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const check = new Date(Date.UTC(year, month - 1, day));
+      if (
+        check.getUTCFullYear() === year &&
+        check.getUTCMonth() === month - 1 &&
+        check.getUTCDate() === day
+      ) {
+        return `${isoDay[1]}-${TITLE_MONTHS[month - 1]}-${isoDay[3]}`;
+      }
+    }
+  }
+  const formattedDay = trimmed.match(/^(\d{4})-([A-Za-z]{3})-(\d{2})(?:\s.*)?$/);
+  if (formattedDay) {
+    const monthIdx = TITLE_MONTHS.findIndex(
+      (m) => m.toLowerCase() === formattedDay[2].toLowerCase()
+    );
+    if (monthIdx !== -1) {
+      return `${formattedDay[1]}-${TITLE_MONTHS[monthIdx]}-${formattedDay[3]}`;
+    }
+  }
+  return formatBirthYearMonth(trimmed);
+}
+
+/**
  * Formats structured YYYY-MM-DD and 24-hour HH:MM strictly as:
  * `YYYY-mmm-DD HH:MM AM/PM` (e.g. "1991-01-01", "07:47" -> "1991-Jan-01 07:47 AM").
  * Never converts through UTC.
