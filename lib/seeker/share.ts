@@ -103,8 +103,27 @@ export function buildProfileShareMetadata(
 }
 
 /**
- * Builds the exact two-line shared profile preview text, optionally followed by
- * author-selected key-value detail lines (never Bride/Groom, DOB:, Unit:, or marketing text).
+ * Formats the second line of the shared profile preview: DOB followed by every
+ * selected additional field on the SAME line separated by ` * `.
+ * Never puts additional info on the first line and never truncates fields.
+ */
+export function formatShareSecondaryLine(
+  meta: Pick<ProfileShareMetadata, "birthDateDisplay">,
+  selectedDetails?: ShareSelectedDetailItem[] | null
+): string {
+  return [
+    meta.birthDateDisplay,
+    ...formatSelectedDetailsLines(selectedDetails),
+  ]
+    .filter(Boolean)
+    .join(" * ");
+}
+
+/**
+ * Builds the exact two-line shared profile preview text:
+ *   Line 1: Full Name (unit)
+ *   Line 2: DOB * Field 1: Value 1 * Field 2: Value 2
+ * (never Bride/Groom, DOB:, Unit:, or marketing text).
  */
 export function buildProfileShareText(
   meta: ProfileShareMetadata,
@@ -112,8 +131,7 @@ export function buildProfileShareText(
 ): string {
   return [
     formatSharePreviewTitle(meta),
-    meta.birthDateDisplay,
-    ...formatSelectedDetailsLines(selectedDetails),
+    formatShareSecondaryLine(meta, selectedDetails),
   ].join("\n");
 }
 

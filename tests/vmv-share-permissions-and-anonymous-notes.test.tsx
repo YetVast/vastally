@@ -54,7 +54,9 @@ import { extractObservedClientIp } from "@/lib/seeker/network-ip";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
+  buildProfileShareText,
   buildShareProfileUrl,
+  formatShareSecondaryLine,
 } from "@/lib/seeker/share";
 import {
   applySharePreferencesToProfile,
@@ -363,24 +365,32 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(modalHtml).toContain("Harshita Gowda (vmv1test)");
     expect(modalHtml).toContain("1998-Jul-23");
-    expect(modalHtml).toContain("Add Info Items");
+    expect(modalHtml).toContain("Add More");
     expect(modalHtml).not.toContain("Profile Name");
     expect(modalHtml).not.toContain("Profile Type");
     expect(modalHtml).not.toContain("Date of Birth");
     expect(modalHtml).not.toContain("Unit Name");
     expect(modalHtml).not.toContain("Bride");
     expect(modalHtml).not.toContain("Shared via Vivaha Maha Vedika");
+    const actionRowIdx = modalHtml.indexOf('data-testid="share-profile-modal-action-row"');
+    const previewIdx = modalHtml.indexOf('data-testid="share-profile-modal-metadata"');
     const checkboxIdx = modalHtml.indexOf("Anyone Can Add Notes");
     const addPreferredIdx = modalHtml.indexOf("Add My Preferred Info");
+    const addMoreIdx = modalHtml.indexOf('data-testid="share-profile-modal-add-more-btn"');
     const clearBtnIdx = modalHtml.indexOf('data-testid="share-profile-modal-clear-selected-btn"');
     const urlFieldIdx = modalHtml.indexOf("Shareable Profile URL");
-    expect(modalHtml).toContain('data-testid="share-profile-modal-action-row"');
+    expect(actionRowIdx).toBeGreaterThan(-1);
+    expect(previewIdx).toBeGreaterThan(actionRowIdx);
     expect(modalHtml).toContain('data-testid="share-profile-modal-access-control-group"');
     expect(modalHtml).toContain('data-testid="share-profile-modal-preview-controls-row"');
-    expect(addPreferredIdx).toBeGreaterThan(-1);
-    expect(clearBtnIdx).toBeGreaterThan(addPreferredIdx);
+    expect(modalHtml).toContain("Add More");
+    expect(modalHtml).not.toContain("Add Info Items");
+    expect(addPreferredIdx).toBeGreaterThan(previewIdx);
+    expect(addMoreIdx).toBeGreaterThan(addPreferredIdx);
+    expect(clearBtnIdx).toBeGreaterThan(addMoreIdx);
     expect(checkboxIdx).toBeGreaterThan(-1);
-    expect(urlFieldIdx).toBeGreaterThan(checkboxIdx);
+    expect(checkboxIdx).toBeLessThan(previewIdx);
+    expect(urlFieldIdx).toBeGreaterThan(clearBtnIdx);
     // "Always Add These Items If Available" moved exclusively to SelectShareItemsModal footer
     expect(modalHtml).not.toContain("Always Add These Items If Available");
     expect(modalHtml).not.toContain('data-testid="share-profile-modal-revoke-links-btn"');
@@ -401,7 +411,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       })
     );
     expect(publicModalHtml).not.toContain("Anyone Can Add Notes");
-    expect(publicModalHtml).not.toContain("Add Info Items");
+    expect(publicModalHtml).not.toContain("Add More");
     expect(publicModalHtml).not.toContain("Add My Preferred Info");
     expect(publicModalHtml).not.toContain("Always Add These Items If Available");
   });
@@ -986,7 +996,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       `https://vmv.yetvast.com${selectiveLink.sharePath}`,
       selectiveLink.selectedDetails
     );
-    expect(shareMsg).toContain("Harshita Gowda (vmv1test)\n1998-Jul-23\nHeight: 5ft 5in\n");
+    expect(shareMsg).toContain("Harshita Gowda (vmv1test)\n1998-Jul-23 * Height: 5ft 5in\n");
     expect(shareMsg).not.toContain("40 LPA Secret");
     expect(shareMsg).not.toContain("hidden-email@example.test");
 
@@ -1441,11 +1451,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(buildProfileShareMessage(shareMeta, fullUrl, multiLink.selectedDetails)).toBe(
       [
         "Varun Bhatt (vmv1test)",
-        "1993-Aug-01",
-        "Designation: Staff Security Engineer",
-        "Employer: Shivalik Cyber Defense",
-        "Work Location: Bengaluru",
-        "Duration: 2020 - Present",
+        "1993-Aug-01 * Designation: Staff Security Engineer * Employer: Shivalik Cyber Defense * Work Location: Bengaluru * Duration: 2020 - Present",
         fullUrl,
       ].join("\n")
     );
@@ -1456,13 +1462,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
       shareToken: multiLink.shareToken,
     });
     expect(multiOg.description).toBe(
-      [
-        "1993-Aug-01",
-        "Designation: Staff Security Engineer",
-        "Employer: Shivalik Cyber Defense",
-        "Work Location: Bengaluru",
-        "Duration: 2020 - Present",
-      ].join("\n")
+      "1993-Aug-01 * Designation: Staff Security Engineer * Employer: Shivalik Cyber Defense * Work Location: Bengaluru * Duration: 2020 - Present"
     );
     // Primary selected photo is photo_2 (first in selected order), NOT photo_1!
     expect(JSON.stringify(multiOg.openGraph?.images)).toContain("photo_2");
@@ -1838,11 +1838,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(buildProfileShareMessage(shareMeta, fullUrl, patchedFamily.selectedDetails)).toBe(
       [
         "Varun Bhatt (vmv1test)",
-        "1993-Aug-01",
-        "Community: Brahmin",
-        "Father: Harish Bhatt — Retired Army Officer",
-        "Mother: Shobha Bhatt — Educator",
-        "Work Location: Bengaluru",
+        "1993-Aug-01 * Community: Brahmin * Father: Harish Bhatt — Retired Army Officer * Mother: Shobha Bhatt — Educator * Work Location: Bengaluru",
         fullUrl,
       ].join("\n")
     );
@@ -1967,5 +1963,200 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(matchesSrc).toContain("popstate");
     expect(adminSrc).toContain("abortControllerRef");
     expect(adminSrc).toContain("requestSeqRef");
+  });
+
+  it("verifies Turn 5 fixes: Aditya Gupta exact asterisk format, Father/Mother variants (only Father, only Mother, multiple, empty, nested object, misclassified candidateDetails), legacy preferred keys, and Add More reposition", async () => {
+    const { buildSyntheticBiodata, VMV1TEST_SYNTHETIC_PROFILES } = await import(
+      "@/lib/test-data/vmv1test-synthetic-profiles"
+    );
+    await registerSeeker(authorUser, unitTest);
+
+    const adityaFixture = VMV1TEST_SYNTHETIC_PROFILES.find(
+      (p) => p.firstName === "Aditya" && p.surname === "Gupta"
+    );
+    expect(adityaFixture).toBeDefined();
+
+    const adityaCreated = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: adityaFixture!.profileType,
+        firstName: adityaFixture!.firstName,
+        surname: adityaFixture!.surname,
+        dateOfBirth: adityaFixture!.dateOfBirth,
+        timeOfBirth: adityaFixture!.timeOfBirth,
+        visibility: "PRIVATE",
+      },
+      { unit: unitTest }
+    );
+    const adityaBiodata = buildSyntheticBiodata(
+      adityaFixture!,
+      adityaCreated.seekerUniqueId
+    );
+    await getUnitDataPlane(unitTest).seekers.updateSeeker({
+      ...adityaCreated,
+      biodata: adityaBiodata,
+    });
+
+    const authorCtx = makeCtx(authorUser, unitTest);
+    const adityaAuthorView = await getSharedProfileForViewer(
+      authorCtx,
+      unitTest,
+      adityaCreated.seekerUniqueId
+    );
+    if (!adityaAuthorView.ok) throw new Error("Expected Aditya author view");
+
+    const catalog = extractSelectableShareItems(adityaAuthorView.profile);
+    const familySec = catalog.sections.find((s) => s.id === "family");
+    expect(familySec?.items.map((i) => i.label)).toEqual([
+      "Father",
+      "Mother",
+      "Siblings",
+    ]);
+
+    const complexion = catalog.sections
+      .find((s) => s.id === "candidate")!
+      .items.find((i) => i.label === "Complexion")!;
+    const father = familySec!.items.find((i) => i.label === "Father")!;
+    const mother = familySec!.items.find((i) => i.label === "Mother")!;
+    const siblings = familySec!.items.find((i) => i.label === "Siblings")!;
+
+    const adityaMeta = buildProfileShareMetadata(adityaAuthorView.profile, {
+      unitSlug: "vmv1test",
+      unitDisplayName: "vmv1test",
+    });
+    const adityaLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      adityaCreated.seekerUniqueId,
+      {
+        allowPublicNotes: false,
+        selectedItems: {
+          detailKeys: [complexion.key, father.key, mother.key],
+          photoFileIds: [],
+        },
+      }
+    );
+    const adityaUrl = `https://vmv.yetvast.com${adityaLink.sharePath}`;
+
+    const expectedLine2 =
+      "1991-Dec-20 * Complexion: Fair * Father: Rajesh Gupta — Senior Physician * Mother: Kavita Gupta — Dentist";
+    expect(formatShareSecondaryLine(adityaMeta, adityaLink.selectedDetails)).toBe(
+      expectedLine2
+    );
+    expect(buildProfileShareText(adityaMeta, adityaLink.selectedDetails)).toBe(
+      `Aditya Gupta (vmv1test)\n${expectedLine2}`
+    );
+    expect(
+      buildProfileShareMessage(adityaMeta, adityaUrl, adityaLink.selectedDetails)
+    ).toBe(`Aditya Gupta (vmv1test)\n${expectedLine2}\n${adityaUrl}`);
+
+    // Open Graph metadata uses exact same 2-line asterisk format
+    const adityaOg = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: adityaCreated.seekerUniqueId,
+      shareToken: adityaLink.shareToken,
+    });
+    expect(adityaOg.title).toBe("Aditya Gupta (vmv1test)");
+    expect(adityaOg.description).toBe(expectedLine2);
+
+    // Only Father, Only Mother, Multiple family fields, and Empty values
+    expect(formatShareSecondaryLine(adityaMeta, [father])).toBe(
+      "1991-Dec-20 * Father: Rajesh Gupta — Senior Physician"
+    );
+    expect(formatShareSecondaryLine(adityaMeta, [mother])).toBe(
+      "1991-Dec-20 * Mother: Kavita Gupta — Dentist"
+    );
+    expect(
+      formatShareSecondaryLine(adityaMeta, [
+        father,
+        mother,
+        siblings,
+        { key: "family:empty", section: "family", label: "Uncle", value: "   " },
+      ])
+    ).toBe(
+      "1991-Dec-20 * Father: Rajesh Gupta — Senior Physician * Mother: Kavita Gupta — Dentist * Siblings: 1 Younger Brother (Architect)"
+    );
+
+    // Nested object family value & misclassified Father inside candidateDetails alongside non-empty familyDetails
+    const messyNormalized = normalizeBiodataSections({
+      fullName: "Edge Case",
+      candidateNames: ["Edge Case"],
+      personalInfo: { fullName: "Edge Case" },
+      candidateDetails: [
+        { id: "cd_f", label: "Father", value: "Suresh Rao — Engineer", sortOrder: 1 },
+        { id: "cd_h", label: "Height", value: "5 ft 10 in", sortOrder: 2 },
+      ],
+      familyDetails: [
+        { id: "fam_sib", label: "Siblings", value: "1 Sister", sortOrder: 1 },
+        {
+          id: "fam_mom",
+          label: "",
+          relation: "Mother",
+          value: { name: "Latha Rao", occupation: "Professor" } as unknown as string,
+          sortOrder: 2,
+        },
+        { id: "fam_blank", label: "Grandfather", value: "   ", sortOrder: 3 },
+      ],
+      employment: [],
+      education: [],
+      provenance: {},
+      rawExtractedText: "",
+    });
+    expect(messyNormalized.candidateDetails.map((d) => d.label)).toEqual(["Height"]);
+    expect(messyNormalized.familyDetails.map((f) => [f.label, f.value])).toEqual([
+      ["Siblings", "1 Sister"],
+      ["Father", "Suresh Rao — Engineer"],
+      ["Mother", "Latha Rao — Professor"],
+      ["Grandfather", ""],
+    ]);
+
+    // Legacy saved preferences ("candidate:father", "family:mother's name") still match Aditya Gupta!
+    const legacyPrefMatch = applySharePreferencesToProfile(adityaAuthorView.profile, {
+      selectedFields: ["candidate:father", "family:mother's name"],
+      selectedPhotoIds: [],
+      updatedAt: "2026-12-25T12:00:00.000Z",
+    });
+    expect(legacyPrefMatch?.details.map((d) => d.label)).toEqual(["Father", "Mother"]);
+
+    // Adding Education + Employment + Siblings via PATCH preserves exact same share URL!
+    const eduQual = catalog.sections
+      .find((s) => s.id === "education")!
+      .items.find((i) => i.label === "Qualification")!;
+    const empDesig = catalog.sections
+      .find((s) => s.id === "employment")!
+      .items.find((i) => i.label === "Designation")!;
+    const patchedMulti = await profileShareService.updateShareLinkContent(
+      authorCtx,
+      unitTest,
+      adityaCreated.seekerUniqueId,
+      adityaLink.shareId,
+      {
+        selectedItems: {
+          detailKeys: [
+            complexion.key,
+            empDesig.key,
+            eduQual.key,
+            father.key,
+            mother.key,
+            siblings.key,
+          ],
+          photoFileIds: [],
+        },
+      }
+    );
+    expect(patchedMulti.shareId).toBe(adityaLink.shareId);
+    expect(patchedMulti.selectedDetails).toHaveLength(6);
+    const patchedMsg = buildProfileShareMessage(
+      adityaMeta,
+      adityaUrl,
+      patchedMulti.selectedDetails
+    );
+    expect(patchedMsg).toBe(
+      [
+        "Aditya Gupta (vmv1test)",
+        "1991-Dec-20 * Complexion: Fair * Designation: Vice President - Corporate Finance * Qualification: MBA * Father: Rajesh Gupta — Senior Physician * Mother: Kavita Gupta — Dentist * Siblings: 1 Younger Brother (Architect)",
+        adityaUrl,
+      ].join("\n")
+    );
   });
 });

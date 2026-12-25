@@ -19,6 +19,7 @@ import {
   buildShareProfileUrl,
   copyShareTextToClipboard,
   formatSharePreviewTitle,
+  formatShareSecondaryLine,
   invokeNativeProfileShare,
   type ShareUnitContext,
 } from "@/lib/seeker/share";
@@ -109,10 +110,10 @@ function formatTimestampShort(iso: string): string {
  *    access mode and regenerates the sharing URL)
  *
  * Controls layout:
- * - Preview card: bold `Full Name (unit)`, smaller `YYYY-Mmm-DD`, every selected
- *   key-value pair on its own line (zero truncation), and inline horizontal row:
- *   `[ ☐ Add My Preferred Info ] [ Clear ]`
- * - Action bar: `[ Add Info Items ]` and grouped `[ ☐ Anyone Can Add Notes ] [ Revoke Link/s ]`
+ * - First row: `[ ☐ Anyone Can Add Notes ] [ Revoke Link/s ]`
+ * - Preview card: bold `Full Name (unit)` on Line 1, regular `DOB * Field1: Val1 * Field2: Val2`
+ *   on Line 2 (zero truncation)
+ * - Controls below preview: `[ ☐ Add My Preferred Info ] [ Add More (N) ] [ Clear ]`
  *   (`Always Add These Items If Available` lives exclusively inside Add Info Items footer.)
  */
 export function ShareProfileModal({
@@ -538,9 +539,15 @@ export function ShareProfileModal({
   ) => {
     setSelectItemsOpen(false);
     setCopied(false);
-    // Reset auto-added preferred tracking because user just explicitly confirmed selection.
-    preferredAddedDetailsRef.current = new Set();
-    preferredAddedPhotosRef.current = new Set();
+    // Preserve tracking for any preferred items that remain selected after Add More -> Apply
+    const nextDetailKeySet = new Set((nextSelection?.details || []).map((d) => d.key));
+    const nextPhotoIdSet = new Set(nextSelection?.photoFileIds || []);
+    preferredAddedDetailsRef.current = new Set(
+      Array.from(preferredAddedDetailsRef.current).filter((k) => nextDetailKeySet.has(k))
+    );
+    preferredAddedPhotosRef.current = new Set(
+      Array.from(preferredAddedPhotosRef.current).filter((id) => nextPhotoIdSet.has(id))
+    );
     setSelectedItems(nextSelection);
 
     if (generatedLink) {
@@ -832,125 +839,13 @@ export function ShareProfileModal({
 
           {/* Scrollable Body (scrollbar visually hidden) */}
           <div className={styles.scrollBody} data-testid={`${testId}-scroll-body`}>
-            {/* Preserved exact two-line preview + each selected item on its own new line */}
-            <div className={styles.previewCard} data-testid={`${testId}-metadata`}>
-              <div
-                className={styles.previewLinePrimary}
-                data-testid={`${testId}-title-line`}
-              >
-                {formatSharePreviewTitle(meta)}
-              </div>
-              <div
-                className={styles.previewLineSecondary}
-                data-testid={`${testId}-dob`}
-              >
-                {meta.birthDateDisplay}
-              </div>
-
-              {hasSelectedItems && (
-                <div
-                  className={styles.selectedPreviewBlock}
-                  data-testid={`${testId}-selected-items`}
-                >
-                  {selectedDetailItems.map((item) => (
-                    <div
-                      key={item.key}
-                      className={styles.selectedDetailLine}
-                      data-testid={`${testId}-selected-line`}
-                    >
-                      {`${item.label}: ${item.value}`}
-                    </div>
-                  ))}
-                  {selectedPhotoCount > 0 && (
-                    <div
-                      className={styles.selectedPhotoNote}
-                      data-testid={`${testId}-selected-photo-count`}
-                    >
-                      {selectedPhotoCount} photo{selectedPhotoCount === 1 ? "" : "s"} selected
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Preview controls row: [ Add My Preferred Info ] [ Clear ] */}
-              {allowPublicNotesOption && (
-                <div
-                  className={styles.previewControlsRow}
-                  data-testid={`${testId}-preview-controls-row`}
-                >
-                  <label
-                    className={styles.preferredCheckboxLabel}
-                    data-testid={`${testId}-add-preferred-label`}
-                  >
-                    <input
-                      type="checkbox"
-                      className={styles.checkboxInput}
-                      checked={isPreferredApplied}
-                      disabled={toggleBusy}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        void handleToggleAddPreferred(e.target.checked);
-                      }}
-                      data-testid={`${testId}-add-preferred-checkbox`}
-                    />
-                    <span>Add My Preferred Info</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    className={styles.inlineClearBtn}
-                    disabled={toggleBusy || !hasSelectedItems}
-                    onClick={handleClearSelectedItems}
-                    data-testid={`${testId}-clear-selected-btn`}
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {isPrivateProfile && !allowPublicNotes && !hasSelectedItems && (
-              <div
-                className={styles.privateNotice}
-                data-testid={`${testId}-private-notice`}
-              >
-                <Lock
-                  size={15}
-                  style={{ flexShrink: 0, marginTop: "2px" }}
-                  aria-hidden="true"
-                />
-                <span>
-                  Private profile: Only you can view this profile after signing in with
-                  your account. Sharing this normal link does not change its visibility.
-                </span>
-              </div>
-            )}
-
-            {/* Action row: Add Info Items + grouped [ Anyone Can Add Notes ] [ Revoke Link/s ] */}
+            {/* First row: [ Anyone Can Add Notes ] [ Revoke Link/s ] */}
             {allowPublicNotesOption && (
               <div className={styles.controlsSection}>
                 <div
                   className={styles.actionRow}
                   data-testid={`${testId}-action-row`}
                 >
-                  <button
-                    type="button"
-                    className={styles.addItemsBtn}
-                    disabled={toggleBusy}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectItemsOpen(true);
-                    }}
-                    data-testid={`${testId}-add-info-items-btn`}
-                  >
-                    <ListChecks size={14} aria-hidden="true" />
-                    <span>
-                      {selectedTotalCount > 0
-                        ? `Add Info Items (${selectedTotalCount})`
-                        : "Add Info Items"}
-                    </span>
-                  </button>
-
                   <div
                     className={styles.accessControlGroup}
                     data-testid={`${testId}-access-control-group`}
@@ -1005,6 +900,104 @@ export function ShareProfileModal({
                     {shareLinkError}
                   </p>
                 )}
+              </div>
+            )}
+
+            {/* Preview section: Line 1 bold Name (Unit); Line 2 regular DOB * selected details */}
+            <div className={styles.previewCard} data-testid={`${testId}-metadata`}>
+              <div
+                className={styles.previewLinePrimary}
+                data-testid={`${testId}-title-line`}
+              >
+                {formatSharePreviewTitle(meta)}
+              </div>
+              <div
+                className={styles.previewLineSecondary}
+                data-testid={`${testId}-dob`}
+              >
+                {formatShareSecondaryLine(meta, selectedDetailItems)}
+              </div>
+
+              {selectedPhotoCount > 0 && (
+                <div
+                  className={styles.selectedPhotoNote}
+                  data-testid={`${testId}-selected-photo-count`}
+                >
+                  {selectedPhotoCount} photo{selectedPhotoCount === 1 ? "" : "s"} selected
+                </div>
+              )}
+
+              {/* Controls below preview: [ Add My Preferred Info ] [ Add More ] [ Clear ] */}
+              {allowPublicNotesOption && (
+                <div
+                  className={styles.previewControlsRow}
+                  data-testid={`${testId}-preview-controls-row`}
+                >
+                  <label
+                    className={styles.preferredCheckboxLabel}
+                    data-testid={`${testId}-add-preferred-label`}
+                  >
+                    <input
+                      type="checkbox"
+                      className={styles.checkboxInput}
+                      checked={isPreferredApplied}
+                      disabled={toggleBusy}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        void handleToggleAddPreferred(e.target.checked);
+                      }}
+                      data-testid={`${testId}-add-preferred-checkbox`}
+                    />
+                    <span>Add My Preferred Info</span>
+                  </label>
+
+                  <div className={styles.previewControlsRight}>
+                    <button
+                      type="button"
+                      className={styles.addMoreBtn}
+                      disabled={toggleBusy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectItemsOpen(true);
+                      }}
+                      data-testid={`${testId}-add-more-btn`}
+                    >
+                      <ListChecks size={13} aria-hidden="true" />
+                      <span>
+                        {selectedTotalCount > 0
+                          ? `Add More (${selectedTotalCount})`
+                          : "Add More"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={styles.inlineClearBtn}
+                      disabled={toggleBusy || !hasSelectedItems}
+                      onClick={handleClearSelectedItems}
+                      data-testid={`${testId}-clear-selected-btn`}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {isPrivateProfile && !allowPublicNotes && !hasSelectedItems && (
+              <div
+                className={styles.privateNotice}
+                data-testid={`${testId}-private-notice`}
+              >
+                <Lock
+                  size={15}
+                  style={{ flexShrink: 0, marginTop: "2px" }}
+                  aria-hidden="true"
+                />
+                <span>
+                  Private profile: Only you can view this profile after signing in with
+                  your account. Sharing this normal link does not change its visibility.
+                </span>
               </div>
             )}
 

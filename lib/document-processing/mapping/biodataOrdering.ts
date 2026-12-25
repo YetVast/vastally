@@ -39,7 +39,61 @@ export function isContactDetailLabel(label: string): boolean {
 export function isFamilyDetailLabel(label: string): boolean {
   const trimmed = label.trim();
   if (!trimmed || isContactDetailLabel(trimmed)) return false;
+  if (/^mother\s*tongue$/i.test(trimmed)) return false;
   return FAMILY_LABEL_REGEX.test(trimmed);
+}
+
+/**
+ * Safely extracts a display label from a structured or legacy FamilyDetailEntry,
+ * falling back to `relation` when `label` is blank or missing.
+ */
+export function extractFamilyDetailLabel(entry: unknown): string {
+  if (!entry || typeof entry !== "object") return "";
+  const rec = entry as Record<string, unknown>;
+  const rawLabel = typeof rec.label === "string" ? rec.label.trim() : "";
+  if (rawLabel) return rawLabel;
+  const rawRelation = typeof rec.relation === "string" ? rec.relation.trim() : "";
+  return rawRelation;
+}
+
+/**
+ * Safely extracts a display value from a structured or nested FamilyDetailEntry
+ * (plain string `value`, nested object `{ name, occupation, details, description }`,
+ * or alternate top-level `name`/`occupation`/`details` properties). Never emits
+ * `"[object Object]"`.
+ */
+export function extractFamilyDetailValue(entry: unknown): string {
+  if (!entry || typeof entry !== "object") return "";
+  const rec = entry as Record<string, unknown>;
+
+  const joinParts = (parts: unknown[]): string =>
+    parts
+      .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      .map((p) => p.trim())
+      .join(" — ");
+
+  if (typeof rec.value === "string") {
+    return rec.value.trim();
+  }
+  if (rec.value && typeof rec.value === "object" && !Array.isArray(rec.value)) {
+    const nested = rec.value as Record<string, unknown>;
+    const joined = joinParts([
+      nested.name,
+      nested.occupation ?? nested.profession,
+      nested.details ?? nested.description,
+    ]);
+    if (joined) return joined;
+    const fallbackVals = Object.values(nested).filter(
+      (v): v is string => typeof v === "string" && v.trim().length > 0
+    );
+    return fallbackVals.map((v) => v.trim()).join(" — ");
+  }
+
+  return joinParts([
+    rec.name,
+    rec.occupation ?? rec.profession,
+    rec.details ?? rec.description,
+  ]);
 }
 
 /**
@@ -201,45 +255,54 @@ export function normalizeBiodataSections(biodata: StructuredBiodata): Normalized
       (f, idx) => ({
         ...f,
         id: (f.id || "").trim() || `fam-${idx + 1}`,
-        label: (f.label || f.relation || "").trim(),
-        value: typeof f.value === "string" ? f.value : String(f.value ?? ""),
+        label: extractFamilyDetailLabel(f),
+        value: extractFamilyDetailValue(f),
       })
     );
 
-    // If familyDetails is absent or empty, cleanly partition Father/Mother/family entries
-    // out of candidateDetails without duplicating or losing them.
-    if (biodata.familyDetails === undefined || normalizedFamilyInput.length === 0) {
-      const remainingCandidate: BiodataDetailEntry[] = [];
-      const extractedFamily: FamilyDetailEntry[] = [];
-      for (const entry of sortByDisplayOrder(biodata.candidateDetails || [])) {
-        if (isFamilyDetailLabel(entry.label)) {
+    // Always migrate any Father/Mother/family entries sitting inside candidateDetails
+    // into familyDetails (deduped by id or normalized label+value) so no family field
+    // is ever misclassified or omitted even if familyDetails already had other rows.
+    const seenFamKeys = new Set(
+      normalizedFamilyInput.map(
+        (f) => `${f.label.toLowerCase()}::${f.value.toLowerCase()}`
+      )
+    );
+    const seenFamIds = new Set(normalizedFamilyInput.map((f) => f.id));
+    const remainingCandidate: BiodataDetailEntry[] = [];
+    const extractedFamily: FamilyDetailEntry[] = [];
+
+    for (const entry of sortByDisplayOrder(biodata.candidateDetails || [])) {
+      if (isFamilyDetailLabel(entry.label)) {
+        const cleanLabel = entry.label.trim();
+        const cleanValue = extractFamilyDetailValue(entry);
+        const dupKey = `${cleanLabel.toLowerCase()}::${cleanValue.toLowerCase()}`;
+        if (!seenFamIds.has(entry.id) && !seenFamKeys.has(dupKey)) {
+          seenFamIds.add(entry.id);
+          seenFamKeys.add(dupKey);
           extractedFamily.push({
             id: entry.id,
-            label: entry.label,
-            value: entry.value,
+            label: cleanLabel,
+            value: cleanValue,
             sourceOrder: entry.sourceOrder,
             sortOrder: entry.sortOrder,
           });
-        } else {
-          remainingCandidate.push(entry);
         }
-      }
-      if (extractedFamily.length > 0) {
-        return {
-          candidateDetails: reindexSortOrder(remainingCandidate),
-          employment,
-          education,
-          familyDetails: reindexSortOrder(extractedFamily),
-          contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
-        };
+      } else {
+        remainingCandidate.push(entry);
       }
     }
 
+    const mergedFamily =
+      extractedFamily.length > 0
+        ? sortByDisplayOrder([...normalizedFamilyInput, ...extractedFamily])
+        : sortByDisplayOrder(normalizedFamilyInput);
+
     return {
-      candidateDetails: reindexSortOrder(sortByDisplayOrder(biodata.candidateDetails || [])),
+      candidateDetails: reindexSortOrder(remainingCandidate),
       employment,
       education,
-      familyDetails: reindexSortOrder(sortByDisplayOrder(normalizedFamilyInput)),
+      familyDetails: reindexSortOrder(mergedFamily),
       contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
     };
   }

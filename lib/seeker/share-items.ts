@@ -1,3 +1,7 @@
+import {
+  extractFamilyDetailLabel,
+  extractFamilyDetailValue,
+} from "@/lib/document-processing/mapping/biodataOrdering";
 import type { EducationEntry, EmploymentEntry } from "@/types/biodata";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type {
@@ -147,12 +151,8 @@ export function extractSelectableShareItems(
 
   const familyItems: ShareSelectedDetailItem[] = (profile.familyDetails || [])
     .map((f, idx) => {
-      const relationFallback =
-        "relation" in f && typeof (f as { relation?: unknown }).relation === "string"
-          ? ((f as { relation?: string }).relation || "")
-          : "";
-      const label = (f.label || relationFallback).trim();
-      const value = (typeof f.value === "string" ? f.value : String(f.value ?? "")).trim();
+      const label = extractFamilyDetailLabel(f);
+      const value = extractFamilyDetailValue(f);
       const safeId = (f.id || "").trim() || `idx-${idx + 1}`;
       return {
         key: `family:${safeId}`,
@@ -399,19 +399,53 @@ function toPortableFieldKey(item: ShareSelectedDetailItem): string {
     if (
       normalizedLabel === "father" ||
       normalizedLabel === "father's name" ||
-      normalizedLabel === "father name"
+      normalizedLabel === "father name" ||
+      normalizedLabel === "father details" ||
+      normalizedLabel === "father info"
     ) {
       return "family:father";
     }
     if (
       normalizedLabel === "mother" ||
       normalizedLabel === "mother's name" ||
-      normalizedLabel === "mother name"
+      normalizedLabel === "mother name" ||
+      normalizedLabel === "mother details" ||
+      normalizedLabel === "mother info"
     ) {
       return "family:mother";
     }
   }
   return `${item.section}:${normalizedLabel}`;
+}
+
+function matchesPreferredField(
+  item: ShareSelectedDetailItem,
+  preferredFields: Set<string>
+): boolean {
+  const portable = toPortableFieldKey(item);
+  if (preferredFields.has(portable)) return true;
+  // Support legacy saved preferences stored before family partitioning or without section prefix
+  const bareLabel = item.label.trim().toLowerCase();
+  if (preferredFields.has(bareLabel)) return true;
+  if (portable === "family:father") {
+    return (
+      preferredFields.has("candidate:father") ||
+      preferredFields.has("candidate:father's name") ||
+      preferredFields.has("candidate:father name") ||
+      preferredFields.has("family:father's name") ||
+      preferredFields.has("family:father name")
+    );
+  }
+  if (portable === "family:mother") {
+    return (
+      preferredFields.has("candidate:mother") ||
+      preferredFields.has("candidate:mother's name") ||
+      preferredFields.has("candidate:mother name") ||
+      preferredFields.has("family:mother's name") ||
+      preferredFields.has("family:mother name")
+    );
+  }
+  return false;
 }
 
 export function toPortableSharePreferences(
@@ -455,7 +489,7 @@ export function applySharePreferencesToProfile(
   const matchedDetails: ShareSelectedDetailItem[] = [];
   for (const section of catalog.sections) {
     for (const item of section.items) {
-      if (item.value.trim() && preferredFields.has(toPortableFieldKey(item))) {
+      if (item.value.trim() && matchesPreferredField(item, preferredFields)) {
         matchedDetails.push(item);
       }
     }

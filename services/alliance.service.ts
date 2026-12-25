@@ -12,7 +12,11 @@ import {
   projectSharedEvents,
   toAllianceViewerDto,
 } from "@/lib/db/alliance-helpers";
-import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import {
+  extractFamilyDetailLabel,
+  extractFamilyDetailValue,
+  normalizeBiodataSections,
+} from "@/lib/document-processing/mapping/biodataOrdering";
 import {
   fetchGitHubFileContent,
   isPathWithinSeekerFolder,
@@ -159,8 +163,8 @@ export function toCandidateProfileCardDto(
   const familyDetails = sections.familyDetails
     .map((f, idx) => ({
       id: (f.id || "").trim() || `fam-${idx + 1}`,
-      label: (f.label || f.relation || "").trim(),
-      value: (typeof f.value === "string" ? f.value : String(f.value ?? "")).trim(),
+      label: extractFamilyDetailLabel(f),
+      value: extractFamilyDetailValue(f),
     }))
     .filter((f) => f.label && f.value);
 
