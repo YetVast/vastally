@@ -440,3 +440,51 @@ export async function handleAllianceCommentByIdDelete(
     return NextResponse.json(payload, { status });
   }
 }
+
+export async function handleSharedProfileNotePost(
+  request: NextRequest,
+  unitSlug: string | null,
+  profileId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  try {
+    assertProtectedMutation(
+      request,
+      resolved.ctx.user,
+      "seeker-alliance-comment",
+      typeof body?.csrfToken === "string" ? body.csrfToken : null
+    );
+
+    const spoofed = detectSpoofedIdentityField(body);
+    if (spoofed) {
+      return NextResponse.json(
+        {
+          error: `Client-supplied identity field "${spoofed}" is not permitted.`,
+          code: "FORBIDDEN_IDENTITY_OVERRIDE",
+        },
+        { status: 400 }
+      );
+    }
+
+    const message = typeof body?.message === "string" ? body.message : "";
+    const result = await allianceService.addPrivateNoteForProfile(
+      resolved.ctx,
+      resolved.unit,
+      profileId,
+      message
+    );
+    return NextResponse.json(result, { status: 201 });
+  } catch (error) {
+    const { status, body: payload } = getErrorPayload(error);
+    return NextResponse.json(payload, { status });
+  }
+}

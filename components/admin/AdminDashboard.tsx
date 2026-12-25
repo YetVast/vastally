@@ -492,8 +492,9 @@ export function AdminDashboard({
                     type="button"
                     className={styles.filterResetBtn}
                     onClick={handleResetFilters}
+                    data-testid="admin-filter-show-all-btn"
                   >
-                    Reset
+                    Show All
                   </button>
                   <button type="submit" className={styles.filterApplyBtn}>
                     Apply Filter
@@ -505,34 +506,10 @@ export function AdminDashboard({
         )}
 
         <div
-          className={`${styles.toolbarRight} ${
-            searchExpanded ? styles.toolbarRightExpanded : ""
+          className={`${styles.searchCenterSlot} ${
+            searchExpanded ? styles.searchCenterSlotExpanded : ""
           }`}
         >
-          {!searchExpanded && (
-            <>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                title="Refresh profiles"
-                aria-label="Refresh profiles"
-                disabled={loading}
-                onClick={() => fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true })}
-              >
-                <RefreshCw size={15} aria-hidden="true" />
-              </button>
-              {testDataEnabled && (
-                <Link
-                  href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=profiles`}
-                  className={styles.iconBtn}
-                >
-                  <FlaskConical size={14} aria-hidden="true" />
-                  Test Data
-                </Link>
-              )}
-            </>
-          )}
-
           <TabSearchBar
             inline={!searchExpanded}
             activeQuery={searchQuery}
@@ -555,6 +532,30 @@ export function AdminDashboard({
             testIdPrefix="admin-tab-search"
           />
         </div>
+
+        {!searchExpanded && (
+          <div className={styles.toolbarRight}>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              title="Refresh profiles"
+              aria-label="Refresh profiles"
+              disabled={loading}
+              onClick={() => fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true })}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+            </button>
+            {testDataEnabled && (
+              <Link
+                href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=profiles`}
+                className={styles.iconBtn}
+              >
+                <FlaskConical size={14} aria-hidden="true" />
+                Test Data
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
       {error && (

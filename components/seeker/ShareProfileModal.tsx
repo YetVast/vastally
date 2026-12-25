@@ -4,8 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Lock, Share2, X } from "lucide-react";
 import { useNotification } from "@/components/ui/NotificationToast";
 import {
+  buildProfileShareMessage,
   buildProfileShareMetadata,
   buildShareProfileUrl,
+  copyShareTextToClipboard,
+  invokeNativeProfileShare,
   type ShareUnitContext,
 } from "@/lib/seeker/share";
 import type { CandidateProfileCardDto } from "@/types/alliance";
@@ -20,9 +23,9 @@ interface ShareProfileModalProps {
 }
 
 /**
- * Shared application modal for copying a profile's dedicated shareable URL.
- * Displays strictly Profile Name, DOB (YYYY-MMM), Unit Name, and the shareable link.
- * Never uses browser alerts; reports copy confirmation via NotificationToast.
+ * Shared application modal for sharing a profile's Vivaha Maha Vedika message and direct URL.
+ * Supports native Web Share API (letting users pick WhatsApp, Telegram, SMS, etc.) and
+ * clipboard-copy fallback. Never auto-opens WhatsApp and never uses browser alerts.
  */
 export function ShareProfileModal({
   open,
@@ -35,6 +38,7 @@ export function ShareProfileModal({
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const messageRef = useRef<HTMLTextAreaElement | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -76,65 +80,70 @@ export function ShareProfileModal({
     return buildShareProfileUrl(unit.unitSlug, profile.profileId, origin);
   }, [profile, unit, origin]);
 
+  const shareMessage = useMemo(() => {
+    if (!meta || !shareUrl) return "";
+    return buildProfileShareMessage(meta, shareUrl);
+  }, [meta, shareUrl]);
+
   if (!open || !profile || !unit || !meta) return null;
 
   const isPrivateProfile = Boolean(
     profile.isPrivateProfile || profile.status === "PRIVATE" || profile.visibility === "PRIVATE"
   );
 
+  const canNativeShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  const markCopiedAndNotify = (text: string) => {
+    setCopied(true);
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => setCopied(false), 3000);
+    notify({ type: "success", message: text });
+  };
+
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    let success = false;
-    try {
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.clipboard &&
-        typeof navigator.clipboard.writeText === "function"
-      ) {
-        await navigator.clipboard.writeText(shareUrl);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-
-    if (!success && typeof document !== "undefined") {
-      try {
-        const el = inputRef.current;
-        if (el) {
-          el.focus();
-          el.select();
-          el.setSelectionRange(0, shareUrl.length);
-          success = document.execCommand("copy");
-        } else {
-          const temp = document.createElement("textarea");
-          temp.value = shareUrl;
-          temp.setAttribute("readonly", "");
-          temp.style.position = "fixed";
-          temp.style.opacity = "0";
-          document.body.appendChild(temp);
-          temp.select();
-          success = document.execCommand("copy");
-          document.body.removeChild(temp);
-        }
-      } catch {
-        success = false;
-      }
-    }
-
-    if (success) {
-      setCopied(true);
-      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = setTimeout(() => setCopied(false), 3000);
-      notify({
-        type: "success",
-        message: `Share link copied for ${meta.profileName}.`,
-      });
+    const ok = await copyShareTextToClipboard(shareMessage, messageRef.current || inputRef.current);
+    if (ok) {
+      markCopiedAndNotify(`Profile share message and link copied for ${meta.profileName}.`);
     } else {
-      inputRef.current?.select();
+      messageRef.current?.select();
       notify({
         type: "warning",
-        message: "Could not copy automatically. Please copy the highlighted link manually.",
+        message: "Could not copy automatically. Please copy the highlighted text manually.",
+      });
+    }
+  };
+
+  const handleNativeShare = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const copyPromise = copyShareTextToClipboard(shareMessage);
+    const outcome = await invokeNativeProfileShare(meta, shareUrl);
+    const copiedOk = await copyPromise;
+
+    if (outcome === "shared") {
+      notify({
+        type: "success",
+        message: copiedOk
+          ? `Shared ${meta.profileName} and copied link to clipboard.`
+          : `Shared ${meta.profileName}.`,
+      });
+      return;
+    }
+
+    if (outcome === "cancelled") {
+      return;
+    }
+
+    // Native share unavailable or failed — clipboard-copy fallback
+    if (copiedOk) {
+      markCopiedAndNotify(
+        `Native sharing is unavailable on this device. Share message and link copied for ${meta.profileName}.`
+      );
+    } else {
+      notify({
+        type: "warning",
+        message: "Native sharing is unavailable. Please copy the share details manually.",
       });
     }
   };
@@ -181,6 +190,12 @@ export function ShareProfileModal({
             </span>
           </div>
           <div className={styles.metaRow}>
+            <span className={styles.metaLabel}>Profile Type</span>
+            <span className={styles.metaValue} data-testid={`${testId}-type`}>
+              {meta.candidateIdentity}
+            </span>
+          </div>
+          <div className={styles.metaRow}>
             <span className={styles.metaLabel}>Date of Birth</span>
             <span className={styles.metaValue} data-testid={`${testId}-dob`}>
               {meta.birthYearMonth}
@@ -199,10 +214,26 @@ export function ShareProfileModal({
             <Lock size={15} style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden="true" />
             <span>
               Private profile: Only you can view this profile after signing in with your
-              Yet Vast account. Sharing this link does not change its visibility.
+              account. Sharing this link does not change its visibility.
             </span>
           </div>
         )}
+
+        <div className={styles.urlFieldGroup}>
+          <label htmlFor={`${testId}-message-input`} className={styles.urlLabel}>
+            Share Message (Vivaha Maha Vedika)
+          </label>
+          <textarea
+            ref={messageRef}
+            id={`${testId}-message-input`}
+            readOnly
+            rows={5}
+            className={styles.messagePreview}
+            value={shareMessage}
+            onFocus={(e) => e.currentTarget.select()}
+            data-testid={`${testId}-message-input`}
+          />
+        </div>
 
         <div className={styles.urlFieldGroup}>
           <label htmlFor={`${testId}-url-input`} className={styles.urlLabel}>
@@ -250,6 +281,17 @@ export function ShareProfileModal({
               </>
             )}
           </button>
+          {canNativeShare && (
+            <button
+              type="button"
+              className={styles.nativeShareBtn}
+              onClick={handleNativeShare}
+              data-testid={`${testId}-native-share-btn`}
+            >
+              <Share2 size={15} aria-hidden="true" />
+              <span>Share</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -378,9 +378,14 @@
 }
 
 .photosRowModalEmpty {
-  min-height: 140px;
-  height: auto;
-  padding: 1.5rem 1rem;
+  /* ~10% of the fixed 85dvh modal height so profile details get remaining space */
+  height: 8.5dvh;
+  min-height: 56px;
+  max-height: 92px;
+  padding: 0.35rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .carouselCard,
@@ -543,17 +548,18 @@
 
 .photoEmptyStateCenteredModal {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   text-align: center;
   gap: 0.45rem;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 500;
   color: var(--muted-foreground);
   width: 100%;
-  min-height: 140px;
-  padding: 1.25rem 1rem;
+  height: 100%;
+  min-height: 44px;
+  padding: 0.25rem 0.75rem;
 }
 
 /* ROW 3 — OPTIONS ROW (Notes permanently pinned at extreme right across desktop & mobile) */

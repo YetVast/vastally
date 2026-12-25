@@ -9,11 +9,17 @@ import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance"
 import styles from "./AllianceActivityPanel.module.css";
 
 interface AllianceNoteComposerProps {
-  allianceId: string;
+  allianceId?: string | null;
+  targetProfileId?: string;
   apiBasePath: string;
   commentCsrfToken: string;
   currentPrivateEntries: AllianceTimelineEntry[];
   onCommentsUpdated?: (allianceId: string, nextPrivateEntries: AllianceTimelineEntry[]) => void;
+  onAllianceUpdated?: (
+    alliance: AllianceViewerDto,
+    nextPrivateEntries: AllianceTimelineEntry[],
+    autoSaved: boolean
+  ) => void;
   onNoteAdded?: () => void;
   variant?: "inline" | "sticky-footer";
 }
@@ -22,13 +28,17 @@ interface AllianceNoteComposerProps {
  * Reusable author-private note composer.
  * Mounted inside the static Profile View modal footer whenever Private Notes is enabled
  * so the input + Send button remain permanently visible above the mobile keyboard and safe area.
+ *
+ * Automatically saves the profile for the authenticated user on submit when not already saved.
  */
 export function AllianceNoteComposer({
   allianceId,
+  targetProfileId,
   apiBasePath,
   commentCsrfToken,
   currentPrivateEntries,
   onCommentsUpdated,
+  onAllianceUpdated,
   onNoteAdded,
   variant = "inline",
 }: AllianceNoteComposerProps) {
@@ -42,26 +52,30 @@ export function AllianceNoteComposer({
     e.preventDefault();
     const trimmed = message.trim();
     if (!trimmed || isSubmitting) return;
+    if (!allianceId && !targetProfileId) {
+      setError("Unable to determine target profile for this note.");
+      return;
+    }
     setIsSubmitting(true);
     setError("");
+    const endpoint = allianceId
+      ? `${apiBasePath}/alliances/${encodeURIComponent(allianceId)}/comments`
+      : `${apiBasePath}/profiles/${encodeURIComponent(targetProfileId!)}/notes`;
     try {
       await runWithLoading(
         "Saving private note...",
         async () => {
-          const res = await fetch(
-            `${apiBasePath}/alliances/${encodeURIComponent(allianceId)}/comments`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-csrf-token": commentCsrfToken,
-              },
-              body: JSON.stringify({
-                message: trimmed,
-                csrfToken: commentCsrfToken,
-              }),
-            }
-          );
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-csrf-token": commentCsrfToken,
+            },
+            body: JSON.stringify({
+              message: trimmed,
+              csrfToken: commentCsrfToken,
+            }),
+          });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             throw new Error(data?.error || "Unable to save private comment.");
@@ -69,14 +83,29 @@ export function AllianceNoteComposer({
           const nextComments: AllianceTimelineEntry[] = Array.isArray(data.comments)
             ? data.comments
             : [...currentPrivateEntries, data.comment];
-          onCommentsUpdated?.(allianceId, nextComments);
+          const resolvedAllianceId =
+            (typeof data.allianceId === "string" && data.allianceId) ||
+            data.alliance?.allianceId ||
+            allianceId ||
+            "";
+          const autoSaved = Boolean(data.autoSaved);
+          if (data.alliance && onAllianceUpdated) {
+            onAllianceUpdated(data.alliance as AllianceViewerDto, nextComments, autoSaved);
+          } else if (resolvedAllianceId) {
+            onCommentsUpdated?.(resolvedAllianceId, nextComments);
+          }
           setMessage("");
           onNoteAdded?.();
-          notify({ type: "success", message: "Private note added." });
+          notify({
+            type: "success",
+            message: autoSaved
+              ? "Private note saved and profile added to your Saved Profiles."
+              : "Private note added.",
+          });
         },
         {
           errorTitle: "Unable to Save Note",
-          key: `note-add-${allianceId}`,
+          key: `note-add-${allianceId || targetProfileId}`,
         }
       );
     } catch (err) {

@@ -18,7 +18,15 @@ import {
   X,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
-import type { ShareUnitContext } from "@/lib/seeker/share";
+import { useNotification } from "@/components/ui/NotificationToast";
+import {
+  buildProfileShareMessage,
+  buildProfileShareMetadata,
+  buildShareProfileUrl,
+  copyShareTextToClipboard,
+  invokeNativeProfileShare,
+  type ShareUnitContext,
+} from "@/lib/seeker/share";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import type { CandidateProfileCardDto } from "@/types/alliance";
@@ -164,10 +172,14 @@ export function SeekerProfileView({
   showLinkageBadge = false,
   testId,
 }: SeekerProfileViewProps) {
+  const { notify } = useNotification();
+  const isModal = variant === "modal";
+  const hasPhotos = profile.photos.length > 0;
+
   const [identityExpanded, setIdentityExpanded] = useState(
     !collapsedToIdentity || defaultIdentityExpanded
   );
-  const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
+  const [moreDetailsOpen, setMoreDetailsOpen] = useState(isModal && !hasPhotos);
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
   const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -193,7 +205,6 @@ export function SeekerProfileView({
     }
   }, [forceNotesOpen]);
 
-  const hasPhotos = profile.photos.length > 0;
   const safePhotoIndex = hasPhotos ? Math.min(photoIndex, profile.photos.length - 1) : 0;
   const currentPhoto = hasPhotos ? profile.photos[safePhotoIndex]! : null;
   const hasMultiplePhotos = profile.photos.length > 1;
@@ -208,10 +219,11 @@ export function SeekerProfileView({
     setPhotoIndex(0);
     setFullscreenOpen(false);
     setShareModalOpen(false);
+    setMoreDetailsOpen(isModal && !hasPhotos);
     setLoadedPhotoIds({});
     setFailedPhotoIds({});
     setRetryCounters({});
-  }, [profile.profileId]);
+  }, [profile.profileId, isModal, hasPhotos]);
 
   useEffect(() => {
     if (!currentPhoto) return;
@@ -242,7 +254,6 @@ export function SeekerProfileView({
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [fullscreenOpen, hasMultiplePhotos, profile.photos.length]);
 
-  const isModal = variant === "modal";
   const showFullCard = !titleOnly && (isModal || !collapsedToIdentity || identityExpanded);
   const showShare =
     showShareOption !== undefined
@@ -253,9 +264,45 @@ export function SeekerProfileView({
     e.stopPropagation();
     if (onShareClick) {
       onShareClick(profile);
-    } else if (shareUnit) {
-      setShareModalOpen(true);
+      return;
     }
+    if (!shareUnit) return;
+
+    // 1. Open Share Profile popup immediately
+    setShareModalOpen(true);
+
+    // 2. Generate Vivaha Maha Vedika message + direct profile URL
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "";
+    const meta = buildProfileShareMetadata(profile, shareUnit);
+    const url = buildShareProfileUrl(shareUnit.unitSlug, profile.profileId, origin);
+    const message = buildProfileShareMessage(meta, url);
+
+    // 3. Copy generated message/link to clipboard (fire immediately without blocking user gesture)
+    const copyPromise = copyShareTextToClipboard(message);
+
+    // 4-6. Invoke native Web Share API synchronously within click gesture; fall back to clipboard toast
+    void (async () => {
+      const outcome = await invokeNativeProfileShare(meta, url);
+      const copiedOk = await copyPromise;
+      if (outcome === "shared") {
+        notify({
+          type: "success",
+          message: copiedOk
+            ? `Shared ${meta.profileName} and copied link to clipboard.`
+            : `Shared ${meta.profileName}.`,
+        });
+      } else if (outcome === "unavailable" || outcome === "failed") {
+        if (copiedOk) {
+          notify({
+            type: "success",
+            message: `Share message and link copied for ${meta.profileName}.`,
+          });
+        }
+      }
+    })();
   };
 
   const renderShareButton = () => {

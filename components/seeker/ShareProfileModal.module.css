@@ -144,9 +144,26 @@
   outline: none;
 }
 
-.urlInput:focus {
+.urlInput:focus,
+.messagePreview:focus {
   border-color: var(--ring);
   box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.16);
+}
+
+.messagePreview {
+  width: 100%;
+  min-height: 98px;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--input);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  resize: none;
+  box-sizing: border-box;
+  outline: none;
 }
 
 .actions {
@@ -159,7 +176,8 @@
 }
 
 .closeBtn,
-.copyBtn {
+.copyBtn,
+.nativeShareBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -172,6 +190,16 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.nativeShareBtn {
+  border: 1px solid var(--brand-border);
+  background-color: var(--secondary);
+  color: var(--primary);
+}
+
+.nativeShareBtn:hover {
+  border-color: var(--primary);
 }
 
 .closeBtn {

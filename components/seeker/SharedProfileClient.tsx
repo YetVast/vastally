@@ -135,13 +135,23 @@ export function SharedProfileClient({
     );
   };
 
+  const handleAllianceUpdated = (
+    nextAlliance: AllianceViewerDto,
+    nextPrivateEntries: AllianceTimelineEntry[]
+  ) => {
+    setAlliance({
+      ...nextAlliance,
+      myPrivateEntries: nextPrivateEntries,
+    });
+  };
+
   return (
     <div className={styles.pageContainer} data-testid="shared-profile-page">
       <ProfileViewModal
         profile={profile}
         viewerRole={viewerRole}
         showContactOption={viewerRole === "SEEKER"}
-        showNotesSection={Boolean(alliance)}
+        showNotesSection={true}
         showStatusBadge={true}
         showLinkageBadge={!isPrivateProfile && viewerRole === "SEEKER" && !canEdit}
         shareUnit={shareUnit}
@@ -182,17 +192,17 @@ export function SharedProfileClient({
           ) : undefined
         }
         notesFooter={
-          alliance ? (
-            <AllianceNoteComposer
-              allianceId={alliance.allianceId}
-              apiBasePath={apiBasePath}
-              commentCsrfToken={commentCsrfToken}
-              currentPrivateEntries={alliance.myPrivateEntries}
-              onCommentsUpdated={handleCommentsUpdated}
-              onNoteAdded={() => setNoteAddedTick((n) => n + 1)}
-              variant="sticky-footer"
-            />
-          ) : undefined
+          <AllianceNoteComposer
+            allianceId={alliance?.allianceId ?? null}
+            targetProfileId={profile.profileId}
+            apiBasePath={apiBasePath}
+            commentCsrfToken={commentCsrfToken}
+            currentPrivateEntries={alliance?.myPrivateEntries ?? []}
+            onCommentsUpdated={handleCommentsUpdated}
+            onAllianceUpdated={handleAllianceUpdated}
+            onNoteAdded={() => setNoteAddedTick((n) => n + 1)}
+            variant="sticky-footer"
+          />
         }
       />
 

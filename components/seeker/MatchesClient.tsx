@@ -580,12 +580,12 @@ export function MatchesClient({
     setDraftEntryTypeFilter("all");
     setLinkageFilter("all");
     setDraftLinkageFilter("all");
-    const ok = await fetchMatches(
+    setFilterDropdownOpen(false);
+    await fetchMatches(
       activeTab,
       { mode: "all" },
-      { entryType: "all", linkage: "all", message: "Resetting filters..." }
+      { entryType: "all", linkage: "all", message: "Loading all profiles..." }
     );
-    if (ok) setFilterDropdownOpen(false);
   };
 
   const openProfileViewForItem = (item: MatchListItemDto, expandContact = false) => {
@@ -826,8 +826,7 @@ export function MatchesClient({
     isCustomRangeActive ||
     ((activeTab === "saved" || activeTab === "hidden") && entryTypeFilter !== "all") ||
     (activeTab === "contacted" && linkageFilter !== "all");
-  const activeFilterLabel =
-    activeFilterParts.length > 0 ? activeFilterParts.join(" · ") : "Show All";
+  const activeFilterLabel = activeFilterParts.join(" · ");
 
   /**
    * Renders contextual actions WITHOUT ever showing "No contact info available"
@@ -1278,7 +1277,7 @@ export function MatchesClient({
           </nav>
         )}
 
-        {/* Single horizontal Filter + Search controls row across ALL 6 tabs.
+        {/* Single responsive Filter + centered Search controls row across ALL 6 tabs.
             When Search expands, Filter and every other control in this row hide. */}
         <div
           className={`${styles.listingToolbar} ${
@@ -1327,9 +1326,11 @@ export function MatchesClient({
                 </button>
               )}
 
-              <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
-                {activeFilterLabel}
-              </span>
+              {activeFilterLabel && (
+                <span className={styles.activeFilterSummary} data-testid="active-filter-summary">
+                  {activeFilterLabel}
+                </span>
+              )}
 
               {filterDropdownOpen && (
                 <form
@@ -1470,7 +1471,7 @@ export function MatchesClient({
                       onClick={handleShowAllFilter}
                       data-testid="filter-show-all-btn"
                     >
-                      Reset
+                      Show All
                     </button>
                     <button
                       type="submit"
@@ -1487,21 +1488,10 @@ export function MatchesClient({
           )}
 
           <div
-            className={`${styles.toolbarRightActions} ${
-              searchExpanded ? styles.toolbarRightActionsExpanded : ""
+            className={`${styles.searchCenterSlot} ${
+              searchExpanded ? styles.searchCenterSlotExpanded : ""
             }`}
           >
-            {!searchExpanded && activeTab === "saved" && (
-              <Link
-                href={privateProfileHref}
-                className={styles.addPrivateProfileBtn}
-                data-testid="add-private-profile-btn"
-              >
-                <Plus size={15} aria-hidden="true" />
-                Add Private Profile
-              </Link>
-            )}
-
             <TabSearchBar
               inline={!searchExpanded}
               activeQuery={searchQuery}
@@ -1526,6 +1516,21 @@ export function MatchesClient({
               testIdPrefix={`tab-search-${activeTab}`}
             />
           </div>
+
+          {!searchExpanded && (
+            <div className={styles.toolbarRightActions}>
+              {activeTab === "saved" && (
+                <Link
+                  href={privateProfileHref}
+                  className={styles.addPrivateProfileBtn}
+                  data-testid="add-private-profile-btn"
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  Add Private Profile
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1657,13 +1662,37 @@ export function MatchesClient({
           ) : undefined
         }
         notesFooter={
-          modalItemSnapshot?.alliance ? (
+          modalItemSnapshot ? (
             <AllianceNoteComposer
-              allianceId={modalItemSnapshot.alliance.allianceId}
+              allianceId={modalItemSnapshot.alliance?.allianceId ?? null}
+              targetProfileId={modalItemSnapshot.profile.profileId}
               apiBasePath={apiBasePath}
               commentCsrfToken={commentCsrfToken}
-              currentPrivateEntries={modalItemSnapshot.alliance.myPrivateEntries}
+              currentPrivateEntries={modalItemSnapshot.alliance?.myPrivateEntries ?? []}
               onCommentsUpdated={handleCommentsUpdated}
+              onAllianceUpdated={(nextAlliance, nextEntries, autoSaved) => {
+                setModalItemSnapshot((prev) =>
+                  prev && prev.profile.profileId === modalItemSnapshot.profile.profileId
+                    ? {
+                        ...prev,
+                        alliance: { ...nextAlliance, myPrivateEntries: nextEntries },
+                      }
+                    : prev
+                );
+                setItems((prev) =>
+                  prev.map((it) =>
+                    it.profile.profileId === modalItemSnapshot.profile.profileId
+                      ? {
+                          ...it,
+                          alliance: { ...nextAlliance, myPrivateEntries: nextEntries },
+                        }
+                      : it
+                  )
+                );
+                if (autoSaved) {
+                  void fetchMatches(activeTab, appliedFilter, { silentOverlay: true });
+                }
+              }}
               onNoteAdded={() => setNoteAddedTick((n) => n + 1)}
               variant="sticky-footer"
             />

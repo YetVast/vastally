@@ -19,6 +19,7 @@ import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
 import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
+import { SharedProfileAuthRedirect } from "@/components/seeker/SharedProfileAuthRedirect";
 import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
@@ -1578,12 +1579,18 @@ export async function buildSharedProfilePageMetadata(options: {
 }): Promise<Metadata> {
   const generic: Metadata = {
     title: "Shared Profile — Vivaha Maha Vedika",
-    description: "Sign in to view this profile.",
+    description: "Sign in to view this profile on Vivaha Maha Vedika.",
     robots: { index: false, follow: false, nocache: true },
     openGraph: {
       title: "Shared Profile — Vivaha Maha Vedika",
-      description: "Sign in to view this profile.",
+      description: "Sign in to view this profile on Vivaha Maha Vedika.",
+      siteName: "Vivaha Maha Vedika",
       type: "website",
+    },
+    twitter: {
+      card: "summary",
+      title: "Shared Profile — Vivaha Maha Vedika",
+      description: "Sign in to view this profile on Vivaha Maha Vedika.",
     },
   };
 
@@ -1597,7 +1604,7 @@ export async function buildSharedProfilePageMetadata(options: {
   if (!unit) {
     return {
       title: "Profile Unavailable — Vivaha Maha Vedika",
-      description: "This profile is not available.",
+      description: "This profile is not available on Vivaha Maha Vedika.",
       robots: { index: false, follow: false, nocache: true },
     };
   }
@@ -1614,19 +1621,36 @@ export async function buildSharedProfilePageMetadata(options: {
       openGraph: {
         title: meta.title,
         description: meta.description,
+        siteName: "Vivaha Maha Vedika",
         type: "website",
+      },
+      twitter: {
+        card: "summary",
+        title: meta.title,
+        description: meta.description,
       },
     };
   }
 
+  const ogTitle = meta.candidateIdentity
+    ? `${meta.title} (${meta.candidateIdentity})`
+    : meta.title;
+  const ogDesc = meta.description;
+
   return {
-    title: meta.title,
-    description: meta.description,
+    title: `${ogTitle} — Vivaha Maha Vedika`,
+    description: ogDesc,
     robots: { index: false, follow: false, nocache: meta.nocache },
     openGraph: {
-      title: meta.title,
-      description: meta.description,
+      title: ogTitle,
+      description: ogDesc,
+      siteName: "Vivaha Maha Vedika",
       type: "profile",
+    },
+    twitter: {
+      card: "summary",
+      title: ogTitle,
+      description: ogDesc,
     },
   };
 }
@@ -1640,6 +1664,7 @@ export async function renderSharedProfilePage(options: {
   unitSlug: string | null;
   profileId: string;
   isLegacyDefault?: boolean;
+  authError?: string;
 }) {
   const cleanProfileId = safeDecodeRouteSegment(options.profileId);
   if (!cleanProfileId) {
@@ -1661,14 +1686,24 @@ export async function renderSharedProfilePage(options: {
   const sharedPath = `/${encodeURIComponent(unit.slug)}/profile/${encodeURIComponent(cleanProfileId)}`;
   const ctx = resolved.context;
 
-  // Case B: Unauthenticated visitor — redirect to Yet Vast Auth login preserving the shared profile URL.
+  // Case B: Unauthenticated visitor — render Vivaha Maha Vedika crawler-safe shell that
+  // preserves Open Graph metadata for WhatsApp/Telegram/SMS previews (instead of returning
+  // a 307 straight to Yet Vast Auth), while immediately redirecting real browsers to unit login
+  // and returning to the exact shared profile URL after authentication.
   if (!ctx) {
     let returnTo = sharedPath;
     const persistedUnit = await resolveUnitBySlug(unit.slug);
     if (persistedUnit) {
       returnTo = `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter?next=${encodeURIComponent(sharedPath)}`;
     }
-    redirect(`/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`);
+    const signInHref = `/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`;
+    return (
+      <SharedProfileAuthRedirect
+        signInHref={signInHref}
+        unitDisplayName={unit.displayName}
+        authError={options.authError}
+      />
+    );
   }
 
   if (unit.status !== "ACTIVE" && ctx.platformRole !== "VMV_ADMIN") {

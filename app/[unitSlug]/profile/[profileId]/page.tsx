@@ -17,9 +17,11 @@ export async function generateMetadata({
 
 export default async function SharedUnitProfilePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ unitSlug: string; profileId: string }>;
+  searchParams: Promise<{ auth_error?: string }>;
 }) {
-  const { unitSlug, profileId } = await params;
-  return renderSharedProfilePage({ unitSlug, profileId });
+  const [{ unitSlug, profileId }, { auth_error }] = await Promise.all([params, searchParams]);
+  return renderSharedProfilePage({ unitSlug, profileId, authError: auth_error });
 }

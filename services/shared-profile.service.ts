@@ -19,6 +19,9 @@ import type { UnitRecord } from "@/types/vmv";
 export interface SharedProfileMetadataResult {
   title: string;
   description: string;
+  candidateIdentity?: "Bride" | "Groom";
+  birthYearMonth?: string;
+  unitName?: string;
   allowOpenGraphProfile: boolean;
   nocache: boolean;
 }
@@ -72,7 +75,7 @@ function hasUsableContactDetails(record: SeekerRecord): boolean {
 
 const GENERIC_PRIVATE_OR_RESTRICTED_METADATA: SharedProfileMetadataResult = {
   title: "Shared Profile — Vivaha Maha Vedika",
-  description: "Sign in to view this profile.",
+  description: "Sign in to view this profile on Vivaha Maha Vedika.",
   allowOpenGraphProfile: false,
   nocache: true,
 };
@@ -141,9 +144,18 @@ export async function getSharedProfileMetadata(
     }
 
     const birthYm = formatBirthYearMonth(seeker.dateOfBirth);
+    const metaDescParts = [
+      seeker.candidateIdentity,
+      birthYm || undefined,
+      unit.displayName,
+      "Vivaha Maha Vedika",
+    ].filter(Boolean);
     return {
       title: seeker.fullName,
-      description: birthYm ? `${birthYm} · ${unit.displayName}` : unit.displayName,
+      description: metaDescParts.join(" · "),
+      candidateIdentity: seeker.candidateIdentity,
+      ...(birthYm ? { birthYearMonth: birthYm } : {}),
+      unitName: unit.displayName,
       allowOpenGraphProfile: true,
       nocache: false,
     };
@@ -267,6 +279,16 @@ export async function getSharedProfileForViewer(
     const isAdminHere = hasAdminPrecedenceForUnit(ctx, unit);
 
     if (isOwner) {
+      const ownerUnlId = buildUnlinkedTargetAllianceId(
+        unit.unitId,
+        ctx.userId,
+        seeker.seekerUniqueId
+      );
+      const ownerUnl = await dataPlane.alliances.getAllianceById(ownerUnlId).catch(() => null);
+      const ownerAlliance =
+        ownerUnl && ownerUnl.unitId === unit.unitId && ownerUnl.senderId === ctx.userId
+          ? toAllianceViewerDto(ownerUnl, ctx.userId, seeker.seekerUniqueId)
+          : null;
       return {
         ok: true,
         profile: toCandidateProfileCardDto(seeker, unit, {
@@ -274,7 +296,7 @@ export async function getSharedProfileForViewer(
           isPrimary: false,
           contactDetailsVisible: true,
         }),
-        alliance: null,
+        alliance: ownerAlliance,
         viewerRole: "SEEKER",
         isOwner: true,
         isPrivateProfile: false,
@@ -286,6 +308,16 @@ export async function getSharedProfileForViewer(
     }
 
     if (isAdminHere) {
+      const adminUnlId = buildUnlinkedTargetAllianceId(
+        unit.unitId,
+        ctx.userId,
+        seeker.seekerUniqueId
+      );
+      const adminUnl = await dataPlane.alliances.getAllianceById(adminUnlId).catch(() => null);
+      const adminAlliance =
+        adminUnl && adminUnl.unitId === unit.unitId && adminUnl.senderId === ctx.userId
+          ? toAllianceViewerDto(adminUnl, ctx.userId, seeker.seekerUniqueId)
+          : null;
       return {
         ok: true,
         profile: toCandidateProfileCardDto(seeker, unit, {
@@ -293,7 +325,7 @@ export async function getSharedProfileForViewer(
           isPrimary: false,
           contactDetailsVisible: true,
         }),
-        alliance: null,
+        alliance: adminAlliance,
         viewerRole: "UNIT_ADMIN",
         isOwner: false,
         isPrivateProfile: false,
@@ -322,16 +354,20 @@ export async function getSharedProfileForViewer(
       if (pairAl && isUserParticipantInAlliance(pairAl, ctx.userId)) {
         viewerAllianceDto = toAllianceViewerDto(pairAl, ctx.userId, own.primaryProfileId);
       }
-      if (!viewerAllianceDto) {
-        const unlId = buildUnlinkedTargetAllianceId(
-          unit.unitId,
+    }
+    if (!viewerAllianceDto) {
+      const unlId = buildUnlinkedTargetAllianceId(
+        unit.unitId,
+        ctx.userId,
+        seeker.seekerUniqueId
+      );
+      const unlAl = await dataPlane.alliances.getAllianceById(unlId).catch(() => null);
+      if (unlAl && unlAl.unitId === unit.unitId && unlAl.senderId === ctx.userId) {
+        viewerAllianceDto = toAllianceViewerDto(
+          unlAl,
           ctx.userId,
-          seeker.seekerUniqueId
+          own.primaryProfileId || seeker.seekerUniqueId
         );
-        const unlAl = await dataPlane.alliances.getAllianceById(unlId).catch(() => null);
-        if (unlAl && unlAl.unitId === unit.unitId && unlAl.senderId === ctx.userId) {
-          viewerAllianceDto = toAllianceViewerDto(unlAl, ctx.userId, own.primaryProfileId);
-        }
       }
     }
 
@@ -384,10 +420,17 @@ export async function getSharedProfileForViewer(
     return { ok: false, reason: "ACCESS_DENIED" };
   }
 
+  const legacyUnlId = buildUnlinkedTargetAllianceId(unit.unitId, ctx.userId, legacy.profileId);
+  const legacyUnl = await dataPlane.alliances.getAllianceById(legacyUnlId).catch(() => null);
+  const legacyAlliance =
+    legacyUnl && legacyUnl.unitId === unit.unitId && legacyUnl.senderId === ctx.userId
+      ? toAllianceViewerDto(legacyUnl, ctx.userId, legacy.profileId)
+      : null;
+
   return {
     ok: true,
     profile: mapLegacyProfileToCardDto(legacy),
-    alliance: null,
+    alliance: legacyAlliance,
     viewerRole: isAdminHere ? "UNIT_ADMIN" : "SEEKER",
     isOwner: isLegacyOwner,
     isPrivateProfile: false,

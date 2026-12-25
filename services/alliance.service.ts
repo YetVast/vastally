@@ -1892,7 +1892,9 @@ export class AllianceService {
   }
 
   /**
-   * Appends a strictly author-private comment to an existing Alliance record.
+   * Appends a strictly author-private comment to an existing Alliance record and
+   * automatically saves the profile for the caller (without duplicates or touching
+   * the opposite participant's state).
    * Visible exclusively to `ctx.userId`.
    */
   async addPrivateComment(
@@ -1903,8 +1905,10 @@ export class AllianceService {
     now: Date = new Date()
   ): Promise<{
     allianceId: string;
+    alliance: AllianceViewerDto;
     comment: AllianceTimelineEntry;
     comments: AllianceTimelineEntry[];
+    autoSaved: boolean;
   }> {
     if (!ctx.session.isValid || !ctx.userId) {
       throw createHttpError("Authentication required.", 401);
@@ -1940,10 +1944,34 @@ export class AllianceService {
           throw createHttpError("Alliance record not found.", 404);
         }
 
-        const authorProfileId =
-          existing.senderId === ctx.userId
-            ? existing.senderProfileId
-            : existing.receiverProfileId;
+        const isSingleOwnerRecord =
+          isPrivateProfileAlliance(existing) || isUnlinkedTargetAlliance(existing);
+        const isSender = isSingleOwnerRecord || existing.senderId === ctx.userId;
+        const nextSenderState = { ...existing.senderState };
+        const nextReceiverState = { ...existing.receiverState };
+        const myState = isSender ? nextSenderState : nextReceiverState;
+
+        const authorProfileId = isSender
+          ? existing.senderProfileId
+          : existing.receiverProfileId;
+
+        const newEntries: AllianceTimelineEntry[] = [];
+        let autoSaved = false;
+        if (!myState.saved) {
+          myState.saved = true;
+          myState.savedAt = myState.savedAt || nowIso;
+          autoSaved = true;
+          newEntries.push(
+            makeTimelineEntry({
+              authorId: ctx.userId,
+              authorProfileId,
+              visibility: "PRIVATE",
+              eventType: "PROFILE_SAVED",
+              message: "Automatically saved this profile when adding a private note.",
+              nowIso,
+            })
+          );
+        }
 
         const comment = makeTimelineEntry({
           authorId: ctx.userId,
@@ -1953,13 +1981,16 @@ export class AllianceService {
           message: cleanMessage,
           nowIso,
         });
+        newEntries.push(comment);
 
         const next: AllianceRecord = {
           ...existing,
-          privateEntries: [...existing.privateEntries, comment],
+          senderState: nextSenderState,
+          receiverState: nextReceiverState,
+          privateEntries: [...existing.privateEntries, ...newEntries],
           updatedAt: nowIso,
         };
-        return { alliance: next, result: comment };
+        return { alliance: next, result: { comment, autoSaved } };
       },
     });
 
@@ -1967,10 +1998,299 @@ export class AllianceService {
       throw createHttpError("Alliance record not found.", 404);
     }
 
+    const dto = toAllianceViewerDto(updatedOutcome.alliance, ctx.userId);
+    if (!dto) {
+      throw createHttpError("Alliance record not found.", 404);
+    }
+
     return {
       allianceId: updatedOutcome.alliance.allianceId,
-      comment: updatedOutcome.result,
+      alliance: dto,
+      comment: updatedOutcome.result.comment,
       comments: projectPrivateEntriesForAuthor(updatedOutcome.alliance, ctx.userId),
+      autoSaved: updatedOutcome.result.autoSaved,
+    };
+  }
+
+  /**
+   * Saves a strictly author-private note directly against any authorized profile
+   * (used by shared profile views where an Alliance record may not exist yet).
+   * Automatically adds the profile to the caller's Saved Profiles without duplicates
+   * and without exposing the note or saved state to the profile owner or other users.
+   */
+  async addPrivateNoteForProfile(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    rawProfileId: string,
+    rawMessage: string,
+    now: Date = new Date()
+  ): Promise<{
+    allianceId: string;
+    alliance: AllianceViewerDto;
+    comment: AllianceTimelineEntry;
+    comments: AllianceTimelineEntry[];
+    autoSaved: boolean;
+  }> {
+    if (!ctx.session.isValid || !ctx.userId) {
+      throw createHttpError("Authentication required.", 401);
+    }
+    const cleanProfileId = (rawProfileId || "").trim();
+    if (!cleanProfileId) {
+      throw createHttpError("profileId is required.", 400, "INVALID_PROFILE_ID");
+    }
+    const cleanMessage = typeof rawMessage === "string" ? rawMessage.trim() : "";
+    if (!cleanMessage) {
+      throw createHttpError("Comment text cannot be empty.", 400, "EMPTY_COMMENT");
+    }
+    if (cleanMessage.length > MAX_PRIVATE_COMMENT_LENGTH) {
+      throw createHttpError(
+        `Comment must be ${MAX_PRIVATE_COMMENT_LENGTH} characters or fewer.`,
+        400,
+        "COMMENT_TOO_LONG"
+      );
+    }
+
+    const dataPlane = getUnitDataPlane(unit);
+    const nowIso = now.toISOString();
+    const isAdminHere =
+      ctx.platformRole === "VMV_ADMIN" ||
+      (ctx.platformRole === "UNIT_ADMIN" && ctx.assignedUnitIds.includes(unit.unitId));
+
+    if (ctx.platformRole === "UNIT_ADMIN" && !ctx.assignedUnitIds.includes(unit.unitId)) {
+      throw createHttpError("Forbidden: Cross-unit access denied.", 403);
+    }
+
+    const seeker = await dataPlane.seekers.getSeekerById(cleanProfileId);
+    let mode: "private_self" | "pair" | "viewer_private" = "viewer_private";
+    let actorProfileId = cleanProfileId;
+    let targetOwnerUserId = "";
+
+    if (seeker) {
+      if (seeker.isDeleted || (seeker.unitId && seeker.unitId !== unit.unitId)) {
+        throw createHttpError("Profile not found.", 404);
+      }
+
+      if (isPrivateSeekerProfile(seeker)) {
+        if (!seeker.ownerUserId || seeker.ownerUserId !== ctx.userId) {
+          throw createHttpError("Profile not found.", 404);
+        }
+        mode = "private_self";
+      } else {
+        const isOwner = isOwnedByAccount(seeker, ctx.userId, ctx.user.email);
+        if (!isOwner && !isAdminHere) {
+          if (seeker.status === "IGNORED") {
+            throw createHttpError("Profile not found.", 404);
+          }
+          const own = await this.getOwnProfilesWithPrimary(ctx, unit);
+          const isOppositeToPrimary = Boolean(
+            own.primaryProfile && own.primaryProfile.profileType !== seeker.profileType
+          );
+          let hasExistingAlliance = false;
+          if (own.primaryProfileId) {
+            const pairAl = await dataPlane.alliances
+              .getAllianceByProfilePair(unit.unitId, own.primaryProfileId, seeker.seekerUniqueId)
+              .catch(() => null);
+            if (pairAl && isUserParticipantInAlliance(pairAl, ctx.userId)) {
+              const dto = toAllianceViewerDto(pairAl, ctx.userId, own.primaryProfileId);
+              if (dto) hasExistingAlliance = true;
+            }
+            if (!hasExistingAlliance) {
+              const unlId = buildUnlinkedTargetAllianceId(
+                unit.unitId,
+                ctx.userId,
+                seeker.seekerUniqueId
+              );
+              const unlAl = await dataPlane.alliances.getAllianceById(unlId).catch(() => null);
+              if (unlAl && unlAl.unitId === unit.unitId && unlAl.senderId === ctx.userId) {
+                hasExistingAlliance = true;
+              }
+            }
+          }
+          if (!isOppositeToPrimary && !hasExistingAlliance) {
+            throw createHttpError("Forbidden: You are not authorized to add notes to this profile.", 403);
+          }
+
+          const linkage = await this.resolveVerifiedTargetLinkage(seeker, unit.unitId);
+          if (own.primaryProfileId && linkage.linked && linkage.yvUserId !== ctx.userId) {
+            mode = "pair";
+            actorProfileId = own.primaryProfileId;
+            targetOwnerUserId = linkage.yvUserId;
+          }
+        }
+      }
+    } else {
+      const legacy = await dataPlane.profiles.getProfileById(cleanProfileId);
+      if (!legacy || legacy.isDeleted || legacy.isTestProfile) {
+        throw createHttpError("Profile not found.", 404);
+      }
+      const isLegacyOwner = Boolean(legacy.createdByUserId && legacy.createdByUserId === ctx.userId);
+      if (legacy.status !== "VERIFIED" && !isLegacyOwner && !isAdminHere) {
+        throw createHttpError("Forbidden: You are not authorized to add notes to this profile.", 403);
+      }
+      mode = "viewer_private";
+    }
+
+    const allianceId =
+      mode === "private_self"
+        ? buildPrivateProfileAllianceId(unit.unitId, ctx.userId, cleanProfileId)
+        : mode === "pair"
+          ? buildDeterministicAllianceId(unit.unitId, actorProfileId, cleanProfileId)
+          : buildUnlinkedTargetAllianceId(unit.unitId, ctx.userId, cleanProfileId);
+
+    const outcome = await dataPlane.alliances.upsertAllianceAtomic({
+      allianceId,
+      unitId: unit.unitId,
+      profileIdA: mode === "pair" ? actorProfileId : cleanProfileId,
+      profileIdB: cleanProfileId,
+      mutate: (existing) => {
+        let base: AllianceRecord;
+        if (existing) {
+          base = existing;
+        } else if (mode === "private_self") {
+          base = {
+            allianceId,
+            recordKind: "PRIVATE_PROFILE",
+            unitId: unit.unitId,
+            pairKey: `private::${cleanProfileId}`,
+            participantProfileIds: [cleanProfileId],
+            participantUserIds: [ctx.userId],
+            orientationInitialized: false,
+            senderId: ctx.userId,
+            receiverId: "",
+            senderProfileId: cleanProfileId,
+            receiverProfileId: "",
+            interestState: "NONE",
+            contactEnabled: false,
+            contactEnabledAt: null,
+            contacted: false,
+            contactedAt: null,
+            contactedByUserId: null,
+            contactedByProfileId: null,
+            interestSentAt: null,
+            interestAcceptedAt: null,
+            interestCancelledAt: null,
+            senderState: {
+              userId: ctx.userId,
+              profileId: cleanProfileId,
+              saved: false,
+              savedAt: null,
+              hidden: false,
+              hiddenAt: null,
+            },
+            receiverState: {
+              userId: "",
+              profileId: "",
+              saved: false,
+              savedAt: null,
+              hidden: false,
+              hiddenAt: null,
+            },
+            sharedEvents: [],
+            privateEntries: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+        } else if (mode === "pair") {
+          base = createInitialAlliance({
+            allianceId,
+            unitId: unit.unitId,
+            senderId: ctx.userId,
+            senderProfileId: actorProfileId,
+            receiverId: targetOwnerUserId,
+            receiverProfileId: cleanProfileId,
+            orientationInitialized: false,
+            nowIso,
+          });
+        } else {
+          base = createInitialUnlinkedStateRecord({
+            allianceId,
+            unitId: unit.unitId,
+            viewerUserId: ctx.userId,
+            actorProfileId: cleanProfileId,
+            targetProfileId: cleanProfileId,
+            nowIso,
+          });
+        }
+
+        if (base.unitId !== unit.unitId) {
+          throw createHttpError("Profile not found.", 404);
+        }
+        if (mode !== "pair" && base.senderId !== ctx.userId) {
+          throw createHttpError("Forbidden: Relationship ownership mismatch.", 403);
+        }
+
+        const isSender =
+          mode !== "pair"
+            ? true
+            : resolveParticipantRoleOrSwapIfUninitialized(
+                base,
+                ctx.userId,
+                actorProfileId,
+                false
+              ).role === "sender";
+
+        const nextSenderState = { ...base.senderState };
+        const nextReceiverState = { ...base.receiverState };
+        const myState = isSender ? nextSenderState : nextReceiverState;
+
+        const newEntries: AllianceTimelineEntry[] = [];
+        let autoSaved = false;
+        if (!myState.saved) {
+          myState.saved = true;
+          myState.savedAt = myState.savedAt || nowIso;
+          autoSaved = true;
+          newEntries.push(
+            makeTimelineEntry({
+              authorId: ctx.userId,
+              authorProfileId: isSender ? base.senderProfileId : base.receiverProfileId,
+              visibility: "PRIVATE",
+              eventType: "PROFILE_SAVED",
+              message: "Automatically saved this profile when adding a private note.",
+              nowIso,
+            })
+          );
+        }
+
+        const comment = makeTimelineEntry({
+          authorId: ctx.userId,
+          authorProfileId: isSender ? base.senderProfileId : base.receiverProfileId,
+          visibility: "PRIVATE",
+          eventType: "PRIVATE_COMMENT",
+          message: cleanMessage,
+          nowIso,
+        });
+        newEntries.push(comment);
+
+        const next: AllianceRecord = {
+          ...base,
+          senderState: nextSenderState,
+          receiverState: nextReceiverState,
+          privateEntries: [...base.privateEntries, ...newEntries],
+          updatedAt: nowIso,
+        };
+        return { alliance: next, result: { comment, autoSaved } };
+      },
+    });
+
+    if (!outcome.result) {
+      throw createHttpError("Unable to save private note.", 500);
+    }
+
+    const dto = toAllianceViewerDto(
+      outcome.alliance,
+      ctx.userId,
+      mode === "pair" ? actorProfileId : undefined
+    );
+    if (!dto) {
+      throw createHttpError("Unable to project saved private note state.", 500);
+    }
+
+    return {
+      allianceId: outcome.alliance.allianceId,
+      alliance: dto,
+      comment: outcome.result.comment,
+      comments: projectPrivateEntriesForAuthor(outcome.alliance, ctx.userId),
+      autoSaved: outcome.result.autoSaved,
     };
   }
 

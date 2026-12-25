@@ -21,13 +21,16 @@ export async function generateMetadata({
 
 export default async function SharedLegacyProfilePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ profileId: string }>;
+  searchParams: Promise<{ auth_error?: string }>;
 }) {
-  const { profileId } = await params;
+  const [{ profileId }, { auth_error }] = await Promise.all([params, searchParams]);
   return renderSharedProfilePage({
     unitSlug: "vastalliance",
     profileId,
     isLegacyDefault: true,
+    authError: auth_error,
   });
 }

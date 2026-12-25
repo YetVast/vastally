@@ -574,8 +574,8 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
       path.join(process.cwd(), "components", "seeker", "ProfileViewModal.module.css"),
       "utf-8"
     );
-    expect(modalCss).toContain("min-height: 60dvh;");
     expect(modalCss).toContain("min-height: 85dvh;");
+    expect(modalCss).toContain("height: 85dvh;");
     expect(modalCss).toContain("5dvh");
     expect(modalCss).toContain("10dvh");
     expect(profileCss).toContain("min-height: 85dvh;");

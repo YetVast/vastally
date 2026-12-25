@@ -116,7 +116,7 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(layoutTsx).not.toContain('padding: "2rem 1.5rem"');
   });
 
-  it("applies conditional Profile View modal sizing (60dvh no photos / 85dvh with photos) and 85dvh photo lightbox", () => {
+  it("uses fixed consistent 85dvh Profile View modal sizing with and without photos and 85dvh lightbox", () => {
     const modalCss = fs.readFileSync(
       path.join(process.cwd(), "components/seeker/ProfileViewModal.module.css"),
       "utf-8"
@@ -125,14 +125,12 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
       path.join(process.cwd(), "components/seeker/SeekerProfileView.module.css"),
       "utf-8"
     );
-    expect(modalCss).toContain("min-height: 60dvh;");
     expect(modalCss).toContain("min-height: 85dvh;");
+    expect(modalCss).toContain("height: 85dvh;");
     expect(modalCss).toContain("max(5dvh, env(safe-area-inset-top))");
-    expect(modalCss).toContain("max(10dvh, env(safe-area-inset-top))");
     expect(modalCss).toContain("max(10dvh, env(safe-area-inset-bottom))");
     expect(profileCss).toContain("min-height: 85dvh;");
-    expect(profileCss).toContain("max(5dvh, env(safe-area-inset-top))");
-    expect(profileCss).toContain("max(10dvh, env(safe-area-inset-bottom))");
+    expect(profileCss).toContain("height: 8.5dvh;");
     expect(profileCss).toContain("min-height: 500px;");
     expect(profileCss).toContain("minmax(0, 30%) minmax(0, 70%)");
   });

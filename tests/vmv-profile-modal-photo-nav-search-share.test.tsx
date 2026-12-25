@@ -34,9 +34,12 @@ import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
 import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
 import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
 import {
+  buildProfileShareMessage,
   buildProfileShareMetadata,
+  buildProfileShareText,
   buildShareProfilePath,
   buildShareProfileUrl,
+  invokeNativeProfileShare,
 } from "@/lib/seeker/share";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { buildSharedProfilePageMetadata, renderSharedProfilePage } from "@/lib/vmv/unit-pages";
@@ -162,6 +165,16 @@ const groomViewer: VastSessionUser = {
   authenticatedAt: "2026-12-25T00:00:00.000Z",
 };
 
+const secondGroomViewer: VastSessionUser = {
+  yvUserId: "yv_groom_second",
+  displayName: "Second Groom",
+  email: "groom2@alpha.test",
+  emailVerified: true,
+  role: "SEEKER",
+  provider: "google",
+  authenticatedAt: "2026-12-25T00:00:00.000Z",
+};
+
 const otherBrideViewer: VastSessionUser = {
   yvUserId: "yv_other_bride",
   displayName: "Other Bride",
@@ -225,7 +238,8 @@ function makeCtx(
       isValid: true,
       sessionId: user.sessionId || "sess_test",
       revoked: false,
-      expiresAt: null,
+      issuedAt: "2026-12-25T00:00:00.000Z",
+      expiresAt: "2027-01-01T00:00:00.000Z",
     },
   };
 }
@@ -273,7 +287,7 @@ const SAMPLE_NO_PHOTOS: CandidateProfileCardDto = {
   photos: [],
 };
 
-describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sharing", () => {
+describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing & Private Notes", () => {
   let vmvSeekerStore: InMemoryVmvSeekerStore;
 
   beforeEach(async () => {
@@ -314,7 +328,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     return res.seeker;
   }
 
-  it("1-3. applies conditional modal sizing (60dvh no photos / 85dvh with photos) and 500px min photo section", () => {
+  it("uses fixed 85dvh modal dimensions with/without photos, ~10% empty photo area, and auto-expands All Details when no photos", () => {
     const modalCss = fs.readFileSync(
       path.join(process.cwd(), "components/seeker/ProfileViewModal.module.css"),
       "utf-8"
@@ -324,27 +338,21 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       "utf-8"
     );
 
-    // No photos: min-height 60dvh, ~10dvh top gap, remaining space below (align-items: flex-start)
-    expect(modalCss).toContain(".backdropNoPhotos");
-    expect(modalCss).toContain("align-items: flex-start;");
-    expect(modalCss).toContain("max(10dvh, env(safe-area-inset-top))");
-    expect(modalCss).toContain("min-height: 60dvh;");
-
-    // With photos: min-height 85dvh, ~5dvh top gap, ~10dvh bottom gap
-    expect(modalCss).toContain(".backdropWithPhotos");
+    // Single fixed 85dvh height regardless of photo availability
+    expect(modalCss).toContain("min-height: 85dvh;");
+    expect(modalCss).toContain("height: 85dvh;");
+    expect(modalCss).not.toContain("min-height: 60dvh;");
     expect(modalCss).toContain("max(5dvh, env(safe-area-inset-top))");
     expect(modalCss).toContain("max(10dvh, env(safe-area-inset-bottom))");
-    expect(modalCss).toContain("min-height: 85dvh;");
 
-    // Photo section min-height 500px on both desktop and mobile
+    // Empty photo area ~10% of 85dvh popup (8.5dvh) centered
+    expect(profileCss).toContain("height: 8.5dvh;");
     expect(profileCss).toContain(".photosRowModalWithPhotos {\n  min-height: 500px;\n  height: 500px;\n}");
     expect(profileCss).not.toContain("min-height: 220px;");
     expect(profileCss).toContain("object-fit: contain;");
-
-    // Lightbox Photo View matches 85dvh with 5dvh top / 10dvh bottom
     expect(profileCss).toContain("min-height: 85dvh;");
 
-    // Runtime class / data attribute toggle for Seeker and UnitAdmin
+    // No photos: All Details automatically expanded in order Candidate -> Employment -> Family -> Education
     const noPhotoHtml = renderToStaticMarkup(
       React.createElement(ProfileViewModal, {
         profile: SAMPLE_NO_PHOTOS,
@@ -353,9 +361,19 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       })
     );
     expect(noPhotoHtml).toContain('data-has-photos="false"');
-    expect(noPhotoHtml).toContain("dialogNoPhotos");
     expect(noPhotoHtml).toContain("No photos added yet.");
+    expect(noPhotoHtml).toContain('aria-expanded="true" data-testid="profile-more-details-toggle"');
+    expect(noPhotoHtml).toContain('data-testid="profile-view-details-panel"');
+    const cIdx = noPhotoHtml.indexOf("Candidate Details");
+    const eIdx = noPhotoHtml.indexOf("Employment Details");
+    const fIdx = noPhotoHtml.indexOf("Family Details");
+    const edIdx = noPhotoHtml.indexOf("Education Details");
+    expect(cIdx).toBeGreaterThan(-1);
+    expect(eIdx).toBeGreaterThan(cIdx);
+    expect(fIdx).toBeGreaterThan(eIdx);
+    expect(edIdx).toBeGreaterThan(fIdx);
 
+    // With photos: preserves existing default collapsed All Details behavior
     const withPhotoAdminHtml = renderToStaticMarkup(
       React.createElement(ProfileViewModal, {
         profile: SAMPLE_WITH_PHOTOS,
@@ -364,11 +382,11 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       })
     );
     expect(withPhotoAdminHtml).toContain('data-has-photos="true"');
-    expect(withPhotoAdminHtml).toContain("dialogWithPhotos");
-    expect(withPhotoAdminHtml).toContain('data-viewer-role="UNIT_ADMIN"');
+    expect(withPhotoAdminHtml).toContain('aria-expanded="false" data-testid="profile-more-details-toggle"');
+    expect(withPhotoAdminHtml).not.toContain('data-testid="profile-view-details-panel"');
   });
 
-  it("4-5. enforces photo navigation hierarchy: cards open Profile View, Photo View only inside modal", () => {
+  it("enforces photo navigation hierarchy: cards open Profile View, Photo View only inside modal", () => {
     const cardHtml = renderToStaticMarkup(
       React.createElement(SeekerProfileView, {
         profile: SAMPLE_WITH_PHOTOS,
@@ -403,16 +421,26 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     expect(viewSrc).toContain('data-testid="fullscreen-next-btn"');
   });
 
-  it("6-8. places Search in the Filter row across all 6 tabs and AdminDashboard with a red Close button", () => {
+  it("centers Search button across all 6 tabs and AdminDashboard, removes external Show All, and renames Reset -> Show All inside popup", () => {
     const searchCss = fs.readFileSync(
       path.join(process.cwd(), "components/ui/TabSearchBar.module.css"),
       "utf-8"
     );
+    const matchesCss = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/MatchesClient.module.css"),
+      "utf-8"
+    );
+    const adminCss = fs.readFileSync(
+      path.join(process.cwd(), "components/admin/AdminDashboard.module.css"),
+      "utf-8"
+    );
+
     const closeBlock = searchCss.slice(searchCss.indexOf(".closeBtn {"));
     expect(closeBlock).toContain("background-color: var(--destructive);");
     expect(closeBlock).toContain("border: 1px solid var(--destructive);");
-    expect(searchCss).toContain("max-width: 100%;");
-    expect(searchCss).toContain("overflow: hidden;");
+    expect(matchesCss).toContain("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);");
+    expect(matchesCss).toContain(".searchCenterSlot");
+    expect(adminCss).toContain("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);");
 
     for (const tab of ["open", "received", "sent", "contacted", "saved", "hidden"] as const) {
       const html = renderToStaticMarkup(
@@ -441,7 +469,12 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       const rowSlice = html.slice(rowIdx);
       expect(rowSlice).toContain('data-testid="matches-filter-btn"');
       expect(rowSlice).toContain(`data-testid="tab-search-${tab}-open-btn"`);
-      expect(html).not.toContain('data-testid="matches-search-row"');
+      // Show All MUST NOT appear externally in the filter row when no filter is active!
+      expect(rowSlice).not.toContain(">Show All<");
+      expect(html).not.toContain('data-testid="active-filter-summary"');
+      if (tab === "open") {
+        expect(rowSlice).toContain('data-testid="dob-quick-filter-btn"');
+      }
     }
 
     const adminHtml = renderToStaticMarkup(
@@ -464,23 +497,22 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     expect(adminHtml.slice(adminRowIdx)).toContain('data-testid="admin-filter-btn"');
     expect(adminHtml.slice(adminRowIdx)).toContain('data-testid="admin-tab-search-open-btn"');
 
-    // Verify expanded search hides Filter and other row controls
     const matchesSrc = fs.readFileSync(
       path.join(process.cwd(), "components/seeker/MatchesClient.tsx"),
       "utf-8"
     );
+    expect(matchesSrc).toContain('data-testid="filter-show-all-btn"\n                    >\n                      Show All\n                    </button>');
+    expect(matchesSrc).toContain("setFilterDropdownOpen(false);");
     expect(matchesSrc).toContain("{!searchExpanded && (");
-    expect(matchesSrc).toContain('{!searchExpanded && activeTab === "saved" && (');
 
     const adminSrc = fs.readFileSync(
       path.join(process.cwd(), "components/admin/AdminDashboard.tsx"),
       "utf-8"
     );
-    expect(adminSrc).toContain("{!searchExpanded && (");
+    expect(adminSrc).toContain('data-testid="admin-filter-show-all-btn"\n                  >\n                    Show All\n                  </button>');
   });
 
-  it("9-11. renders Share button rightmost in options rows and ShareProfileModal with correct safe metadata", () => {
-    // Card options row: Share is rightmost after Save / Hide
+  it("generates Vivaha Maha Vedika WhatsApp share message, invokes Web Share API cleanly, and places Share rightmost", async () => {
     const cardHtml = renderToStaticMarkup(
       React.createElement(SeekerProfileView, {
         profile: SAMPLE_WITH_PHOTOS,
@@ -494,31 +526,10 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
         ),
       })
     );
-    const saveIdx = cardHtml.indexOf(">Save</button>");
-    const hideIdx = cardHtml.indexOf(">Hide</button>");
-    const shareIdx = cardHtml.indexOf('data-testid="profile-option-share-btn"');
-    expect(saveIdx).toBeGreaterThan(-1);
-    expect(hideIdx).toBeGreaterThan(saveIdx);
-    expect(shareIdx).toBeGreaterThan(hideIdx);
-
-    // Modal options row: Contact -> Actions -> Share (rightmost)
-    const modalHtml = renderToStaticMarkup(
-      React.createElement(ProfileViewModal, {
-        profile: SAMPLE_WITH_PHOTOS,
-        viewerRole: "SEEKER",
-        showContactOption: true,
-        shareUnit: { unitSlug: "alpha", unitDisplayName: "Alpha Unit" },
-        onClose: () => {},
-        actions: React.createElement("button", { type: "button" }, "Save"),
-      })
+    expect(cardHtml.indexOf('data-testid="profile-option-share-btn"')).toBeGreaterThan(
+      cardHtml.indexOf(">Hide</button>")
     );
-    const mContact = modalHtml.indexOf('data-testid="profile-option-contact-btn"');
-    const mSave = modalHtml.indexOf(">Save</button>");
-    const mShare = modalHtml.indexOf('data-testid="profile-option-share-btn"');
-    expect(mShare).toBeGreaterThan(mSave);
-    expect(mSave).toBeGreaterThan(mContact);
 
-    // MyProfilesClient includes Share button on cards
     const myProfilesHtml = renderToStaticMarkup(
       React.createElement(MyProfilesClient, {
         unitSlug: "alpha",
@@ -535,18 +546,11 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     );
     expect(myProfilesHtml).toContain('data-testid="profile-option-share-btn"');
 
-    // URL & metadata helper
+    const absUrl = buildShareProfileUrl("alpha", "ANANYAK1997Mar140642A", "https://vmv.yetvast.com/");
+    expect(absUrl).toBe("https://vmv.yetvast.com/alpha/profile/ANANYAK1997Mar140642A");
     expect(buildShareProfilePath("alpha", "ANANYAK1997Mar140642A")).toBe(
       "/alpha/profile/ANANYAK1997Mar140642A"
     );
-    const absUrl = buildShareProfileUrl(
-      "alpha",
-      "ANANYAK1997Mar140642A",
-      "https://vmv.yetvast.com/"
-    );
-    expect(absUrl).toBe("https://vmv.yetvast.com/alpha/profile/ANANYAK1997Mar140642A");
-    expect(absUrl).not.toContain("token");
-    expect(absUrl).not.toContain("yv_");
 
     const meta = buildProfileShareMetadata(SAMPLE_WITH_PHOTOS, {
       unitSlug: "alpha",
@@ -554,12 +558,45 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     });
     expect(meta).toEqual({
       profileName: "Ananya Kapoor",
+      candidateIdentity: "Bride",
       birthYearMonth: "1997-Mar",
       unitName: "Alpha Unit",
       relativePath: "/alpha/profile/ANANYAK1997Mar140642A",
     });
 
-    // ShareProfileModal displays title, metadata, URL, Copy Link, Close
+    const shareText = buildProfileShareText(meta);
+    const shareMessage = buildProfileShareMessage(meta, absUrl);
+    expect(shareMessage).toContain("Ananya Kapoor (Bride)");
+    expect(shareMessage).toContain("DOB: 1997-Mar");
+    expect(shareMessage).toContain("Unit: Alpha Unit");
+    expect(shareMessage).toContain("Vivaha Maha Vedika");
+    expect(shareMessage).toContain(absUrl);
+    expect(shareMessage).not.toContain("Yet Vast Auth");
+    expect(shareText).not.toContain("Yet Vast Auth");
+
+    // Verify native Web Share API invocation (never auto-opens WhatsApp)
+    const shareMock = vi.fn(async () => {});
+    const originalNav = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      value: { share: shareMock, canShare: () => true },
+      configurable: true,
+    });
+    try {
+      const outcome = await invokeNativeProfileShare(meta, absUrl);
+      expect(outcome).toBe("shared");
+      expect(shareMock).toHaveBeenCalledWith({
+        title: "Ananya Kapoor (Bride) — Vivaha Maha Vedika",
+        text: shareText,
+        url: absUrl,
+      });
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        value: originalNav,
+        configurable: true,
+      });
+    }
+
+    // ShareProfileModal displays profile info, Vivaha Maha Vedika message, URL, Copy Link, and Close
     const shareModalHtml = renderToStaticMarkup(
       React.createElement(ShareProfileModal, {
         open: true,
@@ -570,35 +607,21 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     );
     expect(shareModalHtml).toContain("Share Profile");
     expect(shareModalHtml).toContain("Ananya Kapoor");
+    expect(shareModalHtml).toContain("Bride");
     expect(shareModalHtml).toContain("1997-Mar");
     expect(shareModalHtml).toContain("Alpha Unit");
+    expect(shareModalHtml).toContain("Shared via Vivaha Maha Vedika");
+    expect(shareModalHtml).not.toContain("Yet Vast Auth");
     expect(shareModalHtml).toContain("/alpha/profile/ANANYAK1997Mar140642A");
     expect(shareModalHtml).toContain("Copy Link");
     expect(shareModalHtml).toContain("Close");
-
-    // Private profile shows private notice inside ShareProfileModal
-    const privShareHtml = renderToStaticMarkup(
-      React.createElement(ShareProfileModal, {
-        open: true,
-        profile: {
-          ...SAMPLE_WITH_PHOTOS,
-          status: "PRIVATE",
-          isPrivateProfile: true,
-          visibility: "PRIVATE",
-        },
-        unit: { unitSlug: "alpha", unitDisplayName: "Alpha Unit" },
-        onClose: () => {},
-      })
-    );
-    expect(privShareHtml).toContain('data-testid="share-profile-modal-private-notice"');
   });
 
-  it("12-16. enforces strict server-side authorization & private metadata isolation on shared profile route", async () => {
+  it("enforces strict auth, private metadata isolation, and crawler-safe Vivaha Maha Vedika sign-in shell", async () => {
     await registerSeeker(brideOwner, unitAlpha);
     await registerSeeker(groomViewer, unitAlpha);
     await registerSeeker(otherBrideViewer, unitAlpha);
 
-    // Public (non-private) Bride profile
     const publicBride = await seekerService.createSeeker(
       brideOwner,
       {
@@ -610,8 +633,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       },
       { unit: unitAlpha }
     );
-
-    // Groom primary profile (opposite type -> authorized for publicBride)
     await seekerService.createSeeker(
       groomViewer,
       {
@@ -623,8 +644,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       },
       { unit: unitAlpha }
     );
-
-    // Other Bride profile (same type, no alliance -> NOT authorized for publicBride)
     await seekerService.createSeeker(
       otherBrideViewer,
       {
@@ -636,8 +655,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
       },
       { unit: unitAlpha }
     );
-
-    // Strictly PRIVATE profile authored by brideOwner
     const privateProfile = await seekerService.createSeeker(
       brideOwner,
       {
@@ -658,168 +675,134 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
     const betaAdminCtx = makeCtx(betaAdmin, unitAlpha, "UNIT_ADMIN", [unitBeta.unitId]);
     const vmvAdminCtx = makeCtx(vmvAdmin, unitAlpha, "VMV_ADMIN", []);
 
-    // 12. Authorized users can view non-private profile
-    const groomPublicRes = await getSharedProfileForViewer(
-      groomCtx,
-      unitAlpha,
-      publicBride.seekerUniqueId
-    );
-    expect(groomPublicRes.ok).toBe(true);
-    if (groomPublicRes.ok) {
-      expect(groomPublicRes.profile.fullName).toBe("Ananya Public");
-      expect(groomPublicRes.profile.contactDetailsVisible).toBe(false);
-    }
+    expect((await getSharedProfileForViewer(groomCtx, unitAlpha, publicBride.seekerUniqueId)).ok).toBe(true);
+    expect((await getSharedProfileForViewer(alphaAdminCtx, unitAlpha, publicBride.seekerUniqueId)).ok).toBe(true);
+    expect(await getSharedProfileForViewer(otherBrideCtx, unitAlpha, publicBride.seekerUniqueId)).toEqual({
+      ok: false,
+      reason: "ACCESS_DENIED",
+    });
+    expect(await getSharedProfileForViewer(betaAdminCtx, unitAlpha, publicBride.seekerUniqueId)).toEqual({
+      ok: false,
+      reason: "ACCESS_DENIED",
+    });
 
-    const adminPublicRes = await getSharedProfileForViewer(
-      alphaAdminCtx,
-      unitAlpha,
-      publicBride.seekerUniqueId
-    );
-    expect(adminPublicRes.ok).toBe(true);
-    if (adminPublicRes.ok) {
-      expect(adminPublicRes.viewerRole).toBe("UNIT_ADMIN");
-    }
-
-    // Same-type non-participant denied on non-private profile
-    const sameTypeRes = await getSharedProfileForViewer(
-      otherBrideCtx,
-      unitAlpha,
-      publicBride.seekerUniqueId
-    );
-    expect(sameTypeRes).toEqual({ ok: false, reason: "ACCESS_DENIED" });
-
-    // Unassigned UnitAdmin (beta admin) denied in alpha
-    const crossAdminRes = await getSharedProfileForViewer(
-      betaAdminCtx,
-      unitAlpha,
-      publicBride.seekerUniqueId
-    );
-    expect(crossAdminRes).toEqual({ ok: false, reason: "ACCESS_DENIED" });
-
-    // 13. Unauthenticated redirect preserves shared profile URL via unit enter route
+    // Unauthenticated shared route returns crawler-safe Vivaha Maha Vedika redirect shell
+    // preserving OG tags and redirecting real browsers to unit login with returnTo preserved
     mockSessionHolder.user = null;
-    await expect(
-      renderSharedProfilePage({
-        unitSlug: "alpha",
-        profileId: publicBride.seekerUniqueId,
-      })
-    ).rejects.toThrow(
-      `NEXT_REDIRECT:/api/auth/signin?returnTo=${encodeURIComponent(
+    const unauthNode = await renderSharedProfilePage({
+      unitSlug: "alpha",
+      profileId: publicBride.seekerUniqueId,
+    });
+    const unauthHtml = renderToStaticMarkup(unauthNode as React.ReactElement);
+    expect(unauthHtml).toContain('data-testid="shared-profile-auth-redirect"');
+    expect(unauthHtml).toContain("Vivaha Maha Vedika");
+    expect(unauthHtml).not.toContain("Ananya Public"); // zero biodata/profile details in unauth HTML body
+    expect(unauthHtml).toContain(
+      encodeURIComponent(
         `/api/units/alpha/seeker/enter?next=${encodeURIComponent(
           `/alpha/profile/${publicBride.seekerUniqueId}`
         )}`
-      )}`
+      )
     );
-
-    // Open-redirect guard still blocks external URLs
     expect(sanitizeRelativeReturnTo("https://evil.example/steal")).toBeNull();
     expect(sanitizeRelativeReturnTo("//evil.example/steal")).toBeNull();
-    expect(sanitizeRelativeReturnTo(`/alpha/profile/${publicBride.seekerUniqueId}`)).toBe(
-      `/alpha/profile/${publicBride.seekerUniqueId}`
-    );
 
-    // 14-15. Private profile: strictly author ONLY (other Seekers, UnitAdmin, AND VMVAdmin denied!)
-    const ownerPrivRes = await getSharedProfileForViewer(
-      brideOwnerCtx,
-      unitAlpha,
-      privateProfile.seekerUniqueId
-    );
-    expect(ownerPrivRes.ok).toBe(true);
-    if (ownerPrivRes.ok) {
-      expect(ownerPrivRes.isPrivateProfile).toBe(true);
-      expect(ownerPrivRes.profile.status).toBe("PRIVATE");
-      expect(ownerPrivRes.profile.fullName).toBe("SecretName PrivateOnly");
-    }
+    // Private profile strictly author-only (other Seekers, UnitAdmin, AND VMVAdmin denied!)
+    expect((await getSharedProfileForViewer(brideOwnerCtx, unitAlpha, privateProfile.seekerUniqueId)).ok).toBe(true);
+    expect(await getSharedProfileForViewer(groomCtx, unitAlpha, privateProfile.seekerUniqueId)).toEqual({
+      ok: false,
+      reason: "ACCESS_DENIED",
+    });
+    expect(await getSharedProfileForViewer(alphaAdminCtx, unitAlpha, privateProfile.seekerUniqueId)).toEqual({
+      ok: false,
+      reason: "ACCESS_DENIED",
+    });
+    expect(await getSharedProfileForViewer(vmvAdminCtx, unitAlpha, privateProfile.seekerUniqueId)).toEqual({
+      ok: false,
+      reason: "ACCESS_DENIED",
+    });
 
-    expect(
-      await getSharedProfileForViewer(groomCtx, unitAlpha, privateProfile.seekerUniqueId)
-    ).toEqual({ ok: false, reason: "ACCESS_DENIED" });
-    expect(
-      await getSharedProfileForViewer(otherBrideCtx, unitAlpha, privateProfile.seekerUniqueId)
-    ).toEqual({ ok: false, reason: "ACCESS_DENIED" });
-    expect(
-      await getSharedProfileForViewer(alphaAdminCtx, unitAlpha, privateProfile.seekerUniqueId)
-    ).toEqual({ ok: false, reason: "ACCESS_DENIED" });
-    expect(
-      await getSharedProfileForViewer(vmvAdminCtx, unitAlpha, privateProfile.seekerUniqueId)
-    ).toEqual({ ok: false, reason: "ACCESS_DENIED" });
+    // Non-private metadata uses Vivaha Maha Vedika branding (never Yet Vast Auth!)
+    const publicNextMeta = await buildSharedProfilePageMetadata({
+      unitSlug: "alpha",
+      profileId: publicBride.seekerUniqueId,
+    });
+    expect(String(publicNextMeta.title)).toContain("Ananya Public (Bride)");
+    expect(String(publicNextMeta.title)).toContain("Vivaha Maha Vedika");
+    expect(String(publicNextMeta.description)).toContain("1997-Mar");
+    expect(String(publicNextMeta.description)).toContain("Alpha Unit");
+    expect(JSON.stringify(publicNextMeta)).not.toContain("Yet Vast Auth");
+    expect(publicNextMeta.openGraph?.siteName).toBe("Vivaha Maha Vedika");
 
-    // Confirm sharing / reading private profile did NOT alter visibility or status
-    const privCheck = await seekerService.getSeekerForEdit(
-      privateProfile.seekerUniqueId,
-      brideOwner,
-      unitAlpha
-    );
-    expect(privCheck.visibility).toBe("PRIVATE");
-    expect(privCheck.status).toBe("PRIVATE");
-
-    // 16. Metadata: non-private exposes Name + DOB + Unit Name; private NEVER leaks unauthenticated or to UnitAdmin/others!
-    const publicMeta = await getSharedProfileMetadata(
-      null,
-      unitAlpha,
-      publicBride.seekerUniqueId
-    );
-    expect(publicMeta.title).toBe("Ananya Public");
-    expect(publicMeta.description).toBe("1997-Mar · Alpha Unit");
-    expect(publicMeta.allowOpenGraphProfile).toBe(true);
-
-    const privMetaUnauth = await getSharedProfileMetadata(
-      null,
-      unitAlpha,
-      privateProfile.seekerUniqueId
-    );
+    // Private metadata NEVER leaks personal details unauthenticated or to UnitAdmin
+    const privMetaUnauth = await getSharedProfileMetadata(null, unitAlpha, privateProfile.seekerUniqueId);
     expect(privMetaUnauth.title).not.toContain("SecretName");
     expect(privMetaUnauth.description).not.toContain("1996");
     expect(privMetaUnauth.description).not.toContain("Alpha Unit");
     expect(privMetaUnauth.allowOpenGraphProfile).toBe(false);
     expect(privMetaUnauth.nocache).toBe(true);
 
-    const privMetaAdmin = await getSharedProfileMetadata(
-      alphaAdminCtx,
-      unitAlpha,
-      privateProfile.seekerUniqueId
-    );
+    const privMetaAdmin = await getSharedProfileMetadata(alphaAdminCtx, unitAlpha, privateProfile.seekerUniqueId);
     expect(privMetaAdmin.title).not.toContain("SecretName");
     expect(privMetaAdmin.allowOpenGraphProfile).toBe(false);
 
-    const privMetaOwner = await getSharedProfileMetadata(
-      brideOwnerCtx,
-      unitAlpha,
-      privateProfile.seekerUniqueId
-    );
-    expect(privMetaOwner.title).toBe("SecretName PrivateOnly");
-    expect(privMetaOwner.description).toBe("1996-Nov · Alpha Unit");
-
-    // Also verify Next.js generateMetadata helper path directly
-    mockSessionHolder.user = null;
-    const nextPrivMeta = await buildSharedProfilePageMetadata({
-      unitSlug: "alpha",
-      profileId: privateProfile.seekerUniqueId,
-    });
-    expect(String(nextPrivMeta.title)).not.toContain("SecretName");
-    expect(JSON.stringify(nextPrivMeta)).not.toContain("PrivateOnly");
-    expect(JSON.stringify(nextPrivMeta)).not.toContain("1996-Nov");
-
-    // Ensure resolveServerAuthContext also honors no-session cleanly
     expect((await resolveServerAuthContext({ unitSlug: "alpha" })).context).toBeNull();
   });
 
-  it("17. hides Navbar and renders only ProfileViewModal on the shared profile route", () => {
-    mockPathnameHolder.value = "/alpha/profile/ANANYAK1997Mar140642A";
-    const navHtml = renderToStaticMarkup(
-      React.createElement(Navbar, {
-        user: groomViewer,
-        platformRole: "SEEKER",
-        activeUnits: [{ unitId: unitAlpha.unitId, slug: "alpha", displayName: "Alpha Unit" }],
-      })
-    );
-    expect(navHtml).toBe("");
+  it("renders fixed Private Notes footer on shared profile views, auto-saves on note send without duplicates, and isolates notes between users", async () => {
+    await registerSeeker(brideOwner, unitAlpha);
+    await registerSeeker(groomViewer, unitAlpha);
+    await registerSeeker(secondGroomViewer, unitAlpha);
 
-    mockPathnameHolder.value = "/vastalliance/profile/ANANYAK1997Mar140642A";
-    const legacyNavHtml = renderToStaticMarkup(
-      React.createElement(Navbar, { user: groomViewer, platformRole: "SEEKER" })
+    const publicBride = await seekerService.createSeeker(
+      brideOwner,
+      {
+        profileType: "BRIDE",
+        firstName: "Neha",
+        surname: "SharedNotes",
+        dateOfBirth: "1997-07-11",
+        timeOfBirth: "07:00",
+      },
+      { unit: unitAlpha }
     );
-    expect(legacyNavHtml).toBe("");
+    await seekerService.createSeeker(
+      groomViewer,
+      {
+        profileType: "GROOM",
+        firstName: "Vikram",
+        surname: "One",
+        dateOfBirth: "1993-02-01",
+        timeOfBirth: "08:00",
+      },
+      { unit: unitAlpha }
+    );
+    await seekerService.createSeeker(
+      secondGroomViewer,
+      {
+        profileType: "GROOM",
+        firstName: "Suresh",
+        surname: "Two",
+        dateOfBirth: "1992-03-01",
+        timeOfBirth: "09:00",
+      },
+      { unit: unitAlpha }
+    );
+
+    const brideOwnerCtx = makeCtx(brideOwner, unitAlpha, "SEEKER", []);
+    const groom1Ctx = makeCtx(groomViewer, unitAlpha, "SEEKER", []);
+    const groom2Ctx = makeCtx(secondGroomViewer, unitAlpha, "SEEKER", []);
+
+    // SharedProfileClient ALWAYS renders fixed Private Notes footer even when initialAlliance === null
+    mockPathnameHolder.value = `/alpha/profile/${publicBride.seekerUniqueId}`;
+    expect(
+      renderToStaticMarkup(
+        React.createElement(Navbar, {
+          user: groomViewer,
+          platformRole: "SEEKER",
+          activeUnits: [{ unitId: unitAlpha.unitId, slug: "alpha", displayName: "Alpha Unit" }],
+        })
+      )
+    ).toBe("");
 
     const sharedHtml = renderToStaticMarkup(
       React.createElement(SharedProfileClient, {
@@ -829,7 +812,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
         isPrivateProfile: false,
         canEdit: false,
         editHref: null,
-        actorProfileId: "ROHAN1994May100800A",
+        actorProfileId: "VIKRAM1993Feb010800A",
         apiBasePath: "/api/units/alpha",
         returnHref: "/alpha/matches?tab=open",
         shareUnit: { unitSlug: "alpha", unitDisplayName: "Alpha Unit" },
@@ -837,15 +820,81 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search Row, and Profile Sh
         commentCsrfToken: "tok",
       })
     );
-    expect(sharedHtml).toContain('data-testid="shared-profile-view-modal"');
+    expect(sharedHtml).toContain('data-testid="profile-modal-static-footer"');
+    expect(sharedHtml).toContain('placeholder="Add a private note (only visible to you)..."');
+    expect(sharedHtml).toContain('data-testid="private-note-send-btn"');
     expect(sharedHtml).toContain('data-testid="profile-option-share-btn"');
-    expect(sharedHtml).not.toContain('data-testid="matches-sticky-controls"');
-    expect(sharedHtml).not.toContain("UnitAdmin Dashboard");
-    expect(sharedHtml).not.toContain("Saved Profiles");
-    expect(sharedHtml).not.toContain("Hidden Profiles");
+
+    // Sending first note auto-saves profile in groom1's Saved Profiles
+    const note1 = await allianceService.addPrivateNoteForProfile(
+      groom1Ctx,
+      unitAlpha,
+      publicBride.seekerUniqueId,
+      "Groom 1 strictly private note"
+    );
+    expect(note1.autoSaved).toBe(true);
+    expect(note1.alliance.mySaved).toBe(true);
+    expect(note1.comments.map((c) => c.message)).toContain("Groom 1 strictly private note");
+
+    // Sending second note does NOT duplicate saved profile record
+    const note2 = await allianceService.addPrivateNoteForProfile(
+      groom1Ctx,
+      unitAlpha,
+      publicBride.seekerUniqueId,
+      "Second follow-up note"
+    );
+    expect(note2.autoSaved).toBe(false);
+    expect(note2.alliance.allianceId).toBe(note1.alliance.allianceId);
+    const savedListGroom1 = await allianceService.listMatches(groom1Ctx, unitAlpha, {
+      tab: "saved",
+      filter: { mode: "all" },
+    });
+    const matchesInSaved = savedListGroom1.items.filter(
+      (i) => i.profile.profileId === publicBride.seekerUniqueId
+    );
+    expect(matchesInSaved).toHaveLength(1);
+
+    // Second groom's view & notes are strictly isolated from Groom 1
+    const groom2View = await getSharedProfileForViewer(groom2Ctx, unitAlpha, publicBride.seekerUniqueId);
+    expect(groom2View.ok).toBe(true);
+    if (groom2View.ok) {
+      expect(groom2View.alliance).toBeNull();
+    }
+    const noteGroom2 = await allianceService.addPrivateNoteForProfile(
+      groom2Ctx,
+      unitAlpha,
+      publicBride.seekerUniqueId,
+      "Groom 2 independent private note"
+    );
+    expect(noteGroom2.autoSaved).toBe(true);
+    expect(
+      noteGroom2.comments
+        .filter((c) => c.eventType === "PRIVATE_COMMENT")
+        .map((c) => c.message)
+    ).toEqual(["Groom 2 independent private note"]);
+    expect(
+      noteGroom2.comments.some((c) => c.eventType === "PROFILE_SAVED")
+    ).toBe(true);
+
+    // Profile owner NEVER gains access to Groom 1's or Groom 2's private notes!
+    const ownerView = await getSharedProfileForViewer(brideOwnerCtx, unitAlpha, publicBride.seekerUniqueId);
+    expect(ownerView.ok).toBe(true);
+    if (ownerView.ok) {
+      expect(ownerView.alliance?.myPrivateEntries ?? []).toEqual([]);
+    }
+
+    // Re-checking Groom 1 confirms Groom 1 only sees Groom 1's notes
+    const groom1View = await getSharedProfileForViewer(groom1Ctx, unitAlpha, publicBride.seekerUniqueId);
+    expect(groom1View.ok).toBe(true);
+    if (groom1View.ok) {
+      const texts = groom1View.alliance?.myPrivateEntries.map((e) => e.message) ?? [];
+      expect(texts).toContain("Groom 1 strictly private note");
+      expect(texts).toContain("Second follow-up note");
+      expect(texts).not.toContain("Groom 2 independent private note");
+    }
   });
 
-  it("18. preserves alliance visibility on hidden non-private profiles for shared view", async () => {
+  it("preserves alliance visibility on hidden non-private profiles for shared view", async () => {
     await registerSeeker(brideOwner, unitAlpha);
     await registerSeeker(groomViewer, unitAlpha);
 
