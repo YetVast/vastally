@@ -145,14 +145,23 @@ export function extractSelectableShareItems(
     });
   }
 
-  const familyItems: ShareSelectedDetailItem[] = profile.familyDetails
-    .filter((f) => f.label.trim() && f.value.trim())
-    .map((f) => ({
-      key: `family:${f.id}`,
-      section: "family",
-      label: f.label.trim(),
-      value: f.value.trim(),
-    }));
+  const familyItems: ShareSelectedDetailItem[] = (profile.familyDetails || [])
+    .map((f, idx) => {
+      const relationFallback =
+        "relation" in f && typeof (f as { relation?: unknown }).relation === "string"
+          ? ((f as { relation?: string }).relation || "")
+          : "";
+      const label = (f.label || relationFallback).trim();
+      const value = (typeof f.value === "string" ? f.value : String(f.value ?? "")).trim();
+      const safeId = (f.id || "").trim() || `idx-${idx + 1}`;
+      return {
+        key: `family:${safeId}`,
+        section: "family" as const,
+        label,
+        value,
+      };
+    })
+    .filter((item) => item.label && item.value);
   if (familyItems.length > 0) {
     sections.push({
       id: "family",
@@ -211,9 +220,11 @@ export function sanitizeAndFreezeSelectedItems(
 
   const catalog = extractSelectableShareItems(authoritativeCard);
   const detailByKey = new Map<string, ShareSelectedDetailItem>();
+  const detailByLowerKey = new Map<string, ShareSelectedDetailItem>();
   for (const sec of catalog.sections) {
     for (const item of sec.items) {
       detailByKey.set(item.key, item);
+      detailByLowerKey.set(item.key.toLowerCase(), item);
     }
   }
   const allowedPhotoIds = new Set(catalog.photos.map((p) => p.fileId));
@@ -232,9 +243,11 @@ export function sanitizeAndFreezeSelectedItems(
   }
 
   const frozenDetails: ShareSelectedDetailItem[] = [];
+  const addedKeys = new Set<string>();
   for (const key of requestedKeys) {
-    const matched = detailByKey.get(key);
-    if (matched) {
+    const matched = detailByKey.get(key) || detailByLowerKey.get(key.toLowerCase());
+    if (matched && !addedKeys.has(matched.key)) {
+      addedKeys.add(matched.key);
       frozenDetails.push({
         key: matched.key.slice(0, MAX_KEY_LENGTH),
         section: matched.section,
@@ -382,6 +395,22 @@ function toPortableFieldKey(item: ShareSelectedDetailItem): string {
     .replace(/^(Employment|Education)\s+\d+\s*·\s*/i, "")
     .trim()
     .toLowerCase();
+  if (item.section === "family") {
+    if (
+      normalizedLabel === "father" ||
+      normalizedLabel === "father's name" ||
+      normalizedLabel === "father name"
+    ) {
+      return "family:father";
+    }
+    if (
+      normalizedLabel === "mother" ||
+      normalizedLabel === "mother's name" ||
+      normalizedLabel === "mother name"
+    ) {
+      return "family:mother";
+    }
+  }
   return `${item.section}:${normalizedLabel}`;
 }
 
@@ -445,6 +474,77 @@ export function applySharePreferencesToProfile(
     details: matchedDetails,
     photoFileIds: matchedPhotoIds,
   };
+}
+
+/**
+ * Merges two ShareSelectedItems sets preserving order and deduplicating by key/fileId.
+ */
+export function mergeShareSelections(
+  base: ShareSelectedItems | null,
+  overlay: ShareSelectedItems | null
+): {
+  merged: ShareSelectedItems | null;
+  addedDetailKeys: string[];
+  addedPhotoIds: string[];
+} {
+  const details: ShareSelectedDetailItem[] = [];
+  const seenKeys = new Set<string>();
+  const addedDetailKeys: string[] = [];
+
+  for (const item of base?.details || []) {
+    if (!seenKeys.has(item.key)) {
+      seenKeys.add(item.key);
+      details.push(item);
+    }
+  }
+  for (const item of overlay?.details || []) {
+    if (!seenKeys.has(item.key)) {
+      seenKeys.add(item.key);
+      details.push(item);
+      addedDetailKeys.push(item.key);
+    }
+  }
+
+  const photoFileIds: string[] = [];
+  const seenPhotos = new Set<string>();
+  const addedPhotoIds: string[] = [];
+
+  for (const id of base?.photoFileIds || []) {
+    if (!seenPhotos.has(id)) {
+      seenPhotos.add(id);
+      photoFileIds.push(id);
+    }
+  }
+  for (const id of overlay?.photoFileIds || []) {
+    if (!seenPhotos.has(id)) {
+      seenPhotos.add(id);
+      photoFileIds.push(id);
+      addedPhotoIds.push(id);
+    }
+  }
+
+  if (details.length === 0 && photoFileIds.length === 0) {
+    return { merged: null, addedDetailKeys, addedPhotoIds };
+  }
+  return { merged: { details, photoFileIds }, addedDetailKeys, addedPhotoIds };
+}
+
+/**
+ * Removes specified detail keys and photo IDs from a selection while preserving
+ * all other independently selected entries.
+ */
+export function subtractShareSelectionKeys(
+  current: ShareSelectedItems | null,
+  detailKeysToRemove: Iterable<string>,
+  photoIdsToRemove: Iterable<string>
+): ShareSelectedItems | null {
+  if (!current) return null;
+  const dropDetails = new Set(detailKeysToRemove);
+  const dropPhotos = new Set(photoIdsToRemove);
+  const details = current.details.filter((d) => !dropDetails.has(d.key));
+  const photoFileIds = current.photoFileIds.filter((id) => !dropPhotos.has(id));
+  if (details.length === 0 && photoFileIds.length === 0) return null;
+  return { details, photoFileIds };
 }
 
 /**

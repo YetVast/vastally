@@ -14,9 +14,11 @@ import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import {
   handleAnonymousShareNotePost,
   handleAnonymousSharePhotoGet,
+  handleShareLinkByIdPatch,
   handleShareLinksGet,
   handleShareLinksPost,
 } from "@/lib/api/profile-share-handlers";
+import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
 import * as githubStorage from "@/lib/github/github-storage";
 import {
   getUnitDataPlane,
@@ -57,6 +59,8 @@ import {
 import {
   applySharePreferencesToProfile,
   extractSelectableShareItems,
+  mergeShareSelections,
+  subtractShareSelectionKeys,
   toPortableSharePreferences,
 } from "@/lib/seeker/share-items";
 import {
@@ -367,12 +371,18 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     expect(modalHtml).not.toContain("Bride");
     expect(modalHtml).not.toContain("Shared via Vivaha Maha Vedika");
     const checkboxIdx = modalHtml.indexOf("Anyone Can Add Notes");
-    const alwaysAddIdx = modalHtml.indexOf("Always Add These Items If Available");
+    const addPreferredIdx = modalHtml.indexOf("Add My Preferred Info");
+    const clearBtnIdx = modalHtml.indexOf('data-testid="share-profile-modal-clear-selected-btn"');
     const urlFieldIdx = modalHtml.indexOf("Shareable Profile URL");
     expect(modalHtml).toContain('data-testid="share-profile-modal-action-row"');
+    expect(modalHtml).toContain('data-testid="share-profile-modal-access-control-group"');
+    expect(modalHtml).toContain('data-testid="share-profile-modal-preview-controls-row"');
+    expect(addPreferredIdx).toBeGreaterThan(-1);
+    expect(clearBtnIdx).toBeGreaterThan(addPreferredIdx);
     expect(checkboxIdx).toBeGreaterThan(-1);
-    expect(alwaysAddIdx).toBeGreaterThan(checkboxIdx);
-    expect(urlFieldIdx).toBeGreaterThan(alwaysAddIdx);
+    expect(urlFieldIdx).toBeGreaterThan(checkboxIdx);
+    // "Always Add These Items If Available" moved exclusively to SelectShareItemsModal footer
+    expect(modalHtml).not.toContain("Always Add These Items If Available");
     expect(modalHtml).not.toContain('data-testid="share-profile-modal-revoke-links-btn"');
     expect(modalHtml).not.toContain(
       "Anyone with this link can view this profile and submit notes as Someone."
@@ -392,6 +402,7 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     );
     expect(publicModalHtml).not.toContain("Anyone Can Add Notes");
     expect(publicModalHtml).not.toContain("Add Info Items");
+    expect(publicModalHtml).not.toContain("Add My Preferred Info");
     expect(publicModalHtml).not.toContain("Always Add These Items If Available");
   });
 
@@ -1636,6 +1647,325 @@ describe("VMV Share Profile UI Refinement & Optional Public Notes", () => {
     // Keep imports referenced for handler route contract verification
     expect(typeof handleShareLinksGet).toBe("function");
     expect(typeof handleShareLinksPost).toBe("function");
+    expect(typeof handleShareLinkByIdPatch).toBe("function");
     expect(typeof patchSeekerMe).toBe("function");
+  });
+
+  it("verifies Turn 4 fixes: Add Info Items footer checkbox, stable URL on content PATCH, independent access mode, Add My Preferred Info merge/subtract, Father & Mother mapping without truncation, and immediate tab loading guards", async () => {
+    process.env.NEXT_PUBLIC_APP_ORIGIN = "https://vmv.yetvast.com";
+    await registerSeeker(authorUser, unitTest);
+    await registerSeeker(groomUser, unitTest);
+
+    const varun = await seekerService.createSeeker(
+      authorUser,
+      {
+        profileType: "GROOM",
+        firstName: "Varun",
+        surname: "Bhatt",
+        dateOfBirth: "1993-08-01",
+        timeOfBirth: "09:15",
+        visibility: "PRIVATE",
+      },
+      { unit: unitTest }
+    );
+
+    // Include Community, Father (standard label), Mother (relation fallback with blank label!),
+    // and Employment location so we verify every family mapping edge case.
+    await getUnitDataPlane(unitTest).seekers.updateSeeker({
+      ...varun,
+      biodata: {
+        ...varun.biodata,
+        candidateDetails: [
+          { id: "cd_comm", label: "Community", value: "Brahmin", sortOrder: 1 },
+        ],
+        familyDetails: [
+          {
+            id: "fam_father",
+            label: "Father",
+            value: "Harish Bhatt — Retired Army Officer",
+            relation: "Father",
+            sortOrder: 1,
+          },
+          {
+            id: "fam_mother",
+            label: "",
+            value: "Shobha Bhatt — Educator",
+            relation: "Mother",
+            sortOrder: 2,
+          },
+        ],
+        employment: [
+          {
+            id: "emp_varun",
+            designation: "Staff Security Engineer",
+            employer: "Shivalik Cyber Defense",
+            location: "Bengaluru",
+            duration: "2020 - Present",
+          },
+        ],
+      },
+    });
+
+    // Deterministic legacy personalInfo IDs (must NOT generate random UUIDs per call!)
+    const legacyNorm1 = normalizeBiodataSections({
+      fullName: "Legacy Candidate",
+      candidateNames: ["Legacy Candidate"],
+      personalInfo: {
+        fullName: "Legacy Candidate",
+        familyBackground: "Close-knit family",
+        customFields: [{ label: "Father's Name", value: "Mahesh Rao" }],
+      },
+      employment: [],
+      education: [],
+      provenance: {},
+      rawExtractedText: "",
+    });
+    const legacyNorm2 = normalizeBiodataSections({
+      fullName: "Legacy Candidate",
+      candidateNames: ["Legacy Candidate"],
+      personalInfo: {
+        fullName: "Legacy Candidate",
+        familyBackground: "Close-knit family",
+        customFields: [{ label: "Father's Name", value: "Mahesh Rao" }],
+      },
+      employment: [],
+      education: [],
+      provenance: {},
+      rawExtractedText: "",
+    });
+    expect(legacyNorm1.familyDetails.map((f) => f.id)).toEqual(
+      legacyNorm2.familyDetails.map((f) => f.id)
+    );
+
+    const authorCtx = makeCtx(authorUser, unitTest);
+    const authorView = await getSharedProfileForViewer(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId
+    );
+    if (!authorView.ok) throw new Error("Expected author view");
+
+    // 1. Add Info Items modal renders "Always Add These Items If Available" beside selected count
+    //    AND displays both Father and Mother!
+    const pickerHtml = renderToStaticMarkup(
+      React.createElement(SelectShareItemsModal, {
+        open: true,
+        profile: authorView.profile,
+        initialSelection: null,
+        onCancel: () => {},
+        onApply: () => {},
+      })
+    );
+    expect(pickerHtml).toContain('data-testid="select-share-items-modal-summary-row"');
+    expect(pickerHtml).toContain("Always Add These Items If Available");
+    expect(pickerHtml).toContain("Harish Bhatt — Retired Army Officer");
+    expect(pickerHtml).toContain("Shobha Bhatt — Educator");
+    expect(pickerHtml).toContain("Mother");
+    const countIdx = pickerHtml.indexOf('data-testid="select-share-items-modal-selected-count"');
+    const alwaysIdx = pickerHtml.indexOf('data-testid="select-share-items-modal-always-add-checkbox"');
+    expect(countIdx).toBeGreaterThan(-1);
+    expect(alwaysIdx).toBeGreaterThan(countIdx);
+
+    // 2. Mint initial authenticated-only link (VIEW_SELECTED_PROFILE) with ONLY Community.
+    //    Then PATCH content IN-PLACE to add Father, Mother, and Work Location!
+    //    Verify the exact same shareId, shareToken, sharePath, and scope remain UNCHANGED!
+    const initialLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      {
+        allowPublicNotes: false,
+        selectedItems: { detailKeys: ["candidate:cd_comm"], photoFileIds: [] },
+      }
+    );
+    expect(initialLink.scope).toBe("VIEW_SELECTED_PROFILE");
+
+    const patchedFamily = await profileShareService.updateShareLinkContent(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      initialLink.shareId,
+      {
+        selectedItems: {
+          detailKeys: [
+            "candidate:cd_comm",
+            "family:fam_father",
+            "family:fam_mother",
+            "employment:emp_varun:location",
+          ],
+          photoFileIds: [],
+        },
+        savePreferences: true,
+      }
+    );
+    expect(patchedFamily.shareId).toBe(initialLink.shareId);
+    expect(patchedFamily.scope).toBe("VIEW_SELECTED_PROFILE");
+    expect(patchedFamily.selectedDetails.map((d) => d.label)).toEqual([
+      "Community",
+      "Father",
+      "Mother",
+      "Work Location",
+    ]);
+
+    // Same original URL now returns Father & Mother without any URL regeneration!
+    const updatedTokenView = await getSharedProfileForAnonymousToken(
+      unitTest,
+      varun.seekerUniqueId,
+      initialLink.shareToken
+    );
+    expect(updatedTokenView.ok).toBe(true);
+    if (!updatedTokenView.ok) throw new Error("Expected valid updated token");
+    expect(updatedTokenView.allowAnonymousNotes).toBe(false);
+    expect(updatedTokenView.profile.familyDetails).toEqual([
+      {
+        id: "family:fam_father",
+        label: "Father",
+        value: "Harish Bhatt — Retired Army Officer",
+      },
+      {
+        id: "family:fam_mother",
+        label: "Mother",
+        value: "Shobha Bhatt — Educator",
+      },
+    ]);
+
+    // Share Message and OG description contain Community, Father, Mother, and Work Location with zero truncation!
+    const shareMeta = buildProfileShareMetadata(authorView.profile, {
+      unitSlug: "vmv1test",
+      unitDisplayName: "vmv1test",
+    });
+    const fullUrl = `https://vmv.yetvast.com${initialLink.sharePath}`;
+    expect(buildProfileShareMessage(shareMeta, fullUrl, patchedFamily.selectedDetails)).toBe(
+      [
+        "Varun Bhatt (vmv1test)",
+        "1993-Aug-01",
+        "Community: Brahmin",
+        "Father: Harish Bhatt — Retired Army Officer",
+        "Mother: Shobha Bhatt — Educator",
+        "Work Location: Bengaluru",
+        fullUrl,
+      ].join("\n")
+    );
+    const ogMeta = await buildSharedProfilePageMetadata({
+      unitSlug: "vmv1test",
+      profileId: varun.seekerUniqueId,
+      shareToken: initialLink.shareToken,
+    });
+    expect(ogMeta.description).toContain("Father: Harish Bhatt — Retired Army Officer");
+    expect(ogMeta.description).toContain("Mother: Shobha Bhatt — Educator");
+    expect(ogMeta.description).toContain("Work Location: Bengaluru");
+
+    // 3. Clearing content IN-PLACE keeps the EXACT same link valid and preserves saved preferences!
+    const cleared = await profileShareService.updateShareLinkContent(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      initialLink.shareId,
+      { selectedItems: null }
+    );
+    expect(cleared.shareId).toBe(initialLink.shareId);
+    expect(cleared.selectedDetails).toEqual([]);
+    const storedAfterClear = await getVmvSeekerStore().getSeekerByUserAndUnit(
+      authorUser.yvUserId,
+      unitTest.unitId
+    );
+    expect(storedAfterClear?.shareProfilePreferences?.selectedFields).toEqual([
+      "candidate:community",
+      "family:father",
+      "family:mother",
+      "employment:location",
+    ]);
+
+    // 4. Add My Preferred Info merge/subtract preserves independently selected items & deduplicates!
+    const manualOnly = {
+      details: [
+        {
+          key: "employment:emp_varun:designation",
+          section: "employment" as const,
+          label: "Designation",
+          value: "Staff Security Engineer",
+        },
+        {
+          key: "candidate:cd_comm",
+          section: "candidate" as const,
+          label: "Community",
+          value: "Brahmin",
+        },
+      ],
+      photoFileIds: [],
+    };
+    const prefMatch = applySharePreferencesToProfile(
+      authorView.profile,
+      storedAfterClear?.shareProfilePreferences
+    );
+    const merged = mergeShareSelections(manualOnly, prefMatch);
+    expect(merged.merged?.details.map((d) => d.label)).toEqual([
+      "Designation",
+      "Community",
+      "Work Location",
+      "Father",
+      "Mother",
+    ]);
+    // Community was already manually selected so subtracting auto-added keys MUST keep Community & Designation!
+    const afterUncheck = subtractShareSelectionKeys(
+      merged.merged,
+      merged.addedDetailKeys,
+      merged.addedPhotoIds
+    );
+    expect(afterUncheck?.details.map((d) => d.label)).toEqual([
+      "Designation",
+      "Community",
+    ]);
+
+    // 5. Switching access mode (Anyone Can Add Notes ON) revokes auth-only link & mints new anonymous link
+    const anonLink = await profileShareService.createPublicNoteShareLink(
+      authorCtx,
+      unitTest,
+      varun.seekerUniqueId,
+      {
+        allowPublicNotes: true,
+        selectedItems: { detailKeys: ["family:fam_father", "family:fam_mother"], photoFileIds: [] },
+        replaceShareId: initialLink.shareId,
+      }
+    );
+    expect(anonLink.shareId).not.toBe(initialLink.shareId);
+    expect(anonLink.scope).toBe("VIEW_SELECTED_PROFILE_AND_ADD_NOTES");
+    expect(
+      await getSharedProfileForAnonymousToken(
+        unitTest,
+        varun.seekerUniqueId,
+        initialLink.shareToken
+      )
+    ).toEqual({ ok: false, reason: "REVOKED" });
+    expect(
+      (
+        await getSharedProfileForAnonymousToken(
+          unitTest,
+          varun.seekerUniqueId,
+          anonLink.shareToken
+        )
+      ).ok
+    ).toBe(true);
+
+    // 6. Verify immediate tab loading overlay & stale-request cancellation hooks exist in Navbar, MatchesClient & AdminDashboard
+    const navbarSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/layout/Navbar.tsx"),
+      "utf-8"
+    );
+    const matchesSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/seeker/MatchesClient.tsx"),
+      "utf-8"
+    );
+    const adminSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/admin/AdminDashboard.tsx"),
+      "utf-8"
+    );
+    expect(navbarSrc).toContain("beginNavigationLoading");
+    expect(navbarSrc).toContain("vmv:matches-tab-starting");
+    expect(matchesSrc).toContain("abortControllerRef");
+    expect(matchesSrc).toContain("requestSeqRef");
+    expect(matchesSrc).toContain("popstate");
+    expect(adminSrc).toContain("abortControllerRef");
+    expect(adminSrc).toContain("requestSeqRef");
   });
 });

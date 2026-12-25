@@ -53,7 +53,9 @@ export function AdminDashboard({
   testHrefBase,
 }: AdminDashboardProps) {
   const { notify } = useNotification();
-  const { runWithLoading, showError } = useLoadingOverlay();
+  const { startLoading, stopLoading, runWithLoading, showError } = useLoadingOverlay();
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const resolvedApiBase =
     apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
@@ -132,60 +134,83 @@ export function AdminDashboard({
   }, [filterOpen]);
 
   const fetchUnifiedProfiles = useCallback(
-    async (opts?: { message?: string; showOverlay?: boolean }) => {
+    async (opts?: {
+      message?: string;
+      showOverlay?: boolean;
+      status?: ProfileStatus | "";
+      profileType?: "" | "Bride" | "Groom";
+      createdBy?: "" | "UnitAdmin" | "Seeker";
+      search?: string;
+      page?: number;
+    }) => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
       const msg = opts?.message || "Loading profiles...";
       setLoadingMessage(msg);
       setLoading(true);
       setError("");
+      const overlayToken = opts?.showOverlay ? startLoading(msg) : null;
+
       try {
+        const effStatus = opts?.status !== undefined ? opts.status : statusFilter;
+        const effType = opts?.profileType !== undefined ? opts.profileType : profileTypeFilter;
+        const effCreator = opts?.createdBy !== undefined ? opts.createdBy : createdByFilter;
+        const effSearch = opts?.search !== undefined ? opts.search : searchQuery;
+        const effPage = opts?.page !== undefined ? opts.page : page;
+
         const params = new URLSearchParams();
-        if (statusFilter) params.set("status", statusFilter);
-        if (profileTypeFilter) params.set("profileType", profileTypeFilter);
-        if (createdByFilter) params.set("createdBy", createdByFilter);
-        if (searchQuery.trim()) params.set("search", searchQuery.trim());
-        params.set("page", String(page));
+        if (effStatus) params.set("status", effStatus);
+        if (effType) params.set("profileType", effType);
+        if (effCreator) params.set("createdBy", effCreator);
+        if (effSearch.trim()) params.set("search", effSearch.trim());
+        params.set("page", String(effPage));
         params.set("limit", "10");
 
-        const execute = async () => {
-          const res = await fetch(
-            `${resolvedApiBase}/admin/unified-profiles?${params.toString()}`,
-            { cache: "no-store" }
-          );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Failed to load profiles.");
-          }
-
-          setProfiles(
-            (data.profiles || []).map((p: UnifiedAdminProfileDto) => ({
-              ...p,
-              status: normalizeModerationStatus(p.status),
-              cardDto: {
-                ...p.cardDto,
-                status: normalizeModerationStatus(p.cardDto.status),
-              },
-            }))
-          );
-          if (data.counts) {
-            setCounts(data.counts);
-          }
-          setTotalCount(data.total ?? 0);
-          setTotalPages(data.totalPages ?? 1);
-        };
-
-        if (opts?.showOverlay) {
-          await runWithLoading(msg, execute, { errorTitle: "Unable to Load Profiles" });
-        } else {
-          await execute();
+        const res = await fetch(
+          `${resolvedApiBase}/admin/unified-profiles?${params.toString()}`,
+          { cache: "no-store", signal: controller.signal }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (reqSeq !== requestSeqRef.current) return;
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load profiles.");
         }
+
+        setProfiles(
+          (data.profiles || []).map((p: UnifiedAdminProfileDto) => ({
+            ...p,
+            status: normalizeModerationStatus(p.status),
+            cardDto: {
+              ...p.cardDto,
+              status: normalizeModerationStatus(p.cardDto.status),
+            },
+          }))
+        );
+        if (data.counts) {
+          setCounts(data.counts);
+        }
+        setTotalCount(data.total ?? 0);
+        setTotalPages(data.totalPages ?? 1);
       } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+        if (reqSeq !== requestSeqRef.current) return;
         const msgErr = (err as Error).message || "Failed to load profiles.";
         setError(msgErr);
-        if (!opts?.showOverlay) {
-          showError(msgErr, "Unable to Load Profiles");
-        }
+        showError(msgErr, "Unable to Load Profiles");
       } finally {
-        setLoading(false);
+        if (overlayToken !== null) {
+          stopLoading(overlayToken);
+        }
+        if (reqSeq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -195,39 +220,67 @@ export function AdminDashboard({
       createdByFilter,
       searchQuery,
       page,
-      runWithLoading,
+      startLoading,
+      stopLoading,
       showError,
     ]
   );
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   const isFirstFetchRef = useRef(true);
   useEffect(() => {
-    const showOverlay = !isFirstFetchRef.current;
+    if (!isFirstFetchRef.current) return;
     isFirstFetchRef.current = false;
-    fetchUnifiedProfiles({
-      message: searchQuery.trim()
-        ? `Searching profiles for "${searchQuery.trim()}"...`
-        : "Loading profiles...",
-      showOverlay,
+    void fetchUnifiedProfiles({
+      message: "Loading profiles...",
+      showOverlay: false,
     });
-  }, [fetchUnifiedProfiles, searchQuery]);
+  }, [fetchUnifiedProfiles]);
 
   const handleSelectCountCard = (nextStatus: ProfileStatus | "") => {
+    const label = nextStatus ? formatProfileStatusLabel(nextStatus) : "All Profiles";
+    const msg = `Loading ${label}...`;
+    // Activate loading synchronously inside click handler before network request begins
+    setLoadingMessage(msg);
+    setLoading(true);
     setStatusFilter(nextStatus);
     setDraftStatusFilter(nextStatus);
     setPage(1);
+    void fetchUnifiedProfiles({
+      status: nextStatus,
+      page: 1,
+      message: msg,
+      showOverlay: true,
+    });
   };
 
   const handleApplyFilters = (e: React.FormEvent) => {
     e.preventDefault();
+    setLoadingMessage("Applying filters...");
+    setLoading(true);
     setStatusFilter(draftStatusFilter);
     setProfileTypeFilter(draftProfileTypeFilter);
     setCreatedByFilter(draftCreatedByFilter);
     setPage(1);
     setFilterOpen(false);
+    void fetchUnifiedProfiles({
+      status: draftStatusFilter,
+      profileType: draftProfileTypeFilter,
+      createdBy: draftCreatedByFilter,
+      page: 1,
+      message: "Applying filters...",
+      showOverlay: true,
+    });
   };
 
   const handleResetFilters = () => {
+    setLoadingMessage("Loading all profiles...");
+    setLoading(true);
     setDraftStatusFilter("");
     setDraftProfileTypeFilter("");
     setDraftCreatedByFilter("");
@@ -236,6 +289,14 @@ export function AdminDashboard({
     setCreatedByFilter("");
     setPage(1);
     setFilterOpen(false);
+    void fetchUnifiedProfiles({
+      status: "",
+      profileType: "",
+      createdBy: "",
+      page: 1,
+      message: "Loading all profiles...",
+      showOverlay: true,
+    });
   };
 
   const handleOpenRow = (profile: UnifiedAdminProfileDto) => {
@@ -522,12 +583,28 @@ export function AdminDashboard({
             placeholder="Search by profile name, type, owner, occupation, or DOB..."
             ariaLabel="Search unit profiles"
             onSubmitSearch={(q) => {
+              setLoadingMessage(`Searching profiles for "${q}"...`);
+              setLoading(true);
               setSearchQuery(q);
               setPage(1);
+              void fetchUnifiedProfiles({
+                search: q,
+                page: 1,
+                message: `Searching profiles for "${q}"...`,
+                showOverlay: true,
+              });
             }}
             onClearSearch={() => {
+              setLoadingMessage("Loading profiles...");
+              setLoading(true);
               setSearchQuery("");
               setPage(1);
+              void fetchUnifiedProfiles({
+                search: "",
+                page: 1,
+                message: "Loading profiles...",
+                showOverlay: true,
+              });
             }}
             testIdPrefix="admin-tab-search"
           />
@@ -692,7 +769,17 @@ export function AdminDashboard({
             type="button"
             className={styles.pageBtn}
             disabled={page <= 1 || loading}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => {
+              const nextPage = Math.max(1, page - 1);
+              setLoadingMessage(`Loading page ${nextPage}...`);
+              setLoading(true);
+              setPage(nextPage);
+              void fetchUnifiedProfiles({
+                page: nextPage,
+                message: `Loading page ${nextPage}...`,
+                showOverlay: true,
+              });
+            }}
           >
             Previous
           </button>
@@ -700,7 +787,17 @@ export function AdminDashboard({
             type="button"
             className={styles.pageBtn}
             disabled={page >= totalPages || loading}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            onClick={() => {
+              const nextPage = Math.min(totalPages, page + 1);
+              setLoadingMessage(`Loading page ${nextPage}...`);
+              setLoading(true);
+              setPage(nextPage);
+              void fetchUnifiedProfiles({
+                page: nextPage,
+                message: `Loading page ${nextPage}...`,
+                showOverlay: true,
+              });
+            }}
           >
             Next
           </button>

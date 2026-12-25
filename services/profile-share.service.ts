@@ -27,7 +27,6 @@ import {
   generateSignedProfileShareToken,
   hashShareToken,
   parseShareToken,
-  PUBLIC_NOTES_SCOPE,
   sanitizeAnonymousNoteMessage,
   verifyShareTokenSignature,
 } from "@/lib/seeker/share-token";
@@ -751,19 +750,15 @@ export class ProfileShareService {
         (frozenSelected.details.length > 0 || frozenSelected.photoFileIds.length > 0)
     );
 
-    if (!allowPublicNotes && !hasSelected) {
-      throw createHttpError(
-        "Enable Anyone can add notes or select at least one info item to generate a special share link.",
-        400,
-        "NO_SPECIAL_PERMISSION_SELECTED"
-      );
-    }
+    // Always mint content-capable scopes so future in-place edits to selected info items
+    // NEVER invalidate the HMAC signature or force a URL change. Only toggling access mode
+    // ("Anyone Can Add Notes") mints a new token.
+    const scope: ProfileShareScope = allowPublicNotes
+      ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
+      : "VIEW_SELECTED_PROFILE";
 
-    const scope: ProfileShareScope = hasSelected
-      ? allowPublicNotes
-        ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
-        : "VIEW_SELECTED_PROFILE"
-      : PUBLIC_NOTES_SCOPE;
+    // Prevent unused var warning while keeping semantics explicit
+    void hasSelected;
 
     const now = options?.now ?? new Date();
     const nowIso = now.toISOString();
@@ -862,6 +857,146 @@ export class ProfileShareService {
       autoSaved,
       expiresAt,
       createdAt: nowIso,
+    };
+  }
+
+  /**
+   * Updates the frozen content configuration (`selectedItems`) of an existing active
+   * share link IN-PLACE without changing its token, shareId, URL, scope, or access mode.
+   *
+   * Content configuration is strictly decoupled from access configuration: adding,
+   * removing, clearing, or applying preferred info items never regenerates the URL
+   * or modifies authentication/anonymous-note permissions.
+   */
+  async updateShareLinkContent(
+    ctx: ServerAuthorizationContext,
+    unit: UnitRecord,
+    profileId: string,
+    shareId: string,
+    options: {
+      selectedItems: unknown;
+      savePreferences?: boolean;
+      now?: Date;
+    }
+  ): Promise<{
+    shareId: string;
+    scope: ProfileShareScope;
+    selectedDetails: ShareSelectedDetailItem[];
+    selectedPhotoFileIds: string[];
+    savedPreferences?: ShareProfilePreferences | null;
+    updatedAt: string;
+  }> {
+    const cleanProfileId = profileId.trim();
+    const cleanShareId = shareId.trim();
+    if (!cleanShareId) {
+      throw createHttpError("shareId is required.", 400, "INVALID_SHARE_ID");
+    }
+    const target = await authorizeShareLinkAuthor(ctx, unit, cleanProfileId);
+
+    const store = getUnitDataPlane(unit).shareTokens;
+    const records = await store.listByProfile(cleanProfileId);
+    const match = records.find(
+      (r) =>
+        r.unitId === unit.unitId &&
+        r.authorUserId === ctx.userId &&
+        r.shareId === cleanShareId
+    );
+    if (!match) {
+      throw createHttpError("Share link not found.", 404, "SHARE_LINK_NOT_FOUND");
+    }
+    const now = options.now ?? new Date();
+    const nowIso = now.toISOString();
+    if (match.status === "REVOKED" || match.revokedAt) {
+      throw createHttpError("This share link has been revoked.", 409, "SHARE_LINK_REVOKED");
+    }
+    if (match.expiresAt && Date.parse(match.expiresAt) <= now.getTime()) {
+      throw createHttpError("This share link has expired.", 409, "SHARE_LINK_EXPIRED");
+    }
+
+    // Build authoritative DTO matching caller permissions so non-owners cannot freeze contacts.
+    const authCard = target.seeker
+      ? toCandidateProfileCardDto(target.seeker, unit, {
+          audience: target.isOwnerOrAdmin ? "owner" : "match",
+          contactDetailsVisible: target.isOwnerOrAdmin,
+        })
+      : target.legacy
+        ? (() => {
+            const c = mapLegacyProfileToCardDto(target.legacy);
+            return target.isOwnerOrAdmin
+              ? c
+              : { ...c, contactDetails: [], contactDetailsVisible: false };
+          })()
+        : null;
+
+    const frozenSelected =
+      authCard && options.selectedItems
+        ? sanitizeAndFreezeSelectedItems(authCard, options.selectedItems)
+        : null;
+
+    const updated = await store.updateByTokenHashAtomic({
+      tokenHash: match.tokenHash,
+      mutate: (existing) => {
+        if (
+          existing.unitId !== unit.unitId ||
+          existing.profileId !== cleanProfileId ||
+          existing.authorUserId !== ctx.userId
+        ) {
+          throw createHttpError("Forbidden: Share link ownership mismatch.", 403);
+        }
+        if (existing.status === "REVOKED" || existing.revokedAt) {
+          throw createHttpError(
+            "This share link has been revoked.",
+            409,
+            "SHARE_LINK_REVOKED"
+          );
+        }
+        // Explicitly preserve tokenHash, shareId, scope, status, and timestamps; update ONLY selectedItems.
+        const nextRecord: ProfileShareTokenRecord = {
+          ...existing,
+          selectedItems: frozenSelected ?? null,
+          updatedAt: nowIso,
+        };
+        if (!frozenSelected) {
+          delete nextRecord.selectedItems;
+        }
+        return { record: nextRecord };
+      },
+    });
+
+    if (!updated) {
+      throw createHttpError("Share link not found.", 404, "SHARE_LINK_NOT_FOUND");
+    }
+
+    let savedPreferences: ShareProfilePreferences | null | undefined;
+    if (options.savePreferences && frozenSelected && isVmvSeekerPersistenceConfigured()) {
+      try {
+        const seekerStore = getVmvSeekerStore();
+        const reg = await seekerStore.getSeekerByUserAndUnit(ctx.userId, unit.unitId);
+        if (reg && reg.status === "ACTIVE") {
+          const prefs = toPortableSharePreferences(frozenSelected, nowIso);
+          const prefUpdated = await seekerStore.updateSharePreferencesInUnitAtomic({
+            seekerId: reg.seekerId,
+            unitId: unit.unitId,
+            yvUserId: ctx.userId,
+            preferences: prefs,
+            now,
+          });
+          if (prefUpdated.ok) {
+            savedPreferences = prefUpdated.seeker.shareProfilePreferences ?? null;
+          }
+        }
+      } catch {
+        // Non-fatal; link content update succeeded
+      }
+    }
+
+    return {
+      shareId: cleanShareId,
+      scope: updated.record.scope,
+      selectedDetails: frozenSelected?.details ?? [],
+      selectedPhotoFileIds: frozenSelected?.photoFileIds ?? [],
+      ...(savedPreferences !== undefined ? { savedPreferences } : {}),
+      updatedAt: nowIso,
     };
   }
 

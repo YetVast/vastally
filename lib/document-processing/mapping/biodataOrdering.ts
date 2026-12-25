@@ -7,7 +7,6 @@ import {
   StructuredBiodata,
 } from "@/types/biodata";
 import { ProfileDetailItem, ProfileDetailSection } from "@/types/profile";
-import { generatePrefixedId } from "@/lib/utils/uuid";
 
 export interface NormalizedBiodataSections {
   candidateDetails: BiodataDetailEntry[];
@@ -109,7 +108,7 @@ function deriveFromLegacyPersonalInfo(personalInfo: PersonalInfo): {
     const trimmed = val?.trim();
     if (!trimmed) return;
     candidateDetails.push({
-      id: generatePrefixedId("legacy-cand"),
+      id: `legacy-cand-${cOrder}`,
       label,
       value: trimmed,
       sortOrder: cOrder++,
@@ -122,7 +121,7 @@ function deriveFromLegacyPersonalInfo(personalInfo: PersonalInfo): {
     const trimmed = val?.trim();
     if (!trimmed) return;
     familyDetails.push({
-      id: generatePrefixedId("legacy-fam"),
+      id: `legacy-fam-${fOrder}`,
       label,
       value: trimmed,
       sortOrder: fOrder++,
@@ -133,7 +132,7 @@ function deriveFromLegacyPersonalInfo(personalInfo: PersonalInfo): {
     const trimmed = val?.trim();
     if (!trimmed) return;
     contactDetails.push({
-      id: generatePrefixedId("legacy-contact"),
+      id: `legacy-contact-${ctOrder}`,
       label,
       value: trimmed,
       sortOrder: ctOrder++,
@@ -198,9 +197,18 @@ export function normalizeBiodataSections(biodata: StructuredBiodata): Normalized
 
   // Current 5-section or prior 4-section model
   if (biodata.candidateDetails !== undefined || biodata.contactDetails !== undefined) {
-    // If migrating a 4-section submission that did not carry separate familyDetails,
-    // cleanly partition family entries out of candidateDetails without duplicating them.
-    if (biodata.familyDetails === undefined) {
+    const normalizedFamilyInput: FamilyDetailEntry[] = (biodata.familyDetails || []).map(
+      (f, idx) => ({
+        ...f,
+        id: (f.id || "").trim() || `fam-${idx + 1}`,
+        label: (f.label || f.relation || "").trim(),
+        value: typeof f.value === "string" ? f.value : String(f.value ?? ""),
+      })
+    );
+
+    // If familyDetails is absent or empty, cleanly partition Father/Mother/family entries
+    // out of candidateDetails without duplicating or losing them.
+    if (biodata.familyDetails === undefined || normalizedFamilyInput.length === 0) {
       const remainingCandidate: BiodataDetailEntry[] = [];
       const extractedFamily: FamilyDetailEntry[] = [];
       for (const entry of sortByDisplayOrder(biodata.candidateDetails || [])) {
@@ -216,20 +224,22 @@ export function normalizeBiodataSections(biodata: StructuredBiodata): Normalized
           remainingCandidate.push(entry);
         }
       }
-      return {
-        candidateDetails: reindexSortOrder(remainingCandidate),
-        employment,
-        education,
-        familyDetails: reindexSortOrder(extractedFamily),
-        contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
-      };
+      if (extractedFamily.length > 0) {
+        return {
+          candidateDetails: reindexSortOrder(remainingCandidate),
+          employment,
+          education,
+          familyDetails: reindexSortOrder(extractedFamily),
+          contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
+        };
+      }
     }
 
     return {
       candidateDetails: reindexSortOrder(sortByDisplayOrder(biodata.candidateDetails || [])),
       employment,
       education,
-      familyDetails: reindexSortOrder(sortByDisplayOrder(biodata.familyDetails || [])),
+      familyDetails: reindexSortOrder(sortByDisplayOrder(normalizedFamilyInput)),
       contactDetails: reindexSortOrder(sortByDisplayOrder(biodata.contactDetails || [])),
     };
   }

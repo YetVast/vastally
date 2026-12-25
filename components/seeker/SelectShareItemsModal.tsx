@@ -2,19 +2,28 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Image as ImageIcon, ListChecks, Lock, X } from "lucide-react";
-import { extractSelectableShareItems } from "@/lib/seeker/share-items";
+import {
+  applySharePreferencesToProfile,
+  extractSelectableShareItems,
+} from "@/lib/seeker/share-items";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedDetailItem, ShareSelectedItems } from "@/types/profile-share";
+import type { ShareProfilePreferences } from "@/types/vmv-seeker";
 import styles from "./SelectShareItemsModal.module.css";
 
 interface SelectShareItemsModalProps {
   open: boolean;
   profile: CandidateProfileCardDto | null;
   initialSelection: ShareSelectedItems | null;
+  /** Account-level saved default preferences used to preselect items when no active selection exists. */
+  savedPreferences?: ShareProfilePreferences | null;
   onCancel: () => void;
-  onApply: (selection: ShareSelectedItems | null) => void;
+  onApply: (
+    selection: ShareSelectedItems | null,
+    options?: { savePreferences: boolean }
+  ) => void;
   testId?: string;
 }
 
@@ -56,13 +65,14 @@ function SectionSelectCheckbox({
  * Reuses the VMV Profile View header and section hierarchy while strictly omitting
  * Contact, Save, Hide, Share, Edit, Delete, Private Notes, and Activity controls.
  *
- * Users may select or deselect individual key-value details, complete sections, and
- * individual profile photos. Internal identifiers and private notes are never listed.
+ * Footer displays `X items selected` on the left and `Always Add These Items If Available`
+ * on the right in the SAME horizontal row, visible without scrolling.
  */
 export function SelectShareItemsModal({
   open,
   profile,
   initialSelection,
+  savedPreferences = null,
   onCancel,
   onApply,
   testId = "select-share-items-modal",
@@ -76,14 +86,25 @@ export function SelectShareItemsModal({
 
   const [selectedDetailKeys, setSelectedDetailKeys] = useState<Set<string>>(new Set());
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
+  const [alwaysAddChecked, setAlwaysAddChecked] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    setSelectedDetailKeys(
-      new Set((initialSelection?.details || []).map((d) => d.key))
+    if (!open || !profile) return;
+    const hasInitial = Boolean(
+      initialSelection &&
+        (initialSelection.details.length > 0 || initialSelection.photoFileIds.length > 0)
     );
-    setSelectedPhotoIds(new Set(initialSelection?.photoFileIds || []));
-  }, [open, initialSelection, profile?.profileId]);
+    const seedSelection = hasInitial
+      ? initialSelection
+      : applySharePreferencesToProfile(profile, savedPreferences);
+
+    setSelectedDetailKeys(
+      new Set((seedSelection?.details || []).map((d) => d.key))
+    );
+    setSelectedPhotoIds(new Set(seedSelection?.photoFileIds || []));
+    // Opt-in per Apply so opening the dialog never silently overwrites saved defaults.
+    setAlwaysAddChecked(false);
+  }, [open, initialSelection, savedPreferences, profile]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,10 +180,10 @@ export function SelectShareItemsModal({
       .map((p) => p.fileId);
 
     if (details.length === 0 && photoFileIds.length === 0) {
-      onApply(null);
+      onApply(null, { savePreferences: false });
       return;
     }
-    onApply({ details, photoFileIds });
+    onApply({ details, photoFileIds }, { savePreferences: alwaysAddChecked });
   };
 
   const allPhotosSelected =
@@ -348,14 +369,37 @@ export function SelectShareItemsModal({
           )}
         </div>
 
-        {/* Fixed Footer with Selected Count + Cancel & Apply */}
+        {/* Fixed Footer: Same horizontal row for selected count (left) & Always Add checkbox (right) */}
         <div className={styles.footer}>
-          <span
-            className={styles.selectedCount}
-            data-testid={`${testId}-selected-count`}
+          <div
+            className={styles.footerSummaryRow}
+            data-testid={`${testId}-summary-row`}
           >
-            {selectedCount} item{selectedCount === 1 ? "" : "s"} selected
-          </span>
+            <span
+              className={styles.selectedCount}
+              data-testid={`${testId}-selected-count`}
+            >
+              {selectedCount} item{selectedCount === 1 ? "" : "s"} selected
+            </span>
+
+            <label
+              className={styles.alwaysAddLabel}
+              data-testid={`${testId}-always-add-label`}
+            >
+              <input
+                type="checkbox"
+                className={styles.checkbox}
+                checked={alwaysAddChecked}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  setAlwaysAddChecked(e.target.checked);
+                }}
+                data-testid={`${testId}-always-add-checkbox`}
+              />
+              <span>Always Add These Items If Available</span>
+            </label>
+          </div>
+
           <div className={styles.footerActions}>
             <button
               type="button"

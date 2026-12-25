@@ -10,9 +10,17 @@
 }
 
 .searchRowInline {
-  width: auto;
-  flex: 0 0 auto;
-  justify-content: flex-end;
+  width: 100%;
+  max-width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.searchRowInline .searchTriggerBtn {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 0.88rem;
 }
 
 .searchTriggerBtn {

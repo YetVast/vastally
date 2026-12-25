@@ -155,18 +155,18 @@
   justify-content: center;
 }
 
-/* Filter (left) | Centered Search | Utility (right) Toolbar */
+/* Borderless integrated toolbar: Filter + results count | flexible Search | Refresh / utilities */
 .toolbar {
   width: 100%;
   max-width: 100%;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 0.65rem 0.85rem;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  display: flex;
   align-items: center;
-  gap: 0.65rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.6rem;
   min-width: 0;
   box-sizing: border-box;
 }
@@ -178,10 +178,10 @@
 }
 
 .searchCenterSlot {
+  flex: 1 1 96px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  justify-self: center;
+  justify-content: flex-start;
   min-width: 0;
 }
 
@@ -192,11 +192,12 @@
 
 .filterAnchor {
   position: relative;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  justify-self: start;
-  gap: 0.6rem;
-  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .filterBtn {
@@ -317,12 +318,13 @@
 }
 
 .toolbarRight {
-  display: flex;
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  justify-self: end;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
@@ -333,29 +335,11 @@
   flex-wrap: nowrap;
 }
 
-@media (max-width: 767px) {
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .searchCenterSlot {
-    order: -1;
-    width: 100%;
-    justify-content: center;
-  }
-
-  .toolbarSearchExpanded .searchCenterSlot {
-    order: 0;
-  }
-}
-
 .resultCountPill {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--muted-foreground);
+  white-space: nowrap;
 }
 
 .iconBtn {

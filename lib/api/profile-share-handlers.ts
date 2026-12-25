@@ -27,6 +27,7 @@ const FORBIDDEN_SPOOF_FIELDS = [
   "source",
   "deviceMetadata",
   "status",
+  "scope",
   "tokenHash",
 ] as const;
 
@@ -232,6 +233,67 @@ export async function handleShareLinksDeleteAll(
       profileId
     );
     return NextResponse.json(result, {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    return getErrorResponse(error);
+  }
+}
+
+/**
+ * Updates selected info items and photos on an existing share link IN-PLACE without
+ * changing its token, URL, or access permission mode.
+ */
+export async function handleShareLinkByIdPatch(
+  request: NextRequest,
+  unitSlug: string | null,
+  profileId: string,
+  shareId: string
+) {
+  const resolved = await resolveUnitSeekerApi(unitSlug);
+  if (!resolved.ok) return resolved.response;
+
+  let body: Record<string, unknown> = {};
+  try {
+    const rawText = await request.text();
+    if (rawText.trim()) {
+      body = JSON.parse(rawText) as Record<string, unknown>;
+    }
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  try {
+    assertProtectedMutation(
+      request,
+      resolved.ctx.user,
+      SHARE_LINK_CSRF_SCOPE,
+      typeof body?.csrfToken === "string" ? body.csrfToken : null
+    );
+
+    const spoofed = detectSpoofedField(body);
+    if (spoofed) {
+      return NextResponse.json(
+        {
+          error: `Client-supplied field "${spoofed}" is not permitted.`,
+          code: "FORBIDDEN_IDENTITY_OVERRIDE",
+        },
+        { status: 400 }
+      );
+    }
+
+    const updated = await profileShareService.updateShareLinkContent(
+      resolved.ctx,
+      resolved.unit,
+      profileId,
+      shareId,
+      {
+        selectedItems: body?.selectedItems ?? null,
+        savePreferences: body?.savePreferences === true,
+      }
+    );
+    return NextResponse.json(updated, {
       status: 200,
       headers: { "Cache-Control": "no-store" },
     });

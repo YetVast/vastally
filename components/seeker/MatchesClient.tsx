@@ -205,7 +205,16 @@ export function MatchesClient({
   profileStatusCsrfToken,
 }: MatchesClientProps) {
   const { notify } = useNotification();
-  const { runWithLoading, showError } = useLoadingOverlay();
+  const {
+    startLoading,
+    stopLoading,
+    beginNavigationLoading,
+    endNavigationLoading,
+    runWithLoading,
+    showError,
+  } = useLoadingOverlay();
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const resolvedEditPrefix =
     editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
   const resolvedUnitSlug = useMemo(() => {
@@ -406,58 +415,92 @@ export function MatchesClient({
         silentOverlay?: boolean;
       }
     ): Promise<boolean> => {
+      // Abort any superseded request so rapid tab switching never applies stale responses
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
       const msg = opts?.message || "Loading profiles...";
       setLoadingMessage(msg);
       setLoading(true);
+      const overlayToken = opts?.silentOverlay ? null : startLoading(msg);
+
       try {
         const qs = buildFilterQuery(tab, filter, opts);
-        const execute = async () => {
-          const res = await fetch(`${apiBasePath}/matches?${qs}`, { cache: "no-store" });
-          const data = (await res.json().catch(() => ({}))) as Partial<MatchesResponseDto> & {
-            error?: string;
-          };
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to load profiles.");
-          }
-          setActiveTab(data.tab || tab);
-          setPrimaryProfile(data.primaryProfile ?? null);
-          setAppliedFilter(
-            data.appliedFilter?.mode === "range" ? data.appliedFilter : { mode: "all" }
-          );
-          if (data.appliedSort) {
-            setSortOption(data.appliedSort);
-          }
-          setItems(data.items ?? []);
-          setCounts({ ...EMPTY_COUNTS, ...(data.counts ?? {}) });
-          setOwnProfilesCount(data.allOwnProfilesCount ?? 0);
-          setFilterError(data.filterError || "");
-          return !data.filterError;
-        };
-        if (opts?.silentOverlay) {
-          return await execute();
-        }
-        return (await runWithLoading(msg, execute, { errorTitle: "Unable to Load Profiles" })) ?? false;
-      } catch (err) {
-        if (opts?.silentOverlay) {
-          showError(
-            (err as Error).message || "Unable to load profiles.",
-            "Unable to Load Profiles"
-          );
-        }
-        notify({
-          type: "error",
-          message: (err as Error).message || "Unable to load profiles.",
+        const res = await fetch(`${apiBasePath}/matches?${qs}`, {
+          cache: "no-store",
+          signal: controller.signal,
         });
+        const data = (await res.json().catch(() => ({}))) as Partial<MatchesResponseDto> & {
+          error?: string;
+        };
+        if (reqSeq !== requestSeqRef.current) {
+          return false;
+        }
+        if (!res.ok) {
+          throw new Error(data?.error || "Unable to load profiles.");
+        }
+        setActiveTab(data.tab || tab);
+        setPrimaryProfile(data.primaryProfile ?? null);
+        setAppliedFilter(
+          data.appliedFilter?.mode === "range" ? data.appliedFilter : { mode: "all" }
+        );
+        if (data.appliedSort) {
+          setSortOption(data.appliedSort);
+        }
+        setItems(data.items ?? []);
+        setCounts({ ...EMPTY_COUNTS, ...(data.counts ?? {}) });
+        setOwnProfilesCount(data.allOwnProfilesCount ?? 0);
+        setFilterError(data.filterError || "");
+        return !data.filterError;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return false;
+        }
+        if (reqSeq !== requestSeqRef.current) {
+          return false;
+        }
+        const errMsg = (err as Error).message || "Unable to load profiles.";
+        showError(errMsg, "Unable to Load Profiles");
+        notify({ type: "error", message: errMsg });
         return false;
       } finally {
-        setLoading(false);
+        if (overlayToken !== null) {
+          stopLoading(overlayToken);
+        }
+        if (reqSeq === requestSeqRef.current) {
+          setLoading(false);
+          endNavigationLoading();
+        }
       }
     },
-    [apiBasePath, buildFilterQuery, notify, runWithLoading, showError]
+    [
+      apiBasePath,
+      buildFilterQuery,
+      endNavigationLoading,
+      notify,
+      showError,
+      startLoading,
+      stopLoading,
+    ]
   );
+
+  // Clean up any in-flight abort controller on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Sync tab & data when SSR props change (e.g. clicking Navbar options)
   useEffect(() => {
+    abortControllerRef.current?.abort();
+    requestSeqRef.current += 1;
+    setLoading(false);
+    endNavigationLoading();
     setActiveTab(initialData.tab);
     setPrimaryProfile(initialData.primaryProfile);
     setAppliedFilter(
@@ -489,6 +532,51 @@ export function MatchesClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData.tab, initialData.items, initialData.primaryProfile?.profileId]);
 
+  // Immediately show loading state when Navbar triggers a Matches tab change
+  useEffect(() => {
+    const onTabStarting = (event: Event) => {
+      const custom = event as CustomEvent<{ tab?: MatchSectionTab; label?: string }>;
+      const nextTab = custom.detail?.tab;
+      const msg = custom.detail?.label ? `Loading ${custom.detail.label}...` : "Loading profiles...";
+      setModalItemSnapshot(null);
+      setOpenModalWithContactExpanded(false);
+      setFilterDropdownOpen(false);
+      setSortDropdownOpen(false);
+      setLoadingMessage(msg);
+      setLoading(true);
+      if (nextTab) {
+        setActiveTab(nextTab);
+      }
+    };
+    const onPopState = () => {
+      const rawTab = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+      const validTabs: MatchSectionTab[] = [
+        "open",
+        "received",
+        "sent",
+        "contacted",
+        "saved",
+        "hidden",
+      ];
+      if (rawTab && validTabs.includes(rawTab as MatchSectionTab)) {
+        const nextTab = rawTab as MatchSectionTab;
+        const msg = `Loading ${nextTab === "open" ? "Open Profiles" : nextTab === "received" ? "Received Interests" : nextTab === "sent" ? "Sent Interests" : nextTab === "contacted" ? "Contacted Profiles" : nextTab === "saved" ? "Saved Profiles" : "Hidden Profiles"}...`;
+        beginNavigationLoading(msg);
+        setLoadingMessage(msg);
+        setLoading(true);
+        setActiveTab(nextTab);
+        notifyNavbarTab(nextTab);
+        void fetchMatches(nextTab, { mode: "all" }, { message: msg });
+      }
+    };
+    window.addEventListener("vmv:matches-tab-starting", onTabStarting);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("vmv:matches-tab-starting", onTabStarting);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [beginNavigationLoading, fetchMatches]);
+
   // Immediately refresh Saved Profiles count & list whenever a share link auto-saves a profile
   useEffect(() => {
     const onSavedChanged = () => {
@@ -511,19 +599,42 @@ export function MatchesClient({
   };
 
   const handleTabSelect = async (tab: MatchSectionTab) => {
+    const label =
+      tab === "open"
+        ? "Open Profiles"
+        : tab === "received"
+          ? "Received Interests"
+          : tab === "sent"
+            ? "Sent Interests"
+            : tab === "contacted"
+              ? "Contacted Profiles"
+              : tab === "saved"
+                ? "Saved Profiles"
+                : "Hidden Profiles";
+    const msg = `Loading ${label}...`;
+    // Activate loading state synchronously inside the click handler before starting fetch
+    setLoadingMessage(msg);
+    setLoading(true);
     setModalItemSnapshot(null);
     setOpenModalWithContactExpanded(false);
     setNoteAddedTick(0);
     setFilterDropdownOpen(false);
+    setSortDropdownOpen(false);
     setActiveTab(tab);
     notifyNavbarTab(tab);
+    if (typeof window !== "undefined") {
+      const nextUrl = `${matchesBasePath}?tab=${encodeURIComponent(tab)}`;
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState(null, "", nextUrl);
+      }
+    }
     const nextEntryType = tab === "saved" || tab === "hidden" ? entryTypeFilter : "all";
     const nextLinkage = tab === "contacted" ? linkageFilter : "all";
     await fetchMatches(tab, appliedFilter, {
       search: searchQuery,
       entryType: nextEntryType,
       linkage: nextLinkage,
-      message: `Loading ${tab === "open" ? "Open Profiles" : tab === "received" ? "Received Interests" : tab === "sent" ? "Sent Interests" : tab === "contacted" ? "Contacted Profiles" : tab === "saved" ? "Saved Profiles" : "Hidden Profiles"}...`,
+      message: msg,
     });
   };
 
@@ -1632,18 +1743,16 @@ export function MatchesClient({
             />
           </div>
 
-          {!searchExpanded && (
+          {!searchExpanded && activeTab === "saved" && (
             <div className={styles.toolbarRightActions}>
-              {activeTab === "saved" && (
-                <Link
-                  href={privateProfileHref}
-                  className={styles.addPrivateProfileBtn}
-                  data-testid="add-private-profile-btn"
-                >
-                  <Plus size={15} aria-hidden="true" />
-                  Add Private Profile
-                </Link>
-              )}
+              <Link
+                href={privateProfileHref}
+                className={styles.addPrivateProfileBtn}
+                data-testid="add-private-profile-btn"
+              >
+                <Plus size={15} aria-hidden="true" />
+                Add Private Profile
+              </Link>
             </div>
           )}
         </div>

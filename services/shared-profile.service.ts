@@ -109,11 +109,17 @@ function buildMinimalTwoLineMetadata(params: {
     ? `${params.fullName} (${params.unitDisplayName})`
     : params.fullName;
   const extraLines = params.selectedLines || [];
-  // Keep every additional selected key-value pair on its own NEW LINE (never appended to DOB line).
-  const description =
-    extraLines.length > 0
-      ? [fullDob, ...extraLines].filter(Boolean).join("\n").slice(0, 600)
-      : fullDob || "";
+  // Keep every additional selected key-value pair on its own NEW LINE without silently
+  // truncating fields. If the newline-delimited list is very long, fall back to compact
+  // " * " separation so data completeness is always preserved.
+  let description = fullDob || "";
+  if (extraLines.length > 0) {
+    const multiline = [fullDob, ...extraLines].filter(Boolean).join("\n");
+    description =
+      multiline.length <= 1200
+        ? multiline
+        : [fullDob, extraLines.join(" * ")].filter(Boolean).join("\n");
+  }
   return {
     title,
     description,

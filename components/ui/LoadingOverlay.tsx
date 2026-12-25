@@ -69,6 +69,8 @@ interface LoadingContextValue {
   loadingMessage: string;
   startLoading: (message: string) => number;
   stopLoading: (token: number) => void;
+  beginNavigationLoading: (message: string) => void;
+  endNavigationLoading: () => void;
   showError: (message: string, title?: string) => void;
   clearError: () => void;
   runWithLoading: <T>(
@@ -87,6 +89,8 @@ const LoadingContext = createContext<LoadingContextValue>({
   loadingMessage: "Loading...",
   startLoading: () => 0,
   stopLoading: () => {},
+  beginNavigationLoading: () => {},
+  endNavigationLoading: () => {},
   showError: () => {},
   clearError: () => {},
   runWithLoading: async (_message, fn) => fn(),
@@ -98,14 +102,16 @@ export function useLoadingOverlay(): LoadingContextValue {
 
 /**
  * Shared provider managing async loading overlay lifecycle and application-level error modal.
- * Strictly token-based: the overlay opens immediately on async start and closes ONLY
- * when all active operations settle — never via arbitrary timeouts.
+ * Strictly token-based for data operations; navigation overlay uses a single replaceable
+ * token activated synchronously on tab click and cleared as soon as the destination commits.
  */
 export function LoadingOverlayProvider({ children }: { children: React.ReactNode }) {
   const [entries, setEntries] = useState<LoadingEntry[]>([]);
   const [errorState, setErrorState] = useState<LoadingErrorState | null>(null);
   const seqRef = useRef(0);
   const inflightKeysRef = useRef<Set<string>>(new Set());
+  const navTokenRef = useRef<number | null>(null);
+  const navFailSafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const startLoading = useCallback((message: string): number => {
     seqRef.current += 1;
@@ -118,6 +124,48 @@ export function LoadingOverlayProvider({ children }: { children: React.ReactNode
   const stopLoading = useCallback((token: number) => {
     setEntries((prev) => prev.filter((item) => item.token !== token));
   }, []);
+
+  const endNavigationLoading = useCallback(() => {
+    if (navFailSafeTimerRef.current) {
+      clearTimeout(navFailSafeTimerRef.current);
+      navFailSafeTimerRef.current = null;
+    }
+    const token = navTokenRef.current;
+    if (token !== null) {
+      navTokenRef.current = null;
+      setEntries((prev) => prev.filter((item) => item.token !== token));
+    }
+  }, []);
+
+  const beginNavigationLoading = useCallback(
+    (message: string) => {
+      if (navFailSafeTimerRef.current) {
+        clearTimeout(navFailSafeTimerRef.current);
+        navFailSafeTimerRef.current = null;
+      }
+      seqRef.current += 1;
+      const nextToken = seqRef.current;
+      const previousToken = navTokenRef.current;
+      navTokenRef.current = nextToken;
+      const clean = message.trim() || "Loading...";
+      setEntries((prev) => {
+        const filtered =
+          previousToken !== null
+            ? prev.filter((item) => item.token !== previousToken)
+            : prev;
+        return [...filtered, { token: nextToken, message: clean }];
+      });
+      // Safety net strictly against aborted/cancelled browser navigations so the UI never hangs forever
+      navFailSafeTimerRef.current = setTimeout(() => {
+        navFailSafeTimerRef.current = null;
+        if (navTokenRef.current === nextToken) {
+          navTokenRef.current = null;
+          setEntries((prev) => prev.filter((item) => item.token !== nextToken));
+        }
+      }, 15000);
+    },
+    []
+  );
 
   const showError = useCallback((message: string, title = "Request Failed") => {
     const clean = (message || "An unexpected error occurred.").trim();
@@ -171,11 +219,23 @@ export function LoadingOverlayProvider({ children }: { children: React.ReactNode
       loadingMessage,
       startLoading,
       stopLoading,
+      beginNavigationLoading,
+      endNavigationLoading,
       showError,
       clearError,
       runWithLoading,
     }),
-    [isLoading, loadingMessage, startLoading, stopLoading, showError, clearError, runWithLoading]
+    [
+      isLoading,
+      loadingMessage,
+      startLoading,
+      stopLoading,
+      beginNavigationLoading,
+      endNavigationLoading,
+      showError,
+      clearError,
+      runWithLoading,
+    ]
   );
 
   return (

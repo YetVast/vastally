@@ -285,15 +285,15 @@
   color: var(--primary-foreground);
 }
 
-/* Compact Listing Toolbar: Filter (left) | Centered Search | optional + Add Private Profile (right) */
+/* Single responsive toolbar row: Filter + Sort (+ DOB quick filter) | flexible Search | right actions */
 .listingToolbar {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  gap: 0.65rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.6rem;
   box-sizing: border-box;
 }
 
@@ -304,10 +304,10 @@
 }
 
 .searchCenterSlot {
+  flex: 1 1 100px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  justify-self: center;
+  justify-content: flex-start;
   min-width: 0;
 }
 
@@ -317,10 +317,11 @@
 }
 
 .toolbarRightActions {
+  flex: 0 0 auto;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  justify-self: end;
   gap: 0.5rem;
   flex-wrap: wrap;
   min-width: 0;
@@ -335,10 +336,10 @@
 
 .filterDropdownAnchor {
   position: relative;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  justify-self: start;
-  gap: 0.5rem;
+  gap: 0.45rem;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -396,25 +397,6 @@
 .sortOptionBtnActive:hover {
   background-color: var(--primary);
   opacity: 0.94;
-}
-
-@media (max-width: 767px) {
-  .listingToolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .searchCenterSlot {
-    order: -1;
-    width: 100%;
-    justify-content: center;
-  }
-
-  .listingToolbarSearchExpanded .searchCenterSlot {
-    order: 0;
-  }
 }
 
 .filterToggleButton {

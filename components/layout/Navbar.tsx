@@ -16,6 +16,7 @@ import {
   User,
   UserCircle2,
 } from "lucide-react";
+import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
 import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
@@ -48,6 +49,7 @@ function SeekerPrimaryNavLinks({
   pathname: string;
   seekerMatchesBaseHref: string;
 }) {
+  const { beginNavigationLoading } = useLoadingOverlay();
   const [clientTab, setClientTab] = useState<string | null>(null);
 
   useEffect(() => {
@@ -88,6 +90,22 @@ function SeekerPrimaryNavLinks({
   const isMatchesActive =
     isOnMatchesRoute && !isContactedActive && !isSavedActive && !isHiddenActive;
 
+  const handleNavTabClick = (targetTab: string, label: string) => {
+    const switching = !isOnMatchesRoute || activeMatchesTab !== targetTab;
+    setClientTab(targetTab);
+    if (switching) {
+      // Activate loading overlay synchronously on click before route fetch starts
+      beginNavigationLoading(`Loading ${label}...`);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("vmv:matches-tab-starting", {
+            detail: { tab: targetTab, label },
+          })
+        );
+      }
+    }
+  };
+
   return (
     <>
       <Link
@@ -96,7 +114,7 @@ function SeekerPrimaryNavLinks({
         aria-current={isMatchesActive ? "page" : undefined}
         title="Matches"
         className={`${styles.navLink} ${isMatchesActive ? styles.activeNavLink : ""}`}
-        onClick={() => setClientTab("open")}
+        onClick={() => handleNavTabClick("open", "Matches")}
       >
         <Heart size={16} aria-hidden="true" />
         <span className={styles.navTextLabel}>Matches</span>
@@ -108,7 +126,7 @@ function SeekerPrimaryNavLinks({
         aria-current={isContactedActive ? "page" : undefined}
         title="Contacted"
         className={`${styles.navLink} ${isContactedActive ? styles.activeNavLink : ""}`}
-        onClick={() => setClientTab("contacted")}
+        onClick={() => handleNavTabClick("contacted", "Contacted Profiles")}
       >
         <PhoneCall size={16} aria-hidden="true" />
         <span className={styles.navTextLabel}>Contacted</span>
@@ -120,7 +138,7 @@ function SeekerPrimaryNavLinks({
         aria-current={isSavedActive ? "page" : undefined}
         title="Saved"
         className={`${styles.navLink} ${isSavedActive ? styles.activeNavLink : ""}`}
-        onClick={() => setClientTab("saved")}
+        onClick={() => handleNavTabClick("saved", "Saved Profiles")}
       >
         <Bookmark size={16} aria-hidden="true" />
         <span className={styles.navTextLabel}>Saved</span>
@@ -132,7 +150,7 @@ function SeekerPrimaryNavLinks({
         aria-current={isHiddenActive ? "page" : undefined}
         title="Hidden Profiles"
         className={`${styles.navLink} ${isHiddenActive ? styles.activeNavLink : ""}`}
-        onClick={() => setClientTab("hidden")}
+        onClick={() => handleNavTabClick("hidden", "Hidden Profiles")}
       >
         <EyeOff size={16} aria-hidden="true" />
         <span className={styles.navTextLabel}>
@@ -158,6 +176,7 @@ export function Navbar({
   activeUnits = [],
 }: NavbarProps) {
   const pathname = usePathname() || "/";
+  const { beginNavigationLoading, endNavigationLoading } = useLoadingOverlay();
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
   const isHomeRoute = pathname === "/";
 
@@ -167,7 +186,19 @@ export function Navbar({
 
   useEffect(() => {
     closeAllMenus();
-  }, [pathname]);
+    // Clear navigation loading overlay once non-Matches route commits
+    if (!pathname.includes("/matches")) {
+      endNavigationLoading();
+    }
+  }, [pathname, endNavigationLoading]);
+
+  const handleRouteLinkClick = (targetHref: string, message: string) => {
+    closeAllMenus();
+    const targetPath = targetHref.split("?")[0] || "/";
+    if (pathname !== targetPath) {
+      beginNavigationLoading(message);
+    }
+  };
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -365,18 +396,21 @@ export function Navbar({
               <Link
                 href={unitAdminDashboardHref}
                 className={`${styles.navLink} ${isUnitAdminDashboardActive ? styles.activeNavLink : ""}`}
+                onClick={() => handleRouteLinkClick(unitAdminDashboardHref, "Loading Unit Dashboard...")}
               >
                 Unit Dashboard
               </Link>
               <Link
                 href={unitAdminSettingsHref}
                 className={`${styles.navLink} ${isUnitAdminSettingsActive ? styles.activeNavLink : ""}`}
+                onClick={() => handleRouteLinkClick(unitAdminSettingsHref, "Loading Unit Settings...")}
               >
                 Unit Settings
               </Link>
               <Link
                 href={unitAdminAddProfileHref}
                 className={`${styles.navLink} ${isUnitAdminAddProfileActive ? styles.activeNavLink : ""}`}
+                onClick={() => handleRouteLinkClick(unitAdminAddProfileHref, "Loading Add Profile...")}
               >
                 Add Profile
               </Link>

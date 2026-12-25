@@ -438,9 +438,13 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     const closeBlock = searchCss.slice(searchCss.indexOf(".closeBtn {"));
     expect(closeBlock).toContain("background-color: var(--destructive);");
     expect(closeBlock).toContain("border: 1px solid var(--destructive);");
-    expect(matchesCss).toContain("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);");
+    // Responsive single-row flex toolbars (never force Search onto a separate row with order: -1)
+    expect(matchesCss).toContain("display: flex;");
     expect(matchesCss).toContain(".searchCenterSlot");
-    expect(adminCss).toContain("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);");
+    expect(matchesCss).not.toContain("order: -1;");
+    expect(adminCss).toContain("background-color: transparent;");
+    expect(adminCss).toContain("border: none;");
+    expect(adminCss).not.toContain("order: -1;");
 
     for (const tab of ["open", "received", "sent", "contacted", "saved", "hidden"] as const) {
       const html = renderToStaticMarkup(
@@ -619,7 +623,8 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(shareModalHtml).not.toContain("Shared via Vivaha Maha Vedika");
     expect(shareModalHtml).not.toContain("Yet Vast Auth");
     expect(shareModalHtml).toContain("Anyone Can Add Notes");
-    expect(shareModalHtml).toContain("Always Add These Items If Available");
+    expect(shareModalHtml).toContain("Add My Preferred Info");
+    expect(shareModalHtml).not.toContain("Always Add These Items If Available");
     expect(shareModalHtml).not.toContain("checked=\"\"");
     expect(shareModalHtml).toContain("/alpha/profile/ANANYAK1997Mar140642A");
     expect(shareModalHtml).toContain("Copy Link");

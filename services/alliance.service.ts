@@ -157,8 +157,12 @@ export function toCandidateProfileCardDto(
     .map((d) => ({ id: d.id, label: d.label.trim(), value: d.value.trim() }));
 
   const familyDetails = sections.familyDetails
-    .filter((f) => f.label.trim() && f.value.trim())
-    .map((f) => ({ id: f.id, label: f.label.trim(), value: f.value.trim() }));
+    .map((f, idx) => ({
+      id: (f.id || "").trim() || `fam-${idx + 1}`,
+      label: (f.label || f.relation || "").trim(),
+      value: (typeof f.value === "string" ? f.value : String(f.value ?? "")).trim(),
+    }))
+    .filter((f) => f.label && f.value);
 
   const contactDetails = options.contactDetailsVisible
     ? sections.contactDetails
