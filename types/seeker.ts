@@ -189,10 +189,107 @@ export type SeekerVisibility = "PUBLIC" | "PRIVATE";
 
 /**
  * Authoritative status for a Seeker candidate profile.
- * Private profiles strictly hold `"PRIVATE"` and must NEVER hold moderation statuses
- * (`"NOT_VERIFIED"`, `"VERIFIED"`, or `"IGNORED"`).
+ * - `DRAFT`: Newly imported profile awaiting user review & save in `editBioData`.
+ * - `PRIVATE`: Private profile created by a user (never carries a moderation status).
+ * - `NOT_VERIFIED` / `VERIFIED` / `IGNORED`: Standard moderation statuses.
  */
-export type SeekerProfileStatus = "NOT_VERIFIED" | "VERIFIED" | "IGNORED" | "PRIVATE";
+export type SeekerProfileStatus =
+  | "NOT_VERIFIED"
+  | "VERIFIED"
+  | "IGNORED"
+  | "PRIVATE"
+  | "DRAFT";
+
+/** Source workflow that initially created a candidate profile */
+export type ImportSourceKind =
+  | "MANUAL"
+  | "PASTE_TEXT"
+  | "SINGLE_FILE"
+  | "BULK_IMPORT";
+
+/** Extraction completeness classification recorded during single/bulk ingestion */
+export type ImportExtractionStatus = "SUCCESS" | "PARTIAL" | "FAILED";
+
+/** Transient per-item UI processing state during sequential bulk import */
+export type BulkProcessingState =
+  | "QUEUED"
+  | "EXTRACTING"
+  | "PARSING"
+  | "CREATING_PROFILE"
+  | "DRAFT_CREATED"
+  | "FAILED";
+
+/** Persisted ingestion provenance metadata stored on imported SeekerRecord documents */
+export interface SeekerImportMetadata {
+  sourceKind: ImportSourceKind;
+  originalFileName?: string;
+  mimeType?: string;
+  extractionMethod?: string;
+  extractionStatus: ImportExtractionStatus;
+  extractedAt: string;
+  batchId?: string;
+  recordIndex?: number;
+  profileTypeDetected: boolean;
+  hasTemporaryId: boolean;
+  missingFields: string[];
+  warnings?: string[];
+  /** Private server-only storage key (stripped before returning DTOs to clients) */
+  sourceStoragePath?: string;
+  draftReviewedAt?: string;
+  draftReviewedByUserId?: string;
+}
+
+/** Per-candidate result item returned from bulk-import endpoints */
+export interface BulkImportCandidateOutcome {
+  recordIndex: number;
+  processingState: "DRAFT_CREATED" | "FAILED";
+  extractionStatus: ImportExtractionStatus;
+  sourceFileName: string;
+  profileId?: string;
+  profileName?: string;
+  profileTypeLabel: "Bride" | "Groom" | "Unknown";
+  dateOfBirth?: string;
+  status?: "DRAFT";
+  hasTemporaryId?: boolean;
+  deduplicated?: boolean;
+  missingFields?: string[];
+  warnings?: string[];
+  error?: string;
+}
+
+/** Per-file response returned from bulk-import item processing */
+export interface BulkImportFileOutcome {
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  processingState: "DRAFT_CREATED" | "FAILED";
+  needsClientOcr?: boolean;
+  extractionMethod?: string;
+  candidates: BulkImportCandidateOutcome[];
+  createdCount: number;
+  failedCount: number;
+  skippedEmptyRows?: number;
+  warnings?: string[];
+  error?: string;
+}
+
+/** Draft/imported profile summary row displayed in the Bulk Import results table */
+export interface BulkImportDraftRowDto {
+  profileId: string;
+  profileName: string;
+  hasActualName: boolean;
+  profileTypeLabel: "Bride" | "Groom" | "Unknown";
+  dateOfBirth: string;
+  sourceFileName: string;
+  sourceKind: ImportSourceKind;
+  extractionStatus: ImportExtractionStatus;
+  status: SeekerProfileStatus;
+  hasTemporaryId: boolean;
+  missingFields: string[];
+  warnings: string[];
+  createdAt: string;
+  updatedAt: string;
+}
 
 /** Metadata for a single uploaded photo/bio-data file stored in central GitHub storage */
 export interface SeekerUploadedFile {
@@ -306,6 +403,10 @@ export interface SeekerRecord {
   creationSource: "ADMIN" | "UNIT_ADMIN" | "MATCH_SEEKER" | "SEEKER" | "PRIVATE_PROFILE_BY_USER";
   /** Profile visibility (`PRIVATE` profiles are strictly isolated to their author) */
   visibility?: SeekerVisibility;
+  /** True when bulk import could not determine Bride vs Groom; cleared upon editBioData review */
+  profileTypeUnknown?: boolean;
+  /** Provenance metadata recorded for Paste Text, Single File, and Bulk Import profiles */
+  importMetadata?: SeekerImportMetadata;
   createdAt: string; // ISO 8601 UTC
   updatedAt: string; // ISO 8601 UTC
 

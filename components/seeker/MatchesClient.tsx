@@ -20,6 +20,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -277,6 +278,7 @@ export function MatchesClient({
 
   // Saved Profile Edit popup modal (two choices: Edit Profile / Delete Profile)
   const [editPopupItem, setEditPopupItem] = useState<MatchListItemDto | null>(null);
+  const [addProfileModalOpen, setAddProfileModalOpen] = useState(false);
 
   // Filter draft controls: Custom Range checkbox + From / To month pickers (default Show All)
   const [customRangeEnabled, setCustomRangeEnabled] = useState<boolean>(
@@ -1769,7 +1771,15 @@ export function MatchesClient({
             Matching operates on candidate profiles. Add a Bride or Groom profile under
             your account and designate it as Primary to view eligible matches.
           </p>
-          <Link href={addProfileHref} className={styles.primaryLinkBtn}>
+          <Link
+            href={addProfileHref}
+            className={styles.primaryLinkBtn}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setAddProfileModalOpen(true);
+            }}
+          >
             Add Profile
           </Link>
         </div>
@@ -1787,7 +1797,15 @@ export function MatchesClient({
             <Link href={myProfileHref} className={styles.primaryLinkBtn}>
               Go to My Profile
             </Link>
-            <Link href={addProfileHref} className={styles.filterBtnSecondary}>
+            <Link
+              href={addProfileHref}
+              className={styles.filterBtnSecondary}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                setAddProfileModalOpen(true);
+              }}
+            >
               Add Profile
             </Link>
           </div>
@@ -1997,6 +2015,14 @@ export function MatchesClient({
           }
         }}
         testId="matches-action-confirm-modal"
+      />
+
+      <AddProfileModal
+        open={addProfileModalOpen}
+        onClose={() => setAddProfileModalOpen(false)}
+        apiBasePath={apiBasePath}
+        unitBasePath={resolvedEditPrefix.replace(/\/editBioData$/, "")}
+        addProfileHref={addProfileHref}
       />
     </div>
   );

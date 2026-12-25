@@ -1,7 +1,7 @@
 # VMV Seeker Experience — Product Requirements & API Contracts
 
-**Last Updated:** 2026-12-23 (Updated with Turn 2: Navbar, Matches UI, Private Profiles & UnitAdmin Redesign)  
-**Scope:** Profiles, Matching, Birth Year/Month Filtering, Alliances, Events, Private Profiles & UnitAdmin Unified Dashboard
+**Last Updated:** 2026-12-25 (Updated with Add Profile Single & Bulk Profile Ingestion + DRAFT Lifecycle)  
+**Scope:** Profiles, Matching, Birth Year/Month Filtering, Alliances, Events, Private Profiles, Single/Bulk Ingestion & UnitAdmin Unified Dashboard
 
 ## 1. Account vs. Candidate Identity
 - Authenticated VMV account identity: verified Yet Vast Auth `yvUserId` (registered per unit in `vmv_seekers`).
@@ -55,5 +55,18 @@
 | `GET /admin/unified-profiles` | Deduplicated non-private `seekers` + legacy `profiles` table + 4 counts | UnitAdmin/VMVAdmin only; strictly excludes `PRIVATE_PROFILE_BY_USER` |
 | `PATCH /admin/unified-profiles/[profileId]/status` | Transition moderation status (`PENDING`/`VERIFIED`/`IGNORED`) & return updated counts | UnitAdmin/VMVAdmin only; rejects private profiles with `404` |
 
-## 5. Non-Goals (Deferred)
+## 5. Add Profile Entry Point, Single/Bulk Ingestion & `DRAFT` Lifecycle (2026-12-25)
+- Clicking **Add Profile** opens a popup modal with two primary choices: **Add Single Profile** (`Paste Text`, `Add by Image/PDF/Docs`, `Add Manually`) and **Add Multiple Profiles** (bulk import). Direct route `/addprofile` (and `/[unitSlug]/addprofile`) renders the same hub inline (`?method=manual` opens the existing manual form; `?method=bulk` opens the bulk import panel).
+- **Temporary IDs:** Imported profiles missing candidate name and/or date of birth are still persisted with a server-generated temporary ID (`<bride|groom>_YYYYMMMDDHHmmssP` for single-profile imports; `biodata_YYYYMMMDDHHmmssP` for bulk imports), protected against same-second collisions inside `createSeekerAtomic`. The temporary ID is never written as `fullName`.
+- **Supported Upload Formats:** Single-file upload supports `.jpg`, `.jpeg`, `.png`, `.webp`, `.pdf` (digital + browser OCR fallback for scanned PDFs), and `.docx` (legacy binary `.doc` rejected cleanly with conversion guidance). Bulk import additionally supports `.xlsx` workbooks (skipping empty/header-only rows and preserving unmapped columns) and multi-profile `.pdf`/`.docx` splitting. Legacy binary `.xls` is rejected cleanly with conversion guidance.
+- **`DRAFT` Status & Transitions:** Non-private imported profiles persist with `status = "DRAFT"`, strictly quarantined from public feeds, Matches, My Profile primary selection, and UnitAdmin moderation counts. Saving a reviewed `DRAFT` in `editBioData` updates the existing `seekerUniqueId` in place (no duplicate), requires explicit Bride/Groom selection and valid name/DOB/TOB, and transitions status to `NOT_VERIFIED` (or retains `PRIVATE` for private records). Verification cannot bypass review (`400 DRAFT_REVIEW_REQUIRED`).
+- **New Mirrored API Endpoints (under `/api/...` and `/api/units/[unitSlug]/...`):**
+  - `POST /profiles/paste` — Extract pasted biodata text and create a `DRAFT` (or `PRIVATE`) profile.
+  - `POST /profiles/single-file` — Validate, privately store, extract one file, and create a `DRAFT` (or `PRIVATE`) profile.
+  - `GET /profiles/bulk-import` — List persisted `DRAFT` profiles accessible to the caller within the unit.
+  - `POST /profiles/bulk-import` — Sequentially process a multi-file batch with mandatory partial success.
+  - `POST /profiles/bulk-import/item` — Sequentially process one file from the UI queue with live progress and retry idempotency.
+
+## 6. Non-Goals (Deferred)
 - Direct participant-to-participant chat, real-time messaging, and conversation persistence are intentionally deferred and excluded from `AllianceActivityPanel`.
+- Legacy binary `.doc` / `.xls` OLE2 conversion is not bundled; users are advised to save as `.docx`, `.xlsx`, or `.pdf`.

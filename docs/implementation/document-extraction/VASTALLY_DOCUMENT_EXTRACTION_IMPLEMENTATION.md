@@ -155,3 +155,17 @@ All quality gates and test suites were executed:
 
 1. **OCR Worker Execution in Low-Memory Environments:** Client-side OCR requires significant CPU/memory during initial model download (~4MB). In low-bandwidth or memory-constrained mobile browsers, client-side extraction can be offloaded to a serverless worker pipeline.
 2. **Small Language Model (SLM) Integration:** The parser architecture was intentionally decoupled so that `lib/document-processing/parsing/` can be swapped for an ONNX-runtime or local SLM without altering `BiodataReviewEditor`, `submissionService`, or `IProfileStore`.
+
+---
+
+## 7. Addendum (2026-12-25): Single-Profile & Bulk Biodata Ingestion Pipeline
+
+The original document extraction implementation above remains preserved as historical record. On 2026-12-25, the pipeline was extended without adding new npm dependencies to power the redesigned **Add Profile** workflow (see [`../2026-12-25-add-profile-single-and-bulk-ingestion.md`](../2026-12-25-add-profile-single-and-bulk-ingestion.md)):
+
+- **WEBP Magic-Byte Support:** `documentExtractor.ts` now detects `RIFF....WEBP` alongside PDF, PNG, and JPEG while keeping its `.docx` rejection contract for legacy callers unchanged.
+- **Zero-Dependency OOXML Extractors (Server-Only):**
+  - `lib/document-processing/extraction/zipReader.ts`: safe Node `zlib` ZIP reader with entry-count (200), per-entry (10 MB), total uncompressed (25 MB), and path-traversal guards.
+  - `lib/document-processing/extraction/docxExtractor.ts`: extracts Word `.docx` headers, paragraphs, breaks, tabs, and 2-column tables (`Label: Value`); rejects legacy binary `.doc` (OLE2) cleanly.
+  - `lib/document-processing/extraction/excelExtractor.ts`: extracts multi-sheet `.xlsx` rows (shared/inline strings, booleans, UTC Excel serial dates), skips empty/header-only rows, preserves unmapped columns, flags ambiguous header layouts, and rejects legacy binary `.xls` (OLE2) cleanly.
+- **Multi-Profile Splitter:** `lib/document-processing/parsing/multiBiodataSplitter.ts` separates multi-candidate PDF/Word text using explicit horizontal rules, repeated biodata headings, or repeated distinct candidate-name labels while keeping single multi-page biodatas intact.
+- **Server Orchestration & Draft Quarantine:** `lib/document-processing/extraction/serverIngestionExtractor.ts` and `services/profile-ingestion.service.ts` handle sequential extraction, temporary ID generation (`<bride|groom|biodata>_YYYYMMMDDHHmmssP`), private source storage via `IDocumentStorage.saveDocument`, deterministic idempotency keys, and `DRAFT` lifecycle persistence. Verified scanned PDFs in Node runtimes without `<canvas>` return `needsClientOcr: true` so the client reuses `pdfExtractor.ts` / `scannedPdfExtractor.ts` and resubmits OCR text.

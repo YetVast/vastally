@@ -42,16 +42,31 @@ export function detectDocumentType(buffer: Uint8Array, mimeType?: string, fileNa
     return "image";
   }
 
+  // Check WEBP signature: RIFF....WEBP
+  if (
+    buffer.length >= 12 &&
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return "image";
+  }
+
   // Fallback to MIME or extension if buffer is small
   if (mimeType) {
     if (mimeType.includes("pdf")) return "pdf";
-    if (mimeType.includes("image") || mimeType.includes("jpeg") || mimeType.includes("png")) return "image";
+    if (mimeType.includes("image") || mimeType.includes("jpeg") || mimeType.includes("png") || mimeType.includes("webp")) return "image";
   }
 
   if (fileName) {
     const lower = fileName.toLowerCase();
     if (lower.endsWith(".pdf")) return "pdf";
-    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) return "image";
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) return "image";
   }
 
   return "unknown";

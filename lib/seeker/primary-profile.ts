@@ -12,6 +12,7 @@ export function isEligiblePrimaryProfile(
     !profile.isDeleted &&
     profile.status !== "IGNORED" &&
     profile.status !== "PRIVATE" &&
+    profile.status !== "DRAFT" &&
     !isPrivateSeekerProfile(profile)
   );
 }

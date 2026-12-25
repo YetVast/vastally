@@ -11,6 +11,7 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
+import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { SeekerProfileView } from "./SeekerProfileView";
 import { ProfileViewModal } from "./ProfileViewModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
@@ -55,6 +56,7 @@ export function MyProfilesClient({
   );
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<CandidateProfileCardDto | null>(null);
+  const [addProfileModalOpen, setAddProfileModalOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -152,7 +154,15 @@ export function MyProfilesClient({
             Create a Bride or Groom profile under your account to start exploring matches in{" "}
             {unitDisplayName}.
           </p>
-          <Link href={addProfileHref} className={styles.primaryLink}>
+          <Link
+            href={addProfileHref}
+            className={styles.primaryLink}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setAddProfileModalOpen(true);
+            }}
+          >
             <Plus size={16} aria-hidden="true" />
             Add Profile
           </Link>
@@ -238,6 +248,14 @@ export function MyProfilesClient({
             </Link>
           ) : undefined
         }
+      />
+
+      <AddProfileModal
+        open={addProfileModalOpen}
+        onClose={() => setAddProfileModalOpen(false)}
+        apiBasePath={apiBasePath}
+        unitBasePath={unitSlug ? `/${encodeURIComponent(unitSlug)}` : ""}
+        addProfileHref={addProfileHref}
       />
     </div>
   );

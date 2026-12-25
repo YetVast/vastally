@@ -16,6 +16,7 @@ import {
   User,
   UserCircle2,
 } from "lucide-react";
+import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
 import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
@@ -178,6 +179,7 @@ export function Navbar({
   const pathname = usePathname() || "/";
   const { beginNavigationLoading, endNavigationLoading } = useLoadingOverlay();
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
+  const [addProfileModalOpen, setAddProfileModalOpen] = useState(false);
   const isHomeRoute = pathname === "/";
 
   const closeAllMenus = () => {
@@ -371,6 +373,22 @@ export function Navbar({
   const seekerSettingsHref = `${seekerBase}/settings`;
   const seekerMatchesBaseHref = `${seekerBase}/matches`;
 
+  const modalUnitBasePath =
+    isStrictUnitAdmin && activeUnitAdminTarget
+      ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
+      : isUnitScopedRoute
+        ? `/${encodeURIComponent(firstSegment)}`
+        : "";
+  const modalApiBasePath =
+    isStrictUnitAdmin && activeUnitAdminTarget
+      ? `/api/units/${encodeURIComponent(activeUnitAdminTarget.slug)}`
+      : isUnitScopedRoute
+        ? `/api/units/${encodeURIComponent(firstSegment)}`
+        : "/api";
+  const modalAddProfileHref = isStrictUnitAdmin
+    ? unitAdminAddProfileHref
+    : seekerAddProfileHref;
+
   const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
 
   return (
@@ -410,7 +428,12 @@ export function Navbar({
               <Link
                 href={unitAdminAddProfileHref}
                 className={`${styles.navLink} ${isUnitAdminAddProfileActive ? styles.activeNavLink : ""}`}
-                onClick={() => handleRouteLinkClick(unitAdminAddProfileHref, "Loading Add Profile...")}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  closeAllMenus();
+                  setAddProfileModalOpen(true);
+                }}
               >
                 Add Profile
               </Link>
@@ -597,7 +620,12 @@ export function Navbar({
                       className={`${styles.profileMenuItem} ${
                         pathname === seekerAddProfileHref ? styles.profileMenuItemActive : ""
                       }`}
-                      onClick={closeAllMenus}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        closeAllMenus();
+                        setAddProfileModalOpen(true);
+                      }}
                     >
                       <Plus size={15} aria-hidden="true" />
                       <span>Add Profile</span>
@@ -648,6 +676,15 @@ export function Navbar({
           )}
         </div>
       </div>
+      {user && (
+        <AddProfileModal
+          open={addProfileModalOpen}
+          onClose={() => setAddProfileModalOpen(false)}
+          apiBasePath={modalApiBasePath}
+          unitBasePath={modalUnitBasePath}
+          addProfileHref={modalAddProfileHref}
+        />
+      )}
     </header>
   );
 }

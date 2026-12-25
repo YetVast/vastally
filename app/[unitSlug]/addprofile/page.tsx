@@ -7,8 +7,12 @@ export default async function UnitAddProfilePage({
   searchParams,
 }: {
   params: Promise<{ unitSlug: string }>;
-  searchParams: Promise<{ mode?: string }>;
+  searchParams: Promise<{ mode?: string; method?: string }>;
 }) {
   const [{ unitSlug }, resolved] = await Promise.all([params, searchParams]);
-  return renderUnitAddProfilePage({ unitSlug, mode: resolved?.mode ?? null });
+  return renderUnitAddProfilePage({
+    unitSlug,
+    mode: resolved?.mode ?? null,
+    method: resolved?.method ?? null,
+  });
 }

@@ -11,6 +11,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
@@ -108,6 +109,7 @@ export function AdminDashboard({
   const [editingLegacyProfile, setEditingLegacyProfile] = useState<ProfileRecord | null>(
     null
   );
+  const [addProfileModalOpen, setAddProfileModalOpen] = useState(false);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -411,7 +413,15 @@ export function AdminDashboard({
             <Settings size={15} aria-hidden="true" />
             Edit VMV Unit
           </Link>
-          <Link href={resolvedAddProfileHref} className={styles.addProfileButton}>
+          <Link
+            href={resolvedAddProfileHref}
+            className={styles.addProfileButton}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setAddProfileModalOpen(true);
+            }}
+          >
             <Plus size={16} aria-hidden="true" />
             Add Profile (UnitAdmin)
           </Link>
@@ -919,6 +929,14 @@ export function AdminDashboard({
           </div>
         </div>
       )}
+
+      <AddProfileModal
+        open={addProfileModalOpen}
+        onClose={() => setAddProfileModalOpen(false)}
+        apiBasePath={resolvedApiBase}
+        unitBasePath={resolvedUnitBase}
+        addProfileHref={resolvedAddProfileHref}
+      />
     </div>
   );
 }

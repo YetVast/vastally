@@ -6,10 +6,11 @@
  * - NOT_VERIFIED: Awaiting verification or not yet verified (replaces legacy PENDING / PENDING_REVIEW / UNVERIFIED)
  * - IGNORED: Excluded by UnitAdmin
  * - PRIVATE: Private profile created by a user (never carries a moderation status)
+ * - DRAFT: Newly imported profile persisted prior to user review and save in editBioData
  */
 
 export type ModerationProfileStatus = "VERIFIED" | "NOT_VERIFIED" | "IGNORED";
-export type CanonicalProfileStatus = ModerationProfileStatus | "PRIVATE";
+export type CanonicalProfileStatus = ModerationProfileStatus | "PRIVATE" | "DRAFT";
 
 export const LEGACY_NOT_VERIFIED_STATUSES = [
   "NOT_VERIFIED",
@@ -42,6 +43,7 @@ export function normalizeProfileStatus(
   if (opts?.isPrivate) return "PRIVATE";
   const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
   if (upper === "PRIVATE") return "PRIVATE";
+  if (upper === "DRAFT") return "DRAFT";
   return normalizeModerationStatus(upper);
 }
 

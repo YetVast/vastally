@@ -33,7 +33,7 @@ import {
   validateBirthYearMonthFilter,
 } from "@/lib/seeker/match-filters";
 import { isEligiblePrimaryProfile, resolveEffectivePrimaryProfileId } from "@/lib/seeker/primary-profile";
-import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { normalizeProfileStatus } from "@/lib/seeker/status";
 import { isGenderEntry, isProfileTypeEntry } from "@/lib/seeker/terminology";
 import { generatePrefixedId } from "@/lib/utils/uuid";
@@ -174,6 +174,12 @@ export function toCandidateProfileCardDto(
         .map((c) => ({ id: c.id, label: c.label.trim(), value: c.value.trim() }))
     : [];
 
+  const normalizedStatus = normalizeProfileStatus(record.status, {
+    isPrivate: isPrivateSeekerProfile(record),
+  });
+  const cardStatus: CandidateProfileCardDto["status"] =
+    normalizedStatus === "DRAFT" ? "NOT_VERIFIED" : normalizedStatus;
+
   return {
     profileId: record.seekerUniqueId,
     profileType: record.profileType,
@@ -194,9 +200,7 @@ export function toCandidateProfileCardDto(
       ? { shareDateOfBirth: formatFullBirthDate(record.dateOfBirth) }
       : {}),
     birthYearMonthKey: parsedYm?.isoKey || "",
-    status: normalizeProfileStatus(record.status, {
-      isPrivate: isPrivateSeekerProfile(record),
-    }),
+    status: cardStatus,
     ...(typeof options.isPrimary === "boolean" ? { isPrimary: options.isPrimary } : {}),
     ...(isPrivateSeekerProfile(record)
       ? { isPrivateProfile: true, visibility: "PRIVATE" as const }
@@ -485,9 +489,13 @@ export class AllianceService {
 
     const seekerStore = getUnitDataPlane(unit).seekers;
     const rawList = await seekerStore.listSeekersByOwner(ctx.userId, ctx.user.email);
-    // Exclude private user-only profiles from My Profile / primary matching context
+    // Exclude private user-only profiles and unreviewed Draft profiles from My Profile / primary matching context
     const ownedInUnit = rawList.filter(
-      (r) => isInUnit(r, unit.unitId) && !r.isDeleted && !isPrivateSeekerProfile(r)
+      (r) =>
+        isInUnit(r, unit.unitId) &&
+        !r.isDeleted &&
+        !isPrivateSeekerProfile(r) &&
+        !isDraftSeekerProfile(r)
     );
 
     const registration = await this.resolveRegistrationForAccount(ctx.userId, unit.unitId);
@@ -856,6 +864,7 @@ export class AllianceService {
         !isInUnit(rec, unit.unitId) ||
         rec.isDeleted ||
         rec.status === "IGNORED" ||
+        isDraftSeekerProfile(rec) ||
         isPrivateSeekerProfile(rec)
       ) {
         continue;
@@ -1297,6 +1306,13 @@ export class AllianceService {
         "PRIVATE_PROFILE_MATCH_FORBIDDEN"
       );
     }
+    if (isDraftSeekerProfile(actorProfile)) {
+      throw createHttpError(
+        "Draft profiles must be reviewed and saved before participating in matching.",
+        400,
+        "DRAFT_PROFILE_MATCH_FORBIDDEN"
+      );
+    }
     if (!isOwnedByAccount(actorProfile, ctx.userId, ctx.user.email)) {
       throw createHttpError(
         "Forbidden: You do not own the acting candidate profile.",
@@ -1316,6 +1332,7 @@ export class AllianceService {
       !targetProfile ||
       !isInUnit(targetProfile, unit.unitId) ||
       targetProfile.isDeleted ||
+      isDraftSeekerProfile(targetProfile) ||
       isPrivateSeekerProfile(targetProfile)
     ) {
       throw createHttpError("Target candidate profile not found.", 404, "TARGET_PROFILE_NOT_FOUND");
@@ -2138,7 +2155,7 @@ export class AllianceService {
       } else {
         const isOwner = isOwnedByAccount(seeker, ctx.userId, ctx.user.email);
         if (!isOwner && !isAdminHere) {
-          if (seeker.status === "IGNORED") {
+          if (seeker.status === "IGNORED" || isDraftSeekerProfile(seeker)) {
             throw createHttpError("Profile not found.", 404);
           }
           const own = await this.getOwnProfilesWithPrimary(ctx, unit);
@@ -2511,7 +2528,7 @@ export class AllianceService {
 
     const isOwner = isOwnedByAccount(candidate, ctx.userId, ctx.user.email);
     if (!isOwner) {
-      if (candidate.status === "IGNORED") {
+      if (candidate.status === "IGNORED" || isDraftSeekerProfile(candidate)) {
         throw createHttpError("Candidate profile not found.", 404);
       }
       const own = await this.getOwnProfilesWithPrimary(ctx, unit);

@@ -2,7 +2,7 @@ import { assertAdmin } from "@/lib/auth/rbac";
 import { getUnitDataPlane } from "@/lib/db";
 import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
 import { formatBirthDateTimeDisplay, formatBirthYearMonth, parseBirthYearMonth } from "@/lib/seeker/match-filters";
-import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { normalizeModerationStatus } from "@/lib/seeker/status";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
 import { toCandidateProfileCardDto } from "@/services/alliance.service";
@@ -183,11 +183,12 @@ export class AdminProfilesService {
 
     const unified: UnifiedAdminProfileDto[] = [];
 
-    // 1. Primary source: non-private Seeker candidate records
+    // 1. Primary source: non-private, non-draft Seeker candidate records
     for (const s of rawSeekers) {
       if (s.isDeleted) continue;
       if (s.unitId && s.unitId !== unit.unitId) continue;
       if (isPrivateSeekerProfile(s)) continue; // STRICT: exclude private profiles from UnitAdmin!
+      if (isDraftSeekerProfile(s)) continue; // STRICT: exclude unreviewed Draft profiles until saved!
       if (seenProfileIds.has(s.seekerUniqueId)) continue;
       seenProfileIds.add(s.seekerUniqueId);
       unified.push(mapSeekerToUnified(s, unit));

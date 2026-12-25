@@ -36,6 +36,7 @@ import { profileService } from "@/services/profile.service";
 import { seekerFileService } from "@/services/seeker-file.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { SeekerDuplicateError, seekerService } from "@/services/seeker.service";
+import { sanitizeSeekerForClient } from "@/services/profile-ingestion.service";
 import { submissionService } from "@/services/submission.service";
 import { testSeedService } from "@/services/test-seed.service";
 import { CreationSource, ProfileStatus } from "@/types/profile";
@@ -415,7 +416,7 @@ export async function handleSeekerByIdGet(unitSlug: string | null, seekerUniqueI
       resolved.ctx.user,
       resolved.unit
     );
-    return NextResponse.json({ seeker }, { status: 200 });
+    return NextResponse.json({ seeker: sanitizeSeekerForClient(seeker) }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },
@@ -460,7 +461,7 @@ export async function handleSeekerByIdPut(
         ...(body.timeOfBirth !== undefined ? { timeOfBirth: body.timeOfBirth } : {}),
       }
     );
-    return NextResponse.json({ seeker }, { status: 200 });
+    return NextResponse.json({ seeker: sanitizeSeekerForClient(seeker) }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },

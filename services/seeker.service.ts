@@ -11,11 +11,13 @@ import {
   canUserAccessSeeker,
   generateSeekerBaseId,
   getBirthDateBounds,
+  isDraftSeekerProfile,
   isPrivateSeekerProfile,
   projectDetailsFromBiodata,
   resolveProfileTypeMetadata,
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
+import { extractNamePartsFromFullName } from "@/lib/seeker/import-helpers";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { adminConfigService } from "@/services/admin-config.service";
 import { StructuredBiodata } from "@/types/biodata";
@@ -429,6 +431,13 @@ export class SeekerService {
       throw err;
     }
 
+    if (isDraftSeekerProfile(existing) && !canUserAccessSeeker(user, existing)) {
+      // Do not leak existence of another owner's unreviewed Draft profile.
+      const err = new Error("Seeker profile not found.") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+
     if (!canUserAccessSeeker(user, existing)) {
       const err = new Error(
         "Forbidden: You do not have permission to access or edit this seeker profile."
@@ -485,7 +494,8 @@ export class SeekerService {
 
     // Server-side validation for Profile Type dropdown
     let nextProfileType: SeekerProfileType = existing.profileType;
-    if (options?.profileType !== undefined) {
+    let profileTypeConfirmed = !existing.profileTypeUnknown;
+    if (options?.profileType !== undefined && options.profileType !== null && String(options.profileType).trim() !== "") {
       const validatedType = normalizeProfileTypeValue(options.profileType);
       if (!validatedType) {
         const err = new Error(
@@ -495,6 +505,7 @@ export class SeekerService {
         throw err;
       }
       nextProfileType = validatedType;
+      profileTypeConfirmed = true;
     } else {
       const embeddedTypeEntry = (biodata.candidateDetails || []).find(isProfileTypeEntry);
       if (embeddedTypeEntry && embeddedTypeEntry.value.trim()) {
@@ -507,7 +518,16 @@ export class SeekerService {
           throw err;
         }
         nextProfileType = validatedEmbedded;
+        profileTypeConfirmed = true;
       }
+    }
+
+    if (existing.profileTypeUnknown && !profileTypeConfirmed) {
+      const err = new Error(
+        "Please select Profile Type (Bride or Groom) before saving."
+      ) as Error & { status?: number };
+      err.status = 400;
+      throw err;
     }
 
     // Structured Date & Time of Birth validation (supports explicit fields or embedded combined entry)
@@ -597,6 +617,45 @@ export class SeekerService {
     const details = projectDetailsFromBiodata(syncedBiodata);
     const now = new Date().toISOString();
 
+    const wasDraft = isDraftSeekerProfile(existing);
+    const isPrivate = isPrivateSeekerProfile(existing);
+    // Draft-to-final-status transition strictly follows existing VMV moderation policy:
+    // - Private profiles always retain PRIVATE.
+    // - Non-private Draft profiles transition to NOT_VERIFIED (awaiting authorized moderation).
+    // - Completing biodata NEVER auto-assigns VERIFIED.
+    const nextStatus = isPrivate
+      ? "PRIVATE"
+      : wasDraft
+        ? "NOT_VERIFIED"
+        : existing.status;
+
+    const extractedParts = extractNamePartsFromFullName(updatedName);
+    const nameKey = extractedParts.valid
+      ? buildNormalizedSeekerNameKey(extractedParts.firstName, extractedParts.surname)
+      : null;
+
+    const updatedFirstName = existing.firstName || nameKey?.firstName || "";
+    const updatedSurname = existing.surname || nameKey?.surname || "";
+    const updatedNormFirst =
+      existing.normalizedFirstName || nameKey?.normalizedFirstName || updatedFirstName.toLowerCase();
+    const updatedNormSurname =
+      existing.normalizedSurname || nameKey?.normalizedSurname || updatedSurname.toLowerCase();
+    const updatedNormFull =
+      existing.normalizedFullName || nameKey?.normalizedFullName || updatedName.toLowerCase();
+
+    const nextImportMetadata = existing.importMetadata
+      ? {
+          ...existing.importMetadata,
+          profileTypeDetected: true,
+          ...(wasDraft
+            ? {
+                draftReviewedAt: now,
+                draftReviewedByUserId: user.yvUserId,
+              }
+            : {}),
+        }
+      : undefined;
+
     const updated: SeekerRecord = {
       ...existing,
       name: updatedName,
@@ -607,13 +666,14 @@ export class SeekerService {
       seekerUniqueId: existing.seekerUniqueId,
       profileId: existing.profileId,
       profileType: nextProfileType,
+      profileTypeUnknown: false,
       candidateIdentity: profileMeta.candidateIdentity,
       candidateGender: profileMeta.candidateGender,
-      firstName: existing.firstName,
-      surname: existing.surname,
-      normalizedFirstName: existing.normalizedFirstName,
-      normalizedSurname: existing.normalizedSurname,
-      normalizedFullName: existing.normalizedFullName,
+      firstName: updatedFirstName,
+      surname: updatedSurname,
+      normalizedFirstName: updatedNormFirst,
+      normalizedSurname: updatedNormSurname,
+      normalizedFullName: updatedNormFull,
       dateOfBirth: validatedBirth.dateOfBirth,
       timeOfBirth: validatedBirth.timeOfBirth,
       birthTime12h: validatedBirth.birthTime12h,
@@ -625,6 +685,7 @@ export class SeekerService {
       uploadedFiles: existing.uploadedFiles,
       nextUploadedFileIndex: existing.nextUploadedFileIndex,
       pendingUploadReservations: existing.pendingUploadReservations,
+      ...(nextImportMetadata ? { importMetadata: nextImportMetadata } : {}),
       createdBy: existing.createdBy,
       createdByUserId: existing.createdByUserId,
       createdByEmail: existing.createdByEmail,
@@ -632,13 +693,18 @@ export class SeekerService {
       creationSource: existing.creationSource,
       ...(existing.visibility ? { visibility: existing.visibility } : {}),
       createdAt: existing.createdAt,
-      status: isPrivateSeekerProfile(existing) ? "PRIVATE" : existing.status,
+      status: nextStatus,
       tags: existing.tags,
       moderationHistory: existing.moderationHistory,
       isDeleted: false,
     };
 
     await store.updateSeeker(updated);
+
+    if (wasDraft && !isPrivate && !isUnitAdminRole(user.role) && unit?.unitId) {
+      await this.reconcilePrimaryAfterMutation({ user, unit });
+    }
+
     return updated;
   }
 
@@ -721,6 +787,15 @@ export class SeekerService {
       throw err;
     }
 
+    if (isDraftSeekerProfile(existing)) {
+      const err = new Error(
+        "Draft profiles must be reviewed and saved in Edit Bio-Data before changing status."
+      ) as Error & { status?: number; code?: string };
+      err.status = 400;
+      err.code = "DRAFT_REVIEW_REQUIRED";
+      throw err;
+    }
+
     if (nextStatus === "VERIFIED" && !isUnitAdminRole(user.role)) {
       const err = new Error("Only UnitAdmins may mark a profile as verified.") as Error & {
         status?: number;
@@ -783,7 +858,7 @@ export class SeekerService {
   ): Promise<SeekerRecord[]> {
     assertAdmin(adminUser);
     const all = await this.getStore(unit).listSeekers();
-    return all.filter((r) => !isPrivateSeekerProfile(r));
+    return all.filter((r) => !isPrivateSeekerProfile(r) && !isDraftSeekerProfile(r));
   }
 
   /**
@@ -813,6 +888,14 @@ export class SeekerService {
     if (isPrivateSeekerProfile(existing)) {
       const err = new Error("Profile not found.") as Error & { status?: number };
       err.status = 404;
+      throw err;
+    }
+    if (isDraftSeekerProfile(existing)) {
+      const err = new Error(
+        "Draft profiles must be reviewed and saved in Edit Bio-Data before verification or moderation."
+      ) as Error & { status?: number; code?: string };
+      err.status = 400;
+      err.code = "DRAFT_REVIEW_REQUIRED";
       throw err;
     }
 
@@ -860,12 +943,15 @@ export class SeekerService {
   async listOwnSeekers(
     user: VastSessionUser,
     unit?: UnitDataScope | null,
-    options?: { includePrivate?: boolean }
+    options?: { includePrivate?: boolean; includeDrafts?: boolean }
   ): Promise<SeekerRecord[]> {
     assertAuthenticated(user);
     const list = await this.getStore(unit).listSeekersByOwner(user.yvUserId, user.email);
-    if (options?.includePrivate) return list;
-    return list.filter((r) => !isPrivateSeekerProfile(r));
+    return list.filter((r) => {
+      if (!options?.includePrivate && isPrivateSeekerProfile(r)) return false;
+      if (!options?.includeDrafts && isDraftSeekerProfile(r)) return false;
+      return true;
+    });
   }
 }
 

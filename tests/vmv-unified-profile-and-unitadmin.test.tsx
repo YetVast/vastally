@@ -433,10 +433,17 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(settingsHtml).toContain("vmv1test");
     expect(settingsHtml).toContain("admin@vmv1.test");
 
-    // UnitAdmin /vmv1test/addprofile renders the shared AddProfileForm
-    const adminAddHtml = renderToStaticMarkup(await renderUnitAddProfilePage({ unitSlug: "vmv1test" }));
-    expect(adminAddHtml).toContain("Choose Profile Type");
-    expect(adminAddHtml).toContain("Add Bride’s profile");
+    // UnitAdmin /vmv1test/addprofile renders the Add Profile hub popup options,
+    // and ?method=manual renders the preserved AddProfileForm
+    const adminAddHubHtml = renderToStaticMarkup(await renderUnitAddProfilePage({ unitSlug: "vmv1test" }));
+    expect(adminAddHubHtml).toContain("Add Single Profile");
+    expect(adminAddHubHtml).toContain("Add Multiple Profiles");
+
+    const adminAddManualHtml = renderToStaticMarkup(
+      await renderUnitAddProfilePage({ unitSlug: "vmv1test", method: "manual" })
+    );
+    expect(adminAddManualHtml).toContain("Choose Profile Type");
+    expect(adminAddManualHtml).toContain("Add Bride’s profile");
 
     // Seeker Unit Home does NOT render the duplicate Create Bio-Data Profile form either
     const reg = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
@@ -464,9 +471,15 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(seekerHomeHtml).not.toContain("Create Bio-Data Profile");
     expect(seekerHomeHtml).not.toContain("Manual Form Entry");
 
-    const seekerAddHtml = renderToStaticMarkup(await renderUnitAddProfilePage({ unitSlug: "vmv1test" }));
-    expect(seekerAddHtml).toContain("Choose Profile Type");
-    expect(seekerAddHtml).toContain("Add Bride’s profile");
+    const seekerAddHubHtml = renderToStaticMarkup(await renderUnitAddProfilePage({ unitSlug: "vmv1test" }));
+    expect(seekerAddHubHtml).toContain("Add Single Profile");
+    expect(seekerAddHubHtml).toContain("Add Multiple Profiles");
+
+    const seekerAddManualHtml = renderToStaticMarkup(
+      await renderUnitAddProfilePage({ unitSlug: "vmv1test", method: "manual" })
+    );
+    expect(seekerAddManualHtml).toContain("Choose Profile Type");
+    expect(seekerAddManualHtml).toContain("Add Bride’s profile");
   });
 
   it("renders exactly three UnitAdmin navbar options and enforces strict UnitAdmin unit isolation server-side", async () => {

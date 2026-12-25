@@ -12,7 +12,8 @@ import {
   Sparkles,
   UserCheck,
 } from "lucide-react";
-import { AddProfileForm } from "@/components/add-profile/AddProfileForm";
+import { AddProfilePageClient } from "@/components/add-profile/AddProfilePageClient";
+import { AddProfileModalTrigger } from "@/components/add-profile/AddProfileModalTrigger";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
@@ -40,6 +41,7 @@ import {
 } from "@/services/shared-profile.service";
 import { seekerSubmissionService } from "@/services/seeker-submission.service";
 import { seekerService } from "@/services/seeker.service";
+import { sanitizeSeekerForClient } from "@/services/profile-ingestion.service";
 import { submissionService } from "@/services/submission.service";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import {
@@ -729,8 +731,10 @@ export async function renderUnitHomePage(options: {
         </div>
 
         <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center", fontSize: "0.9rem" }}>
-          <Link
+          <AddProfileModalTrigger
             href={paths.addProfileHref}
+            apiBasePath={paths.apiBasePath}
+            unitBasePath={paths.isLegacyRoute ? "" : paths.basePath}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -749,7 +753,7 @@ export async function renderUnitHomePage(options: {
           >
             <Plus size={16} aria-hidden="true" />
             Add Profile
-          </Link>
+          </AddProfileModalTrigger>
           <Link
             href={`${paths.matchesHref}?tab=open`}
             style={{
@@ -1034,6 +1038,7 @@ export async function renderUnitOnboardingPage(options: { unitSlug: string | nul
 export async function renderUnitAddProfilePage(options: {
   unitSlug: string | null;
   mode?: string | null;
+  method?: string | null;
 }) {
   const resolved = await resolveServerAuthContext(
     options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
@@ -1095,7 +1100,7 @@ export async function renderUnitAddProfilePage(options: {
   const isPrivateMode = (options.mode || "").trim().toLowerCase() === "private";
 
   return (
-    <AddProfileForm
+    <AddProfilePageClient
       currentUser={ctx.user}
       initialBrideImageUrl={publicConfig.brideSelectionImageUrl}
       initialGroomImageUrl={publicConfig.groomSelectionImageUrl}
@@ -1104,7 +1109,9 @@ export async function renderUnitAddProfilePage(options: {
       unitSlug={paths.unitSlugProp}
       apiBasePath={paths.apiBasePath}
       unitBasePath={paths.isLegacyRoute ? "" : paths.basePath}
+      addProfileHref={paths.addProfileHref}
       isPrivateMode={isPrivateMode}
+      initialMethod={options.method ?? null}
     />
   );
 }
@@ -1112,6 +1119,7 @@ export async function renderUnitAddProfilePage(options: {
 export async function renderUnitEditBioDataPage(options: {
   unitSlug: string | null;
   seekerUniqueId: string;
+  from?: string | null;
 }) {
   const resolved = await resolveServerAuthContext(
     options.unitSlug ? { unitSlug: options.unitSlug } : { defaultToLegacyUnit: true }
@@ -1151,13 +1159,15 @@ export async function renderUnitEditBioDataPage(options: {
     );
     return (
       <EditSeekerBiodataClient
-        initialSeeker={seeker}
+        initialSeeker={sanitizeSeekerForClient(seeker)}
         currentUser={ctx.user}
         unitSlug={paths.unitSlugProp}
         apiBasePath={paths.apiBasePath}
         dashboardHref={paths.adminDashboardHref}
         myProfileHref={paths.myProfileHref}
         savedProfilesHref={`${paths.matchesHref}?tab=saved`}
+        bulkImportHref={`${paths.addProfileHref}?method=bulk`}
+        returnSource={options.from ?? null}
       />
     );
   } catch (err) {

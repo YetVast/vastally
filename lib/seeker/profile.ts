@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
 import { isDisallowedDocumentTitleOrHeading } from "@/lib/document-processing/validation/nameValidator";
 import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
+import { formatUnitIdTimestampUtc } from "@/lib/vmv/unit-id";
 import { generateUUID } from "@/lib/utils/uuid";
 import { StructuredBiodata } from "@/types/biodata";
 import { ProfileDetailItem } from "@/types/profile";
@@ -364,6 +365,30 @@ export function generateSeekerBaseId(
   return `${prefix}${stamp}`;
 }
 
+export type TemporaryProfileIdPrefix = "bride" | "groom" | "biodata";
+
+/**
+ * Generates a temporary unique profile ID when candidate name and/or DOB cannot
+ * both be extracted during single-profile or bulk ingestion:
+ *   `<bride|groom|biodata>_<YYYYmmmDDHHmmss>P`
+ * Example:
+ *   `bride_2026Dec25091645P`
+ *   `biodata_2026Dec25091645P`
+ *
+ * Uses UTC 24-hour timestamp with seconds precision from `lib/vmv/unit-id.ts`.
+ * Server-side collision protection inside `createSeekerAtomic` prevents overwriting
+ * existing records when multiple profiles are generated within the same second.
+ */
+export function generateTemporaryProfileId(
+  prefix: TemporaryProfileIdPrefix,
+  date: Date = new Date()
+): string {
+  const safePrefix: TemporaryProfileIdPrefix =
+    prefix === "bride" || prefix === "groom" ? prefix : "biodata";
+  const timestamp = formatUnitIdTimestampUtc(date);
+  return `${safePrefix}_${timestamp}P`;
+}
+
 /**
  * Maps Bride/Groom selection to canonical candidate metadata.
  */
@@ -486,11 +511,25 @@ export function isPrivateSeekerProfile(
 }
 
 /**
+ * Single authoritative check determining whether a candidate profile is a persisted DRAFT
+ * (imported profile awaiting user review and save in `editBioData`).
+ */
+export function isDraftSeekerProfile(
+  seeker: { status?: SeekerRecord["status"] | string } | null | undefined
+): boolean {
+  if (!seeker) return false;
+  return seeker.status === "DRAFT";
+}
+
+/**
  * Checks whether an authenticated user is authorized to view or edit a seeker record.
  * - Strictly PRIVATE profiles (`PRIVATE_PROFILE_BY_USER`) are accessible ONLY to their
  *   verified creator (`ownerUserId === user.yvUserId`) — even ADMIN / UNIT_ADMIN / VMV_ADMIN
  *   are denied access!
- * - For non-private records, authenticated ADMIN/UNIT_ADMIN/VMV_ADMIN users may access
+ * - DRAFT profiles (imported, awaiting review):
+ *   - Seeker-created Drafts are strictly accessible only to their verified owner (`ownerUserId`).
+ *   - UnitAdmin-created Drafts are accessible to unit-scoped admins or the creator.
+ * - For non-private, non-draft records, authenticated ADMIN/UNIT_ADMIN/VMV_ADMIN users may access
  *   active records inside their unit scope.
  * - Match Seekers may access only records linked to their current authenticated UID
  *   (`ownerUserId === user.yvUserId`), or (when not yet bound to another UID) matching
@@ -505,6 +544,22 @@ export function canUserAccessSeeker(
 
   if (isPrivateSeekerProfile(seeker)) {
     return Boolean(seeker.ownerUserId && seeker.ownerUserId === user.yvUserId);
+  }
+
+  if (isDraftSeekerProfile(seeker)) {
+    const isAdminCreated =
+      seeker.creationSource === "ADMIN" || seeker.creationSource === "UNIT_ADMIN";
+    if (isAdminCreated) {
+      if (seeker.createdByUserId === user.yvUserId) return true;
+      if (user.role === "ADMIN" || user.role === "UNIT_ADMIN" || user.role === "VMV_ADMIN") {
+        return true;
+      }
+      return Boolean(seeker.ownerUserId && seeker.ownerUserId === user.yvUserId);
+    }
+    return Boolean(
+      (seeker.ownerUserId && seeker.ownerUserId === user.yvUserId) ||
+        (!seeker.ownerUserId && seeker.createdByUserId === user.yvUserId)
+    );
   }
 
   if (user.role === "ADMIN" || user.role === "UNIT_ADMIN" || user.role === "VMV_ADMIN") {

@@ -100,6 +100,10 @@ interface BiodataReviewEditorProps {
   simplifiedSeekerEditor?: boolean;
   initialDateOfBirth?: string;
   initialTimeOfBirth?: string;
+  /** When true (bulk import with unknown profile type), dropdown starts blank and requires explicit choice */
+  allowUnselectedProfileType?: boolean;
+  /** When true (imported profile missing DOB), date input starts empty instead of defaulting to 1991-01-01 */
+  allowEmptyInitialBirth?: boolean;
   onSubmit: (
     reviewedBiodata: StructuredBiodata,
     meta?: {
@@ -153,6 +157,8 @@ export function BiodataReviewEditor({
   simplifiedSeekerEditor = false,
   initialDateOfBirth,
   initialTimeOfBirth,
+  allowUnselectedProfileType = false,
+  allowEmptyInitialBirth = false,
   onSubmit,
   onCancel,
 }: BiodataReviewEditorProps) {
@@ -162,6 +168,7 @@ export function BiodataReviewEditor({
   );
   const [fixedDob, setFixedDob] = useState<string>(() => {
     if (initialDateOfBirth) return initialDateOfBirth;
+    if (allowEmptyInitialBirth) return "";
     const found = (initialBiodata.candidateDetails || []).find(
       (item) => item.dateValue && isBirthEntryLabel(item.label)
     );
@@ -169,20 +176,22 @@ export function BiodataReviewEditor({
   });
   const [fixedTob, setFixedTob] = useState<string>(() => {
     if (initialTimeOfBirth) return initialTimeOfBirth;
+    if (allowEmptyInitialBirth) return "";
     const found = (initialBiodata.candidateDetails || []).find(
       (item) => item.timeValue && isBirthEntryLabel(item.label)
     );
     return found?.timeValue || "07:47";
   });
   const [birthError, setBirthError] = useState("");
+  const [profileTypeError, setProfileTypeError] = useState("");
   const birthBounds = getBirthDateBounds();
   const [localProfileType, setLocalProfileType] = useState<SeekerProfileType | null>(() => {
-    if (controlledProfileType) return controlledProfileType;
+    if (controlledProfileType !== undefined) return controlledProfileType;
     const found = (initialBiodata.candidateDetails || []).find(isProfileTypeEntry);
     return found ? normalizeProfileTypeValue(found.value) : null;
   });
   const activeProfileType: SeekerProfileType | null =
-    controlledProfileType ?? localProfileType;
+    controlledProfileType !== undefined ? controlledProfileType : localProfileType;
   const terminology = getProfileTerminology(activeProfileType);
   const shouldHideProfileTypeRow = showProfileTypeDropdown;
   const shouldHideGenderRow = hideGenderField ?? showProfileTypeDropdown;
@@ -195,10 +204,10 @@ export function BiodataReviewEditor({
     family: boolean;
     contact: boolean;
   }>({
-    employment: !collapsibleSections,
-    education: !collapsibleSections,
-    family: !collapsibleSections,
-    contact: !collapsibleSections,
+    employment: !collapsibleSections || (initialBiodata.employment?.length ?? 0) > 0,
+    education: !collapsibleSections || (initialBiodata.education?.length ?? 0) > 0,
+    family: !collapsibleSections || (initialBiodata.familyDetails?.length ?? 0) > 0,
+    contact: !collapsibleSections || (initialBiodata.contactDetails?.length ?? 0) > 0,
   });
   const [nameError, setNameError] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
@@ -216,6 +225,7 @@ export function BiodataReviewEditor({
   const handleProfileTypeSelect = (nextValue: string) => {
     const normalized = normalizeProfileTypeValue(nextValue);
     if (!normalized) return;
+    setProfileTypeError("");
     const identityLabel = normalized === "BRIDE" ? "Bride" : "Groom";
     const genderLabel = normalized === "BRIDE" ? "Female" : "Male";
     setLocalProfileType(normalized);
@@ -677,6 +687,12 @@ export function BiodataReviewEditor({
     }
 
     if (simplifiedSeekerEditor) {
+      if (allowUnselectedProfileType && activeProfileType !== "BRIDE" && activeProfileType !== "GROOM") {
+        setIsPreviewMode(false);
+        setProfileTypeError("Please select Profile Type (Bride or Groom) before saving.");
+        return;
+      }
+      setProfileTypeError("");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fixedDob)) {
         setIsPreviewMode(false);
         setBirthError("Please select a valid date of birth.");
@@ -957,12 +973,20 @@ export function BiodataReviewEditor({
                   name="profileType"
                   aria-label="Profile Type"
                   className={styles.select}
-                  value={activeProfileType ?? "BRIDE"}
+                  value={activeProfileType ?? (allowUnselectedProfileType ? "" : "BRIDE")}
                   onChange={(e) => handleProfileTypeSelect(e.target.value)}
                 >
+                  {allowUnselectedProfileType && (
+                    <option value="">-- Select Profile Type (Required) --</option>
+                  )}
                   <option value="BRIDE">Bride</option>
                   <option value="GROOM">Groom</option>
                 </select>
+                {profileTypeError && (
+                  <div className={styles.fieldErrorText} role="alert">
+                    {profileTypeError}
+                  </div>
+                )}
               </div>
 
               {/* Field 3: Combined fixed Date & Time of Birth (non-movable, non-deletable) */}

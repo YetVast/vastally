@@ -20,7 +20,8 @@ import {
   validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
-import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
+import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
   SeekerProfileType,
@@ -38,6 +39,8 @@ interface EditSeekerBiodataClientProps {
   dashboardHref?: string;
   myProfileHref?: string;
   savedProfilesHref?: string;
+  bulkImportHref?: string;
+  returnSource?: string | null;
 }
 
 function seedFilesFromSeeker(
@@ -70,6 +73,8 @@ export function EditSeekerBiodataClient({
   dashboardHref,
   myProfileHref,
   savedProfilesHref,
+  bulkImportHref,
+  returnSource = null,
 }: EditSeekerBiodataClientProps) {
   const router = useRouter();
   const { runWithLoading } = useLoadingOverlay();
@@ -82,14 +87,28 @@ export function EditSeekerBiodataClient({
   const resolvedSavedProfilesHref =
     savedProfilesHref ??
     (unitSlug ? `/${encodeURIComponent(unitSlug)}/matches?tab=saved` : "/matches?tab=saved");
+  const resolvedBulkImportHref =
+    bulkImportHref ??
+    (unitSlug
+      ? `/${encodeURIComponent(unitSlug)}/addprofile?method=bulk`
+      : "/addprofile?method=bulk");
+  const openedFromBulkImport = returnSource === "bulk-import";
 
   const [seeker, setSeeker] = useState<SeekerRecord>(initialSeeker);
   const isPrivateProfile = isPrivateSeekerProfile(seeker);
+  const isDraftProfile = isDraftSeekerProfile(seeker);
+  const hasTemporaryId = Boolean(seeker.importMetadata?.hasTemporaryId);
+  const missingFields = seeker.importMetadata?.missingFields || [];
+  const importWarnings = seeker.importMetadata?.warnings || [];
   const postSaveRedirectHref = isPrivateProfile
     ? resolvedSavedProfilesHref
-    : resolvedMyProfileHref;
-  const [selectedProfileType, setSelectedProfileType] = useState<SeekerProfileType>(
-    initialSeeker.profileType
+    : openedFromBulkImport
+      ? resolvedBulkImportHref
+      : isAdmin
+        ? resolvedDashboardHref
+        : resolvedMyProfileHref;
+  const [selectedProfileType, setSelectedProfileType] = useState<SeekerProfileType | null>(
+    initialSeeker.profileTypeUnknown ? null : initialSeeker.profileType
   );
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -181,8 +200,14 @@ export function EditSeekerBiodataClient({
     setIsSaving(true);
     setSaveError("");
 
-    const nextProfileType: SeekerProfileType =
+    const nextProfileType: SeekerProfileType | null =
       meta?.profileType ?? selectedProfileType;
+
+    if (!nextProfileType) {
+      setSaveError("Please select Profile Type (Bride or Groom) before saving.");
+      setIsSaving(false);
+      return;
+    }
 
     try {
       await runWithLoading(
@@ -207,18 +232,30 @@ export function EditSeekerBiodataClient({
             throw new Error(data?.error || `Failed to save ${terminology.biodataLabel}.`);
           }
 
+          const wasDraftBeforeSave = isDraftSeekerProfile(seeker);
           setSeeker(data.seeker);
           if (
-            data.seeker?.profileType === "BRIDE" ||
-            data.seeker?.profileType === "GROOM"
+            !data.seeker?.profileTypeUnknown &&
+            (data.seeker?.profileType === "BRIDE" ||
+              data.seeker?.profileType === "GROOM")
           ) {
             setSelectedProfileType(data.seeker.profileType);
           }
           // Show success modal STRICTLY after backend confirms persistence
+          const finalLabel = formatProfileStatusLabel(data.seeker.status);
+          const destinationLabel = isPrivateProfile
+            ? "Saved Profiles"
+            : openedFromBulkImport
+              ? "Bulk Import Drafts"
+              : isAdmin
+                ? "UnitAdmin Dashboard"
+                : "My Profile";
           setSuccessModalMessage(
             isPrivateProfile
               ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
-              : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to My Profile.`
+              : wasDraftBeforeSave
+                ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} reviewed and saved. Status transitioned from Draft to ${finalLabel} (existing profile ID ${data.seeker.seekerUniqueId} updated). Closing this message will take you to ${destinationLabel}.`
+                : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to ${destinationLabel}.`
           );
         },
         {
@@ -366,7 +403,11 @@ export function EditSeekerBiodataClient({
           <div className={styles.contextBadgesRow}>
             <span className={styles.profileBadge}>
               {isAdmin ? <ShieldCheck size={13} /> : <User size={13} />}
-              {isPrivateProfile ? `Private ${terminology.profileBadge}` : terminology.profileBadge}
+              {isPrivateProfile
+                ? `Private ${terminology.profileBadge}`
+                : isDraftProfile
+                  ? `Draft · ${terminology.profileBadge}`
+                  : terminology.profileBadge}
             </span>
             <code className={styles.profileIdCode}>{seeker.seekerUniqueId}</code>
           </div>
@@ -385,13 +426,54 @@ export function EditSeekerBiodataClient({
           </div>
         </div>
 
-        {isAdmin && (
-          <Link href={resolvedDashboardHref} className={styles.backLink}>
-            <ArrowLeft size={15} />
-            Back to UnitAdmin Dashboard
-          </Link>
-        )}
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          {openedFromBulkImport && (
+            <Link href={resolvedBulkImportHref} className={styles.backLink}>
+              <ArrowLeft size={15} />
+              Back to Bulk Import
+            </Link>
+          )}
+          {isAdmin && (
+            <Link href={resolvedDashboardHref} className={styles.backLink}>
+              <ArrowLeft size={15} />
+              Back to UnitAdmin Dashboard
+            </Link>
+          )}
+        </div>
       </div>
+
+      {(isDraftProfile || hasTemporaryId) && (
+        <div
+          role="status"
+          className={`${styles.statusBanner} ${styles.statusWarning}`}
+          data-testid="draft-review-banner"
+        >
+          <AlertCircle size={18} className={styles.statusIcon} />
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", fontWeight: 500 }}>
+            <strong>
+              {isDraftProfile
+                ? "Draft Profile — Review Required Before Submission"
+                : "Temporary Profile ID Assigned"}
+            </strong>
+            <span>
+              {hasTemporaryId
+                ? `Temporary ID (${seeker.seekerUniqueId}) was assigned because key identity details were missing during extraction. The ID is not used as the candidate name and remains immutable. `
+                : ""}
+              {missingFields.length > 0
+                ? `Missing or unconfirmed fields: ${missingFields.join(", ")}. `
+                : ""}
+              {isDraftProfile
+                ? isPrivateProfile
+                  ? "Saving updates this existing record privately."
+                  : "Saving updates this existing record (no duplicate created) and moves status from Draft to Not Verified."
+                : "Please verify all fields before saving."}
+            </span>
+            {importWarnings.length > 0 && (
+              <span style={{ fontSize: "0.82rem" }}>{importWarnings.join(" ")}</span>
+            )}
+          </div>
+        </div>
+      )}
 
       {saveError && (
         <div
@@ -416,6 +498,8 @@ export function EditSeekerBiodataClient({
         simplifiedSeekerEditor={true}
         initialDateOfBirth={seeker.dateOfBirth}
         initialTimeOfBirth={seeker.timeOfBirth}
+        allowUnselectedProfileType={Boolean(seeker.profileTypeUnknown)}
+        allowEmptyInitialBirth={!seeker.dateOfBirth || isDraftProfile}
         onProfileTypeChange={(nextType) => setSelectedProfileType(nextType)}
         headerUploadSlot={uploadSlot}
         onSubmit={handleSaveBiodata}
@@ -446,7 +530,13 @@ export function EditSeekerBiodataClient({
               className={styles.successModalButton}
               onClick={handleCloseSuccessModal}
             >
-              {isPrivateProfile ? "Go to Saved Profiles" : "Go to My Profile"}
+              {isPrivateProfile
+                ? "Go to Saved Profiles"
+                : openedFromBulkImport
+                  ? "Back to Bulk Import"
+                  : isAdmin
+                    ? "Go to UnitAdmin Dashboard"
+                    : "Go to My Profile"}
             </button>
           </div>
         </div>
