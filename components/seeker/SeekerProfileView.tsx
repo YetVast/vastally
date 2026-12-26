@@ -30,6 +30,7 @@ import {
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import type { CandidateProfileCardDto } from "@/types/alliance";
+import { DefaultProfileImage } from "./DefaultProfileImage";
 import { ShareProfileModal } from "./ShareProfileModal";
 import styles from "./SeekerProfileView.module.css";
 
@@ -423,6 +424,18 @@ export function SeekerProfileView({
       }
     >
       <div className={styles.identityMetaGroup} data-testid="profile-view-name-col">
+        {titleOnly && (
+          <DefaultProfileImage
+            profileType={profile.profileType}
+            src={profile.photos[0]?.previewUrl ?? null}
+            subjectName={profile.fullName}
+            className={styles.titleOnlyAvatar}
+            imgClassName={styles.titleOnlyAvatarImg}
+            loading="lazy"
+            testId="profile-title-only-avatar"
+          />
+        )}
+
         {/* 1. Full name */}
         {onNameClick && !isModal && !opts?.showCloseButton ? (
           <span className={styles.fullNameButton} data-testid="profile-name-trigger">
@@ -533,15 +546,49 @@ export function SeekerProfileView({
     }
 
     if (!hasPhotos || !currentPhoto) {
+      const defaultContent = (
+        <>
+          <DefaultProfileImage
+            profileType={profile.profileType}
+            subjectName={profile.fullName}
+            className={
+              isModalMode ? styles.defaultPhotoFrameModal : styles.defaultPhotoFrameCard
+            }
+            imgClassName={styles.defaultPhotoImg}
+            loading="eager"
+            testId="profile-default-image"
+          />
+          <span className={styles.defaultPhotoCaption}>No photos added yet.</span>
+        </>
+      );
+
+      if (!isModalMode && onNameClick) {
+        return (
+          <button
+            type="button"
+            className={styles.defaultPhotoButtonCard}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNameClick(profile);
+            }}
+            aria-label={`Open profile view for ${profile.fullName}`}
+            data-testid="card-photo-profile-trigger"
+          >
+            <div className={styles.defaultPhotoStack} data-testid="photos-empty-centered">
+              {defaultContent}
+            </div>
+          </button>
+        );
+      }
+
       return (
         <div
           className={
-            isModalMode ? styles.photoEmptyStateCenteredModal : styles.photoEmptyStateCenteredCard
+            isModalMode ? styles.defaultPhotoWrapModal : styles.defaultPhotoWrapCard
           }
           data-testid="photos-empty-centered"
         >
-          <ImageIcon size={isModalMode ? 24 : 16} aria-hidden="true" />
-          <span>No photos added yet.</span>
+          {defaultContent}
         </div>
       );
     }
@@ -870,10 +917,14 @@ export function SeekerProfileView({
           className={styles.modalScrollBody}
           data-testid="profile-modal-scroll-body"
         >
-          {/* ROW 2 — Single-photo Carousel Gallery */}
+          {/* ROW 2 — Single-photo Carousel Gallery or canonical default Bride/Groom portrait */}
           <div
             className={`${styles.photosRow} ${
-              hasPhotos ? styles.photosRowModalWithPhotos : styles.photosRowModalEmpty
+              hasPhotos
+                ? styles.photosRowModalWithPhotos
+                : photosLoading
+                  ? styles.photosRowModalEmpty
+                  : styles.photosRowModalDefault
             }`}
             data-testid="profile-view-row-photos"
           >
@@ -1109,10 +1160,14 @@ export function SeekerProfileView({
 
       {showFullCard && (
         <>
-          {/* ROW 2 — Photo Carousel (min-height: 350px w/ photos, 50px w/o photos) */}
+          {/* ROW 2 — Photo Carousel or canonical default Bride/Groom portrait */}
           <div
             className={`${styles.photosRow} ${
-              hasPhotos ? styles.photosRowCardWithPhotos : styles.photosRowCardEmpty
+              hasPhotos
+                ? styles.photosRowCardWithPhotos
+                : photosLoading
+                  ? styles.photosRowCardEmpty
+                  : styles.photosRowCardDefault
             }`}
             data-testid="profile-view-row-photos"
           >

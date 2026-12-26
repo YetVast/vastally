@@ -24,6 +24,11 @@ import {
 import { formatUploadFileSize } from "@/lib/seeker/file-validation";
 import { generateUUID } from "@/lib/utils/uuid";
 import type { SeekerProfileType } from "@/types/seeker";
+import {
+  PROFILE_TYPE_SELECTION_LABELS,
+} from "@/lib/seeker/default-profile-images";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
+import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
 import { BulkImportPanel } from "./BulkImportPanel";
 import styles from "./AddProfileModal.module.css";
 
@@ -74,6 +79,7 @@ function AddProfileModalInner({
 
   const [step, setStep] = useState<AddProfileModalStep>(initialStep);
   const [direction, setDirection] = useState<SeekerProfileType | null>(null);
+  const [isDirectionPickerOpen, setIsDirectionPickerOpen] = useState(true);
   const [pastedText, setPastedText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
@@ -83,9 +89,6 @@ function AddProfileModalInner({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [progressMessage, setProgressMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
-
-  const [brideImgFailed, setBrideImgFailed] = useState(false);
-  const [groomImgFailed, setGroomImgFailed] = useState(false);
 
   const activeBusy = isBusy || bulkBusy;
 
@@ -291,49 +294,28 @@ function AddProfileModalInner({
   };
 
   const renderDirectionSelector = () => {
-    const cards = [
-      {
-        type: "BRIDE" as const,
-        title: "Bride’s Profile",
-        subtitle: "Adding a Bride biodata",
-        emoji: "👩",
-        imageUrl: initialBrideImageUrl,
-        failed: brideImgFailed,
-        onError: () => setBrideImgFailed(true),
-      },
-      {
-        type: "GROOM" as const,
-        title: "Groom’s Profile",
-        subtitle: "Adding a Groom biodata",
-        emoji: "👨",
-        imageUrl: initialGroomImageUrl,
-        failed: groomImgFailed,
-        onError: () => setGroomImgFailed(true),
-      },
-    ];
+    const selectedImageUrl =
+      direction === "BRIDE"
+        ? initialBrideImageUrl
+        : direction === "GROOM"
+          ? initialGroomImageUrl
+          : null;
 
-    const selected = cards.find((c) => c.type === direction) ?? null;
-
-    if (selected) {
+    if (direction && !isDirectionPickerOpen) {
+      const selectedTitle = PROFILE_TYPE_SELECTION_LABELS[direction];
       return (
         <div className={styles.selectedDirectionBar} data-testid="modal-selected-direction">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
-            <div className={styles.directionThumb} style={{ width: 40, height: 40 }}>
-              {selected.imageUrl && !selected.failed ? (
-                <img
-                  src={selected.imageUrl}
-                  alt={selected.title}
-                  className={styles.directionImg}
-                  onError={selected.onError}
-                />
-              ) : (
-                <span role="img" aria-label={selected.title}>
-                  {selected.emoji}
-                </span>
-              )}
-            </div>
+          <div className={styles.selectedDirectionMeta}>
+            <DefaultProfileImage
+              profileType={direction}
+              src={selectedImageUrl}
+              alt={selectedTitle}
+              className={styles.directionThumb}
+              imgClassName={styles.directionImg}
+              fallbackLabel={selectedTitle}
+            />
             <div className={styles.directionTextWrap}>
-              <span className={styles.directionTitle}>{selected.title}</span>
+              <span className={styles.directionTitle}>{selectedTitle}</span>
               <span className={styles.directionSub}>Selected Profile Type</span>
             </div>
           </div>
@@ -342,9 +324,7 @@ function AddProfileModalInner({
             className={styles.changeBtn}
             disabled={isBusy}
             onClick={() => {
-              setDirection(null);
-              pasteIdemRef.current = null;
-              singleFileIdemRef.current = null;
+              setIsDirectionPickerOpen(true);
             }}
           >
             Change
@@ -354,48 +334,29 @@ function AddProfileModalInner({
     }
 
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+      <div className={styles.directionSection}>
         <div className={styles.stepLabel}>
           <span>
             Step 1: Select Bride or Groom <span style={{ color: "var(--destructive)" }}>*</span>
           </span>
         </div>
-        <div className={styles.directionGrid} role="group" aria-label="Select Bride or Groom">
-          {cards.map((card) => (
-            <button
-              key={card.type}
-              type="button"
-              className={styles.directionBtn}
-              disabled={isBusy}
-              data-testid={`modal-direction-${card.type}`}
-              onClick={() => {
-                setDirection(card.type);
-                setErrorMessage("");
-                pasteIdemRef.current = null;
-                singleFileIdemRef.current = null;
-              }}
-            >
-              <div className={styles.directionThumb}>
-                {card.imageUrl && !card.failed ? (
-                  <img
-                    src={card.imageUrl}
-                    alt={card.title}
-                    className={styles.directionImg}
-                    onError={card.onError}
-                  />
-                ) : (
-                  <span role="img" aria-label={card.title}>
-                    {card.emoji}
-                  </span>
-                )}
-              </div>
-              <div className={styles.directionTextWrap}>
-                <span className={styles.directionTitle}>{card.title}</span>
-                <span className={styles.directionSub}>{card.subtitle}</span>
-              </div>
-            </button>
-          ))}
-        </div>
+        <ProfileTypeSelector
+          selectedType={direction}
+          disabled={isBusy}
+          brideImageUrl={initialBrideImageUrl}
+          groomImageUrl={initialGroomImageUrl}
+          ariaLabel="Select Bride or Groom"
+          testIdPrefix="modal-direction"
+          onSelect={(nextType) => {
+            if (nextType !== direction) {
+              pasteIdemRef.current = null;
+              singleFileIdemRef.current = null;
+            }
+            setDirection(nextType);
+            setIsDirectionPickerOpen(false);
+            setErrorMessage("");
+          }}
+        />
       </div>
     );
   };

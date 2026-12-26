@@ -13,6 +13,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import type {
   EmbeddedUnitAdminRecord,
@@ -992,11 +993,19 @@ export function UnitEditorForm({
                       className={styles.imagePreviewImg}
                     />
                   ) : (
-                    <span className={styles.imagePlaceholder}>
-                      {brideImage.action === "REMOVE"
-                        ? "Scheduled for removal on Proceed"
-                        : "No bride image uploaded"}
-                    </span>
+                    <div className={styles.defaultImagePreviewStack}>
+                      <DefaultProfileImage
+                        profileType="BRIDE"
+                        alt="Default VMV Bride image"
+                        className={styles.defaultImagePreviewThumb}
+                        imgClassName={styles.defaultImagePreviewImg}
+                      />
+                      <span className={styles.imagePlaceholder}>
+                        {brideImage.action === "REMOVE"
+                          ? "Scheduled for removal — reverts to default Bride image"
+                          : "Using default VMV Bride image"}
+                      </span>
+                    </div>
                   )}
                 </div>
                 <input
@@ -1055,11 +1064,19 @@ export function UnitEditorForm({
                       className={styles.imagePreviewImg}
                     />
                   ) : (
-                    <span className={styles.imagePlaceholder}>
-                      {groomImage.action === "REMOVE"
-                        ? "Scheduled for removal on Proceed"
-                        : "No groom image uploaded"}
-                    </span>
+                    <div className={styles.defaultImagePreviewStack}>
+                      <DefaultProfileImage
+                        profileType="GROOM"
+                        alt="Default VMV Groom image"
+                        className={styles.defaultImagePreviewThumb}
+                        imgClassName={styles.defaultImagePreviewImg}
+                      />
+                      <span className={styles.imagePlaceholder}>
+                        {groomImage.action === "REMOVE"
+                          ? "Scheduled for removal — reverts to default Groom image"
+                          : "Using default VMV Groom image"}
+                      </span>
+                    </div>
                   )}
                 </div>
                 <input

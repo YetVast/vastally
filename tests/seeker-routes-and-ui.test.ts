@@ -451,14 +451,14 @@ describe("Seeker & Admin API Routes, Test Route Authorization & UI Components", 
   });
 
   it("renders SeekerOnboarding fallback illustrations, Looking for Bride (Female candidate) and Looking for Groom (Male candidate) upload screens accurately", () => {
-    // 1. Selection screen without configured images uses SVG fallback illustrations (no raw B/G boxes)
+    // 1. Selection screen without configured images uses canonical VMV Bride/Groom default images
     const fallbackHtml = renderToStaticMarkup(
       React.createElement(SeekerOnboarding, {
         currentUser: seekerUser,
       })
     );
-    expect(fallbackHtml).toContain("Bride illustration");
-    expect(fallbackHtml).toContain("Groom illustration");
+    expect(fallbackHtml).toContain("/images/defaults/bride-default.jpg");
+    expect(fallbackHtml).toContain("/images/defaults/groom-default.jpg");
     expect(fallbackHtml).toContain("You are the Groom (Male). Enter the Bride&#x27;s name and upload the bride candidate&#x27;s biodata.");
     expect(fallbackHtml).toContain("You are the Bride (Female). Enter the Groom&#x27;s name and upload the groom candidate&#x27;s biodata.");
 

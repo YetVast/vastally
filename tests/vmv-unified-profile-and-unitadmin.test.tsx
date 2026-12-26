@@ -443,7 +443,8 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
       await renderUnitAddProfilePage({ unitSlug: "vmv1test", method: "manual" })
     );
     expect(adminAddManualHtml).toContain("Choose Profile Type");
-    expect(adminAddManualHtml).toContain("Add Bride’s profile");
+    expect(adminAddManualHtml).toContain("Bride&#x27;s Profile");
+    expect(adminAddManualHtml).toContain("/images/defaults/bride-default.jpg");
 
     // Seeker Unit Home does NOT render the duplicate Create Bio-Data Profile form either
     const reg = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
@@ -479,7 +480,8 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
       await renderUnitAddProfilePage({ unitSlug: "vmv1test", method: "manual" })
     );
     expect(seekerAddManualHtml).toContain("Choose Profile Type");
-    expect(seekerAddManualHtml).toContain("Add Bride’s profile");
+    expect(seekerAddManualHtml).toContain("Bride&#x27;s Profile");
+    expect(seekerAddManualHtml).toContain("/images/defaults/bride-default.jpg");
   });
 
   it("renders exactly three UnitAdmin navbar options and enforces strict UnitAdmin unit isolation server-side", async () => {

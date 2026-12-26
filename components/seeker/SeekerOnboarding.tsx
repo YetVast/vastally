@@ -20,7 +20,7 @@ import { SeekerSubmissionRecord, SeekerSelection } from "@/types/seeker";
 import { UserNotification } from "@/types/notification";
 import { resolveSeekerCandidateIdentity } from "@/lib/seeker/identity";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
-import { SelectionIllustration } from "./SelectionIllustration";
+import { DefaultProfileImage } from "./DefaultProfileImage";
 import styles from "./SeekerOnboarding.module.css";
 
 type Step = "selection" | "name" | "upload" | "confirmation";
@@ -86,9 +86,6 @@ export function SeekerOnboarding({
   const [submissionRecord, setSubmissionRecord] = useState<SeekerSubmissionRecord | null>(
     existingSubmission ?? null
   );
-
-  const [brideImgFailed, setBrideImgFailed] = useState(false);
-  const [groomImgFailed, setGroomImgFailed] = useState(false);
 
   const [localFiles, setLocalFiles] = useState<LocalFile[]>([]);
   const [inspectingFile, setInspectingFile] = useState<LocalFile | null>(null);
@@ -516,38 +513,42 @@ export function SeekerOnboarding({
               className={styles.selectionCard}
               onClick={() => handleSelection("LOOKING_FOR_BRIDE")}
               type="button"
+              data-testid="onboarding-select-bride"
             >
-              {brideImageUrl && !brideImgFailed ? (
-                <img
-                  src={brideImageUrl}
-                  alt="Looking for Bride"
-                  className={styles.selectionCardImage}
-                  onError={() => setBrideImgFailed(true)}
-                />
-              ) : (
-                <SelectionIllustration variant="bride" />
-              )}
-              <div className={styles.selectionCardLabel}>{brideIdentity.preferenceLabel}</div>
-              <div className={styles.selectionCardDesc}>{brideIdentity.selectionDescription}</div>
+              <DefaultProfileImage
+                profileType="BRIDE"
+                src={brideImageUrl}
+                alt="Looking for Bride"
+                className={styles.selectionCardImageFrame}
+                imgClassName={styles.selectionCardImage}
+                fallbackLabel={brideIdentity.preferenceLabel}
+                testId="onboarding-image-BRIDE"
+              />
+              <div className={styles.selectionCardText}>
+                <div className={styles.selectionCardLabel}>{brideIdentity.preferenceLabel}</div>
+                <div className={styles.selectionCardDesc}>{brideIdentity.selectionDescription}</div>
+              </div>
             </button>
 
             <button
               className={styles.selectionCard}
               onClick={() => handleSelection("LOOKING_FOR_GROOM")}
               type="button"
+              data-testid="onboarding-select-groom"
             >
-              {groomImageUrl && !groomImgFailed ? (
-                <img
-                  src={groomImageUrl}
-                  alt="Looking for Groom"
-                  className={styles.selectionCardImage}
-                  onError={() => setGroomImgFailed(true)}
-                />
-              ) : (
-                <SelectionIllustration variant="groom" />
-              )}
-              <div className={styles.selectionCardLabel}>{groomIdentity.preferenceLabel}</div>
-              <div className={styles.selectionCardDesc}>{groomIdentity.selectionDescription}</div>
+              <DefaultProfileImage
+                profileType="GROOM"
+                src={groomImageUrl}
+                alt="Looking for Groom"
+                className={styles.selectionCardImageFrame}
+                imgClassName={styles.selectionCardImage}
+                fallbackLabel={groomIdentity.preferenceLabel}
+                testId="onboarding-image-GROOM"
+              />
+              <div className={styles.selectionCardText}>
+                <div className={styles.selectionCardLabel}>{groomIdentity.preferenceLabel}</div>
+                <div className={styles.selectionCardDesc}>{groomIdentity.selectionDescription}</div>
+              </div>
             </button>
           </div>
         </div>

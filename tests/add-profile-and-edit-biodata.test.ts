@@ -631,7 +631,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(dashboardHtml).not.toContain("Seeker ID");
     expect(dashboardHtml).not.toContain("Add Profile as UnitAdmin");
 
-    // Admin AddProfileForm with default emoji visuals and ZERO upload controls
+    // Admin AddProfileForm with canonical Bride/Groom default images, no emojis, and ZERO upload controls
     const adminAddHtml = renderToStaticMarkup(
       React.createElement(AddProfileForm, {
         currentUser: adminUser,
@@ -639,10 +639,12 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
       })
     );
     expect(adminAddHtml).toContain("Add Profile as UnitAdmin");
-    expect(adminAddHtml).toContain("Add Bride’s profile");
-    expect(adminAddHtml).toContain("Add Groom’s profile");
-    expect(adminAddHtml).toContain("👩");
-    expect(adminAddHtml).toContain("👨");
+    expect(adminAddHtml).toContain("Bride&#x27;s Profile");
+    expect(adminAddHtml).toContain("Groom&#x27;s Profile");
+    expect(adminAddHtml).toContain("/images/defaults/bride-default.jpg");
+    expect(adminAddHtml).toContain("/images/defaults/groom-default.jpg");
+    expect(adminAddHtml).not.toContain("👩");
+    expect(adminAddHtml).not.toContain("👨");
     expect(adminAddHtml).not.toContain('type="file"');
     expect(adminAddHtml).not.toContain("Upload Bride Image");
     expect(adminAddHtml).not.toContain("Upload Groom Image");
@@ -659,10 +661,10 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
       })
     );
     expect(adminSelectedHtml).toContain('data-testid="selected-profile-type-bar"');
-    expect(adminSelectedHtml).toContain("Add Bride’s profile");
+    expect(adminSelectedHtml).toContain("Bride&#x27;s Profile");
     expect(adminSelectedHtml).toContain("Change");
     expect(adminSelectedHtml).toContain("/api/config/image?slot=bride");
-    expect(adminSelectedHtml).not.toContain("Add Groom’s profile");
+    expect(adminSelectedHtml).not.toContain("Groom&#x27;s Profile");
     expect(adminSelectedHtml).toContain("Date &amp; time of birth");
     expect(adminSelectedHtml).toContain('value="1991-01-01"');
     expect(adminSelectedHtml).toContain(">AM<");
@@ -671,7 +673,7 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
     expect(adminSelectedHtml).not.toContain("Seeker’s email address");
     expect(adminSelectedHtml).not.toMatch(/\b(seeker|candidate)\b/i);
 
-    // Reopened picker allows switching back between Bride and Groom
+    // Reopened picker allows switching back between Bride and Groom and preserves selected state
     const adminReopenedHtml = renderToStaticMarkup(
       React.createElement(AddProfileForm, {
         currentUser: adminUser,
@@ -680,8 +682,10 @@ describe("Add Profile Flow, Seeker Store, Duplicate Protection & /editBioData Ac
         referenceYear: 2026,
       })
     );
-    expect(adminReopenedHtml).toContain("Add Bride’s profile");
-    expect(adminReopenedHtml).toContain("Add Groom’s profile");
+    expect(adminReopenedHtml).toContain("Bride&#x27;s Profile");
+    expect(adminReopenedHtml).toContain("Groom&#x27;s Profile");
+    expect(adminReopenedHtml).toContain('data-testid="manual-direction-BRIDE" data-selected="true"');
+    expect(adminReopenedHtml).toContain('data-testid="manual-direction-GROOM" data-selected="false"');
     expect(adminReopenedHtml).toContain("Bride’s Initial Details");
     expect(adminReopenedHtml).not.toMatch(/\b(seeker|candidate)\b/i);
 

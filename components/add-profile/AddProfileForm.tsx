@@ -7,13 +7,15 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ChevronDown,
   Loader2,
   Phone,
   ShieldCheck,
   User,
 } from "lucide-react";
+import {
+  PROFILE_TYPE_SELECTION_LABELS,
+} from "@/lib/seeker/default-profile-images";
 import {
   AddProfileValidationErrors,
   DEFAULT_SEEKER_DOB,
@@ -28,6 +30,8 @@ import { generateUUID } from "@/lib/utils/uuid";
 import { SeekerDuplicateConflict, SeekerProfileType } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
+import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
 import styles from "./AddProfileForm.module.css";
 
 interface AddProfileFormProps {
@@ -91,9 +95,6 @@ export function AddProfileForm({
     initialTypePickerOpen ?? !initialProfileType
   );
 
-  const [brideImgFailed, setBrideImgFailed] = useState(false);
-  const [groomImgFailed, setGroomImgFailed] = useState(false);
-
   // Required initial details (defaults: January 1, 1991 at 7:47 AM)
   const initialTimeParts = useMemo(
     () => parse24HourTo12HourParts(DEFAULT_SEEKER_TOB),
@@ -132,33 +133,14 @@ export function AddProfileForm({
         ? "Groom"
         : "Bride or Groom";
 
-  const profileCards = [
-    {
-      type: "BRIDE" as const,
-      label: "Bride",
-      title: "Add Bride’s profile",
-      subtitle: "Create a Bride profile and continue to edit bio-data.",
-      emoji: "👩",
-      emojiLabel: "Woman emoji for Bride’s profile",
-      imageUrl: initialBrideImageUrl,
-      imgFailed: brideImgFailed,
-      onImgError: () => setBrideImgFailed(true),
-    },
-    {
-      type: "GROOM" as const,
-      label: "Groom",
-      title: "Add Groom’s profile",
-      subtitle: "Create a Groom profile and continue to edit bio-data.",
-      emoji: "👨",
-      emojiLabel: "Man emoji for Groom’s profile",
-      imageUrl: initialGroomImageUrl,
-      imgFailed: groomImgFailed,
-      onImgError: () => setGroomImgFailed(true),
-    },
-  ];
-
-  const selectedCard =
-    profileCards.find((card) => card.type === profileType) ?? null;
+  const selectedCard = profileType
+    ? {
+        type: profileType,
+        title: PROFILE_TYPE_SELECTION_LABELS[profileType],
+        imageUrl:
+          profileType === "BRIDE" ? initialBrideImageUrl : initialGroomImageUrl,
+      }
+    : null;
 
   const clearDateTimeErrors = () => {
     if (fieldErrors.dateOfBirth || fieldErrors.timeOfBirth) {
@@ -314,24 +296,14 @@ export function AddProfileForm({
         {selectedCard && !isTypePickerOpen ? (
           <div className={styles.compactSelectionRow} data-testid="selected-profile-type-bar">
             <div className={styles.compactSelectionInfo}>
-              <div className={styles.compactThumb}>
-                {selectedCard.imageUrl && !selectedCard.imgFailed ? (
-                  <img
-                    src={selectedCard.imageUrl}
-                    alt={selectedCard.title}
-                    className={styles.customImage}
-                    onError={selectedCard.onImgError}
-                  />
-                ) : (
-                  <span
-                    className={styles.compactEmoji}
-                    role="img"
-                    aria-label={selectedCard.emojiLabel}
-                  >
-                    {selectedCard.emoji}
-                  </span>
-                )}
-              </div>
+              <DefaultProfileImage
+                profileType={selectedCard.type}
+                src={selectedCard.imageUrl}
+                alt={selectedCard.title}
+                className={styles.compactThumb}
+                imgClassName={styles.customImage}
+                fallbackLabel={selectedCard.title}
+              />
               <div className={styles.compactText}>
                 <span className={styles.compactSubLabel}>Selected Profile Type</span>
                 <span className={styles.compactLabel}>{selectedCard.title}</span>
@@ -349,66 +321,23 @@ export function AddProfileForm({
             </button>
           </div>
         ) : (
-          <div className={styles.typeGrid} role="group" aria-label="Profile type selection">
-            {profileCards.map((card) => {
-              const isSelected = profileType === card.type;
-              const hasCustomImage = Boolean(card.imageUrl && !card.imgFailed);
-              return (
-                <div
-                  key={card.type}
-                  className={`${styles.typeCardShell} ${
-                    isSelected ? styles.typeCardShellSelected : ""
-                  }`}
-                >
-                  <button
-                    type="button"
-                    className={styles.typeSelectButton}
-                    aria-pressed={isSelected}
-                    disabled={isSubmitting}
-                    onClick={() => {
-                      setProfileType(card.type);
-                      setIsTypePickerOpen(false);
-                      resetIdempotencyKey();
-                      setFieldErrors((prev) => ({
-                        ...prev,
-                        profileType: undefined,
-                      }));
-                    }}
-                  >
-                    <div className={styles.visualContainer}>
-                      {hasCustomImage ? (
-                        <img
-                          src={card.imageUrl!}
-                          alt={card.title}
-                          className={styles.customImage}
-                          onError={card.onImgError}
-                        />
-                      ) : (
-                        <span
-                          className={styles.emojiVisual}
-                          role="img"
-                          aria-label={card.emojiLabel}
-                        >
-                          {card.emoji}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className={styles.typeTitle}>{card.title}</div>
-                    <div className={styles.typeSubtitle}>{card.subtitle}</div>
-
-                    {isSelected ? (
-                      <span className={styles.selectedBadge}>
-                        <CheckCircle2 size={13} /> Selected
-                      </span>
-                    ) : (
-                      <span className={styles.unselectedHint}>Click to select</span>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <ProfileTypeSelector
+            selectedType={profileType}
+            disabled={isSubmitting}
+            brideImageUrl={initialBrideImageUrl}
+            groomImageUrl={initialGroomImageUrl}
+            ariaLabel="Profile type selection"
+            testIdPrefix="manual-direction"
+            onSelect={(nextType) => {
+              setProfileType(nextType);
+              setIsTypePickerOpen(false);
+              resetIdempotencyKey();
+              setFieldErrors((prev) => ({
+                ...prev,
+                profileType: undefined,
+              }));
+            }}
+          />
         )}
 
         {fieldErrors.profileType && (

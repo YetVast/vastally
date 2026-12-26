@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { ProfileForm } from "@/components/profile/ProfileForm";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -691,7 +692,20 @@ export function AdminDashboard({
                         }
                       }}
                     >
-                      <td className={styles.nameCell}>{p.profileName}</td>
+                      <td className={styles.nameCell}>
+                        <div className={styles.nameWithThumb}>
+                          <DefaultProfileImage
+                            profileType={p.profileType}
+                            src={p.cardDto.photos[0]?.previewUrl ?? null}
+                            subjectName={p.profileName}
+                            className={styles.rowAvatar}
+                            imgClassName={styles.rowAvatarImg}
+                            loading="lazy"
+                            testId="unitadmin-row-avatar"
+                          />
+                          <span>{p.profileName}</span>
+                        </div>
+                      </td>
                       <td>
                         <span className={styles.typePill}>{p.profileType}</span>
                       </td>
@@ -735,6 +749,15 @@ export function AdminDashboard({
                       }
                     }}
                   >
+                    <DefaultProfileImage
+                      profileType={p.profileType}
+                      src={p.cardDto.photos[0]?.previewUrl ?? null}
+                      subjectName={p.profileName}
+                      className={styles.mobileAvatar}
+                      imgClassName={styles.rowAvatarImg}
+                      loading="lazy"
+                      testId="unitadmin-mobile-avatar"
+                    />
                     <span className={styles.mobileProfileName}>{p.profileName}</span>
                     <span className={styles.dobPill}>{p.cardDto.birthYearMonthDisplay || p.dateOfBirthDisplay}</span>
                     <span className={styles.typePill}>{p.profileType}</span>

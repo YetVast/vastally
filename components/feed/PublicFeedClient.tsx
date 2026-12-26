@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, Sparkles } from "lucide-react";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
@@ -159,7 +160,9 @@ export function PublicFeedClient({
         </div>
       ) : (
         <div className={styles.profilesGrid}>
-          {profiles.map((p) => (
+          {profiles.map((p) => {
+            const cardProfileType = inferProfileTypeFromDetails(p.details);
+            return (
             <div
               key={p.profileId}
               className={styles.profileCard}
@@ -167,9 +170,21 @@ export function PublicFeedClient({
               onClick={() => setSelectedProfile(p)}
             >
               <div className={styles.cardHeader}>
-                <div>
-                  <h3 className={styles.candidateName}>{p.name}</h3>
-                  <span className={styles.profileIdText}>{p.profileId}</span>
+                <div className={styles.cardIdentity}>
+                  {cardProfileType && (
+                    <DefaultProfileImage
+                      profileType={cardProfileType}
+                      subjectName={p.name}
+                      className={styles.cardAvatar}
+                      imgClassName={styles.cardAvatarImg}
+                      loading="lazy"
+                      testId="feed-card-default-image"
+                    />
+                  )}
+                  <div className={styles.cardIdentityText}>
+                    <h3 className={styles.candidateName}>{p.name}</h3>
+                    <span className={styles.profileIdText}>{p.profileId}</span>
+                  </div>
                 </div>
                 <span className={styles.tagVerified}>
                   <CheckCircle2 size={13} /> Verified
@@ -199,7 +214,8 @@ export function PublicFeedClient({
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

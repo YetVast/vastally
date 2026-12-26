@@ -41,7 +41,13 @@
   width: 100%;
 }
 
-@media (max-width: 540px) {
+@media (max-width: 480px) {
+  .selectionCards {
+    gap: 0.75rem;
+  }
+}
+
+@media (max-width: 340px) {
   .selectionCards {
     grid-template-columns: 1fr;
   }
@@ -50,15 +56,16 @@
 .selectionCard {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  padding: 2rem 1.5rem;
+  align-items: stretch;
+  padding: 0;
   background: var(--card);
   border: 2px solid var(--border);
   border-radius: var(--radius-xl);
+  overflow: hidden;
   cursor: pointer;
   transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
   text-align: center;
+  font-family: inherit;
 }
 
 .selectionCard:hover {
@@ -67,31 +74,40 @@
   transform: translateY(-2px);
 }
 
+.selectionCard:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .selectionCard.selected {
   border-color: var(--primary);
   background: var(--secondary);
   box-shadow: 0 0 0 4px rgba(75, 0, 132, 0.2);
 }
 
-.selectionCardImage {
-  width: 140px;
-  height: 140px;
-  border-radius: var(--radius-lg);
-  object-fit: cover;
+.selectionCardImageFrame {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
   background: var(--muted);
+  flex-shrink: 0;
 }
 
-.selectionCardImagePlaceholder {
-  width: 140px;
-  height: 140px;
-  border-radius: var(--radius-lg);
-  background: var(--secondary);
-  border: 2px dashed var(--brand-border);
+.selectionCardImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.selectionCardText {
+  padding: 1rem 0.9rem 1.15rem;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted-foreground);
-  font-size: 3rem;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1 1 auto;
 }
 
 .selectionCardLabel {
