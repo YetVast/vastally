@@ -58,5 +58,6 @@ refuse to run against anything that looks like the live database.
 Read next: [Architecture](docs/architecture/ARCHITECTURE.md),
 [Security](docs/security/AUTHORIZATION_AND_SECURITY.md),
 [Data model](docs/data/PROFILE_DATA_MODEL.md) and
-[Sign-in](docs/auth/YETVAST_AUTH_INTEGRATION.md). `docs/implementation`, `docs/decisions` and
-`docs/audit` describe the state of the app on the date they were written.
+[Sign-in](docs/auth/YETVAST_AUTH_INTEGRATION.md). The changes of December 2026 are in
+[the cleanup and hardening record](docs/implementation/2026-12-28-vmv-cleanup-and-hardening.md). `docs/implementation` and `docs/decisions`
+describe the state of the app on the date they were written.

@@ -68,3 +68,23 @@
   3. Check private-profile ownership **before** admin precedence in `canUserAccessSeeker()` and `seeker-file.service.ts`, returning `404` to non-owners including UnitAdmins and VMVAdmins.
   4. Provide a server-side deduplicated `AdminProfilesService` uniting non-private `seekers` and non-duplicate legacy `profiles` (skipping submission-linked `profiles` that already exist as `seekers`) and exposing only the 4 actionable counts (`Total Profiles`, `Pending Review`, `Verified`, `Ignored`) plus `PENDING`/`VERIFIED`/`IGNORED` status transitions.
 - **Consequence:** Zero duplicate editor architectures, zero fake Alliance pairs, strict server-enforced isolation from both Seekers and Admins, zero new composite Firestore indexes, and a unified UnitAdmin experience reusing `SeekerProfileView`.
+
+## ADR-012: One Document Database Interface (2026-12-28, replaces ADR-007)
+- **Context:** Every store existed three times: for Firestore, memory and a local file. Fixes reached some copies and not others.
+- **Decision:** `lib/db/document-db.ts` defines one small interface with three engines. Each store is written once against it.
+- **Consequence:** Tests exercise the same store code as production. Production still works with Firestore only.
+
+## ADR-013: One Way to Build Routes and Decide Access (2026-12-28)
+- **Context:** Each route did its own sign-in, role, bureau and CSRF checks.
+- **Decision:** Routes are built with the functions of `lib/api/route.ts`. Pages and routes share the decision in `lib/api/access.ts`. All bureaus, including `vastalliance`, use the same routes.
+- **Consequence:** A new route has to name who may use it. Old addresses are redirected.
+
+## ADR-014: Random Profile IDs (2026-12-28, replaces ADR-005)
+- **Context:** IDs contained part of the name and the time of creation, and IDs appear in shared addresses.
+- **Decision:** New IDs are random. Existing IDs stay valid.
+- **Consequence:** An address no longer says anything about the person.
+
+## ADR-015: Members Need the Bureau's Approval (2026-12-28)
+- **Context:** A bureau should know who sees its candidates.
+- **Decision:** People who register themselves wait until a UnitAdmin approves them in Members.
+- **Consequence:** Bureaus control who sees their candidates, and have to answer new members.
