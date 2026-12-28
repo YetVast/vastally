@@ -11,18 +11,18 @@ import {
   Loader2,
   Plus,
   Trash2,
-  Upload,
 } from "lucide-react";
-import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ApiError, apiJson } from "@/lib/client/api";
+import { readUnitPicture } from "@/lib/client/uploads";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
-import type {
-  EmbeddedUnitAdminRecord,
-  SaveUnitInput,
-  UnitRecord,
-  UnitSelectionImageAction,
-  UnitStatus,
-} from "@/types/vmv";
+import type { SaveUnitInput, UnitRecord, UnitStatus } from "@/types/vmv";
+import {
+  UnitAdminsPanel,
+  UnitStatusBadge,
+  UnitStatusPanel,
+  type UnitAdminRequest,
+} from "./UnitManagementPanels";
+import { UnitPictureField, type UnitPicture } from "./UnitPictureField";
 import styles from "./VmvAdmin.module.css";
 
 interface UnitEditorFormProps {
@@ -35,119 +35,81 @@ interface UnitEditorFormProps {
   createdSuccessBanner?: boolean;
 }
 
-interface UnitSavedResponse {
-  unit: UnitRecord;
+interface UnitDraft {
+  name: string;
+  slug: string;
+  description: string;
+  emails: string[];
+  phone: string;
+  bride: UnitPicture;
+  groom: UnitPicture;
 }
 
-interface ImageSlotState {
-  action: UnitSelectionImageAction;
-  previewUrl?: string;
-  base64?: string;
-  mimeType?: string;
-  fileName?: string;
-  existingPath?: string;
-  existingUrl?: string;
-}
-
-const unitRecordHref = (unitId: string) =>
-  `/vmv-admin/editunit/${encodeURIComponent(unitId)}`;
-
-const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-function generateIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `vmv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
+const emailsOf = (unit?: UnitRecord) =>
+  unit?.unitAdminEmails.length ? [...unit.unitAdminEmails] : [""];
 
-function buildInitialImageSlot(path?: string, url?: string): ImageSlotState {
-  if (url) {
-    return {
-      action: "KEEP",
-      previewUrl: url,
-      existingPath: path,
-      existingUrl: url,
-    };
-  }
-  return {
-    action: "KEEP",
-    existingPath: path,
-    existingUrl: url,
-  };
-}
+const toDraft = (unit?: UnitRecord): UnitDraft => ({
+  name: unit?.name ?? "",
+  slug: unit?.slug ?? "",
+  description: unit?.description ?? "",
+  emails: emailsOf(unit),
+  phone: unit?.unitAdminPhone ?? "",
+  bride: { action: "KEEP", storedUrl: unit?.brideSelectionImageUrl },
+  groom: { action: "KEEP", storedUrl: unit?.groomSelectionImageUrl },
+});
 
-function readImageFileAsBase64(file: File): Promise<{
-  dataUrl: string;
-  base64: string;
-  mimeType: string;
-}> {
-  return new Promise((resolve, reject) => {
-    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-      reject(new Error("Please upload a JPEG, PNG, or WebP image file."));
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      reject(new Error("Selection image must be 5 MB or smaller."));
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read selected image file."));
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const commaIndex = result.indexOf(",");
-      if (!result || commaIndex === -1) {
-        reject(new Error("Invalid image data encoding."));
-        return;
-      }
-      resolve({
-        dataUrl: result,
-        base64: result.slice(commaIndex + 1),
-        mimeType: file.type,
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function sanitizeTypedSlug(value: string): string {
-  return value
+const slugWhileTyping = (value: string) =>
+  value
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-{2,}/g, "-");
+
+/** Returns the draft as it will be saved, or throws with what is wrong with it. */
+function checkDraft(draft: UnitDraft): UnitDraft {
+  const name = draft.name.trim();
+  if (name.length < 2) throw new Error("Unit Name is required (at least 2 characters).");
+
+  const slug = normalizeUnitSlug(draft.slug);
+  const slugCheck = validateUnitSlug(slug);
+  if (!slugCheck.valid) throw new Error(slugCheck.error || "Invalid Unit Slug.");
+
+  const emails = draft.emails.map((email) => email.trim().toLowerCase());
+  emails.forEach((email, index) => {
+    if (!email) throw new Error(`UnitAdmin Email #${index + 1} cannot be empty.`);
+    if (!EMAIL_PATTERN.test(email)) throw new Error(`"${email}" is not a valid email address.`);
+    if (emails.indexOf(email) !== index) {
+      throw new Error(`Duplicate UnitAdmin email address: ${email}.`);
+    }
+  });
+
+  const phone = draft.phone.trim();
+  const digits = phone.replace(/\D/g, "").length;
+  if (phone && (digits < 7 || digits > 15 || phone.length > 40)) {
+    throw new Error("Please enter a valid UnitAdmin contact phone number (7–15 digits).");
+  }
+  return { ...draft, name, slug, emails, phone, description: draft.description.trim() };
 }
 
-const ALLOWED_STATUS_TRANSITIONS: Record<UnitStatus, Array<{ target: UnitStatus; label: string; variant: "primary" | "secondary" | "danger" }>> = {
-  PENDING_SETUP: [
-    { target: "ACTIVE", label: "Approve / Activate", variant: "primary" },
-    { target: "REJECTED", label: "Reject", variant: "danger" },
-    { target: "SUSPENDED", label: "Suspend", variant: "secondary" },
-    { target: "ARCHIVED", label: "Archive", variant: "danger" },
-  ],
-  ACTIVE: [
-    { target: "SUSPENDED", label: "Suspend Unit", variant: "secondary" },
-    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
-  ],
-  SUSPENDED: [
-    { target: "ACTIVE", label: "Reactivate Unit", variant: "primary" },
-    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
-  ],
-  REJECTED: [
-    { target: "PENDING_SETUP", label: "Reopen Unit", variant: "secondary" },
-    { target: "ARCHIVED", label: "Archive Unit", variant: "danger" },
-  ],
-  ARCHIVED: [],
-};
-
-function statusBadgeClass(status: UnitStatus): string {
-  if (status === "ACTIVE") return styles.badgeSuccess;
-  if (status === "PENDING_SETUP") return styles.badgeWarning;
-  if (status === "SUSPENDED" || status === "REJECTED") return styles.badgeDanger;
-  return styles.badgeNeutral;
+function toSaveInput(draft: UnitDraft, isNew: boolean): SaveUnitInput {
+  const { bride, groom, description } = draft;
+  return {
+    name: draft.name,
+    slug: draft.slug,
+    ...(description || !isNew ? { description } : {}),
+    unitAdminEmails: draft.emails,
+    unitAdminPhone: draft.phone,
+    brideImageAction: bride.action,
+    brideSelectionImageBase64: bride.upload?.base64,
+    brideSelectionImageMimeType: bride.upload?.mimeType,
+    groomImageAction: groom.action,
+    groomSelectionImageBase64: groom.upload?.base64,
+    groomSelectionImageMimeType: groom.upload?.mimeType,
+  };
 }
+
+type Task = "validate" | "save" | "provision" | "status" | "admins";
 
 export function UnitEditorForm({
   mode,
@@ -159,505 +121,182 @@ export function UnitEditorForm({
   createdSuccessBanner = false,
 }: UnitEditorFormProps) {
   const router = useRouter();
-  const [unit, setUnit] = useState<UnitRecord | undefined>(initialUnit);
-  const [step, setStep] = useState<"edit" | "preview">("edit");
+  const isNew = mode === "create";
+  const isVmvAdmin = actorRole === "VMV_ADMIN";
 
-  const [name, setName] = useState(initialUnit?.name ?? "");
-  const [slug, setSlug] = useState(initialUnit?.slug ?? "");
-  const [description, setDescription] = useState(initialUnit?.description ?? "");
-  const [slugManuallyEdited, setSlugManuallyEdited] = useState(mode === "edit");
-  const [unitAdminEmails, setUnitAdminEmails] = useState<string[]>(
-    initialUnit?.unitAdminEmails && initialUnit.unitAdminEmails.length > 0
-      ? [...initialUnit.unitAdminEmails]
-      : [""]
-  );
-  const [unitAdminPhone, setUnitAdminPhone] = useState(initialUnit?.unitAdminPhone ?? "");
+  const [unit, setUnit] = useState(initialUnit);
+  const [draft, setDraft] = useState(() => toDraft(initialUnit));
+  const [slugFollowsName, setSlugFollowsName] = useState(isNew);
+  const [isPreview, setIsPreview] = useState(false);
+  const [task, setTask] = useState<Task | null>(null);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(createdSuccessBanner ? "Unit created and saved." : "");
+  /** A new unit that was stored, but whose folder could not be set up yet. */
+  const [unfinishedUnitId, setUnfinishedUnitId] = useState<string | null>(null);
 
-  const [brideImage, setBrideImage] = useState<ImageSlotState>(() =>
-    buildInitialImageSlot(initialUnit?.brideSelectionImagePath, initialUnit?.brideSelectionImageUrl)
-  );
-  const [groomImage, setGroomImage] = useState<ImageSlotState>(() =>
-    buildInitialImageSlot(initialUnit?.groomSelectionImagePath, initialUnit?.groomSelectionImageUrl)
-  );
+  const isRunning = useRef(false);
+  // Lets the server recognise a repeated "Proceed" for the same content.
+  const idempotencyKey = useRef("");
 
-  const [isValidatingPreview, setIsValidatingPreview] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isResuming, setIsResuming] = useState(false);
-  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
-  const [isUpdatingAdmins, setIsUpdatingAdmins] = useState(false);
-  const [newAdminEmail, setNewAdminEmail] = useState("");
-  const [newAdminDisplayName, setNewAdminDisplayName] = useState("");
-  const [newAdminYvUserId, setNewAdminYvUserId] = useState("");
-  const [editingAdminKey, setEditingAdminKey] = useState<string | null>(null);
-  const [editingAdminEmail, setEditingAdminEmail] = useState("");
-  const [editingAdminDisplayName, setEditingAdminDisplayName] = useState("");
-  const [formError, setFormError] = useState("");
-  const [recoverableUnit, setRecoverableUnit] = useState<{
-    unitId: string;
-    detailsUrl: string;
-  } | null>(null);
-  const [formSuccess, setFormSuccess] = useState(
-    createdSuccessBanner
-      ? "Unit created and saved."
-      : ""
-  );
-
-  const submitLockRef = useRef(false);
-  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
-  const brideInputRef = useRef<HTMLInputElement | null>(null);
-  const groomInputRef = useRef<HTMLInputElement | null>(null);
-
-  const rotateIdempotencyKey = () => {
-    idempotencyKeyRef.current = generateIdempotencyKey();
+  const change = (patch: Partial<UnitDraft>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setSuccess("");
+    setError("");
+    idempotencyKey.current = "";
   };
 
-  const handleNameChange = (value: string) => {
-    setName(value);
-    setFormSuccess("");
-    setFormError("");
-    if (mode === "create" && !slugManuallyEdited) {
-      setSlug(normalizeUnitSlug(value));
-    }
-    rotateIdempotencyKey();
-  };
-
-  const handleSlugChange = (value: string) => {
-    setSlugManuallyEdited(true);
-    setSlug(sanitizeTypedSlug(value));
-    setFormSuccess("");
-    setFormError("");
-    rotateIdempotencyKey();
-  };
-
-  const handleSlugBlur = () => {
-    if (!slug.trim() && mode === "create" && name.trim()) {
-      setSlug(normalizeUnitSlug(name));
-      return;
-    }
-    setSlug(normalizeUnitSlug(slug));
-  };
-
-  const handleEmailChange = (index: number, value: string) => {
-    setUnitAdminEmails((prev) => prev.map((item, idx) => (idx === index ? value : item)));
-    setFormSuccess("");
-    setFormError("");
-    rotateIdempotencyKey();
-  };
-
-  const handleAddEmail = () => {
-    setUnitAdminEmails((prev) => [...prev, ""]);
-    setFormSuccess("");
-    setFormError("");
-    rotateIdempotencyKey();
-  };
-
-  const handleRemoveEmail = (index: number) => {
-    if (unitAdminEmails.length <= 1) {
-      setFormError("At least one valid UnitAdmin email address must remain on this unit.");
-      return;
-    }
-    setUnitAdminEmails((prev) => prev.filter((_, idx) => idx !== index));
-    setFormSuccess("");
-    setFormError("");
-    rotateIdempotencyKey();
-  };
-
-  const handleImageFileSelect = async (
-    target: "bride" | "groom",
-    file: File | undefined
-  ) => {
-    if (!file) return;
-    setFormError("");
-    setFormSuccess("");
+  /** Runs one server action at a time and shows its error. Resolves to whether it worked. */
+  const run = async (name: Task, action: () => Promise<void>, failure: string) => {
+    if (isRunning.current) return false;
+    isRunning.current = true;
+    setTask(name);
+    setError("");
+    setSuccess("");
     try {
-      const encoded = await readImageFileAsBase64(file);
-      const setter = target === "bride" ? setBrideImage : setGroomImage;
-      setter((prev) => ({
-        ...prev,
-        action: "UPLOAD",
-        previewUrl: encoded.dataUrl,
-        base64: encoded.base64,
-        mimeType: encoded.mimeType,
-        fileName: file.name,
-      }));
-      rotateIdempotencyKey();
+      await action();
+      return true;
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to read selected image.");
-    }
-  };
-
-  const handleRemoveImage = (target: "bride" | "groom") => {
-    setFormError("");
-    setFormSuccess("");
-    if (target === "bride") {
-      if (brideInputRef.current) brideInputRef.current.value = "";
-      setBrideImage((prev) => ({
-        action: prev.existingPath || prev.existingUrl ? "REMOVE" : "KEEP",
-        existingPath: prev.existingPath,
-        existingUrl: prev.existingUrl,
-      }));
-    } else {
-      if (groomInputRef.current) groomInputRef.current.value = "";
-      setGroomImage((prev) => ({
-        action: prev.existingPath || prev.existingUrl ? "REMOVE" : "KEEP",
-        existingPath: prev.existingPath,
-        existingUrl: prev.existingUrl,
-      }));
-    }
-    rotateIdempotencyKey();
-  };
-
-  const handleRestoreOriginalImage = (target: "bride" | "groom") => {
-    setFormError("");
-    if (target === "bride") {
-      if (brideInputRef.current) brideInputRef.current.value = "";
-      setBrideImage((prev) =>
-        buildInitialImageSlot(prev.existingPath, prev.existingUrl)
-      );
-    } else {
-      if (groomInputRef.current) groomInputRef.current.value = "";
-      setGroomImage((prev) =>
-        buildInitialImageSlot(prev.existingPath, prev.existingUrl)
-      );
-    }
-    rotateIdempotencyKey();
-  };
-
-  const validateBeforePreview = async (): Promise<{
-    normalizedName: string;
-    normalizedSlug: string;
-    normalizedEmails: string[];
-    normalizedPhone: string;
-  } | null> => {
-    const normalizedName = name.trim();
-    if (!normalizedName || normalizedName.length < 2) {
-      setFormError("Unit Name is required (at least 2 characters).");
-      return null;
-    }
-
-    const normalizedSlug = normalizeUnitSlug(slug);
-    const slugCheck = validateUnitSlug(normalizedSlug);
-    if (!slugCheck.valid) {
-      setFormError(slugCheck.error || "Invalid Unit Slug.");
-      return null;
-    }
-    setSlug(normalizedSlug);
-
-    if (unitAdminEmails.length === 0) {
-      setFormError("At least one valid UnitAdmin email address is required.");
-      return null;
-    }
-
-    const normalizedEmails: string[] = [];
-    const seen = new Set<string>();
-    for (let i = 0; i < unitAdminEmails.length; i++) {
-      const email = unitAdminEmails[i].trim().toLowerCase();
-      if (!email) {
-        setFormError(`UnitAdmin Email #${i + 1} cannot be empty.`);
-        return null;
+      if (err instanceof ApiError && err.data.recoverable && typeof err.data.unitId === "string") {
+        setUnfinishedUnitId(err.data.unitId);
       }
-      if (!EMAIL_PATTERN.test(email)) {
-        setFormError(`"${email}" is not a valid email address.`);
-        return null;
-      }
-      if (seen.has(email)) {
-        setFormError(`Duplicate UnitAdmin email address: ${email}.`);
-        return null;
-      }
-      seen.add(email);
-      normalizedEmails.push(email);
-    }
-    setUnitAdminEmails(normalizedEmails);
-
-    const normalizedPhone = unitAdminPhone.trim();
-    if (normalizedPhone) {
-      const digitsOnly = normalizedPhone.replace(/\D/g, "");
-      if (digitsOnly.length < 7 || digitsOnly.length > 15 || normalizedPhone.length > 40) {
-        setFormError("Please enter a valid UnitAdmin contact phone number (7–15 digits).");
-        return null;
-      }
-    }
-
-    const params = new URLSearchParams({ slug: normalizedSlug });
-    if (unit?.unitId) {
-      params.set("excludeUnitId", unit.unitId);
-    }
-    const payload = await apiJson<{ valid?: boolean; available?: boolean; error?: string }>(
-      `/api/units/validate-slug?${params.toString()}`,
-      { errorMessage: "Failed to validate Unit Slug availability." }
-    );
-    if (!payload.valid || !payload.available) {
-      setFormError(payload.error || `Unit slug "/${normalizedSlug}" is already in use.`);
-      return null;
-    }
-
-    return {
-      normalizedName,
-      normalizedSlug,
-      normalizedEmails,
-      normalizedPhone,
-    };
-  };
-
-  const handleEnterPreview = async () => {
-    if (isValidatingPreview || isSubmitting) return;
-    setIsValidatingPreview(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const validated = await validateBeforePreview();
-      if (validated) {
-        setStep("preview");
-      }
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Validation failed.");
+      setError(err instanceof Error ? err.message : failure);
+      return false;
     } finally {
-      setIsValidatingPreview(false);
+      isRunning.current = false;
+      setTask(null);
     }
-  };
-
-  const handleBackToEdit = () => {
-    if (isSubmitting) return;
-    setStep("edit");
-    setFormError("");
   };
 
   const openCreatedUnit = (unitId: string) => {
-    router.push(`${unitRecordHref(unitId)}?created=1`);
+    router.push(`/vmv-admin/editunit/${encodeURIComponent(unitId)}?created=1`);
     router.refresh();
   };
 
-  const handleProceed = async () => {
-    if (submitLockRef.current || isSubmitting) return;
-    submitLockRef.current = true;
-    setIsSubmitting(true);
-    setFormError("");
-    setFormSuccess("");
-
-    try {
-      const normalizedSlug = normalizeUnitSlug(slug);
-      const normalizedEmails = unitAdminEmails.map((item) => item.trim().toLowerCase());
-      const payload: SaveUnitInput & { unitId?: string } = {
-        name: name.trim(),
-        slug: normalizedSlug,
-        ...(description.trim() || mode === "edit" ? { description: description.trim() } : {}),
-        unitAdminEmails: normalizedEmails,
-        unitAdminPhone: unitAdminPhone.trim(),
-        brideImageAction: brideImage.action,
-        ...(brideImage.action === "UPLOAD"
-          ? {
-              brideSelectionImageBase64: brideImage.base64,
-              brideSelectionImageMimeType: brideImage.mimeType,
-            }
-          : {}),
-        groomImageAction: groomImage.action,
-        ...(groomImage.action === "UPLOAD"
-          ? {
-              groomSelectionImageBase64: groomImage.base64,
-              groomSelectionImageMimeType: groomImage.mimeType,
-            }
-          : {}),
-        idempotencyKey: idempotencyKeyRef.current,
-        ...(unit?.unitId ? { unitId: unit.unitId } : {}),
-      };
-
-      const data = await apiJson<UnitSavedResponse>(submitApiUrl, {
-        method: mode === "create" ? "POST" : "PATCH",
-        body: payload,
-        errorMessage: "Failed to save unit configuration.",
-      });
-
-      const savedUnit = data.unit;
-      if (!savedUnit?.unitId) {
-        throw new Error("Unit creation response did not include a persisted unit identifier.");
-      }
-      setRecoverableUnit(null);
-      setUnit(savedUnit);
-      setName(savedUnit.name);
-      setSlug(savedUnit.slug);
-      setDescription(savedUnit.description ?? "");
-      setUnitAdminEmails(
-        savedUnit.unitAdminEmails && savedUnit.unitAdminEmails.length > 0
-          ? [...savedUnit.unitAdminEmails]
-          : normalizedEmails
-      );
-      setUnitAdminPhone(savedUnit.unitAdminPhone ?? "");
-      setBrideImage(
-        buildInitialImageSlot(
-          savedUnit.brideSelectionImagePath,
-          savedUnit.brideSelectionImageUrl
-        )
-      );
-      setGroomImage(
-        buildInitialImageSlot(
-          savedUnit.groomSelectionImagePath,
-          savedUnit.groomSelectionImageUrl
-        )
-      );
-      if (brideInputRef.current) brideInputRef.current.value = "";
-      if (groomInputRef.current) groomInputRef.current.value = "";
-      rotateIdempotencyKey();
-
-      if (mode === "create") {
-        openCreatedUnit(savedUnit.unitId);
-        return;
-      }
-
-      setStep("edit");
-      setFormSuccess("Unit updated and saved.");
-      router.refresh();
-    } catch (err) {
-      if (err instanceof ApiError && err.data.recoverable && typeof err.data.unitId === "string") {
-        setRecoverableUnit({
-          unitId: err.data.unitId,
-          detailsUrl: unitRecordHref(err.data.unitId),
-        });
-      }
-      setFormError(err instanceof Error ? err.message : "Failed to save unit.");
-    } finally {
-      submitLockRef.current = false;
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleResumeProvisioning = async () => {
-    const targetUnitId = unit?.unitId || recoverableUnit?.unitId;
-    if (!targetUnitId || isResuming) return;
-    setIsResuming(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const { unit: provisionedUnit } = await apiJson<UnitSavedResponse>(
-        `/api/vmv-admin/units/${encodeURIComponent(targetUnitId)}/provision`,
-        { method: "POST", errorMessage: "Failed to resume unit provisioning." }
-      );
-      setUnit(provisionedUnit);
-      setRecoverableUnit(null);
-      if (mode === "create") {
-        openCreatedUnit(provisionedUnit.unitId);
-        return;
-      }
-      setFormSuccess("Unit provisioning completed and unit is now active.");
-      router.refresh();
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to resume unit provisioning."
-      );
-    } finally {
-      setIsResuming(false);
-    }
-  };
-
-  const syncUnitStateFromResponse = (nextUnit: UnitRecord) => {
-    setUnit(nextUnit);
-    setUnitAdminEmails(
-      nextUnit.unitAdminEmails && nextUnit.unitAdminEmails.length > 0
-        ? [...nextUnit.unitAdminEmails]
-        : [""]
-    );
-  };
-
-  const handleTransitionStatus = async (targetStatus: UnitStatus) => {
-    if (!unit?.unitId || isUpdatingStatus) return;
-    setIsUpdatingStatus(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const data = await apiJson<UnitSavedResponse>(
-        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/status`,
-        {
-          method: "PATCH",
-          body: { status: targetStatus },
-          errorMessage: `Failed to transition status to ${targetStatus}.`,
+  const showPreview = () =>
+    run(
+      "validate",
+      async () => {
+        const checked = checkDraft(draft);
+        setDraft(checked);
+        const query = new URLSearchParams({ slug: checked.slug });
+        if (unit) query.set("excludeUnitId", unit.unitId);
+        const answer = await apiJson<{ valid?: boolean; available?: boolean; error?: string }>(
+          `/api/units/validate-slug?${query}`,
+          { errorMessage: "Failed to validate Unit Slug availability." }
+        );
+        if (!answer.valid || !answer.available) {
+          throw new Error(answer.error || `Unit slug "/${checked.slug}" is already in use.`);
         }
-      );
-      syncUnitStateFromResponse(data.unit);
-      setFormSuccess(`Unit status updated to ${targetStatus}.`);
-      router.refresh();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to update unit status.");
-    } finally {
-      setIsUpdatingStatus(false);
-    }
-  };
-
-  const saveUnitAdmins = async (
-    method: "POST" | "PATCH" | "DELETE",
-    body: object,
-    messages: { success: string; failure: string }
-  ): Promise<boolean> => {
-    if (!unit?.unitId || isUpdatingAdmins) return false;
-    setIsUpdatingAdmins(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const data = await apiJson<UnitSavedResponse>(
-        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
-        { method, body, errorMessage: messages.failure }
-      );
-      syncUnitStateFromResponse(data.unit);
-      setFormSuccess(messages.success);
-      router.refresh();
-      return true;
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : messages.failure);
-      return false;
-    } finally {
-      setIsUpdatingAdmins(false);
-    }
-  };
-
-  const handleAddEmbeddedAdmin = async () => {
-    const added = await saveUnitAdmins(
-      "POST",
-      {
-        email: newAdminEmail.trim(),
-        displayName: newAdminDisplayName.trim() || undefined,
-        yvUserId: newAdminYvUserId.trim() || null,
+        setIsPreview(true);
       },
-      { success: "UnitAdmin assignment added.", failure: "Failed to add UnitAdmin." }
+      "Validation failed."
     );
-    if (added) {
-      setNewAdminEmail("");
-      setNewAdminDisplayName("");
-      setNewAdminYvUserId("");
+
+  const save = () =>
+    run(
+      "save",
+      async () => {
+        idempotencyKey.current ||= crypto.randomUUID();
+        const { unit: saved } = await apiJson<{ unit: UnitRecord }>(submitApiUrl, {
+          method: isNew ? "POST" : "PATCH",
+          body: {
+            ...toSaveInput(draft, isNew),
+            idempotencyKey: idempotencyKey.current,
+            ...(unit ? { unitId: unit.unitId } : {}),
+          },
+          errorMessage: "Failed to save unit configuration.",
+        });
+        idempotencyKey.current = "";
+        setUnfinishedUnitId(null);
+        setUnit(saved);
+        setDraft(toDraft(saved));
+        if (isNew) return openCreatedUnit(saved.unitId);
+        setIsPreview(false);
+        setSuccess("Unit updated and saved.");
+        router.refresh();
+      },
+      "Failed to save unit."
+    );
+
+  const resumeProvisioning = () => {
+    const unitId = unit?.unitId ?? unfinishedUnitId;
+    if (!unitId) return;
+    void run(
+      "provision",
+      async () => {
+        const { unit: ready } = await apiJson<{ unit: UnitRecord }>(
+          `/api/vmv-admin/units/${encodeURIComponent(unitId)}/provision`,
+          { method: "POST", errorMessage: "Failed to resume unit provisioning." }
+        );
+        setUnit(ready);
+        setUnfinishedUnitId(null);
+        if (isNew) return openCreatedUnit(ready.unitId);
+        setSuccess("Unit provisioning completed and unit is now active.");
+        router.refresh();
+      },
+      "Failed to resume unit provisioning."
+    );
+  };
+
+  /** Changes something besides the form, and keeps what was typed into the form. */
+  const manage = (name: "status" | "admins", request: UnitAdminRequest | StatusRequest) =>
+    run(
+      name,
+      async () => {
+        if (!unit) return;
+        const { unit: changed } = await apiJson<{ unit: UnitRecord }>(
+          `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/${
+            name === "status" ? "status" : "unit-admins"
+          }`,
+          { method: request.method, body: request.body, errorMessage: request.failure }
+        );
+        setUnit(changed);
+        setDraft((current) => ({ ...current, emails: emailsOf(changed) }));
+        setSuccess(request.success);
+        router.refresh();
+      },
+      request.failure
+    );
+
+  const pickPicture = async (slot: "bride" | "groom", file: File) => {
+    setError("");
+    try {
+      const upload = await readUnitPicture(file);
+      change({ [slot]: { ...draft[slot], action: "UPLOAD", upload } });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to read selected image.");
     }
   };
 
-  const handleUpdateEmbeddedAdmin = async (
-    entry: EmbeddedUnitAdminRecord,
-    patch: { email?: string; displayName?: string; status?: EmbeddedUnitAdminRecord["status"] }
-  ) => {
-    const updated = await saveUnitAdmins(
-      "PATCH",
-      { targetYvUserId: entry.yvUserId, targetEmail: entry.email, ...patch },
-      { success: "UnitAdmin assignment updated.", failure: "Failed to update UnitAdmin assignment." }
-    );
-    if (updated) setEditingAdminKey(null);
-  };
-
-  const handleRemoveEmbeddedAdmin = (entry: EmbeddedUnitAdminRecord) =>
-    saveUnitAdmins(
-      "DELETE",
-      { targetYvUserId: entry.yvUserId, targetEmail: entry.email },
-      { success: "UnitAdmin assignment removed.", failure: "Failed to remove UnitAdmin assignment." }
-    );
-
-  const isPreview = step === "preview";
-  const pageTitle = mode === "create" ? "Add Unit" : "Edit Unit";
+  const isLocked = isPreview || task === "save";
+  const isStorageUnfinished =
+    !isNew &&
+    isVmvAdmin &&
+    (unit?.status === "PENDING_SETUP" ||
+      unit?.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING");
+  const resumeButton = (
+    <button
+      type="button"
+      className={styles.secondaryBtn}
+      disabled={task !== null}
+      onClick={resumeProvisioning}
+    >
+      {task === "provision" && <Loader2 size={14} />}
+      Resume Provisioning
+    </button>
+  );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+    <div className={styles.editorStack}>
       <header className={styles.headerRow}>
         <div>
-          <h1 className={styles.title}>{pageTitle}</h1>
+          <h1 className={styles.title}>{isNew ? "Add Unit" : "Edit Unit"}</h1>
           <p className={styles.subtitle}>
-            {actorRole === "VMV_ADMIN"
+            {isVmvAdmin
               ? "Manage unit identity, UnitAdmin email addresses, phone number, and optional bride/groom selection images."
               : "Update your assigned matrimony unit details. At least one valid UnitAdmin email address must always remain."}
           </p>
         </div>
-
         {backHref && (
           <Link href={backHref} className={styles.secondaryBtn}>
             <ArrowLeft size={15} />
@@ -666,29 +305,23 @@ export function UnitEditorForm({
         )}
       </header>
 
-      {formSuccess && (
+      {success && (
         <div className={styles.alertSuccess} role="status">
-          <CheckCircle2 size={16} style={{ marginRight: "0.4rem", verticalAlign: "text-bottom" }} />
-          {formSuccess}
+          <CheckCircle2 size={16} />
+          {success}
         </div>
       )}
-
-      {formError && (
+      {error && (
         <div className={styles.alertError} role="alert">
-          <AlertCircle size={16} style={{ marginRight: "0.4rem", verticalAlign: "text-bottom" }} />
-          {formError}
-          {recoverableUnit && (
-            <div style={{ marginTop: "0.6rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              <button
-                type="button"
+          <AlertCircle size={16} />
+          {error}
+          {unfinishedUnitId && (
+            <div className={styles.statusControlsRow}>
+              {resumeButton}
+              <Link
+                href={`/vmv-admin/editunit/${encodeURIComponent(unfinishedUnitId)}`}
                 className={styles.secondaryBtn}
-                disabled={isResuming}
-                onClick={() => void handleResumeProvisioning()}
               >
-                {isResuming && <Loader2 size={14} />}
-                Resume Provisioning
-              </button>
-              <Link href={recoverableUnit.detailsUrl} className={styles.secondaryBtn}>
                 Open Unit Record
               </Link>
             </div>
@@ -696,17 +329,17 @@ export function UnitEditorForm({
         </div>
       )}
 
-      {mode === "edit" && unit && (
-        <div className={styles.readonlyBadgeRow} role="region" aria-label="Unit identifiers and status">
+      {!isNew && unit && (
+        <div
+          className={styles.readonlyBadgeRow}
+          role="region"
+          aria-label="Unit identifiers and status"
+        >
           <span>
-            <strong>Unit ID:</strong>{" "}
-            <code className={styles.monoCode}>{unit.unitId}</code>
+            <strong>Unit ID:</strong> <code className={styles.monoCode}>{unit.unitId}</code>
           </span>
           <span>
-            <strong>Lifecycle Status:</strong>{" "}
-            <span className={`${styles.badge} ${statusBadgeClass(unit.status)}`}>
-              {unit.status}
-            </span>
+            <strong>Lifecycle Status:</strong> <UnitStatusBadge status={unit.status} />
           </span>
           <span>
             <strong>Provisioning State:</strong>{" "}
@@ -719,57 +352,32 @@ export function UnitEditorForm({
         </div>
       )}
 
-      {mode === "edit" &&
-        actorRole === "VMV_ADMIN" &&
-        unit &&
-        (unit.status === "PENDING_SETUP" ||
-          unit.dataStoreConfig?.provisioningStatus === "PROVISIONING_PENDING") && (
-          <div className={styles.previewBanner} role="status">
-            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "0.1rem", color: "var(--warning)" }} />
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div>
-                <strong>Provisioning Pending:</strong>{" "}
-                {unit.provisioningState?.lastError ||
-                  "Central storage initialization has not completed for this unit."}
-              </div>
-              <div>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={isResuming}
-                  onClick={() => void handleResumeProvisioning()}
-                >
-                  {isResuming && <Loader2 size={14} />}
-                  Resume Provisioning
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-      {isPreview && (
+      {isStorageUnfinished && (
         <div className={styles.previewBanner} role="status">
-          <Eye size={18} style={{ flexShrink: 0, marginTop: "0.1rem", color: "var(--warning)" }} />
+          <AlertCircle size={18} className={styles.bannerIcon} />
           <div>
-            <strong>Preview — Not Yet Saved:</strong> Review all unit details, authorized
-            UnitAdmin emails, and selection images below. All form controls are locked until you
-            choose <strong>Back to Edit</strong> or <strong>Proceed</strong>.
+            <p>
+              <strong>Provisioning Pending:</strong>{" "}
+              {unit?.provisioningState?.lastError ||
+                "Central storage initialization has not completed for this unit."}
+            </p>
+            {resumeButton}
           </div>
         </div>
       )}
 
-      <form
-        className={styles.card}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (isPreview) {
-            void handleProceed();
-          } else {
-            void handleEnterPreview();
-          }
-        }}
-        noValidate
-      >
+      {isPreview && (
+        <div className={styles.previewBanner} role="status">
+          <Eye size={18} className={styles.bannerIcon} />
+          <div>
+            <strong>Preview — Not Yet Saved:</strong> Review all unit details, authorized UnitAdmin
+            emails, and selection images below. All form controls are locked until you choose{" "}
+            <strong>Back to Edit</strong> or <strong>Proceed</strong>.
+          </div>
+        </div>
+      )}
+
+      <form className={styles.card} onSubmit={(event) => event.preventDefault()} noValidate>
         <div className={styles.formGrid}>
           <div className={styles.fieldGroup}>
             <label htmlFor="unit-name" className={styles.fieldLabel}>
@@ -780,11 +388,16 @@ export function UnitEditorForm({
               name="name"
               type="text"
               className={styles.input}
-              value={name}
-              onChange={(e) => handleNameChange(e.target.value)}
+              value={draft.name}
+              onChange={({ target }) =>
+                change({
+                  name: target.value,
+                  ...(slugFollowsName ? { slug: normalizeUnitSlug(target.value) } : {}),
+                })
+              }
               placeholder="e.g., Bhagaswami Matrimony"
               required
-              disabled={isPreview || isSubmitting}
+              disabled={isLocked}
             />
           </div>
 
@@ -797,15 +410,23 @@ export function UnitEditorForm({
               name="slug"
               type="text"
               className={styles.input}
-              value={slug}
-              onChange={(e) => handleSlugChange(e.target.value)}
-              onBlur={handleSlugBlur}
+              value={draft.slug}
+              onChange={({ target }) => {
+                setSlugFollowsName(false);
+                change({ slug: slugWhileTyping(target.value) });
+              }}
+              onBlur={() =>
+                setDraft((current) => ({
+                  ...current,
+                  slug: normalizeUnitSlug(current.slug.trim() || (isNew ? current.name : "")),
+                }))
+              }
               placeholder="e.g., bhagaswami-matrimony"
               required
-              disabled={isPreview || isSubmitting}
+              disabled={isLocked}
             />
             <span className={styles.fieldHint}>
-              URL path: <code>/{normalizeUnitSlug(slug) || "unit-slug"}</code>
+              URL path: <code>/{normalizeUnitSlug(draft.slug) || "unit-slug"}</code>
             </span>
           </div>
 
@@ -818,15 +439,10 @@ export function UnitEditorForm({
               name="unitAdminPhone"
               type="tel"
               className={styles.input}
-              value={unitAdminPhone}
-              onChange={(e) => {
-                setUnitAdminPhone(e.target.value);
-                setFormSuccess("");
-                setFormError("");
-                rotateIdempotencyKey();
-              }}
+              value={draft.phone}
+              onChange={({ target }) => change({ phone: target.value })}
               placeholder="e.g., +91 98765 43210"
-              disabled={isPreview || isSubmitting}
+              disabled={isLocked}
             />
           </div>
 
@@ -838,43 +454,29 @@ export function UnitEditorForm({
               id="unit-description"
               name="description"
               className={styles.textarea}
-              value={description}
+              value={draft.description}
               maxLength={500}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                setFormSuccess("");
-                setFormError("");
-                rotateIdempotencyKey();
-              }}
+              onChange={({ target }) => change({ description: target.value })}
               placeholder="Optional description of this unit"
-              disabled={isPreview || isSubmitting}
+              disabled={isLocked}
             />
           </div>
 
           <div className={`${styles.fieldGroup} ${styles.fullWidth}`}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "0.75rem",
-                flexWrap: "wrap",
-              }}
-            >
-              <label className={styles.fieldLabel}>UnitAdmin Email Addresses *</label>
+            <div className={styles.emailHeader}>
+              <span className={styles.fieldLabel}>UnitAdmin Email Addresses *</span>
               <button
                 type="button"
                 className={styles.secondaryBtn}
-                onClick={handleAddEmail}
-                disabled={isPreview || isSubmitting}
+                onClick={() => change({ emails: [...draft.emails, ""] })}
+                disabled={isLocked}
               >
                 <Plus size={14} />
                 Add Email
               </button>
             </div>
-
             <div className={styles.emailList}>
-              {unitAdminEmails.map((email, index) => (
+              {draft.emails.map((email, index) => (
                 <div key={index} className={styles.emailRow}>
                   <div className={styles.emailInputWrap}>
                     <input
@@ -883,19 +485,21 @@ export function UnitEditorForm({
                       aria-label={`UnitAdmin Email ${index + 1}`}
                       className={styles.input}
                       value={email}
-                      onChange={(e) => handleEmailChange(index, e.target.value)}
+                      onChange={({ target }) =>
+                        change({ emails: draft.emails.with(index, target.value) })
+                      }
                       placeholder="unitadmin@example.com"
                       required
-                      disabled={isPreview || isSubmitting}
+                      disabled={isLocked}
                     />
                   </div>
                   <button
                     type="button"
                     className={styles.dangerBtn}
-                    onClick={() => handleRemoveEmail(index)}
-                    disabled={isPreview || isSubmitting || unitAdminEmails.length <= 1}
+                    onClick={() => change({ emails: draft.emails.toSpliced(index, 1) })}
+                    disabled={isLocked || draft.emails.length <= 1}
                     title={
-                      unitAdminEmails.length <= 1
+                      draft.emails.length <= 1
                         ? "At least one UnitAdmin email address must remain"
                         : "Remove this UnitAdmin email"
                     }
@@ -906,167 +510,60 @@ export function UnitEditorForm({
                 </div>
               ))}
             </div>
-
             <span className={styles.fieldHint}>
-              {actorRole === "UNIT_ADMIN"
-                ? "All listed emails grant UnitAdmin access to this unit. The last remaining UnitAdmin email cannot be removed."
-                : "Every listed email authorizes a Google / Yet Vast Auth user to manage this unit."}
+              {isVmvAdmin
+                ? "Every listed email authorizes a Google / Yet Vast Auth user to manage this unit."
+                : "All listed emails grant UnitAdmin access to this unit. The last remaining UnitAdmin email cannot be removed."}
             </span>
           </div>
 
           <div className={`${styles.fieldGroup} ${styles.fullWidth}`}>
             <span className={styles.fieldLabel}>Optional Selection Images</span>
             <div className={styles.imageGrid}>
-              <div className={styles.imageCard}>
-                <span className={styles.fieldLabel}>Bride Selection Image (optional)</span>
-                <div className={styles.imagePreviewFrame}>
-                  {brideImage.previewUrl && brideImage.action !== "REMOVE" ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={brideImage.previewUrl}
-                      alt="Bride selection preview"
-                      className={styles.imagePreviewImg}
-                    />
-                  ) : (
-                    <div className={styles.defaultImagePreviewStack}>
-                      <DefaultProfileImage
-                        profileType="BRIDE"
-                        alt="Default VMV Bride image"
-                        className={styles.defaultImagePreviewThumb}
-                        imgClassName={styles.defaultImagePreviewImg}
-                      />
-                      <span className={styles.imagePlaceholder}>
-                        {brideImage.action === "REMOVE"
-                          ? "Scheduled for removal — reverts to default Bride image"
-                          : "Using default VMV Bride image"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <input
-                  ref={brideInputRef}
-                  id="bride-image-upload"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className={styles.hiddenFileInput}
-                  disabled={isPreview || isSubmitting}
-                  onChange={(e) => void handleImageFileSelect("bride", e.target.files?.[0])}
+              {(["bride", "groom"] as const).map((slot) => (
+                <UnitPictureField
+                  key={slot}
+                  slot={slot}
+                  picture={draft[slot]}
+                  disabled={isLocked}
+                  onPick={(file) => void pickPicture(slot, file)}
+                  onChange={(picture) => change({ [slot]: picture })}
                 />
-                <div className={styles.imageActions}>
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    onClick={() => brideInputRef.current?.click()}
-                    disabled={isPreview || isSubmitting}
-                  >
-                    <Upload size={14} />
-                    {brideImage.previewUrl && brideImage.action !== "REMOVE"
-                      ? "Replace Bride Image"
-                      : "Upload Bride Image"}
-                  </button>
-                  {brideImage.previewUrl && brideImage.action !== "REMOVE" && (
-                    <button
-                      type="button"
-                      className={styles.dangerBtn}
-                      onClick={() => handleRemoveImage("bride")}
-                      disabled={isPreview || isSubmitting}
-                    >
-                      <Trash2 size={14} />
-                      Remove
-                    </button>
-                  )}
-                  {brideImage.action === "REMOVE" && brideImage.existingUrl && (
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => handleRestoreOriginalImage("bride")}
-                      disabled={isPreview || isSubmitting}
-                    >
-                      Keep Existing
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className={styles.imageCard}>
-                <span className={styles.fieldLabel}>Groom Selection Image (optional)</span>
-                <div className={styles.imagePreviewFrame}>
-                  {groomImage.previewUrl && groomImage.action !== "REMOVE" ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={groomImage.previewUrl}
-                      alt="Groom selection preview"
-                      className={styles.imagePreviewImg}
-                    />
-                  ) : (
-                    <div className={styles.defaultImagePreviewStack}>
-                      <DefaultProfileImage
-                        profileType="GROOM"
-                        alt="Default VMV Groom image"
-                        className={styles.defaultImagePreviewThumb}
-                        imgClassName={styles.defaultImagePreviewImg}
-                      />
-                      <span className={styles.imagePlaceholder}>
-                        {groomImage.action === "REMOVE"
-                          ? "Scheduled for removal — reverts to default Groom image"
-                          : "Using default VMV Groom image"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <input
-                  ref={groomInputRef}
-                  id="groom-image-upload"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className={styles.hiddenFileInput}
-                  disabled={isPreview || isSubmitting}
-                  onChange={(e) => void handleImageFileSelect("groom", e.target.files?.[0])}
-                />
-                <div className={styles.imageActions}>
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    onClick={() => groomInputRef.current?.click()}
-                    disabled={isPreview || isSubmitting}
-                  >
-                    <Upload size={14} />
-                    {groomImage.previewUrl && groomImage.action !== "REMOVE"
-                      ? "Replace Groom Image"
-                      : "Upload Groom Image"}
-                  </button>
-                  {groomImage.previewUrl && groomImage.action !== "REMOVE" && (
-                    <button
-                      type="button"
-                      className={styles.dangerBtn}
-                      onClick={() => handleRemoveImage("groom")}
-                      disabled={isPreview || isSubmitting}
-                    >
-                      <Trash2 size={14} />
-                      Remove
-                    </button>
-                  )}
-                  {groomImage.action === "REMOVE" && groomImage.existingUrl && (
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => handleRestoreOriginalImage("groom")}
-                      disabled={isPreview || isSubmitting}
-                    >
-                      Keep Existing
-                    </button>
-                  )}
-                </div>
-              </div>
+              ))}
             </div>
             <span className={styles.fieldHint}>
-              Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit&apos;s secure central storage.
+              Optional JPEG, PNG, or WebP images (max 5 MB) stored in the unit&apos;s secure central
+              storage.
             </span>
           </div>
         </div>
 
         <div className={styles.actionBar}>
-          {!isPreview ? (
+          {isPreview ? (
+            <>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => {
+                  setIsPreview(false);
+                  setError("");
+                }}
+                disabled={task !== null}
+              >
+                <ArrowLeft size={15} />
+                Back to Edit
+              </button>
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                onClick={() => void save()}
+                disabled={task !== null}
+              >
+                {task === "save" ? <Loader2 size={15} /> : <CheckCircle2 size={15} />}
+                {task === "save" ? "Saving..." : "Proceed"}
+              </button>
+            </>
+          ) : (
             <>
               {backHref && (
                 <Link href={backHref} className={styles.secondaryBtn}>
@@ -1076,283 +573,42 @@ export function UnitEditorForm({
               <button
                 type="button"
                 className={styles.primaryBtn}
-                onClick={() => void handleEnterPreview()}
-                disabled={isValidatingPreview}
+                onClick={() => void showPreview()}
+                disabled={task !== null}
               >
-                {isValidatingPreview ? <Loader2 size={15} /> : <Eye size={15} />}
+                {task === "validate" ? <Loader2 size={15} /> : <Eye size={15} />}
                 Preview
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={handleBackToEdit}
-                disabled={isSubmitting}
-              >
-                <ArrowLeft size={15} />
-                Back to Edit
-              </button>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                onClick={() => void handleProceed()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? <Loader2 size={15} /> : <CheckCircle2 size={15} />}
-                {isSubmitting ? "Saving..." : "Proceed"}
               </button>
             </>
           )}
         </div>
       </form>
 
-      {mode === "edit" && actorRole === "VMV_ADMIN" && unit && (
+      {!isNew && isVmvAdmin && unit && (
         <>
-          <section className={styles.panelCard} aria-label="Unit lifecycle management">
-            <div className={styles.panelHeader}>
-              <div>
-                <h2 className={styles.panelTitle}>Unit Lifecycle Status</h2>
-                <p className={styles.fieldHint}>
-                  Business lifecycle status is stored independently from technical provisioning state.
-                </p>
-              </div>
-              <span className={`${styles.badge} ${statusBadgeClass(unit.status)}`}>
-                {unit.status}
-              </span>
-            </div>
-
-            {ALLOWED_STATUS_TRANSITIONS[unit.status].length === 0 ? (
-              <p className={styles.emptyText}>
-                This unit is archived and no further status transitions are permitted.
-              </p>
-            ) : (
-              <div className={styles.statusControlsRow}>
-                {ALLOWED_STATUS_TRANSITIONS[unit.status].map((action) => (
-                  <button
-                    key={action.target}
-                    type="button"
-                    className={
-                      action.variant === "primary"
-                        ? styles.primaryBtn
-                        : action.variant === "danger"
-                          ? styles.dangerBtn
-                          : styles.secondaryBtn
-                    }
-                    disabled={isUpdatingStatus}
-                    onClick={() => void handleTransitionStatus(action.target)}
-                  >
-                    {isUpdatingStatus && <Loader2 size={14} />}
-                    {action.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className={styles.panelCard} aria-label="Embedded UnitAdmin assignments">
-            <div className={styles.panelHeader}>
-              <div>
-                <h2 className={styles.panelTitle}>UnitAdmin Assignments</h2>
-                <p className={styles.fieldHint}>
-                  Stored directly inside this unit document using verified Yet Vast Auth identities.
-                </p>
-              </div>
-            </div>
-
-            <div className={styles.listStack}>
-              {(unit.unitAdmins || []).length === 0 ? (
-                <p className={styles.emptyText}>No UnitAdmin assignments on this unit yet.</p>
-              ) : (
-                (unit.unitAdmins || []).map((entry) => {
-                  const key = entry.yvUserId
-                    ? `uid:${entry.yvUserId.toLowerCase()}`
-                    : `email:${entry.email.toLowerCase()}`;
-                  const isEditingThis = editingAdminKey === key;
-                  return (
-                    <div key={key} className={styles.listItem}>
-                      {isEditingThis ? (
-                        <div className={styles.formGrid} style={{ width: "100%" }}>
-                          <input
-                            type="text"
-                            aria-label="Edit UnitAdmin name"
-                            className={styles.input}
-                            value={editingAdminDisplayName}
-                            onChange={(e) => setEditingAdminDisplayName(e.target.value)}
-                            disabled={isUpdatingAdmins}
-                          />
-                          <input
-                            type="email"
-                            aria-label="Edit UnitAdmin email"
-                            className={styles.input}
-                            value={editingAdminEmail}
-                            onChange={(e) => setEditingAdminEmail(e.target.value)}
-                            disabled={isUpdatingAdmins}
-                          />
-                          <div className={styles.adminRowActions}>
-                            <button
-                              type="button"
-                              className={styles.primaryBtn}
-                              disabled={isUpdatingAdmins}
-                              onClick={() =>
-                                void handleUpdateEmbeddedAdmin(entry, {
-                                  displayName: editingAdminDisplayName,
-                                  email: editingAdminEmail,
-                                })
-                              }
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.secondaryBtn}
-                              disabled={isUpdatingAdmins}
-                              onClick={() => setEditingAdminKey(null)}
-                            >
-                              Cancel Edit
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                              <strong>{entry.displayName || entry.email}</strong>
-                              <span
-                                className={`${styles.badge} ${
-                                  entry.status === "ACTIVE"
-                                    ? styles.badgeSuccess
-                                    : entry.status === "SUSPENDED"
-                                      ? styles.badgeWarning
-                                      : styles.badgeDanger
-                                }`}
-                              >
-                                {entry.status}
-                              </span>
-                            </div>
-                            <span className={styles.fieldHint}>
-                              {entry.email} ·{" "}
-                              {entry.yvUserId ? (
-                                <>
-                                  Yet Vast ID: <code className={styles.monoCode}>{entry.yvUserId}</code>
-                                </>
-                              ) : (
-                                "Pending first Yet Vast Auth sign-in"
-                              )}
-                            </span>
-                          </div>
-                          <div className={styles.adminRowActions}>
-                            <button
-                              type="button"
-                              className={styles.secondaryBtn}
-                              disabled={isUpdatingAdmins}
-                              onClick={() => {
-                                setEditingAdminKey(key);
-                                setEditingAdminDisplayName(entry.displayName || "");
-                                setEditingAdminEmail(entry.email || "");
-                              }}
-                            >
-                              Edit
-                            </button>
-                            {entry.status === "ACTIVE" ? (
-                              <button
-                                type="button"
-                                className={styles.secondaryBtn}
-                                disabled={isUpdatingAdmins}
-                                onClick={() =>
-                                  void handleUpdateEmbeddedAdmin(entry, { status: "SUSPENDED" })
-                                }
-                              >
-                                Suspend
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={styles.secondaryBtn}
-                                disabled={isUpdatingAdmins}
-                                onClick={() =>
-                                  void handleUpdateEmbeddedAdmin(entry, { status: "ACTIVE" })
-                                }
-                              >
-                                Reactivate
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className={styles.dangerBtn}
-                              disabled={isUpdatingAdmins}
-                              onClick={() => void handleRemoveEmbeddedAdmin(entry)}
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className={styles.formGrid} style={{ paddingTop: "0.75rem", borderTop: "1px solid var(--border)" }}>
-              <div className={styles.fieldGroup}>
-                <label htmlFor="new-admin-email" className={styles.fieldLabel}>
-                  Add UnitAdmin Email *
-                </label>
-                <input
-                  id="new-admin-email"
-                  type="email"
-                  className={styles.input}
-                  value={newAdminEmail}
-                  onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="coordinator@example.com"
-                  disabled={isUpdatingAdmins}
-                />
-              </div>
-              <div className={styles.fieldGroup}>
-                <label htmlFor="new-admin-name" className={styles.fieldLabel}>
-                  Name (optional)
-                </label>
-                <input
-                  id="new-admin-name"
-                  type="text"
-                  className={styles.input}
-                  value={newAdminDisplayName}
-                  onChange={(e) => setNewAdminDisplayName(e.target.value)}
-                  placeholder="Coordinator name"
-                  disabled={isUpdatingAdmins}
-                />
-              </div>
-              <div className={styles.fieldGroup}>
-                <label htmlFor="new-admin-yvuserid" className={styles.fieldLabel}>
-                  Verified Yet Vast User ID (optional)
-                </label>
-                <input
-                  id="new-admin-yvuserid"
-                  type="text"
-                  className={styles.input}
-                  value={newAdminYvUserId}
-                  onChange={(e) => setNewAdminYvUserId(e.target.value)}
-                  placeholder="Leave blank for email invite"
-                  disabled={isUpdatingAdmins}
-                />
-              </div>
-              <div className={styles.fieldGroup} style={{ justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={isUpdatingAdmins || !newAdminEmail.trim()}
-                  onClick={() => void handleAddEmbeddedAdmin()}
-                >
-                  <Plus size={15} />
-                  Add UnitAdmin
-                </button>
-              </div>
-            </div>
-          </section>
+          <UnitStatusPanel
+            status={unit.status}
+            isBusy={task !== null}
+            onChange={(status) =>
+              void manage("status", {
+                method: "PATCH",
+                body: { status },
+                success: `Unit status updated to ${status}.`,
+                failure: `Failed to transition status to ${status}.`,
+              })
+            }
+          />
+          <UnitAdminsPanel
+            unit={unit}
+            isBusy={task !== null}
+            onSave={(request) => manage("admins", request)}
+          />
         </>
       )}
     </div>
   );
+}
+
+interface StatusRequest extends Omit<UnitAdminRequest, "body"> {
+  body: { status: UnitStatus };
 }

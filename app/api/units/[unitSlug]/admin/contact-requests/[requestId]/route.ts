@@ -10,11 +10,7 @@ export const PATCH = unitAdminRoute<{ unitSlug: string; requestId: string }>(
     if (decision !== "SHARE" && decision !== "DECLINE") {
       throw new HttpError(400, 'Decision must be "SHARE" or "DECLINE".');
     }
-    await allianceService.answerContactRequest(
-      unit,
-      decodeURIComponent(params.requestId),
-      decision
-    );
+    await allianceService.answerContactRequest(unit, params.requestId, decision);
     return json({ success: true });
   }
 );

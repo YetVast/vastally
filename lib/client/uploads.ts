@@ -3,6 +3,8 @@ import {
   checkUpload,
   checkUploadContent,
   formatUploadFileSize,
+  isImageUpload,
+  normalizeUploadMimeType,
   SIGNATURE_BYTES,
   type UploadPurpose,
 } from "@/lib/seeker/file-validation";
@@ -12,10 +14,13 @@ const MAX_SENT_BYTES = 4 * 1024 * 1024;
 /** Photos above this size are made smaller first. */
 const LARGE_PHOTO_BYTES = 3 * 1024 * 1024;
 const LARGE_PHOTO_SIDE = 2560;
+/** Both pictures of a unit travel in one request, as text that is a third longer. */
+const MAX_UNIT_PICTURE_BYTES = 1.5 * 1024 * 1024;
+const UNIT_PICTURE_SIDE = 1600;
 
-async function shrinkPhoto(file: File): Promise<File> {
+async function shrinkPhoto(file: File, longestSide: number): Promise<File> {
   const picture = await createImageBitmap(file);
-  const scale = Math.min(1, LARGE_PHOTO_SIDE / Math.max(picture.width, picture.height));
+  const scale = Math.min(1, longestSide / Math.max(picture.width, picture.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(picture.width * scale);
   canvas.height = Math.round(picture.height * scale);
@@ -43,7 +48,7 @@ export async function prepareUpload(file: File, purpose: UploadPurpose): Promise
   if (problem) throw new Error(problem);
 
   const isLargePhoto = check.kind === "image" && file.size > LARGE_PHOTO_BYTES;
-  const prepared = isLargePhoto ? await shrinkPhoto(file).catch(() => file) : file;
+  const prepared = isLargePhoto ? await shrinkPhoto(file, LARGE_PHOTO_SIDE).catch(() => file) : file;
   if (prepared.size > MAX_SENT_BYTES) {
     throw new Error(
       `File "${check.fileName}" (${formatUploadFileSize(prepared.size)}) is too large to send. ${
@@ -52,6 +57,34 @@ export async function prepareUpload(file: File, purpose: UploadPurpose): Promise
     );
   }
   return prepared;
+}
+
+/** Reads a picture for a unit's "Add Profile" page, and makes a large one small enough to send. */
+export async function readUnitPicture(
+  file: File
+): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
+  if (!isImageUpload(file.type)) {
+    throw new Error("Please upload a JPEG, PNG, or WebP image file.");
+  }
+  if (file.size > 5 * 1024 * 1024) throw new Error("Selection image must be 5 MB or smaller.");
+  const picture =
+    file.size > MAX_UNIT_PICTURE_BYTES
+      ? await shrinkPhoto(file, UNIT_PICTURE_SIDE).catch(() => file)
+      : file;
+  if (picture.size > MAX_UNIT_PICTURE_BYTES) {
+    throw new Error("This picture is too large to send. Please choose a smaller one.");
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Unable to read selected image file."));
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(picture);
+  });
+  return {
+    dataUrl,
+    base64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+    mimeType: normalizeUploadMimeType(picture.type),
+  };
 }
 
 /** Sends a biodata document. A scanned PDF is sent again with its text, once the server asks. */

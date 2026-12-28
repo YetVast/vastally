@@ -7,6 +7,9 @@
 
 ---
 
+> Sections 1 to 3 describe the profiles of the first version (`profiles`), which the public feed still
+> shows. New profiles are candidates (`seekers`), described from section 4 on.
+
 ## 1. Bio-Data Profile Model
 
 The VastAlliance profile is designed to store personal bio-data for matchmaking. Only **Name** is mandatory. All other fields are stored as flexible, user-defined text key-value details.
@@ -97,7 +100,7 @@ Example: `YAGN2026nov162217abc`
 Three distinct identifiers are preserved and never conflated:
 1. **`yvUserId`**: Canonical Yet Vast Auth identity.
 2. **`seekerId` (`vmv_seekers`)**: Unit-scoped Seeker account registration (`<normalizedYvUserId>_<unitId>_<YYYYmmmDDHHmmss>` when active/linked, or `pending_<emailHash12>_<unitId>_<YYYYmmmDDHHmmss>` while `PENDING_IDENTITY`).
-3. **`seekerUniqueId` (`seekers`)**: Candidate biodata profile ID (`NAME7YYYYmmmDDHHMMA/P`), persisted in `units/{unitId}/seekers` (or root `seekers` for legacy `vastalliance`) alongside `seeker_name_index`.
+3. **`seekerUniqueId` (`seekers`)**: Candidate biodata profile ID, persisted in `units/{unitId}/seekers` (or root `seekers` for legacy `vastalliance`). New IDs are random (`VM` and 12 characters), so they say nothing about the person. Older IDs that contain a name and birth time keep working.
 
 ### Candidate Record Unit Ownership & Idempotency Fields (`types/seeker.ts`)
 - `unitId?: string`: Authoritative VMV unit ID assigned server-side on creation and verified on retrieval/edit (`404` on mismatch).
@@ -136,7 +139,7 @@ Three distinct identifiers are preserved and never conflated:
 
 ### Private User-Owned Profiles (`PRIVATE_PROFILE_BY_USER`, Added 2026-12-23)
 - Stored in the existing `seekers` collection with `creationSource: "PRIVATE_PROFILE_BY_USER"`, `visibility: "PRIVATE"`, `ownerUserId: <verified yvUserId>`, reusing the existing ID generator and biodata editor/upload storage pipeline.
-- Bypasses the public `seeker_name_index` (`skipGlobalNameIndex: true`) so private profiles never collide with or reveal public candidate names.
+- Duplicate checks (same name and same date of birth) never compare private profiles with others, so they neither collide with nor reveal other candidates.
 - Excluded from `My Profile`, `primaryProfileId` eligibility, public matching lists, other users' views, and UnitAdmin/VMVAdmin queries.
 - Paired with a single `alliances` record carrying `recordKind: "PRIVATE_PROFILE"`, `senderId: authorYvUserId`, `senderProfileId: profileId`, `receiverId: ""`, `receiverProfileId: ""`, `participantUserIds: [authorYvUserId]`, `participantProfileIds: [profileId]`, and `sharedEvents: []` — no fake receiver account or relationship is created.
 - Author-private comments live in that record's `privateEntries` with full create/read/edit/delete support strictly scoped to `authorId === ctx.userId` and preserved across profile edits.

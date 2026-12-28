@@ -2,49 +2,8 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // VastAlliance Security Policy
-    // Client-side direct reads and writes to Firestore are forbidden across all collections,
-    // including `seekers` and `seeker_name_index`.
-    // All profile, seeker, configuration, and moderation reads/writes are executed strictly
-    // via Firebase Admin SDK on the trusted Next.js server authority.
-    match /vmv_units/{unitId} {
-      // Single-collection VMV central control plane.
-      // All reads/writes execute exclusively server-side via Firebase Admin SDK.
-      allow read, write: if false;
-    }
-
-    match /vmv_seekers/{seekerId} {
-      // Single-collection VMV Seeker registrations (self-registered & UnitAdmin-created).
-      // All reads/writes execute exclusively server-side via Firebase Admin SDK.
-      allow read, write: if false;
-    }
-
-    match /seekers/{seekerId} {
-      allow read, write: if false;
-    }
-
-    match /seeker_name_index/{nameKey} {
-      allow read, write: if false;
-    }
-
-    match /alliances/{allianceId} {
-      // Per-pair candidate-profile Alliance records (shared system events + author-private entries).
-      // Strictly server-side Firebase Admin SDK only; direct client reads/writes forbidden.
-      allow read, write: if false;
-    }
-
-    match /profileShareTokens/{tokenHash} {
-      // Hashed public-note share capability tokens (legacy default unit).
-      // Strictly server-side Firebase Admin SDK only; direct client reads/writes forbidden.
-      allow read, write: if false;
-    }
-
-    match /units/{unitId}/{document=**} {
-      // Strictly isolated per-unit data-plane subcollections (including units/{unitId}/seekers,
-      // units/{unitId}/seeker_name_index, and units/{unitId}/alliances). Server-side Admin SDK only.
-      allow read, write: if false;
-    }
-
+    // Nobody reads or writes the database directly. Every request goes through the VMV server,
+    // which uses the Firebase Admin SDK and checks who is asking.
     match /{document=**} {
       allow read, write: if false;
     }

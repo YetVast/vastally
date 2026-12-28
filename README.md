@@ -1,76 +1,62 @@
-# VMV – Vast Matches Verse (Vivaha Maha Vedhika)
+# VMV – Vast Matches Verse (Vivaha Maha Vedika)
 
-**Platform:** VMV – Vast Matches Verse (`Vivaha Maha Vedhika`)  
-**Parent Umbrella:** Yet Vast Solutions (YVS)  
-**Milestone:** V0 Foundation  
+A matrimony platform of Yet Vast Solutions. Several bureaus ("units") share one app. Families add
+biodata profiles, look for matches, ask for contact details and share profiles through links.
+Bureau admins check profiles and members. The live site is https://vmv.yetvast.com.
 
-VMV – Vast Matches Verse (Vivaha Maha Vedhika) is a multi-unit matrimonial coordination and personal bio-data profile management platform under Yet Vast Solutions, supporting independent community units (such as VastAlly and VastAlliance), flexible structured bio-data collection, central Yet Vast Auth sign-in, profile ownership enforcement, and administrative moderation.
+## Start it on your computer
 
----
-
-## Shared Ecosystem Dependencies
-
-Consumes official Yet Vast Solutions shared packages published from `yetvast/yetvast-auth` via the private GitHub Packages registry (`https://npm.pkg.github.com`):
-- `@yetvast/auth@^0.3.1`: Central authentication contracts, origin-based identity discovery (`createYetVastAuthClient`), OAuth PKCE client, server JWKS verification, and central GitHub storage grant brokerage (`createGitHubStorageConnectIntent`, `getGitHubStorageStatus`, `brokerGitHubStorageToken`, `revokeGitHubStorageGrant`).
-- `@yetvast/github-storage@^0.1.0`: Shared server-only GitHub repository discovery, provisioning, file/tree CRUD, binary asset handling, rate-limit backoff, SHA conflict retry, and batch rollback adapter (`createYetVastCredentialProvider`), maintained in `yetvast-auth/packages/github-storage`.
-
-Package downloads are authorized via `${NODE_AUTH_TOKEN}` specified in `.npmrc` according to `YVS-STD-2026-PKG-001`.
-
----
-
-## Quality Verification Commands
-
-All four engineering quality gates are verified and pass:
+You need Node.js 22.13 or newer and a GitHub token (classic, with `read:packages`) for the private
+`@yetvast/auth` and `@yetvast/auth-ui` packages. Set the token as `NODE_AUTH_TOKEN`.
 
 ```bash
-# 1. Automated Test Suite (Vitest)
-npm test
+npm install
+npm run dev
+```
 
-# 2. Static Typecheck (TypeScript 5)
+Copy [`.env.example`](.env.example) to `.env.local` and fill in what you need. It explains every
+setting. Without Firebase settings the app keeps its data in `data/test-db/vastally-test.json`,
+which git ignores. A production build never does that: it answers "temporarily unavailable" until
+the `VMV_FIREBASE_*` settings are there.
+
+## Check a change
+
+```bash
 npm run typecheck
-
-# 3. Linter & Static Analysis (Next.js ESLint)
 npm run lint
-
-# 4. Production Next.js Build
+npm test
 npm run build
 ```
 
----
+The tests keep their data in memory and in temporary files. They never touch your local data, the
+live database or the internet.
 
-## Isolated Test Database & Module `/test` Workflow
+## Sample data
 
-VastAlliance supports an isolated local/CI test database without touching production Cloud Firestore:
+```bash
+npm run db:test:setup                    # create the local file and add samples
+npm run db:test:seed -- --module=seekers # only one kind: profiles, seekers or settings
+npm run db:test:cleanup                  # remove the samples and keep everything else
+npm run seed:vmv-test-data:dry-run       # show what 100 sample candidates in "vmv1test" would be
+```
 
-- **Configuration template:** Copy [`.env.test.example`](.env.test.example) to `.env.test` (or `.env.local`) for local development/CI. By default in development and CLI test workflows, persistence uses `data/test-db/vastally-test.json` (`VASTALLY_DB_MODE="local-test-db"`), or the Firebase Local Emulator Suite when `FIRESTORE_EMULATOR_HOST` is set.
-- **Initialize and seed all modules:**
-  ```bash
-  npm run db:test:setup
-  ```
-- **Individual database commands:**
-  - `npm run db:test:init` — initialize the isolated test database if missing.
-  - `npm run db:test:seed` — idempotently seed fixtures for all modules (or pass `-- --module=profiles|seekers|submissions|seeker-submissions|settings`).
-  - `npm run db:test:cleanup` — remove only seeded fixture records while preserving custom/unrelated records.
-- **Admin `/test` UI workflows (dev/test environments only):**
-  - Dashboard & unit config modules (`profiles`, `seekers`, `submissions`, `seeker-submissions`, `settings`): `/unitadmin/test?module=<module>` (linked from `/unitadmin`).
-  - Both routes and `/api/admin/test-data` enforce admin RBAC, CSRF protections, environment checks, and fail closed if `NODE_ENV=production` or production database credentials are detected.
+Admins can do the same at `/unitadmin/test`, which does not exist in production. All of these
+refuse to run against anything that looks like the live database.
 
----
+## Where things are
 
-## Documentation Index
+| Folder | What is in it |
+| --- | --- |
+| `app/` | Addresses: pages and `app/api` routes. Both stay thin. |
+| `components/` | What people see, by area |
+| `services/` | What the app does: matches, sharing, imports, members, units |
+| `lib/` | Building blocks: access checks, database, reading documents, storage |
+| `types/` | Shapes of the stored records and of the answers of the server |
+| `scripts/` | Command line tools for sample data and one data migration |
+| `tests/` | Automated tests |
 
-- [Architecture Overview](docs/architecture/ARCHITECTURE.md)
-- [YVS GitHub Integration Architecture Audit](docs/architecture/integrations/YVS_GITHUB_INTEGRATION_ARCHITECTURE_AUDIT.md)
-- [Yet Vast Auth Integration Specification](docs/auth/YETVAST_AUTH_INTEGRATION.md)
-- [Profile Data Model & ID Generation](docs/data/PROFILE_DATA_MODEL.md)
-- [Biodata Parser Accuracy Report](docs/data/VASTALLY_BIODATA_PARSER_ACCURACY_REPORT.md)
-- [Authorization & Security Controls](docs/security/AUTHORIZATION_AND_SECURITY.md)
-- [Implementation Status Tracker](docs/implementation/IMPLEMENTATION_STATUS.md)
-- [Architecture Decision Records (ADRs)](docs/decisions/ARCHITECTURE_DECISIONS.md)
-- [V0 Implementation Record](docs/implementation/2026-11-16-vastalliance-v0-foundation.md)
-- [GitHub Storage Centralization & Migration](docs/implementation/2026-11-29-yvs-github-storage-centralization-and-vastalliance-migration.md)
-- [Post-Implementation Technical Audits](docs/implementation/audits/VASTALLY_POST_IMPLEMENTATION_AUDIT.md)
-- [Seeker Implementation Audit](docs/implementation/audits/VASTALLY_SEEKER_IMPLEMENTATION_AUDIT.md)
-- [Document Extraction Plan & Implementation](docs/implementation/document-extraction/VASTALLY_DOCUMENT_EXTRACTION_IMPLEMENTATION.md)
-- [Final Biodata Editor Implementation](docs/implementation/biodata-editor/VASTALLY_FINAL_BIODATA_EDITOR_IMPLEMENTATION.md)
-- [Biodata Review UX Improvement](docs/implementation/ux/VASTALLY_BIODATA_REVIEW_UX_IMPROVEMENT.md)
+Read next: [Architecture](docs/architecture/ARCHITECTURE.md),
+[Security](docs/security/AUTHORIZATION_AND_SECURITY.md),
+[Data model](docs/data/PROFILE_DATA_MODEL.md) and
+[Sign-in](docs/auth/YETVAST_AUTH_INTEGRATION.md). `docs/implementation`, `docs/decisions` and
+`docs/audit` describe the state of the app on the date they were written.

@@ -6,12 +6,11 @@ import { vmvSeekerService } from "@/services/vmv-seeker.service";
 export const PATCH = unitAdminRoute<{ unitSlug: string; seekerId: string }>(
   async ({ request, params, ctx, unit }) => {
     const { action, reason } = await readJson(request);
-    const seekerId = decodeURIComponent(params.seekerId);
     return json({
       seeker: await vmvSeekerService.updateSeekerStatusByUnitAdmin(
         ctx,
         unit,
-        seekerId,
+        params.seekerId,
         action,
         reason
       ),

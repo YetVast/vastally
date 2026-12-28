@@ -26,6 +26,7 @@ import {
   type UnitImageChange,
 } from "@/lib/vmv/unit-input";
 import { requireUnitById, toPublicUnitSummary } from "@/lib/vmv/unit-resolver";
+import { NEXT_UNIT_STATUSES } from "@/lib/vmv/unit-status";
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type {
   AddUnitAdminInput,
@@ -62,14 +63,6 @@ interface UnitImageChanges {
 const KEEP_IMAGES: UnitImageChanges = { bride: { action: "KEEP" }, groom: { action: "KEEP" } };
 
 /** Which status a VMVAdmin may give a unit next. Setting up its storage is a separate matter. */
-export const ALLOWED_UNIT_STATUS_TRANSITIONS: Record<UnitStatus, UnitStatus[]> = {
-  PENDING_SETUP: ["ACTIVE", "REJECTED", "SUSPENDED", "ARCHIVED"],
-  ACTIVE: ["SUSPENDED", "ARCHIVED"],
-  SUSPENDED: ["ACTIVE", "ARCHIVED"],
-  REJECTED: ["PENDING_SETUP", "ARCHIVED"],
-  ARCHIVED: [],
-};
-
 /** Everything a UnitAdmin may change about their own unit. */
 const UNIT_ADMIN_FIELDS = [
   "name",
@@ -447,7 +440,7 @@ export class VmvPlatformService {
     targetStatus: unknown
   ): Promise<UnitRecord> {
     assertVmvAdmin(actor);
-    if (typeof targetStatus !== "string" || !Object.hasOwn(ALLOWED_UNIT_STATUS_TRANSITIONS, targetStatus)) {
+    if (typeof targetStatus !== "string" || !Object.hasOwn(NEXT_UNIT_STATUSES, targetStatus)) {
       throw new HttpError(
         400,
         "Invalid target unit status. Must be PENDING_SETUP, ACTIVE, SUSPENDED, REJECTED, or ARCHIVED."
@@ -457,7 +450,7 @@ export class VmvPlatformService {
     const stamp = stampFor(actor);
     return this.change(unitId, stamp, (current) => {
       if (current.status === status) return {};
-      if (!ALLOWED_UNIT_STATUS_TRANSITIONS[current.status].includes(status)) {
+      if (!NEXT_UNIT_STATUSES[current.status].includes(status)) {
         throw new HttpError(
           409,
           `Cannot transition unit status from "${current.status}" to "${status}".`
