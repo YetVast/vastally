@@ -74,12 +74,8 @@ export interface AnonymousNoteDeviceMetadata {
   platform: string;
   referrerDomain: string;
 
-  // Network information (server-observed only via trusted proxy configuration)
+  /** Seen by the server, and kept without its last part. */
   observedIpAddress: string;
-  ipSource: "TRUSTED_PROXY" | "DIRECT_CONNECTION" | "UNAVAILABLE";
-
-  /** Explicit flag indicating device/browser fields are self-reported and unverified */
-  reportedByBrowser: true;
 }
 
 /**

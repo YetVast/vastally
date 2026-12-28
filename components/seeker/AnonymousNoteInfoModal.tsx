@@ -64,7 +64,7 @@ const SECTIONS: Array<{
     title: "Network Information",
     isServerObserved: true,
     Icon: Shield,
-    fields: [["observedIpAddress", "Observed Connection IP"]],
+    fields: [["observedIpAddress", "Part of the Connection IP"]],
   },
 ];
 
@@ -127,9 +127,9 @@ export function AnonymousNoteInfoModal({
         </div>
 
         <p className={styles.disclaimer}>
-          Server-observed fields (timestamp and observed connection IP) are recorded by the server.
-          Device and browser details are reported by the submitting browser and are not independently
-          verified. Hardware identifiers (MAC, IMEI, serial numbers, UUIDs) are never collected.
+          The server records the time and part of the connection IP. Device and browser details are
+          reported by the visitor&apos;s browser and are not verified. Hardware identifiers (MAC,
+          IMEI, serial numbers, UUIDs) are never collected.
         </p>
 
         <div className={styles.sectionsStack}>
@@ -167,7 +167,8 @@ export function AnonymousNoteInfoModal({
                       </span>
                       {field === "observedIpAddress" && (
                         <span className={styles.detailHint}>
-                          Observed connection IP at submission time, not a verified device identity.
+                          Where the note came from, without the last part. This is not a verified
+                          device identity.
                         </span>
                       )}
                     </dd>

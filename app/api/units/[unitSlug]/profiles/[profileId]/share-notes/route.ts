@@ -1,8 +1,7 @@
 import { json } from "@/lib/api/responses";
 import { publicRoute, readMemberJson, text } from "@/lib/api/route";
 import { assertSameOriginMutation } from "@/lib/auth/csrf";
-import { extractObservedClientIp } from "@/lib/seeker/network-ip";
-import { deriveEphemeralIpBucketKey } from "@/lib/seeker/share-token";
+import { getClientIp } from "@/lib/utils/client-ip";
 import { requireUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { profileShareService } from "@/services/profile-share.service";
 import type { AnonymousNoteClientMetadata } from "@/types/profile-share";
@@ -13,7 +12,6 @@ export const POST = publicRoute<{ unitSlug: string; profileId: string }>(
     assertSameOriginMutation(request);
     const unit = await requireUnitBySlug(params.unitSlug);
     const body = await readMemberJson(request);
-    const observedIp = extractObservedClientIp(request.headers);
 
     return json(
       await profileShareService.submitAnonymousNote({
@@ -22,9 +20,7 @@ export const POST = publicRoute<{ unitSlug: string; profileId: string }>(
         rawToken: text(body.shareToken) ?? "",
         rawMessage: text(body.message) ?? "",
         honeypot: body.honeypot,
-        ipBucketKey: deriveEphemeralIpBucketKey(request.headers),
-        observedIpAddress: observedIp.ipAddress,
-        ipSource: observedIp.source,
+        visitorIp: getClientIp(request.headers),
         userAgentHeader: request.headers.get("user-agent"),
         refererHeader: request.headers.get("referer"),
         clientMetadata:

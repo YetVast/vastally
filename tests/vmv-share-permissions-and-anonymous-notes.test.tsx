@@ -28,7 +28,8 @@ import {
 } from "@/lib/seeker/device-metadata";
 import { formatFullBirthDate } from "@/lib/seeker/match-filters";
 import { MATCH_TABS } from "@/lib/seeker/match-tabs";
-import { extractObservedClientIp } from "@/lib/seeker/network-ip";
+import { getClientIp, maskIp } from "@/lib/utils/client-ip";
+import { resetRequestLimitsForTesting } from "@/lib/utils/rate-limit";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
@@ -43,9 +44,7 @@ import {
   toPortableSharePreferences,
 } from "@/lib/seeker/share-items";
 import {
-  ANON_NOTE_IP_TOKEN_MAX,
   hashShareToken,
-  resetAnonymousNoteRateLimitsForTesting,
 } from "@/lib/seeker/share-token";
 import {
   buildSyntheticBiodata,
@@ -153,14 +152,14 @@ const note = (profileId: string, rawToken: string, rawMessage: string, more: obj
     profileId,
     rawToken,
     rawMessage,
-    ipBucketKey: "visitor",
+    visitorIp: "203.0.113.42",
     ...more,
   });
 
 describe("Sharing a profile", () => {
   beforeEach(async () => {
     resetAllStoresForTesting();
-    resetAnonymousNoteRateLimitsForTesting();
+    resetRequestLimitsForTesting();
     for (const name of ["TRUST_PROXY_HEADERS", "TRUSTED_PROXY_HOPS", "APP_ORIGIN"]) {
       vi.stubEnv(name, "");
     }
@@ -270,16 +269,19 @@ describe("Sharing a profile", () => {
 
   it("believes a visitor's address only from a trusted proxy", () => {
     const headers = new Headers({ "x-forwarded-for": "198.51.100.77, 203.0.113.42" });
-    expect(extractObservedClientIp(headers)).toEqual({
-      ipAddress: NOT_AVAILABLE_LABEL,
-      source: "UNAVAILABLE",
-    });
+    expect(getClientIp(headers)).toBeNull();
     vi.stubEnv("TRUST_PROXY_HEADERS", "x-forwarded-for");
     vi.stubEnv("TRUSTED_PROXY_HOPS", "1");
-    expect(extractObservedClientIp(headers)).toEqual({
-      ipAddress: "203.0.113.42",
-      source: "TRUSTED_PROXY",
-    });
+    expect(getClientIp(headers)).toBe("203.0.113.42");
+    vi.stubEnv("TRUSTED_PROXY_HOPS", "2");
+    expect(getClientIp(headers)).toBe("198.51.100.77");
+    expect(getClientIp(new Headers({ "x-forwarded-for": "no address" }))).toBeNull();
+    expect(getClientIp(new Headers({ "x-forwarded-for": "[2001:db8::7]" }))).toBe("2001:db8::7");
+
+    // What is kept does not lead to one household.
+    expect(["203.0.113.42", "2001:db8:85a3:8d3::7344", "2001:db8::7", "::1", "Not Available"].map(maskIp)).toEqual(
+      ["203.0.113.x", "2001:db8:85a3:x", "2001:db8:x", "x", "Not Available"]
+    );
   });
 
   it("lets a visitor without an account leave a note that only the sharer reads", async () => {
@@ -355,8 +357,7 @@ describe("Sharing a profile", () => {
         colorSchemePreference: "Dark",
         languages: "en-IN, en-US",
         platform: "Android",
-        observedIpAddress: "203.0.113.42",
-        ipSource: "TRUSTED_PROXY",
+        observedIpAddress: "203.0.113.x",
       },
     });
     const info = renderToStaticMarkup(
@@ -374,11 +375,12 @@ describe("Sharing a profile", () => {
       "Network Information",
       "Server-observed",
       "Browser-reported",
-      "203.0.113.42",
+      "203.0.113.x",
       "not a verified device identity",
     ]) {
       expect(info).toContain(text);
     }
+    expect(info).not.toContain("203.0.113.42");
     expect(info).not.toContain("198.51.100.99");
     const panel = renderToStaticMarkup(
       React.createElement(AllianceActivityPanel, {
@@ -411,7 +413,7 @@ describe("Sharing a profile", () => {
       note(profileId, shareToken, "Buy crypto", { honeypot: "http://spam.example" })
     ).rejects.toThrow(/unable to submit/i);
     await expect(note(profileId, shareToken, "a".repeat(1001))).rejects.toThrow(/1000 characters/i);
-    for (let sent = 0; sent < ANON_NOTE_IP_TOKEN_MAX; sent++) {
+    for (let sent = 0; sent < 5; sent++) {
       expect((await note(profileId, shareToken, `Note ${sent}`)).ok).toBe(true);
     }
     await expect(note(profileId, shareToken, "One too many")).rejects.toThrow(/too many notes/i);
@@ -423,7 +425,6 @@ describe("Sharing a profile", () => {
       "sub.example.com"
     );
     const unknown = buildSanitizedDeviceMetadata({ submittedAt: "2026-12-25T10:00:00.000Z" });
-    expect(unknown.ipSource).toBe("UNAVAILABLE");
     for (const field of ["deviceModel", "deviceName", "orientation", "languages", "observedIpAddress"]) {
       expect(unknown[field as keyof typeof unknown]).toBe(NOT_AVAILABLE_LABEL);
     }

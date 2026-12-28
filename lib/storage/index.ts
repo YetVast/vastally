@@ -2,6 +2,7 @@ import path from "path";
 import type { UnitDataScope } from "@/lib/db";
 import { hasVmvStorageBucket } from "@/lib/db/firebase-registry";
 import { HttpError } from "@/lib/errors";
+import { resolveConfiguredTestDbPath } from "@/lib/test-data/environment";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import { FirebasePrivateDocumentStorage } from "./firebase-storage";
 import { LocalPrivateDocumentStorage } from "./local-storage";
@@ -27,8 +28,10 @@ export function getDocumentStorage(unit: UnitDataScope): IDocumentStorage {
       "DOCUMENT_STORAGE_UNAVAILABLE"
     );
   }
+  // Beside the folder of the local test database, because the two belong together.
+  const databaseFolder = path.dirname(resolveConfiguredTestDbPath());
   return new LocalPrivateDocumentStorage(
-    path.join(process.cwd(), "data", "private-documents", folder)
+    path.join(path.dirname(databaseFolder), "private-documents", folder)
   );
 }
 

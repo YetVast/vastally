@@ -21,6 +21,8 @@ interface NoteFormProps {
   keepsNotice?: boolean;
   testId: string;
   testIdPrefix: "private-note" | "anonymous-note";
+  /** Shown under the field. */
+  hint?: string;
   children?: ReactNode;
 }
 
@@ -32,6 +34,7 @@ function NoteForm({
   keepsNotice = false,
   testId,
   testIdPrefix,
+  hint,
   children,
 }: NoteFormProps) {
   const { notify } = useNotification();
@@ -106,6 +109,7 @@ function NoteForm({
           <span>Send</span>
         </button>
       </form>
+      {hint && <p className={styles.composerHint}>{hint}</p>}
     </div>
   );
 }
@@ -197,6 +201,7 @@ export function AnonymousNoteComposer({
       keepsNotice
       testId="anonymous-note-composer-footer"
       testIdPrefix="anonymous-note"
+      hint="Only the person who shared this profile sees your note, together with the time and the kind of device, browser and connection you use."
     >
       {/* People do not see this field; programs that fill in every field give themselves away. */}
       <input

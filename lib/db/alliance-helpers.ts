@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { maskIp } from "@/lib/utils/client-ip";
 import type {
   AllianceParticipantState,
   AllianceRecord,
@@ -86,6 +87,14 @@ function projectSharedEvents(record: AllianceRecord): AllianceTimelineEntry[] {
   return record.sharedEvents.filter((entry) => entry.visibility === "SHARED").sort(oldestFirst);
 }
 
+/** Older notes were stored with the whole internet address of the visitor who wrote them. */
+function maskVisitor(entry: AllianceTimelineEntry): AllianceTimelineEntry {
+  const { deviceMetadata } = entry;
+  if (!deviceMetadata?.observedIpAddress) return entry;
+  const observedIpAddress = maskIp(deviceMetadata.observedIpAddress);
+  return { ...entry, deviceMetadata: { ...deviceMetadata, observedIpAddress } };
+}
+
 /** Only the entries the viewer wrote; never somebody else's private notes. */
 export function projectPrivateEntriesForAuthor(
   record: Pick<AllianceRecord, "privateEntries">,
@@ -93,6 +102,7 @@ export function projectPrivateEntriesForAuthor(
 ): AllianceTimelineEntry[] {
   return record.privateEntries
     .filter((entry) => entry.visibility === "PRIVATE" && entry.authorId === viewerUserId)
+    .map(maskVisitor)
     .sort(oldestFirst);
 }
 

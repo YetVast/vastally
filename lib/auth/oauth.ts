@@ -87,6 +87,12 @@ export function resolveAppOrigin(requestOrigin?: string, appOrigin?: string): st
   return origin;
 }
 
+/** Without a limit, a sign-in service that hangs would leave everybody waiting for minutes. */
+const AUTH_TIMEOUT_MS = 15_000;
+
+const fetchWithTimeout: typeof fetch = (input, init) =>
+  fetch(input, { signal: AbortSignal.timeout(AUTH_TIMEOUT_MS), ...init });
+
 function createClient(
   options: VmvOAuthFlowOptions,
   credentials: { appOrigin?: string; clientSecret?: string }
@@ -95,7 +101,7 @@ function createClient(
     authServerOrigin: getAuthServerOrigin(options.authServerOrigin),
     ...credentials,
     ...(options.customJwksUrl ? { jwksUrl: options.customJwksUrl } : {}),
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    fetchImpl: options.fetchImpl ?? fetchWithTimeout,
   });
 }
 

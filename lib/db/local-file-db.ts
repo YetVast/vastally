@@ -60,12 +60,9 @@ function upgradeVersionOne(file: VersionOneFile): DocumentCollections {
   return collections;
 }
 
-function readCollections(raw: string): DocumentCollections {
-  const file = JSON.parse(raw) as Partial<DatabaseFile> | VersionOneFile | null;
-  if (file?.databaseKind === DATABASE_KIND) {
-    if (file.schemaVersion === 1) return upgradeVersionOne(file as VersionOneFile);
-    if (file.schemaVersion === 2) return (file as DatabaseFile).collections;
-  }
+function readDatabaseFile(raw: string): DatabaseFile | VersionOneFile {
+  const file = JSON.parse(raw) as DatabaseFile | VersionOneFile | null;
+  if (file?.databaseKind === DATABASE_KIND && [1, 2].includes(file.schemaVersion)) return file;
   throw new TestDataEnvironmentError(
     `Refusing to operate on database file: missing ${DATABASE_KIND} header.`,
     500
@@ -121,7 +118,11 @@ export class LocalFileDocumentDatabase implements DocumentDatabase {
 
   private async load(): Promise<DocumentCollections | null> {
     try {
-      return readCollections(await fs.readFile(this.filePath, "utf-8"));
+      const file = readDatabaseFile(await fs.readFile(this.filePath, "utf-8"));
+      if (file.schemaVersion === 2) return file.collections;
+      // The new format leaves out records that nothing reads any more, so the old file is kept.
+      await fs.copyFile(this.filePath, `${this.filePath}.version-1.json`);
+      return upgradeVersionOne(file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

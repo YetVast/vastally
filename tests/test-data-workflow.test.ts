@@ -236,7 +236,7 @@ describe("Sample data for trying out the app", () => {
 
   it("keeps samples in a local file between runs of the command", async () => {
     vi.stubEnv("VASTALLY_DB_MODE", "local-test-db");
-    vi.stubEnv("VASTALLY_TEST_DB_PATH", path.join(folder, "test-db.json"));
+    vi.stubEnv("VASTALLY_TEST_DB_PATH", path.join(folder, "test-db", "data.json"));
     resetAllStoresForTesting();
     await stores().profiles.saveProfile(makeDirectoryProfile("MANUAL", member));
 
@@ -259,7 +259,7 @@ describe("Sample data for trying out the app", () => {
           ...process.env,
           NODE_ENV: NODE_ENV as "test",
           VASTALLY_DB_MODE: "local-test-db",
-          VASTALLY_TEST_DB_PATH: path.join(folder, file),
+          VASTALLY_TEST_DB_PATH: path.join(folder, "test-db", file),
         },
       });
     const [first] = await Promise.all([
@@ -269,6 +269,6 @@ describe("Sample data for trying out the app", () => {
     expect(first.stdout).toContain("Initialized isolated test DB");
     expect(first.stdout).toContain("created=5");
     expect((await setup("test", "cli.json")).stdout).toContain("created=0, alreadyPresent=5");
-    await expect(fs.access(path.join(folder, "never.json"))).rejects.toThrow();
+    await expect(fs.access(path.join(folder, "test-db", "never.json"))).rejects.toThrow();
   }, 60_000);
 });

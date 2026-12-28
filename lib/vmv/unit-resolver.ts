@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { getVmvControlPlaneStore } from "@/lib/db";
 import { DEFAULT_UNIT_FEATURES } from "@/lib/db/unit-record";
 import { HttpError } from "@/lib/errors";
@@ -33,6 +34,21 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
   };
 }
 
+/** Resolves a registered Unit by its immutable unitId. One page asks the database only once. */
+export const resolveUnitById = cache(async (unitId: string): Promise<UnitRecord | null> => {
+  // An id with a slash would name a different place in the database.
+  if (!unitId || unitId.includes("/") || /^\.+$/.test(unitId)) return null;
+  const found = await getVmvControlPlaneStore().getUnitById(unitId);
+  if (found) return found;
+  return unitId === DEFAULT_LEGACY_UNIT_ID ? buildDefaultLegacyUnitRecord() : null;
+});
+
+const findUnitBySlug = cache(async (slug: string): Promise<UnitRecord | null> => {
+  const found = await getVmvControlPlaneStore().getUnitBySlug(slug);
+  if (found) return found;
+  return slug === DEFAULT_LEGACY_UNIT_SLUG ? resolveUnitById(DEFAULT_LEGACY_UNIT_ID) : null;
+});
+
 /**
  * Resolves a registered Unit strictly by URL slug from the central VMV Control Plane.
  * Returns null for unknown slugs. The original `vastalliance` bureau always resolves, even before
@@ -40,21 +56,7 @@ export function buildDefaultLegacyUnitRecord(): UnitRecord {
  */
 export async function resolveUnitBySlug(unitSlug: string): Promise<UnitRecord | null> {
   const normalized = normalizeUnitSlug(unitSlug);
-  if (!normalized) return null;
-  const found = await getVmvControlPlaneStore().getUnitBySlug(normalized);
-  if (found) return found;
-  return normalized === DEFAULT_LEGACY_UNIT_SLUG ? resolveUnitById(DEFAULT_LEGACY_UNIT_ID) : null;
-}
-
-/**
- * Resolves a registered Unit by its immutable unitId.
- */
-export async function resolveUnitById(unitId: string): Promise<UnitRecord | null> {
-  // An id with a slash would name a different place in the database.
-  if (!unitId || unitId.includes("/") || /^\.+$/.test(unitId)) return null;
-  const found = await getVmvControlPlaneStore().getUnitById(unitId);
-  if (found) return found;
-  return unitId === DEFAULT_LEGACY_UNIT_ID ? buildDefaultLegacyUnitRecord() : null;
+  return normalized ? findUnitBySlug(normalized) : null;
 }
 
 export async function requireUnitBySlug(unitSlug: string): Promise<UnitRecord> {

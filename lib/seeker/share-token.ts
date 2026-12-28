@@ -5,11 +5,7 @@ import type { ProfileShareScope } from "@/types/profile-share";
 export const SHARE_TOKEN_VERSION = "ps1" as const;
 export const PUBLIC_NOTES_SCOPE: ProfileShareScope = "VIEW_PROFILE_AND_ADD_NOTES";
 
-/** Anonymous note rate limits (enforced across both ephemeral IP buckets & persistent token windows). */
-export const ANON_NOTE_IP_TOKEN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-export const ANON_NOTE_IP_TOKEN_MAX = 5;
-export const ANON_NOTE_IP_GLOBAL_WINDOW_MS = 60 * 60 * 1000; // 1 hour
-export const ANON_NOTE_IP_GLOBAL_MAX = 15;
+/** How many notes one link takes, whoever writes them. Counted in the database. */
 export const ANON_NOTE_TOKEN_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const ANON_NOTE_TOKEN_MAX = 20;
 
@@ -113,113 +109,6 @@ export function verifyShareTokenSignature(
     Buffer.from(parsed.signature),
     Buffer.from(expectedSig)
   );
-}
-
-/**
- * Derives an irreversible, non-stored HMAC key from a request IP purely for in-memory
- * rate-limit bucketing. Raw IP addresses are never logged, persisted, or exposed.
- */
-export function deriveEphemeralIpBucketKey(headers: {
-  get(name: string): string | null;
-}): string {
-  const xff = headers.get("x-forwarded-for");
-  const rawIp =
-    (xff ? xff.split(",")[0]?.trim() : "") ||
-    headers.get("x-real-ip")?.trim() ||
-    "unknown";
-  return crypto
-    .createHmac("sha256", getShareTokenSecret())
-    .update(`anon-ip-bucket\0${rawIp}`)
-    .digest("hex")
-    .slice(0, 24);
-}
-
-const ipTokenBuckets = new Map<string, number[]>();
-const ipGlobalBuckets = new Map<string, number[]>();
-
-function pruneBucket(map: Map<string, number[]>, key: string, cutoffMs: number): number[] {
-  const existing = map.get(key);
-  if (!existing) return [];
-  const kept = existing.filter((ts) => ts >= cutoffMs);
-  if (kept.length === 0) {
-    map.delete(key);
-  } else {
-    map.set(key, kept);
-  }
-  return kept;
-}
-
-export interface RateLimitCheckResult {
-  allowed: boolean;
-  retryAfterSeconds?: number;
-}
-
-/**
- * Checks and records an ephemeral per-IP and per-(IP, token) sliding-window rate limit.
- * Combined with the persisted per-token `recentSubmissionTimestamps` check inside
- * `profileShareService.submitAnonymousNote` for multi-instance serverless protection.
- */
-export function checkAndRecordAnonymousNoteIpRateLimit(params: {
-  ipBucketKey: string;
-  tokenHash: string;
-  nowMs?: number;
-}): RateLimitCheckResult {
-  const nowMs = params.nowMs ?? Date.now();
-  const tokenPairKey = `${params.ipBucketKey}:${params.tokenHash.slice(0, 16)}`;
-
-  const ipTokenHits = pruneBucket(
-    ipTokenBuckets,
-    tokenPairKey,
-    nowMs - ANON_NOTE_IP_TOKEN_WINDOW_MS
-  );
-  if (ipTokenHits.length >= ANON_NOTE_IP_TOKEN_MAX) {
-    const oldest = ipTokenHits[0]!;
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(
-        1,
-        Math.ceil((oldest + ANON_NOTE_IP_TOKEN_WINDOW_MS - nowMs) / 1000)
-      ),
-    };
-  }
-
-  const ipGlobalHits = pruneBucket(
-    ipGlobalBuckets,
-    params.ipBucketKey,
-    nowMs - ANON_NOTE_IP_GLOBAL_WINDOW_MS
-  );
-  if (ipGlobalHits.length >= ANON_NOTE_IP_GLOBAL_MAX) {
-    const oldest = ipGlobalHits[0]!;
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(
-        1,
-        Math.ceil((oldest + ANON_NOTE_IP_GLOBAL_WINDOW_MS - nowMs) / 1000)
-      ),
-    };
-  }
-
-  ipTokenHits.push(nowMs);
-  ipGlobalHits.push(nowMs);
-  ipTokenBuckets.set(tokenPairKey, ipTokenHits);
-  ipGlobalBuckets.set(params.ipBucketKey, ipGlobalHits);
-
-  // Soft bound memory growth
-  if (ipTokenBuckets.size > 5000) {
-    const firstKey = ipTokenBuckets.keys().next().value;
-    if (firstKey) ipTokenBuckets.delete(firstKey);
-  }
-  if (ipGlobalBuckets.size > 5000) {
-    const firstKey = ipGlobalBuckets.keys().next().value;
-    if (firstKey) ipGlobalBuckets.delete(firstKey);
-  }
-
-  return { allowed: true };
-}
-
-export function resetAnonymousNoteRateLimitsForTesting(): void {
-  ipTokenBuckets.clear();
-  ipGlobalBuckets.clear();
 }
 
 /**

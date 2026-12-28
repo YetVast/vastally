@@ -12,13 +12,20 @@ function getWorker(): Promise<Worker> {
   startingWorker ??= createWorker("eng", undefined, {
     // Without this, a picture that cannot be read would stop the whole server.
     errorHandler: (error: unknown) => console.error("Text recognition failed:", error),
-    // The server has its own copy of the language data. A browser downloads it once.
+    // Everything comes from the app itself. Without this a browser would run what a public
+    // server on the internet sends it, on pages that show candidates' data.
     ...(isServer
-      ? {
-          cachePath: `${process.cwd()}/lib/document-processing/ocr-data`,
-          cacheMethod: "readOnly",
-        }
-      : {}),
+      ? { cachePath: `${process.cwd()}/public/ocr`, cacheMethod: "readOnly" }
+      : {
+          workerPath: new URL("tesseract.js/dist/worker.min.js", import.meta.url).href,
+          workerBlobURL: false,
+          corePath: new URL(
+            "tesseract.js-core/tesseract-core-simd-lstm.wasm.js",
+            import.meta.url
+          ).href,
+          langPath: `${window.location.origin}/ocr`,
+          gzip: false,
+        }),
   }).catch((error: unknown) => {
     startingWorker = null;
     throw error;

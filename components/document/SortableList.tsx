@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import {
   closestCenter,
   DndContext,
@@ -147,8 +147,11 @@ export function SortableList<Item extends { id: string }>(props: SortableListPro
 
   const dragged = items.find((item) => item.id === draggedId);
   const closeMenu = () => setOpenMenuId(null);
+  const id = useId();
   return (
     <DndContext
+      // Otherwise the numbers it counts up by itself differ between the server and the browser.
+      id={id}
       sensors={sensors}
       collisionDetection={closestCenter}
       onDragStart={(event) => {

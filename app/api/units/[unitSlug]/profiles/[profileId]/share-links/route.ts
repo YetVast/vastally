@@ -1,6 +1,7 @@
 import { json } from "@/lib/api/responses";
 import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
 import { readExpiry } from "@/lib/seeker/share";
+import { limitRequests } from "@/lib/utils/rate-limit";
 import { profileShareService } from "@/services/profile-share.service";
 
 interface Params {
@@ -18,6 +19,7 @@ export const GET = unitMemberRoute<Params>(async ({ params, ctx, unit }) => {
 });
 
 export const POST = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  limitRequests("shareLink", ctx.user.yvUserId);
   const body = await readMemberJson(request);
   if (body.mode === "record_share") {
     return json(await profileShareService.recordAuthorProfileShare(ctx, unit, params.profileId));

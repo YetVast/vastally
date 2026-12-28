@@ -37,17 +37,20 @@ async function readPage(page: PDFPageProxy): Promise<string> {
 
 /**
  * Reads the text of a PDF. The browser and the server each bring the version of PDF.js that is
- * made for them. `readScan` is asked for the text of pages that hold none.
+ * made for them. `readScan` is asked for the text of pages that hold none, and needs the
+ * decoders that `BinaryDataFactory` loads for the kinds of pictures that scanners make.
  */
 export async function readPdfText(
   pdfjs: Pick<typeof import("pdfjs-dist"), "getDocument" | "VerbosityLevel">,
   data: Uint8Array,
   fileName: string,
-  readScan?: (page: PDFPageProxy) => Promise<string>
+  scans: { readScan?: (page: PDFPageProxy) => Promise<string>; BinaryDataFactory?: object } = {}
 ): Promise<PdfText> {
+  const { readScan, BinaryDataFactory } = scans;
   const loading = pdfjs.getDocument({
     data,
     useSystemFonts: true,
+    ...(BinaryDataFactory ? { BinaryDataFactory } : {}),
     verbosity: pdfjs.VerbosityLevel.ERRORS,
   });
   try {

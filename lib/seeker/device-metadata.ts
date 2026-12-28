@@ -285,8 +285,8 @@ export function parseUserAgentDetails(rawUserAgent?: string | null): ParsedUserA
 }
 
 /**
- * Server-side sanitizer combining request headers, server-observed IP (from trusted proxy
- * only), and optional non-invasive browser-reported metadata.
+ * Combines request headers, the masked address a visitor came from, and what the browser
+ * reports about itself.
  * Never records MAC addresses, IMEI, serial numbers, or hardware UUIDs.
  */
 export function buildSanitizedDeviceMetadata(params: {
@@ -294,7 +294,6 @@ export function buildSanitizedDeviceMetadata(params: {
   userAgentHeader?: string | null;
   refererHeader?: string | null;
   observedIpAddress?: string | null;
-  ipSource?: "TRUSTED_PROXY" | "DIRECT_CONNECTION" | "UNAVAILABLE";
   clientMetadata?: AnonymousNoteClientMetadata | null;
 }): AnonymousNoteDeviceMetadata {
   const ua = parseUserAgentDetails(params.userAgentHeader);
@@ -325,9 +324,6 @@ export function buildSanitizedDeviceMetadata(params: {
       ? referrerFromClient
       : extractReferrerDomain(params.refererHeader);
 
-  const normalizedIp = normalizeBoundedString(params.observedIpAddress, 64);
-  const hasIp = Boolean(normalizedIp && normalizedIp !== NOT_AVAILABLE_LABEL);
-
   return {
     submittedAt: params.submittedAt,
     deviceCategory: ua.deviceCategory,
@@ -353,9 +349,7 @@ export function buildSanitizedDeviceMetadata(params: {
     timeZone: normalizeTimeZone(client?.timeZone) ?? NOT_AVAILABLE_LABEL,
     platform: normalizeBoundedString(client?.platform, 64) ?? NOT_AVAILABLE_LABEL,
     referrerDomain,
-    observedIpAddress: hasIp ? normalizedIp! : NOT_AVAILABLE_LABEL,
-    ipSource: hasIp ? (params.ipSource ?? "TRUSTED_PROXY") : "UNAVAILABLE",
-    reportedByBrowser: true,
+    observedIpAddress: params.observedIpAddress || NOT_AVAILABLE_LABEL,
   };
 }
 

@@ -12,13 +12,14 @@ import {
 import {
   ANON_NOTE_TOKEN_MAX,
   ANON_NOTE_TOKEN_WINDOW_MS,
-  checkAndRecordAnonymousNoteIpRateLimit,
   generateSignedProfileShareToken,
   hashShareToken,
   parseShareToken,
   sanitizeAnonymousNoteMessage,
   verifyShareTokenSignature,
 } from "@/lib/seeker/share-token";
+import { maskIp } from "@/lib/utils/client-ip";
+import { limitRequests } from "@/lib/utils/rate-limit";
 import { isInUnit } from "@/services/own-profiles.service";
 import {
   describeRelationship,
@@ -490,9 +491,7 @@ export class ProfileShareService {
     rawToken: string;
     rawMessage: string;
     honeypot?: unknown;
-    ipBucketKey: string;
-    observedIpAddress?: string | null;
-    ipSource?: "TRUSTED_PROXY" | "DIRECT_CONNECTION" | "UNAVAILABLE";
+    visitorIp: string | null;
     userAgentHeader?: string | null;
     refererHeader?: string | null;
     clientMetadata?: AnonymousNoteClientMetadata | null;
@@ -531,18 +530,12 @@ export class ProfileShareService {
         "SHARE_SCOPE_READ_ONLY"
       );
     }
-    const visitorLimit = checkAndRecordAnonymousNoteIpRateLimit({
-      ipBucketKey: params.ipBucketKey,
-      tokenHash: link.tokenHash,
-      nowMs: now.getTime(),
-    });
-    if (!visitorLimit.allowed) {
-      throw new HttpError(
-        429,
-        "Too many notes submitted recently. Please try again later.",
-        "RATE_LIMITED",
-        { retryAfterSeconds: visitorLimit.retryAfterSeconds }
-      );
+    const { visitorIp } = params;
+    if (visitorIp) {
+      const tooMany = "Too many notes submitted recently. Please try again later.";
+      const onThisLink = `${visitorIp}:${link.tokenHash}`;
+      limitRequests("visitorNoteOnOneLink", onThisLink, tooMany, now.getTime());
+      limitRequests("visitorNote", visitorIp, tooMany, now.getTime());
     }
 
     const counted = await getUnitDataPlane(unit).shareTokens.updateByTokenHashAtomic({
@@ -597,8 +590,7 @@ export class ProfileShareService {
           submittedAt: nowIso,
           userAgentHeader: params.userAgentHeader,
           refererHeader: params.refererHeader,
-          observedIpAddress: params.observedIpAddress,
-          ipSource: params.ipSource,
+          observedIpAddress: visitorIp && maskIp(visitorIp),
           clientMetadata: params.clientMetadata,
         }),
         metadata: { shareId: link.shareId },

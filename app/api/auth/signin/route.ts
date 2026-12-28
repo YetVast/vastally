@@ -1,9 +1,12 @@
 import { isAuthError } from "@yetvast/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { json } from "@/lib/api/responses";
+import { errorResponse, json } from "@/lib/api/responses";
 import { initiateYetVastGoogleLogin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
 import { OAUTH_FLOW_TTL_SECONDS, signOAuthFlow } from "@/lib/auth/oauth-flow";
 import { OAUTH_COOKIE_NAME } from "@/lib/auth/session";
+import { HttpError } from "@/lib/errors";
+import { getClientIp } from "@/lib/utils/client-ip";
+import { limitRequests } from "@/lib/utils/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +16,8 @@ export async function GET(request: NextRequest) {
   const returnTo = sanitizeRelativeReturnTo(request.nextUrl.searchParams.get("returnTo"));
 
   try {
+    const visitorIp = getClientIp(request.headers);
+    if (visitorIp) limitRequests("signIn", visitorIp);
     const { authorizeUrl, state, codeVerifier, applicationId, redirectUri, appOrigin } =
       await initiateYetVastGoogleLogin({ requestOrigin });
     const response = NextResponse.redirect(authorizeUrl, 302);
@@ -34,6 +39,7 @@ export async function GET(request: NextRequest) {
     });
     return response;
   } catch (error) {
+    if (error instanceof HttpError) return errorResponse(error);
     console.error("Sign-in initiation failed:", { requestOrigin, error });
     const known = isAuthError(error) ? error : null;
     const status = known && known.httpStatus >= 400 && known.httpStatus < 600 ? known.httpStatus : 500;

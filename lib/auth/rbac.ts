@@ -1,3 +1,4 @@
+import { cache } from "react";
 import {
   getConfiguredVmvAdminUserId,
   isVmvAdminUserId,
@@ -50,10 +51,18 @@ export interface PlatformRoleResolutionResult {
  *   `YETVAST_VMV_ADMIN_USER_ID`, and `SEEKER` (`assignedUnitIds: []`) for everyone else.
  * - Links UnitAdmin invitations to the account, but only by an email the sign-in service verified.
  */
-export async function resolvePlatformRoleAndUnits(
+export function resolvePlatformRoleAndUnits(
   user: Pick<VastSessionUser, "yvUserId" | "email" | "emailVerified" | "displayName">
 ): Promise<PlatformRoleResolutionResult> {
-  const { yvUserId } = user;
+  return lookUpRoles(user.yvUserId, verifiedEmail(user), user.displayName);
+}
+
+/** The frame of a page and its content both ask, so the answer is kept while a page is made. */
+const lookUpRoles = cache(async function (
+  yvUserId: string,
+  email: ReturnType<typeof verifiedEmail>,
+  displayName: VastSessionUser["displayName"]
+): Promise<PlatformRoleResolutionResult> {
   const isVmvAdmin = isVmvAdminUserId(yvUserId);
   const leastPrivilege: PlatformRoleResolutionResult = {
     platformRole: isVmvAdmin ? "VMV_ADMIN" : "SEEKER",
@@ -70,7 +79,6 @@ export async function resolvePlatformRoleAndUnits(
 
   try {
     const store = getVmvControlPlaneStore();
-    const email = verifiedEmail(user);
     const stored = await store.listAssignmentsForUser(yvUserId, email);
     const activeAssignments: UnitAdminAssignmentRecord[] = [];
     for (const assignment of stored) {
@@ -78,7 +86,7 @@ export async function resolvePlatformRoleAndUnits(
       const own =
         assignment.yvUserId || !email
           ? assignment
-          : await store.claimUnitAdminInUnit(assignment.unitId, yvUserId, email, user.displayName);
+          : await store.claimUnitAdminInUnit(assignment.unitId, yvUserId, email, displayName);
       if (own?.status === "ACTIVE" && own.yvUserId?.trim().toLowerCase() === yvUserId.trim().toLowerCase()) {
         activeAssignments.push(own);
       }
@@ -94,7 +102,7 @@ export async function resolvePlatformRoleAndUnits(
     console.warn("Could not look up UnitAdmin roles; continuing without them:", error);
     return leastPrivilege;
   }
-}
+});
 
 type Actor = VastSessionUser | ServerAuthorizationContext | null;
 

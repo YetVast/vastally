@@ -1,9 +1,10 @@
 import { isAuthError } from "@yetvast/auth";
 import { createConnectionCentreDiagnosticsHandler } from "@yetvast/auth/server";
 import type { NextRequest } from "next/server";
-import { json } from "@/lib/api/responses";
+import { errorResponse, json } from "@/lib/api/responses";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { createVmvAuthClient } from "@/lib/auth/oauth";
+import { limitRequests } from "@/lib/utils/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ async function handleDiagnostics(request: NextRequest): Promise<Response> {
 
   const requestOrigin = request.nextUrl.origin;
   try {
+    limitRequests("connectionCheck", context.userId);
     const { authClient } = createVmvAuthClient({ requestOrigin });
     const handler = createConnectionCentreDiagnosticsHandler({
       authClient,
@@ -33,7 +35,7 @@ async function handleDiagnostics(request: NextRequest): Promise<Response> {
     });
     return await handler(request);
   } catch (error) {
-    if (!isAuthError(error)) throw error;
+    if (!isAuthError(error)) return errorResponse(error);
     const { code, safeMessage, httpStatus } = error;
     return json(
       { error: code, message: safeMessage },

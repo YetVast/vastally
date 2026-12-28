@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "@/lib/tokens/tokens.css";
 import "./globals.css";
 import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
@@ -35,6 +36,7 @@ export default async function RootLayout({
   ]);
 
   const ctx = authResolved.context;
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const assignedUnits = (
     await Promise.all((ctx?.assignedUnitIds ?? []).map((id) => resolveUnitById(id).catch(() => null)))
   )
@@ -47,7 +49,12 @@ export default async function RootLayout({
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+        <script
+          nonce={nonce}
+          // The browser hides the number from scripts, so it looks different there.
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: themeBootScript }}
+        />
       </head>
       <body
         style={{
