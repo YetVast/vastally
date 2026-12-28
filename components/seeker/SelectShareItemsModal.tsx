@@ -8,6 +8,7 @@ import {
 } from "@/lib/seeker/share-items";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedDetailItem, ShareSelectedItems } from "@/types/profile-share";
 import type { ShareProfilePreferences } from "@/types/vmv-seeker";
@@ -106,18 +107,7 @@ export function SelectShareItemsModal({
     setAlwaysAddChecked(false);
   }, [open, initialSelection, savedPreferences, profile]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onCancel]);
+  useEscapeKey(open, onCancel);
 
   if (!open || !profile || !catalog) return null;
 

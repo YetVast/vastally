@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
 import { Loader2, X } from "lucide-react";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import styles from "./ConfirmModal.module.css";
 
 interface ConfirmModalProps {
@@ -35,18 +35,9 @@ export function ConfirmModal({
   onCancel,
   testId = "confirm-modal",
 }: ConfirmModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open, busy, onCancel]);
+  useEscapeKey(open, () => {
+    if (!busy) onCancel();
+  });
 
   if (!open) return null;
 

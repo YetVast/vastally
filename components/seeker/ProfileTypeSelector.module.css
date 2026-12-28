@@ -9,15 +9,6 @@
   margin: 0 auto;
 }
 
-.heading {
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--foreground);
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

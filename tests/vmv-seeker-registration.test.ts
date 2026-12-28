@@ -22,7 +22,8 @@ import * as seekersRoute from "@/app/api/units/[unitSlug]/seekers/route";
 import UnitLayout from "@/app/[unitSlug]/layout";
 import UnitAdminDashboardPage from "@/app/unitadmin/page";
 import VmvAdminLayout from "@/app/vmv-admin/layout";
-import { RegisteredSeekersPanel } from "@/components/admin/RegisteredSeekersPanel";
+import { AdminDashboard } from "@/components/admin/AdminDashboard";
+import { MembersPanel } from "@/components/admin/MembersPanel";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import {
@@ -507,13 +508,26 @@ describe("Joining a bureau, and staying inside it", () => {
 
   it("shows the registration screens", async () => {
     const panel = renderToStaticMarkup(
-      React.createElement(RegisteredSeekersPanel, {
+      React.createElement(MembersPanel, {
         unitSlug: "hyderabad",
         unitDisplayName: "Hyderabad",
+        onWaitingCountChange: () => {},
       })
     );
-    expect(panel).toContain("Create Seeker");
-    expect(panel).toContain("Search by Seeker email or name...");
+    for (const text of ["Invite Member", "Waiting for Approval", "Search by name or email..."]) {
+      expect(panel).toContain(text);
+    }
+    const dashboard = renderToStaticMarkup(
+      React.createElement(AdminDashboard, {
+        unitId: hyd.unitId,
+        unitSlug: "hyderabad",
+        unitDisplayName: "Hyderabad",
+        initialWaiting: { members: 3, contacts: 0 },
+      })
+    );
+    expect(dashboard).toContain('data-testid="admin-section-members"');
+    expect(dashboard).toContain('aria-label="3 waiting"');
+    expect(dashboard).toContain('data-testid="admin-section-contacts"');
 
     const notice = renderToStaticMarkup(
       React.createElement(UnitSwitchNoticeCard, {

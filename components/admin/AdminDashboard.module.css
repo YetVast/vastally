@@ -147,14 +147,6 @@
 }
 
 /* First Row Search */
-.searchRow {
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 /* Borderless integrated toolbar: Filter + results count | flexible Search | Refresh / utilities */
 .toolbar {
   width: 100%;
@@ -326,13 +318,6 @@
   gap: 0.45rem;
   flex-wrap: nowrap;
   min-width: 0;
-}
-
-.toolbarRightExpanded {
-  width: 100%;
-  flex: 1 1 100%;
-  margin-left: 0;
-  flex-wrap: nowrap;
 }
 
 .resultCountPill {
@@ -802,4 +787,51 @@
     flex: 1 1 auto;
     justify-content: center;
   }
+}
+
+.sectionTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sectionTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem 0.9rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sectionTab:hover,
+.sectionTabActive {
+  color: var(--primary);
+}
+
+.sectionTabActive {
+  border-bottom-color: var(--primary);
+}
+
+.waitingCount {
+  min-width: 1.3rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+.editModalHeader {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.75rem;
 }

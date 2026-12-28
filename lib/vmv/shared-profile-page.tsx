@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { FileQuestion, ShieldAlert } from "lucide-react";
 import { SharedProfileAuthRedirect } from "@/components/seeker/SharedProfileAuthRedirect";
-import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
+import { ShareLinkProfileClient, SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { getRequestOrigin } from "@/lib/auth/request-origin";
@@ -176,7 +176,6 @@ export async function renderSharedProfilePage(
       initialAlliance={view.alliance}
       viewerRole={view.viewerRole}
       isPrivateProfile={view.isPrivateProfile}
-      canEdit={view.canEdit}
       editHref={view.editHref}
       actorProfileId={view.actorProfileId}
       returnHref={returnHref}
@@ -202,20 +201,11 @@ export async function renderSharedProfilePage(
       if (authorView.ok) return renderViewer(authorView);
     }
     return (
-      <SharedProfileClient
-        initialProfile={shared.profile}
-        initialAlliance={null}
-        viewerRole="SEEKER"
-        isPrivateProfile={shared.isPrivateProfile}
-        canEdit={false}
-        editHref={null}
-        actorProfileId={null}
-        returnHref={profilePath}
-        shareUnit={shareUnit}
-        anonymousShareMode
-        anonymousShareToken={shareToken}
-        allowAnonymousNotes={shared.allowAnonymousNotes}
-        selectiveShareMode
+      <ShareLinkProfileClient
+        profile={shared.profile}
+        unitSlug={unit.slug}
+        shareToken={shareToken}
+        allowNotes={shared.allowAnonymousNotes}
         hasSelectedContacts={shared.hasSelectedContacts}
       />
     );

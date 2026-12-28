@@ -317,16 +317,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     );
     expect(uploadedCardHtml).not.toContain(DEFAULT_BRIDE_IMAGE_PATH);
 
-    const loadingHtml = renderToStaticMarkup(
-      React.createElement(SeekerProfileView, {
-        profile: BRIDE_NO_PHOTO,
-        variant: "modal",
-        photosLoading: true,
-      })
-    );
-    expect(loadingHtml).toContain('data-testid="photos-loading-indicator"');
-    expect(loadingHtml).not.toContain(DEFAULT_BRIDE_IMAGE_PATH);
-
     // Contacted compact title-only row renders thumbnail without photo carousel row
     const contactedRowHtml = renderToStaticMarkup(
       React.createElement(SeekerProfileView, {

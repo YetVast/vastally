@@ -30,6 +30,7 @@ import {
 } from "@/lib/seeker/share-items";
 import { apiJson } from "@/lib/client/api";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type {
@@ -216,23 +217,8 @@ export function ShareProfileModal({
     if (open) void fetchShareLinksSummary();
   }, [open, fetchShareLinksSummary]);
 
-  // Escape closes top-most open modal cleanly
-  useEffect(() => {
-    if (!open || revokeTarget || selectItemsOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (manageLinksOpen) {
-          setManageLinksOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open, revokeTarget, selectItemsOpen, manageLinksOpen, onClose]);
+  useEscapeKey(open, onClose);
+  useEscapeKey(open && manageLinksOpen, () => setManageLinksOpen(false));
 
   const selectedDetailItems = useMemo(
     () => selectedItems?.details ?? [],

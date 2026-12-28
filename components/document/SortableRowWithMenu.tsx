@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useCloseOnOutsideClick } from "@/lib/ui/useDismiss";
 import styles from "./DocumentProcessing.module.css";
 import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "lucide-react";
 
@@ -48,30 +48,7 @@ export function SortableRowWithMenu({
     isDragging,
   } = useSortable({ id });
 
-  const anchorRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isMenuOpen) return;
-
-    const handleOutsidePointerDown = (e: PointerEvent | MouseEvent) => {
-      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
-        onCloseMenu();
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCloseMenu();
-      }
-    };
-
-    document.addEventListener("pointerdown", handleOutsidePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handleOutsidePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isMenuOpen, onCloseMenu]);
+  const anchorRef = useCloseOnOutsideClick(isMenuOpen, onCloseMenu);
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),

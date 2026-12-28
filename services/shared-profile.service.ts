@@ -136,12 +136,9 @@ export type SharedProfileResolution =
       profile: CandidateProfileCardDto;
       alliance: AllianceViewerDto | null;
       viewerRole: "SEEKER" | "UNIT_ADMIN";
-      isOwner: boolean;
       isPrivateProfile: boolean;
-      canEdit: boolean;
       editHref: string | null;
       actorProfileId: string | null;
-      sourceCollection: "seekers" | "profiles";
     }
   | { ok: false; reason: Exclude<AccessRefusal, "HIDDEN"> };
 
@@ -160,17 +157,14 @@ export async function getSharedProfileForViewer(
     ok: true as const,
     alliance,
     viewerRole: relation === "admin" ? ("UNIT_ADMIN" as const) : ("SEEKER" as const),
-    isOwner: relation === "owner" || relation === "author",
     isPrivateProfile: relation === "author",
   };
   if (!seeker) {
     return {
       ...view,
       profile: mapLegacyProfileToCardDto(legacy!),
-      canEdit: false,
       editHref: null,
       actorProfileId: null,
-      sourceCollection: "profiles",
     };
   }
   if (relation === "member") {
@@ -183,10 +177,8 @@ export async function getSharedProfileForViewer(
         hasLinkedAccount: Boolean(await findLinkedMemberId(seeker, unit)),
         hasAvailableContactInfo: hasUsableContactDetails(seeker),
       }),
-      canEdit: false,
       editHref: null,
       actorProfileId: primaryProfileId,
-      sourceCollection: "seekers",
     };
   }
   const editHref = unitPaths(unit.slug).editBioData(seeker.seekerUniqueId);
@@ -197,9 +189,7 @@ export async function getSharedProfileForViewer(
       isPrimary: false,
       contactDetailsVisible: true,
     }),
-    canEdit: true,
     editHref: relation === "author" ? `${editHref}?from=saved` : editHref,
     actorProfileId: relation === "admin" ? null : seeker.seekerUniqueId,
-    sourceCollection: "seekers",
   };
 }

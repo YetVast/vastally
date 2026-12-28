@@ -10,7 +10,9 @@ import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
 import { signInHref } from "@/lib/vmv/unit-paths";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import { adminProfilesService } from "@/services/admin-profiles.service";
+import { allianceService } from "@/services/alliance.service";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
+import { vmvSeekerService } from "@/services/vmv-seeker.service";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import styles from "@/components/unit/UnitPages.module.css";
@@ -99,8 +101,10 @@ export async function renderUnitAdminDashboard(options: {
   switcherHref: (unit: UnitRecord) => string;
 }) {
   const { ctx, unit } = options;
-  const [firstPage, switchableUnits] = await Promise.all([
+  const [firstPage, waitingMembers, contactRequests, switchableUnits] = await Promise.all([
     adminProfilesService.listUnifiedProfiles(ctx.user, unit),
+    vmvSeekerService.listSeekersForUnitAdmin(ctx, unit, { status: "PENDING_APPROVAL" }),
+    allianceService.listContactRequests(unit),
     listSwitchableUnits(ctx),
   ]);
 
@@ -126,6 +130,7 @@ export async function renderUnitAdminDashboard(options: {
       <AdminDashboard
         initialStats={firstPage.counts}
         initialProfiles={firstPage.profiles}
+        initialWaiting={{ members: waitingMembers.length, contacts: contactRequests.length }}
         testDataEnabled={isTestDataEnvironmentAllowed()}
         unitId={unit.unitId}
         unitSlug={unit.slug}

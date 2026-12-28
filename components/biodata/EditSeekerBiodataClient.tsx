@@ -23,6 +23,7 @@ import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { apiJson } from "@/lib/client/api";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
@@ -156,16 +157,7 @@ export function EditSeekerBiodataClient({
     router.push(postSaveRedirectHref);
   }, [postSaveRedirectHref, router]);
 
-  useEffect(() => {
-    if (!successModalMessage) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        handleCloseSuccessModal();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [handleCloseSuccessModal, successModalMessage]);
+  useEscapeKey(Boolean(successModalMessage), handleCloseSuccessModal);
 
   const handleSaveBiodata = async (
     reviewedBiodata: StructuredBiodata,

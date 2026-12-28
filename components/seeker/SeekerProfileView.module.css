@@ -97,24 +97,6 @@
   flex: 0 0 auto;
 }
 
-/* ROW 1 — STATIC / STICKY PROFILE IDENTITY HEADER */
-.identityRowButton {
-  width: 100%;
-  border: none;
-  background-color: transparent;
-  padding: 0;
-  margin: 0;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-  font: inherit;
-  transition: background-color 0.15s ease;
-}
-
-.identityRowButton:hover {
-  background-color: var(--secondary);
-}
-
 .identityRow {
   display: flex;
   align-items: center;
@@ -268,9 +250,7 @@
   color: var(--success);
   border: 1px solid var(--success);
 }
-
-.statusNotVerified,
-.statusPending {
+.statusNotVerified {
   background-color: rgba(161, 92, 0, 0.14);
   color: var(--warning);
   border: 1px solid var(--warning);
@@ -330,21 +310,6 @@
   flex-shrink: 0;
 }
 
-.privateBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.14rem 0.5rem;
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  background-color: rgba(161, 92, 0, 0.14);
-  color: var(--warning);
-  border: 1px solid var(--warning);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .identityCloseBtn {
   display: inline-flex;
   align-items: center;
@@ -366,15 +331,6 @@
   color: var(--primary);
 }
 
-.closeBtnText {
-  display: inline;
-}
-
-.compactChevron {
-  color: var(--muted-foreground);
-  flex-shrink: 0;
-}
-
 /* ROW 2 — PHOTO CAROUSEL (strictly non-shrinking flex item) */
 .photosRow {
   position: relative;
@@ -393,10 +349,6 @@
   height: 500px;
 }
 
-.photosRowCardEmpty {
-  min-height: 50px;
-}
-
 .photosRowCardDefault {
   min-height: 260px;
   padding: 1rem 1rem 0.9rem;
@@ -411,17 +363,6 @@
 .photosRowModalDefault {
   padding: 0.85rem 1rem 0.7rem;
   background-color: var(--muted);
-}
-
-.photosRowModalEmpty {
-  /* ~10% of the fixed 85dvh modal height so profile details get remaining space */
-  height: 8.5dvh;
-  min-height: 56px;
-  max-height: 92px;
-  padding: 0.35rem 1rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .defaultPhotoButtonCard {
@@ -635,35 +576,6 @@
   z-index: 5;
 }
 
-.photoEmptyStateCenteredCard {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 0.45rem;
-  font-size: 0.84rem;
-  color: var(--muted-foreground);
-  width: 100%;
-  min-height: 50px;
-  padding: 0.5rem 1rem;
-}
-
-.photoEmptyStateCenteredModal {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 0.45rem;
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: var(--muted-foreground);
-  width: 100%;
-  height: 100%;
-  min-height: 44px;
-  padding: 0.25rem 0.75rem;
-}
-
 /* ROW 3 — OPTIONS ROW (Notes permanently pinned at extreme right across desktop & mobile) */
 .optionsRowModal {
   position: relative;
@@ -733,12 +645,6 @@
 
 .optionBtnActive:hover {
   color: var(--primary-foreground);
-}
-
-.optionBtnNotes {
-  flex: 0 0 auto;
-  margin-left: auto;
-  align-self: flex-start;
 }
 
 .optionBtnShare {
@@ -1040,10 +946,6 @@
 
   .optionsRowModal {
     padding: 0.7rem 0.85rem;
-  }
-
-  .closeBtnText {
-    display: none;
   }
 }
 

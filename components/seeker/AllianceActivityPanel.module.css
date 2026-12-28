@@ -164,12 +164,6 @@
   pointer-events: none;
 }
 
-.inlineComposerWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
 .stickyComposerWrap {
   width: 100%;
   display: flex;
@@ -284,4 +278,10 @@
   font-weight: 600;
   cursor: pointer;
   flex: 0 0 auto;
+}
+
+.entryActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }

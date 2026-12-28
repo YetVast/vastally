@@ -23,6 +23,7 @@ import {
   validateIngestionFileMetadata,
 } from "@/lib/document-processing/extraction/bulkFileValidation";
 import { formatUploadFileSize } from "@/lib/seeker/file-validation";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { generateUUID } from "@/lib/utils/uuid";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { SeekerProfileType } from "@/types/seeker";
@@ -110,17 +111,9 @@ function AddProfileModalInner({
     };
   }, [selectedFile]);
 
-  useEffect(() => {
-    if (!open || inline) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !activeBusy) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, inline, activeBusy, onClose]);
+  useEscapeKey(open && !inline, () => {
+    if (!activeBusy) onClose();
+  });
 
   if (!open && !inline) return null;
 

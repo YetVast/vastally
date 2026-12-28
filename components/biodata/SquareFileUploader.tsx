@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -22,6 +22,7 @@ import {
   MAX_SEEKER_UPLOAD_FILES,
   UPLOAD_ACCEPT_ATTRIBUTE,
 } from "@/lib/seeker/file-validation";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import type { SeekerUploadedFileDto } from "@/types/seeker";
 import styles from "./SquareFileUploader.module.css";
 
@@ -63,14 +64,7 @@ export function SquareFileUploader({
   const [deleteError, setDeleteError] = useState("");
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    if (!previewFile) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPreviewFile(null);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [previewFile]);
+  useEscapeKey(previewFile !== null, () => setPreviewFile(null));
 
   const atLimit = uploadCount >= maxFiles;
 

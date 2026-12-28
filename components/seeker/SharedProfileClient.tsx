@@ -3,24 +3,19 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, PhoneCall } from "lucide-react";
-import {
-  AllianceActivityPanel,
-  AllianceNoteComposer,
-  AnonymousNoteComposer,
-} from "@/components/seeker/AllianceActivityPanel";
-import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
+import { Pencil } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
+import { errorMessage } from "@/lib/errors";
+import { describeMatchAction, getContactState } from "@/lib/seeker/match-actions";
 import type { ShareUnitContext } from "@/lib/seeker/share";
 import { unitPaths } from "@/lib/vmv/unit-paths";
-import type {
-  AllianceTimelineEntry,
-  AllianceViewerDto,
-  CandidateProfileCardDto,
-} from "@/types/alliance";
+import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
+import { AllianceActivityPanel } from "./AllianceActivityPanel";
+import { AllianceNoteComposer, AnonymousNoteComposer } from "./NoteComposer";
+import { ProfileViewModal } from "./ProfileViewModal";
 import styles from "./SharedProfileClient.module.css";
 
 interface SharedProfileClientProps {
@@ -28,274 +23,190 @@ interface SharedProfileClientProps {
   initialAlliance: AllianceViewerDto | null;
   viewerRole: "SEEKER" | "UNIT_ADMIN";
   isPrivateProfile: boolean;
-  canEdit: boolean;
   editHref: string | null;
+  /** The member's own profile that asks for contact, if they have one. */
   actorProfileId: string | null;
   returnHref: string;
   shareUnit: ShareUnitContext;
-  /** True when opened via a valid capability share link (no account required). */
-  anonymousShareMode?: boolean;
-  /** Raw opaque capability token bound strictly to this profile for anonymous note submission. */
-  anonymousShareToken?: string;
-  /** True when the token permits submitting anonymous notes (false for read-only selective links). */
-  allowAnonymousNotes?: boolean;
-  /** True when the token restricts visibility strictly to author-selected items and photos. */
-  selectiveShareMode?: boolean;
-  /** True when the author explicitly selected one or more Contact Details rows. */
-  hasSelectedContacts?: boolean;
 }
 
-/**
- * Standalone shared profile experience rendered at `/[unitSlug]/profile/[profileId]`.
- * Reuses the SINGLE shared ProfileViewModal (which wraps SeekerProfileView) with zero
- * Matches list, Contacted list, Saved/Hidden lists, or UnitAdmin dashboard content.
- *
- * In `anonymousShareMode`, strictly hides existing notes, account controls, Save/Hide/Edit,
- * Contact actions, and Share actions. When `allowAnonymousNotes` is true, renders the sticky
- * anonymous note composer; when `selectiveShareMode` is true, auto-expands the selected details.
- */
+/** A single candidate on a page of their own, for members and bureau admins. */
 export function SharedProfileClient({
   initialProfile,
   initialAlliance,
   viewerRole,
   isPrivateProfile,
-  canEdit,
   editHref,
   actorProfileId,
   returnHref,
   shareUnit,
-  anonymousShareMode = false,
-  anonymousShareToken = "",
-  allowAnonymousNotes = true,
-  selectiveShareMode = false,
-  hasSelectedContacts = false,
 }: SharedProfileClientProps) {
   const router = useRouter();
   const { notify } = useNotification();
   const { runWithLoading } = useLoadingOverlay();
+  const [profile, setProfile] = useState(initialProfile);
+  const [alliance, setAlliance] = useState(initialAlliance);
+  const [notesAdded, setNotesAdded] = useState(0);
+  const [isAsking, setIsAsking] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  const [profile, setProfile] = useState<CandidateProfileCardDto>(initialProfile);
-  const [alliance, setAlliance] = useState<AllianceViewerDto | null>(initialAlliance);
-  const [noteAddedTick, setNoteAddedTick] = useState(0);
-  const [contactConfirmOpen, setContactConfirmOpen] = useState(false);
-  const [contactBusy, setContactBusy] = useState(false);
-  const [contactError, setContactError] = useState("");
-  const [anonymousClosed, setAnonymousClosed] = useState(false);
+  const isMatch = viewerRole === "SEEKER" && !isPrivateProfile && !editHref;
+  const contactState = isMatch ? getContactState(profile, alliance) : undefined;
+  const canContact = Boolean(actorProfileId) && contactState === "available";
+  const contactTexts = describeMatchAction("CONTACT", profile);
 
-  const handleClose = () => {
-    if (anonymousShareMode) {
-      setAnonymousClosed(true);
-      return;
+  const contact = async () => {
+    if (isBusy) return;
+    setIsBusy(true);
+    setError("");
+    try {
+      await runWithLoading(
+        contactTexts.progress,
+        async () => {
+          const result = await apiJson<{
+            targetProfile: CandidateProfileCardDto;
+            alliance: AllianceViewerDto;
+          }>(`${unitPaths(shareUnit.unitSlug).api}/alliances/action`, {
+            body: { action: "CONTACT", actorProfileId, targetProfileId: profile.profileId },
+            errorMessage: "Unable to complete contact request.",
+          });
+          setProfile(result.targetProfile);
+          setAlliance(result.alliance);
+          setIsAsking(false);
+          notify({ type: "success", message: contactTexts.done });
+        },
+        { errorTitle: "Action Failed" }
+      );
+    } catch (problem) {
+      setError(errorMessage(problem, "Unable to complete contact request."));
+    } finally {
+      setIsBusy(false);
     }
-    router.push(returnHref);
   };
 
-  if (anonymousShareMode && anonymousClosed) {
+  return (
+    <div className={styles.pageContainer} data-testid="shared-profile-page">
+      <ProfileViewModal
+        profile={profile}
+        viewerRole={viewerRole}
+        testId="shared-profile-view-modal"
+        onClose={() => router.push(returnHref)}
+        shareUnit={shareUnit}
+        showLinkageBadge={isMatch}
+        contactState={contactState}
+        onContactOptionClick={canContact ? () => setIsAsking(true) : undefined}
+        actions={
+          editHref && (
+            <Link href={editHref} className={styles.editActionLink}>
+              <Pencil size={14} aria-hidden="true" />
+              <span>Edit Profile</span>
+            </Link>
+          )
+        }
+        forceNotesOpen={notesAdded > 0}
+        expandedFooter={
+          alliance && (
+            <AllianceActivityPanel
+              alliance={alliance}
+              unitSlug={shareUnit.unitSlug}
+              onChange={setAlliance}
+            />
+          )
+        }
+        notesFooter={
+          <AllianceNoteComposer
+            unitSlug={shareUnit.unitSlug}
+            targetProfileId={profile.profileId}
+            allianceId={alliance?.allianceId}
+            onNoteAdded={(next) => {
+              setAlliance(next);
+              setNotesAdded((count) => count + 1);
+            }}
+          />
+        }
+      />
+      <ConfirmModal
+        open={isAsking}
+        title={contactTexts.title}
+        message={contactTexts.question}
+        confirmLabel={contactTexts.confirmLabel}
+        busy={isBusy}
+        errorMessage={error}
+        onConfirm={contact}
+        onCancel={() => {
+          setIsAsking(false);
+          setError("");
+        }}
+        testId="shared-profile-contact-confirm"
+      />
+    </div>
+  );
+}
+
+interface ShareLinkProfileClientProps {
+  profile: CandidateProfileCardDto;
+  unitSlug: string;
+  shareToken: string;
+  allowNotes: boolean;
+  hasSelectedContacts: boolean;
+}
+
+/** What someone with a share link sees: only what the sender chose, and no account options. */
+export function ShareLinkProfileClient({
+  profile,
+  unitSlug,
+  shareToken,
+  allowNotes,
+  hasSelectedContacts,
+}: ShareLinkProfileClientProps) {
+  const [isClosed, setIsClosed] = useState(false);
+  if (isClosed) {
     return (
       <div className={styles.pageContainer} data-testid="shared-profile-anonymous-closed">
         <div className={styles.statusCard}>
           <h1 className={styles.statusTitle}>{profile.fullName}</h1>
           <p className={styles.statusMessage}>
-            You have closed this shared profile view. Reopen it to review the profile or submit
-            a note.
+            You have closed this shared profile view.{" "}
+            {allowNotes
+              ? "Reopen it to review the profile or submit a note."
+              : "Reopen it to review the profile."}
           </p>
-          <button
-            type="button"
-            className={styles.statusAction}
-            onClick={() => setAnonymousClosed(false)}
-          >
+          <button type="button" className={styles.statusAction} onClick={() => setIsClosed(false)}>
             View Profile Again
           </button>
         </div>
       </div>
     );
   }
-
-  const canContact =
-    !anonymousShareMode &&
-    viewerRole === "SEEKER" &&
-    !isPrivateProfile &&
-    !canEdit &&
-    !alliance?.contacted &&
-    Boolean(actorProfileId) &&
-    (profile.hasLinkedAccount
-      ? Boolean(alliance?.contactEnabled || alliance?.interestState === "ACCEPTED")
-      : Boolean(profile.hasAvailableContactInfo));
-
-  const handleConfirmContact = async () => {
-    if (!canContact || !actorProfileId || contactBusy) return;
-    setContactBusy(true);
-    setContactError("");
-    try {
-      await runWithLoading(
-        "Sending contact request...",
-        async () => {
-          const data = await apiJson<{
-            targetProfile?: CandidateProfileCardDto;
-            alliance?: AllianceViewerDto;
-          }>(`${unitPaths(shareUnit.unitSlug).api}/alliances/action`, {
-            body: {
-              action: "CONTACT",
-              actorProfileId,
-              targetProfileId: profile.profileId,
-            },
-            errorMessage: "Unable to complete contact request.",
-          });
-          if (data.targetProfile) setProfile(data.targetProfile);
-          if (data.alliance) setAlliance(data.alliance);
-          setContactConfirmOpen(false);
-          notify({
-            type: "success",
-            message: `Contact recorded for ${profile.fullName}. Authorized contact details are unlocked.`,
-          });
-        },
-        { errorTitle: "Action Failed", key: `shared-contact-${profile.profileId}` }
-      );
-    } catch (err) {
-      const msg = (err as Error).message || "Unable to complete contact request.";
-      setContactError(msg);
-      notify({ type: "error", message: msg });
-    } finally {
-      setContactBusy(false);
-    }
-  };
-
-  const handleCommentsUpdated = (
-    allianceId: string,
-    nextPrivateEntries: AllianceTimelineEntry[]
-  ) => {
-    setAlliance((prev) =>
-      prev && prev.allianceId === allianceId
-        ? { ...prev, myPrivateEntries: nextPrivateEntries }
-        : prev
-    );
-  };
-
-  const handleAllianceUpdated = (
-    nextAlliance: AllianceViewerDto,
-    nextPrivateEntries: AllianceTimelineEntry[]
-  ) => {
-    setAlliance({
-      ...nextAlliance,
-      myPrivateEntries: nextPrivateEntries,
-    });
-  };
-
   return (
-    <div
-      className={styles.pageContainer}
-      data-testid={anonymousShareMode ? "shared-profile-anonymous-page" : "shared-profile-page"}
-    >
+    <div className={styles.pageContainer} data-testid="shared-profile-anonymous-page">
       <ProfileViewModal
         profile={profile}
-        viewerRole={anonymousShareMode ? "PUBLIC" : viewerRole}
-        showContactOption={
-          anonymousShareMode ? hasSelectedContacts : viewerRole === "SEEKER"
-        }
-        defaultContactOpen={anonymousShareMode && hasSelectedContacts}
-        defaultDetailsOpen={anonymousShareMode && selectiveShareMode ? true : undefined}
-        showShareOption={!anonymousShareMode}
-        allowPublicNotesOption={!anonymousShareMode}
-        showNotesSection={anonymousShareMode ? allowAnonymousNotes : true}
-        showStatusBadge={true}
-        showLinkageBadge={
-          !anonymousShareMode && !isPrivateProfile && viewerRole === "SEEKER" && !canEdit
-        }
-        shareUnit={anonymousShareMode ? null : shareUnit}
-        forceNotesOpen={!anonymousShareMode && noteAddedTick > 0}
-        onClose={handleClose}
-        onContactOptionClick={canContact ? () => setContactConfirmOpen(true) : undefined}
+        viewerRole="PUBLIC"
         testId="shared-profile-view-modal"
-        actions={
-          !anonymousShareMode && canEdit && editHref ? (
-            <Link href={editHref} className={styles.editActionLink}>
-              <Pencil size={14} aria-hidden="true" />
-              <span>Edit Profile</span>
-            </Link>
-          ) : undefined
-        }
-        contactSectionAction={
-          !anonymousShareMode && canContact ? (
-            <button
-              type="button"
-              className={styles.editActionLink}
-              disabled={contactBusy}
-              onClick={() => setContactConfirmOpen(true)}
-            >
-              <PhoneCall size={14} aria-hidden="true" />
-              <span>Contact</span>
-            </button>
-          ) : undefined
-        }
+        onClose={() => setIsClosed(true)}
+        showContactOption={hasSelectedContacts}
+        defaultContactOpen={hasSelectedContacts}
+        defaultDetailsOpen
+        showLinkageBadge={false}
+        showNotesSection={allowNotes}
         expandedFooter={
-          anonymousShareMode ? (
-            <p
-              style={{
-                margin: 0,
-                padding: "0.85rem 1rem",
-                fontSize: "0.84rem",
-                color: "var(--muted-foreground)",
-                lineHeight: 1.5,
-              }}
-              data-testid="anonymous-notes-privacy-notice"
-            >
-              Notes you submit here are shared privately with the person who shared this
-              link. Existing notes are private.
-            </p>
-          ) : alliance ? (
-            <AllianceActivityPanel
-              alliance={alliance}
-              unitSlug={shareUnit.unitSlug}
-              onCommentsUpdated={handleCommentsUpdated}
-              hideComposer={true}
-            />
-          ) : undefined
+          <p className={styles.notesNotice} data-testid="anonymous-notes-privacy-notice">
+            Notes you submit here are shared privately with the person who shared this link. Existing
+            notes are private.
+          </p>
         }
         notesFooter={
-          anonymousShareMode ? (
-            allowAnonymousNotes ? (
-              <AnonymousNoteComposer
-                targetProfileId={profile.profileId}
-                unitSlug={shareUnit.unitSlug}
-                shareToken={anonymousShareToken}
-                variant="sticky-footer"
-              />
-            ) : undefined
-          ) : (
-            <AllianceNoteComposer
-              allianceId={alliance?.allianceId ?? null}
+          allowNotes && (
+            <AnonymousNoteComposer
+              unitSlug={unitSlug}
               targetProfileId={profile.profileId}
-              unitSlug={shareUnit.unitSlug}
-              currentPrivateEntries={alliance?.myPrivateEntries ?? []}
-              onCommentsUpdated={handleCommentsUpdated}
-              onAllianceUpdated={handleAllianceUpdated}
-              onNoteAdded={() => setNoteAddedTick((n) => n + 1)}
-              variant="sticky-footer"
+              shareToken={shareToken}
             />
           )
         }
       />
-
-      {!anonymousShareMode && (
-        <ConfirmModal
-          open={contactConfirmOpen}
-          title="Contact Profile?"
-          message={`Record contact with ${profile.fullName} and unlock their authorized contact details inside this Profile View?`}
-          confirmLabel="Contact"
-          cancelLabel="Cancel"
-          variant="primary"
-          busy={contactBusy}
-          errorMessage={contactError}
-          onConfirm={handleConfirmContact}
-          onCancel={() => {
-            if (!contactBusy) {
-              setContactConfirmOpen(false);
-              setContactError("");
-            }
-          }}
-          testId="shared-profile-contact-confirm"
-        />
-      )}
     </div>
   );
 }

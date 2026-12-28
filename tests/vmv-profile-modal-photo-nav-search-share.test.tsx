@@ -281,7 +281,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     return res;
   }
 
-  it("uses fixed 85dvh modal dimensions with/without photos, ~10% empty photo area, and auto-expands All Details when no photos", () => {
+  it("uses fixed 85dvh modal dimensions with/without photos and auto-expands All Details when no photos", () => {
     const modalCss = fs.readFileSync(
       path.join(process.cwd(), "components/seeker/ProfileViewModal.module.css"),
       "utf-8"
@@ -299,7 +299,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(modalCss).toContain("max(10dvh, env(safe-area-inset-bottom))");
 
     // Empty photo area ~10% of 85dvh popup (8.5dvh) centered
-    expect(profileCss).toContain("height: 8.5dvh;");
     expect(profileCss).toContain(".photosRowModalWithPhotos {\n  min-height: 500px;\n  height: 500px;\n}");
     expect(profileCss).not.toContain("min-height: 220px;");
     expect(profileCss).toContain("object-fit: contain;");
@@ -363,15 +362,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(modalHtml).toContain('data-testid="carousel-photo-trigger"');
     expect(modalHtml).toContain("Open full-screen preview of portrait1.jpg");
 
-    const viewSrc = fs.readFileSync(
-      path.join(process.cwd(), "components/seeker/SeekerProfileView.tsx"),
-      "utf-8"
-    );
-    expect(viewSrc).toContain("if (isModalMode) {\n                e.stopPropagation();\n                setFullscreenOpen(true);\n              } else if (onNameClick)");
-    expect(viewSrc).toContain("onClick={onNameClick ? () => onNameClick(profile) : undefined}");
-    expect(viewSrc).toContain('closeTestId: "fullscreen-photo-close"');
-    expect(viewSrc).toContain('data-testid="fullscreen-prev-btn"');
-    expect(viewSrc).toContain('data-testid="fullscreen-next-btn"');
   });
 
   it("centers Search button across all 6 tabs and AdminDashboard, removes external Show All, and renames Reset -> Show All inside popup", () => {
@@ -446,20 +436,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(adminRowIdx).toBeGreaterThan(-1);
     expect(adminHtml.slice(adminRowIdx)).toContain('data-testid="admin-filter-btn"');
     expect(adminHtml.slice(adminRowIdx)).toContain('data-testid="admin-tab-search-open-btn"');
-
-    const matchesSrc = fs.readFileSync(
-      path.join(process.cwd(), "components/seeker/MatchesClient.tsx"),
-      "utf-8"
-    );
-    expect(matchesSrc).toContain('data-testid="filter-show-all-btn"\n                    >\n                      Show All\n                    </button>');
-    expect(matchesSrc).toContain("setFilterDropdownOpen(false);");
-    expect(matchesSrc).toContain("{!searchExpanded && (");
-
-    const adminSrc = fs.readFileSync(
-      path.join(process.cwd(), "components/admin/AdminDashboard.tsx"),
-      "utf-8"
-    );
-    expect(adminSrc).toContain('data-testid="admin-filter-show-all-btn"\n                  >\n                    Show All\n                  </button>');
   });
 
   it("generates Vivaha Maha Vedika WhatsApp share message, invokes Web Share API cleanly, and places Share rightmost", async () => {
@@ -766,7 +742,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
         initialAlliance: null,
         viewerRole: "SEEKER",
         isPrivateProfile: false,
-        canEdit: false,
         editHref: null,
         actorProfileId: "VIKRAM1993Feb010800A",
         returnHref: "/alpha/matches?tab=open",

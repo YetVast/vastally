@@ -401,9 +401,8 @@ describe("Finding matches for a family's candidates", () => {
       expect(full).toContain(text);
     }
     const compact = renderToStaticMarkup(
-      React.createElement(SeekerProfileView, { profile: card, collapsedToIdentity: true })
+      React.createElement(SeekerProfileView, { profile: card, titleOnly: true })
     );
-    expect(compact).toContain('data-testid="profile-view-identity-toggle"');
     expect(compact).not.toMatch(/profile-view-row-(photos|details)/);
 
     const myProfiles = renderToStaticMarkup(
@@ -475,7 +474,7 @@ describe("Finding matches for a family's candidates", () => {
         }),
       })
     );
-    for (const text of ["Shared Event", "Private Note", "Family spoke favorably.", "Send"]) {
+    for (const text of ["Shared Event", "Private Note", "Family spoke favorably."]) {
       expect(activity).toContain(text);
     }
   });
@@ -486,7 +485,7 @@ describe("Finding matches for a family's candidates", () => {
     for (const rule of [
       "overflow-y: auto;",
       "grid-template-columns: minmax(0, 30%) minmax(0, 70%);",
-      ".photoEmptyStateCenteredModal",
+      ".defaultPhotoWrapModal",
       ".lightboxFullscreen",
     ]) {
       expect(css("seeker/SeekerProfileView")).toContain(rule);

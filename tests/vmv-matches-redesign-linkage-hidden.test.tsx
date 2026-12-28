@@ -599,19 +599,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(savedPrivateHtml).not.toContain("Edit Bio-Data");
     expect(savedPrivateHtml).not.toContain(">Delete</button>");
 
-    // Photo loading indicator appears instead of empty state when photosLoading=true
-    const loadingPhotosHtml = renderToStaticMarkup(
-      React.createElement(SeekerProfileView, {
-        profile: { ...multiPhotoProfile, photos: [] },
-        variant: "modal",
-        photosLoading: true,
-      })
-    );
-    expect(loadingPhotosHtml).toContain('data-testid="photos-loading-indicator"');
-    expect(loadingPhotosHtml).toContain("Loading photos...");
-    expect(loadingPhotosHtml).not.toContain("No photos added yet.");
-
-    // Photo loading overlay also renders alongside carousel <img> before load completes
+    // Photo loading overlay renders alongside carousel <img> before load completes
     const carouselLoadingHtml = renderToStaticMarkup(
       React.createElement(SeekerProfileView, {
         profile: multiPhotoProfile,

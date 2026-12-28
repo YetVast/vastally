@@ -322,11 +322,6 @@
   background-color: var(--border);
 }
 
-.dropdownWrapper {
-  position: relative;
-  display: inline-block;
-}
-
 .deleteOption {
   padding: 0.5rem 1rem;
   color: var(--destructive);

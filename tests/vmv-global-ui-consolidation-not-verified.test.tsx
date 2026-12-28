@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
-import { AllianceActivityPanel, AllianceNoteComposer } from "@/components/seeker/AllianceActivityPanel";
+import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
+import { AllianceNoteComposer } from "@/components/seeker/NoteComposer";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
@@ -130,7 +131,6 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(modalCss).toContain("max(5dvh, env(safe-area-inset-top))");
     expect(modalCss).toContain("max(10dvh, env(safe-area-inset-bottom))");
     expect(profileCss).toContain("min-height: 85dvh;");
-    expect(profileCss).toContain("height: 8.5dvh;");
     expect(profileCss).toContain("min-height: 500px;");
     expect(profileCss).toContain("minmax(0, 30%) minmax(0, 70%)");
   });
@@ -159,20 +159,18 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(eduIdx).toBeGreaterThan(famIdx);
     expect(contactIdx).toBeGreaterThan(eduIdx);
 
-    const viewSrc = fs.readFileSync(
-      path.join(process.cwd(), "components/seeker/SeekerProfileView.tsx"),
-      "utf-8"
+    const profileWindow = renderToStaticMarkup(
+      React.createElement(ProfileViewModal, {
+        profile: SAMPLE_PROFILE,
+        onClose: () => {},
+        defaultDetailsOpen: true,
+      })
     );
-    const modalBioSlice = viewSrc.slice(viewSrc.indexOf("profile-view-details-panel"));
-    expect(modalBioSlice.indexOf('"Candidate Details"')).toBeLessThan(
-      modalBioSlice.indexOf('"Employment Details"')
+    const headings = ["Candidate", "Employment", "Family", "Education"].map((title) =>
+      profileWindow.indexOf(`>${title} Details<`)
     );
-    expect(modalBioSlice.indexOf('"Employment Details"')).toBeLessThan(
-      modalBioSlice.indexOf('"Family Details"')
-    );
-    expect(modalBioSlice.indexOf('"Family Details"')).toBeLessThan(
-      modalBioSlice.indexOf('"Education Details"')
-    );
+    expect(headings).not.toContain(-1);
+    expect(headings).toEqual([...headings].sort((a, b) => a - b));
   });
 
   it("removes permanent Contact dropdown and Notes option button, and mounts static notes footer only when Private Notes exists", () => {
@@ -188,13 +186,12 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
         expandedFooter: React.createElement(AllianceActivityPanel, {
           alliance: SAMPLE_ALLIANCE,
           unitSlug: "alpha",
-          hideComposer: true,
         }),
         notesFooter: React.createElement(AllianceNoteComposer, {
           allianceId: SAMPLE_ALLIANCE.allianceId,
+          targetProfileId: SAMPLE_PROFILE.profileId,
           unitSlug: "alpha",
-          currentPrivateEntries: SAMPLE_ALLIANCE.myPrivateEntries,
-          variant: "sticky-footer",
+          onNoteAdded: () => {},
         }),
       })
     );
@@ -221,16 +218,6 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(emptyContactHtml).toContain("No contact information available");
     expect(emptyContactHtml).not.toContain('data-testid="profile-modal-static-footer"');
 
-    // UnitAdmin modal has NO static notes footer and NO duplicate Close View button
-    const adminDashboardSrc = fs.readFileSync(
-      path.join(process.cwd(), "components/admin/AdminDashboard.tsx"),
-      "utf-8"
-    );
-    expect(adminDashboardSrc).toContain("ProfileViewModal");
-    expect(adminDashboardSrc).not.toContain("<SeekerProfileView");
-    expect(adminDashboardSrc).not.toContain("Close View");
-    expect(adminDashboardSrc).toContain('data-testid="unitadmin-mobile-cards"');
-    expect(adminDashboardSrc).toContain('data-testid="unitadmin-unified-table"');
   });
 
   it("renders centered TabSearchBar (collapsed & expanded purple search) and LoadingOverlay + ErrorModal", () => {

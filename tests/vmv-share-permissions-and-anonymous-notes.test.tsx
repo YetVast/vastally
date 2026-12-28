@@ -387,7 +387,6 @@ describe("Sharing a profile", () => {
       React.createElement(AllianceActivityPanel, {
         alliance: alliance!,
         unitSlug: unit.slug,
-        hideComposer: true,
       })
     );
     expect(panel).toContain("Someone");

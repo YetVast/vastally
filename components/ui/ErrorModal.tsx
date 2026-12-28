@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
 import { AlertCircle, X } from "lucide-react";
+import { useEscapeKey } from "@/lib/ui/useDismiss";
 import styles from "./ErrorModal.module.css";
 
 interface ErrorModalProps {
@@ -23,18 +23,7 @@ export function ErrorModal({
   onClose,
   testId = "global-error-modal",
 }: ErrorModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose]);
+  useEscapeKey(open, onClose);
 
   if (!open) return null;
 

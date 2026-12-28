@@ -114,12 +114,6 @@
   line-height: 1.45;
 }
 
-.statusSuccess {
-  border: 1px solid var(--success);
-  background-color: rgba(22, 128, 60, 0.1);
-  color: var(--success);
-}
-
 .statusError {
   border: 1px solid var(--destructive);
   background-color: rgba(198, 40, 40, 0.08);
@@ -135,53 +129,6 @@
 .statusIcon {
   flex-shrink: 0;
   margin-top: 1px;
-}
-
-.uploadFeedbackStack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.uploadProgressRow {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.7rem 0.95rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--primary);
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.uploadMetaRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  font-size: 0.82rem;
-  color: var(--muted-foreground);
-}
-
-.hiddenFileInput {
-  display: none;
-}
-
-@keyframes editBioSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.spinner {
-  animation: editBioSpin 0.85s linear infinite;
-  flex-shrink: 0;
 }
 
 @media (max-width: 640px) {
