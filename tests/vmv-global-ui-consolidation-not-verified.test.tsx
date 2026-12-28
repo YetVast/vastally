@@ -21,11 +21,9 @@ import {
 } from "@/lib/seeker/status";
 import {
   migrateStatuses,
-  shouldMigrateStatusValue,
 } from "@/scripts/migrate-profile-status-not-verified-cli";
 import { MemoryDocumentDatabase } from "@/lib/db/document-db";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
-
 
 const SAMPLE_PROFILE: CandidateProfileCardDto = {
   profileId: "ANANYAK1997Mar140642A",
@@ -323,14 +321,6 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(parseModerationStatusParam("NOT_VERIFIED")).toBe("NOT_VERIFIED");
     expect(formatProfileStatusLabel("NOT_VERIFIED")).toBe("Not Verified");
     expect(formatProfileStatusLabel("PRIVATE")).toBe("Private");
-
-    expect(shouldMigrateStatusValue("PENDING")).toBe(true);
-    expect(shouldMigrateStatusValue("PENDING_REVIEW")).toBe(true);
-    expect(shouldMigrateStatusValue("UNVERIFIED")).toBe(true);
-    expect(shouldMigrateStatusValue("NOT_VERIFIED")).toBe(false);
-    expect(shouldMigrateStatusValue("VERIFIED")).toBe(false);
-    expect(shouldMigrateStatusValue("IGNORED")).toBe(false);
-    expect(shouldMigrateStatusValue("PRIVATE")).toBe(false);
   });
 
   it("renames old statuses in every bureau once, and leaves everything else alone", async () => {

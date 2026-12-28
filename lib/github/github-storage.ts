@@ -181,20 +181,6 @@ function getSelectionImagePath(slot: "bride" | "groom", mimeType: string, unit: 
   return `${getUnitDataFolder(unit)}/${slot}-selection-image${IMAGE_EXTENSIONS[mimeType] ?? ".jpg"}`;
 }
 
-export async function uploadConfigImageToGitHub(
-  slot: "bride" | "groom",
-  image: SelectionImageUpload,
-  unit: UnitDataScope
-): Promise<string> {
-  const path = getSelectionImagePath(slot, image.mimeType, unit);
-  await uploadStorageFile(
-    path,
-    Buffer.from(image.base64Content, "base64"),
-    `chore: update unit ${slot} selection image`
-  );
-  return path;
-}
-
 /** Saves a unit's details, folders and selection pictures together, as one all-or-nothing batch. */
 export async function syncUnitFolderAndAssetsToGitHub(params: {
   unit: UnitDataScope;

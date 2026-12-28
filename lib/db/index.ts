@@ -116,10 +116,6 @@ export function setVmvControlPlaneStoreForTesting(store: VmvControlPlaneStore | 
   controlPlaneStore = store;
 }
 
-export function setVmvSeekerStoreForTesting(store: VmvSeekerStore | null): void {
-  seekerStore = store;
-}
-
 export function resetAllStoresForTesting(): void {
   database = null;
   controlPlaneStore = null;

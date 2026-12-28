@@ -8,13 +8,13 @@ import {
   AlertTriangle,
   ArrowRight,
   ChevronDown,
-  Loader2,
   ShieldCheck,
   User,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
+import { Spinner } from "@/components/ui/Spinner";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { ApiError, apiJson } from "@/lib/client/api";
 import { errorMessage } from "@/lib/errors";
@@ -501,7 +501,7 @@ export function AddProfileForm({
             <button type="submit" className={styles.submitBtn} disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
-                  <Loader2 size={17} className={styles.spinner} />
+                  <Spinner size={17} />
                   Creating Profile...
                 </>
               ) : (

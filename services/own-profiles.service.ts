@@ -1,6 +1,6 @@
 import { getUnitDataPlane, getVmvSeekerStore, type UnitDataScope } from "@/lib/db";
 import { HttpError } from "@/lib/errors";
-import { deriveDefaultBirthFilter } from "@/lib/seeker/match-filters";
+import { ALL_BIRTH_DATES } from "@/lib/seeker/match-filters";
 import { isSeekerOwner, verifiedEmail } from "@/lib/seeker/ownership";
 import {
   isEligiblePrimaryProfile,
@@ -95,7 +95,7 @@ export async function getOwnProfileCards(ctx: ServerAuthorizationContext, unit: 
     profiles: cards,
     primaryProfileId: primaryProfile?.profileId ?? null,
     primaryProfile,
-    defaultFilter: deriveDefaultBirthFilter(primaryProfile),
+    defaultFilter: ALL_BIRTH_DATES,
   };
 }
 
@@ -153,7 +153,7 @@ export async function choosePrimaryProfile(
   return {
     primaryProfileId: profileId,
     primaryProfile,
-    defaultFilter: deriveDefaultBirthFilter(primaryProfile),
+    defaultFilter: ALL_BIRTH_DATES,
   };
 }
 

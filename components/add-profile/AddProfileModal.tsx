@@ -10,7 +10,6 @@ import {
   FileText,
   FileUp,
   Layers,
-  Loader2,
   PenSquare,
   Trash2,
   UploadCloud,
@@ -20,6 +19,8 @@ import {
 } from "lucide-react";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
+import { Modal } from "@/components/ui/Modal";
+import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import { prepareUpload, uploadBiodataDocument } from "@/lib/client/uploads";
 import { errorMessage } from "@/lib/errors";
@@ -29,7 +30,6 @@ import {
   formatUploadFileSize,
   isImageUpload,
 } from "@/lib/seeker/file-validation";
-import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { generateUUID } from "@/lib/utils/uuid";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { SeekerProfileType } from "@/types/seeker";
@@ -152,11 +152,6 @@ function OpenAddProfileModal({
 
   const isSending = progress !== "";
   const isBusy = isSending || isImporting;
-
-  const close = () => {
-    if (!isBusy) onClose();
-  };
-  useEscapeKey(!inline, close);
 
   const goTo = (next: AddProfileModalStep) => {
     requestIdRef.current = null;
@@ -288,7 +283,7 @@ function OpenAddProfileModal({
       >
         {isSending ? (
           <>
-            <Loader2 size={15} className={styles.spin} aria-hidden="true" />
+            <Spinner size={15} />
             Extracting...
           </>
         ) : (
@@ -348,7 +343,7 @@ function OpenAddProfileModal({
 
         {progress && (
           <div className={styles.statusBanner} role="status">
-            <Loader2 size={16} className={styles.spin} aria-hidden="true" />
+            <Spinner size={16} />
             <span>{progress}</span>
           </div>
         )}
@@ -537,20 +532,14 @@ function OpenAddProfileModal({
     );
   }
   return (
-    <div
-      className={styles.backdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="add-profile-modal-title"
-      data-testid="add-profile-modal"
-      onClick={close}
+    <Modal
+      labelledBy="add-profile-modal-title"
+      onClose={onClose}
+      isLocked={isBusy}
+      maxWidth={step === "bulk" ? 1120 : 720}
+      testId="add-profile-modal"
     >
-      <div
-        className={`${styles.dialog} ${step === "bulk" ? styles.dialogWide : ""}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {content}
-      </div>
-    </div>
+      {content}
+    </Modal>
   );
 }

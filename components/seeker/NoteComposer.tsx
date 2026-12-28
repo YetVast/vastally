@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Loader2, Send } from "lucide-react";
+import { Send } from "lucide-react";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import { errorMessage } from "@/lib/errors";
 import { collectBrowserDeviceMetadata } from "@/lib/seeker/device-metadata";
@@ -102,7 +103,7 @@ function NoteForm({
           data-testid={`${testIdPrefix}-send-btn`}
         >
           {isSending ? (
-            <Loader2 size={14} className={styles.spin} aria-hidden="true" />
+            <Spinner size={14} />
           ) : (
             <Send size={14} aria-hidden="true" />
           )}

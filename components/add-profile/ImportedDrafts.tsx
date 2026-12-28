@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Loader2, Pencil, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { AlertCircle, Pencil, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { BulkImportDraftRowDto, ImportExtractionStatus } from "@/types/seeker";
@@ -135,7 +136,7 @@ export function ImportedDrafts({
 
       {isLoading ? (
         <div className={styles.emptyCard}>
-          <Loader2 size={16} className={styles.spin} aria-hidden="true" /> Loading draft profiles...
+          <Spinner size={16} /> Loading draft profiles...
         </div>
       ) : shownDrafts.length + shownFailures.length === 0 ? (
         <div className={styles.emptyCard}>

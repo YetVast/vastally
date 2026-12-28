@@ -1,5 +1,5 @@
+import { isCalendarDate } from "@/lib/document-processing/normalization/dateNormalizer";
 import type { BirthYearMonthFilter } from "@/types/alliance";
-import type { SeekerProfileType } from "@/types/seeker";
 
 const TITLE_MONTHS = [
   "Jan",
@@ -69,21 +69,10 @@ export function formatBirthYearMonth(rawDate?: string | null): string {
 export function formatFullBirthDate(rawDate?: string | null): string {
   if (!rawDate || typeof rawDate !== "string") return "";
   const trimmed = rawDate.trim();
-  const isoDay = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
-  if (isoDay) {
-    const year = parseInt(isoDay[1], 10);
-    const month = parseInt(isoDay[2], 10);
-    const day = parseInt(isoDay[3], 10);
-    if (year >= 1900 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      const check = new Date(Date.UTC(year, month - 1, day));
-      if (
-        check.getUTCFullYear() === year &&
-        check.getUTCMonth() === month - 1 &&
-        check.getUTCDate() === day
-      ) {
-        return `${isoDay[1]}-${TITLE_MONTHS[month - 1]}-${isoDay[3]}`;
-      }
-    }
+  const [isoDay] = trimmed.split(/[T\s]/);
+  if (isCalendarDate(isoDay)) {
+    const [year, month, day] = isoDay.split("-");
+    return `${year}-${TITLE_MONTHS[Number(month) - 1]}-${day}`;
   }
   const formattedDay = trimmed.match(/^(\d{4})-([A-Za-z]{3})-(\d{2})(?:\s.*)?$/);
   if (formattedDay) {
@@ -148,15 +137,8 @@ export function getMaxSelectableBirthYearMonth(
   return `${maxYear}-${month}`;
 }
 
-/**
- * Default birth year/month filter is ALWAYS Show All (`{ mode: "all" }`).
- * Automatic Born Before / Born After cutoffs are no longer applied by default.
- */
-export function deriveDefaultBirthFilter(
-  _primaryProfile?: { profileType: SeekerProfileType; dateOfBirth: string } | null
-): BirthYearMonthFilter | null {
-  return { mode: "all" };
-}
+/** The filter a list starts with. */
+export const ALL_BIRTH_DATES: BirthYearMonthFilter = { mode: "all" };
 
 export interface BirthFilterValidationResult {
   valid: boolean;

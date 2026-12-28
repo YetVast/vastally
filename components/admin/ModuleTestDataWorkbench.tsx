@@ -7,9 +7,9 @@ import {
   CheckCircle2,
   Database,
   FlaskConical,
-  Loader2,
   Trash2,
 } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import {
   DASHBOARD_TEST_DATA_MODULES,
   TEST_DATA_MODULES,
@@ -166,7 +166,7 @@ export function ModuleTestDataWorkbench({
             >
               {busyAction === "seed" ? (
                 <>
-                  <Loader2 size={16} />
+                  <Spinner size={16} />
                   Seeding...
                 </>
               ) : (
@@ -185,7 +185,7 @@ export function ModuleTestDataWorkbench({
             >
               {busyAction === "cleanup" ? (
                 <>
-                  <Loader2 size={16} />
+                  <Spinner size={16} />
                   Cleaning...
                 </>
               ) : (

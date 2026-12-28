@@ -132,15 +132,6 @@ export interface VmvSeekerSelfDto {
   shareProfilePreferences: ShareProfilePreferences | null;
 }
 
-export interface CreatePendingVmvSeekerInput {
-  email: string;
-  displayName?: string | null;
-}
-
-export interface UpdateVmvSeekerProfileInput {
-  displayName?: string | null;
-}
-
 export type VmvSeekerErrorCode =
   | "UNIT_NOT_FOUND"
   | "UNIT_INACTIVE"

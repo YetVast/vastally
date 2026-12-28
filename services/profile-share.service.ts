@@ -4,7 +4,6 @@ import { addPrivateEntries, makeTimelineEntry } from "@/lib/seeker/alliance-acti
 import { buildSanitizedDeviceMetadata } from "@/lib/seeker/device-metadata";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { mapLegacyProfileToCardDto, toCandidateProfileCardDto } from "@/lib/seeker/profile-card";
-import { buildShareProfilePath } from "@/lib/seeker/share";
 import {
   sanitizeAndFreezeSelectedItems,
   toPortableSharePreferences,
@@ -284,7 +283,6 @@ export class ProfileShareService {
     return {
       shareId,
       shareToken: rawToken,
-      sharePath: buildShareProfilePath(unit.slug, profileId, rawToken),
       scope,
       selectedDetails: selection?.details ?? [],
       selectedPhotoFileIds: selection?.photoFileIds ?? [],

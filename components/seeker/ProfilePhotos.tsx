@@ -6,9 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
-  Loader2,
   RefreshCw,
 } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
 import type { CandidateProfileCardDto } from "@/types/alliance";
@@ -207,11 +207,7 @@ export function ProfilePhotos({
                 aria-live="polite"
                 data-testid="photos-loading-indicator"
               >
-                <Loader2
-                  size={isWindow ? 28 : 22}
-                  className={styles.photoLoadingSpinner}
-                  aria-hidden="true"
-                />
+                <Spinner size={isWindow ? 28 : 22} color="var(--primary)" />
                 <span>Loading photos...</span>
               </div>
             )}

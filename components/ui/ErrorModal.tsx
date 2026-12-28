@@ -1,8 +1,8 @@
 "use client";
 
-import { AlertCircle, X } from "lucide-react";
-import { useEscapeKey } from "@/lib/ui/useDismiss";
-import styles from "./ErrorModal.module.css";
+import { AlertCircle } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
+import styles from "./ConfirmModal.module.css";
 
 interface ErrorModalProps {
   open: boolean;
@@ -12,10 +12,7 @@ interface ErrorModalProps {
   testId?: string;
 }
 
-/**
- * Reusable application-level error modal.
- * Used when async operations fail instead of browser-native `window.alert()`.
- */
+/** Says that something failed, above everything else on the page. */
 export function ErrorModal({
   open,
   title = "Something went wrong",
@@ -23,55 +20,32 @@ export function ErrorModal({
   onClose,
   testId = "global-error-modal",
 }: ErrorModalProps) {
-  useEscapeKey(open, onClose);
-
   if (!open) return null;
-
   return (
-    <div
-      className={styles.backdrop}
+    <Modal
+      title={title}
+      icon={<AlertCircle size={19} aria-hidden="true" />}
+      closeLabel="Close error dialog"
+      onClose={onClose}
       role="alertdialog"
-      aria-modal="true"
-      aria-labelledby={`${testId}-title`}
-      aria-describedby={`${testId}-message`}
-      data-testid={testId}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
+      layer="error"
+      isCompact
+      describedBy={`${testId}-message`}
+      testId={testId}
     >
-      <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.header}>
-          <div className={styles.titleGroup}>
-            <AlertCircle size={19} className={styles.iconError} aria-hidden="true" />
-            <h2 id={`${testId}-title`} className={styles.title}>
-              {title}
-            </h2>
-          </div>
-          <button
-            type="button"
-            className={styles.closeBtn}
-            onClick={onClose}
-            aria-label="Close error dialog"
-            data-testid={`${testId}-close`}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
-        <p id={`${testId}-message`} className={styles.message}>
-          {message}
-        </p>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.okBtn}
-            onClick={onClose}
-            data-testid={`${testId}-ok`}
-          >
-            OK
-          </button>
-        </div>
+      <p id={`${testId}-message`} className={styles.message}>
+        {message}
+      </p>
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.primaryBtn}
+          onClick={onClose}
+          data-testid={`${testId}-ok`}
+        >
+          OK
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }

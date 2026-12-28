@@ -17,7 +17,7 @@ import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
 import { getUnitDataPlane, getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
 import * as githubStorage from "@/lib/github/github-storage";
 import {
-  deriveDefaultBirthFilter,
+  ALL_BIRTH_DATES,
   formatBirthDateTimeDisplay,
   formatBirthYearMonth,
   matchesBirthYearMonthFilter,
@@ -154,8 +154,6 @@ describe("Finding matches for a family's candidates", () => {
     expect(formatBirthDateTimeDisplay("1991-01-01", "07:47")).toBe("1991-Jan-01 07:47 AM");
     expect(formatBirthDateTimeDisplay("1991-12-25", "22:05")).toBe("1991-Dec-25 10:05 PM");
     expect(formatBirthYearMonth("1991-01-31")).toBe("1991-Jan");
-    const everybody = deriveDefaultBirthFilter({ profileType: "GROOM", dateOfBirth: "1993-06-28" });
-    expect(everybody).toEqual({ mode: "all" });
 
     const cutoff = (direction: "before" | "after", dateOfBirth: string) =>
       matchesBirthYearMonthFilter(dateOfBirth, {
@@ -171,7 +169,7 @@ describe("Finding matches for a family's candidates", () => {
     expect(["1993-05-31", "1993-06-01"].map((date) => cutoff("before", date))).toEqual([true, false]);
 
     const range = (startYearMonth: string, endYearMonth: string) =>
-      validateBirthYearMonthFilter({ mode: "range", startYearMonth, endYearMonth }, everybody);
+      validateBirthYearMonthFilter({ mode: "range", startYearMonth, endYearMonth }, ALL_BIRTH_DATES);
     expect(range("1998-05", "1994-01").valid).toBe(false);
     const { valid, normalized } = range("1992-01", "1995-12");
     expect(valid).toBe(true);

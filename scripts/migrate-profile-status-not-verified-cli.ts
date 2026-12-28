@@ -35,10 +35,6 @@ const statusOf = (record: object): string => {
   return typeof status === "string" ? status.trim().toUpperCase() : "";
 };
 
-export function shouldMigrateStatusValue(raw: unknown): boolean {
-  return OLD_NAMES.includes(statusOf({ status: raw }));
-}
-
 /** Private profiles never enter moderation, so an unexpected status there is only reported. */
 const needsChange = (record: object) =>
   OLD_NAMES.includes(statusOf(record)) && !isPrivateSeekerProfile(record as SeekerRecord);

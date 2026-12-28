@@ -349,15 +349,6 @@ export class SeekerService {
     };
   }
 
-  /** The bureau's own list. Private profiles are left out: admins may not see those either. */
-  async listSeekers(admin: VastSessionUser, unit: UnitDataScope): Promise<SeekerRecord[]> {
-    assertAdmin(admin);
-    const seekers = await getUnitDataPlane(unit).seekers.listSeekers();
-    return seekers.filter(
-      (seeker) => !isPrivateSeekerProfile(seeker) && !isDraftSeekerProfile(seeker)
-    );
-  }
-
   /** The bureau verifies, ignores or reopens a profile; every change is kept on record. */
   async updateSeekerModerationStatus(
     profileId: string,

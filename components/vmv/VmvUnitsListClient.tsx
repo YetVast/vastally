@@ -8,10 +8,10 @@ import {
   Building2,
   CheckCircle2,
   Database,
-  Loader2,
   Plus,
   RefreshCw,
 } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import type { GitHubConnectionStatusDto } from "@/lib/github/github-storage-auth";
 import type { UnitRecord, UnitStatus } from "@/types/vmv";
@@ -21,8 +21,6 @@ interface VmvUnitsListClientProps {
   initialUnits: UnitRecord[];
   initialUnitsError?: string;
   initialGitHubStatus: GitHubConnectionStatusDto;
-  githubOauthSuccess?: boolean;
-  githubOauthError?: string;
 }
 
 function badgeClassForStatus(status: UnitRecord["status"]): string {
@@ -233,7 +231,7 @@ export function VmvUnitsListClient({
               onClick={handleInitializeStorage}
               disabled={isProvisioning}
             >
-              {isProvisioning && <Loader2 size={14} />}
+              {isProvisioning && <Spinner size={14} />}
               Initialize Central Storage
             </button>
           </div>
@@ -283,7 +281,7 @@ export function VmvUnitsListClient({
       {isLoadingUnits ? (
         <section className={styles.card} aria-busy="true">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <Loader2 size={18} color="var(--muted-foreground)" />
+            <Spinner size={18} color="var(--muted-foreground)" />
             <p className={styles.emptyText}>Loading units...</p>
           </div>
         </section>
@@ -381,7 +379,7 @@ export function VmvUnitsListClient({
                       disabled={resumingUnitId === unit.unitId}
                       onClick={() => void handleResumeUnitProvisioning(unit.unitId)}
                     >
-                      {resumingUnitId === unit.unitId && <Loader2 size={14} />}
+                      {resumingUnitId === unit.unitId && <Spinner size={14} />}
                       Resume Provisioning
                     </button>
                   )}

@@ -22,12 +22,6 @@
   box-sizing: border-box;
 }
 
-/* Kept as semantic aliases pointing to the exact same fixed responsive dimensions */
-.backdropNoPhotos,
-.backdropWithPhotos {
-  align-items: flex-start;
-}
-
 .dialog {
   width: min(100%, 780px);
   max-width: 100%;
@@ -49,14 +43,6 @@
   box-sizing: border-box;
 }
 
-.dialogNoPhotos,
-.dialogWithPhotos {
-  min-height: 85vh;
-  min-height: 85dvh;
-  height: 85vh;
-  height: 85dvh;
-}
-
 @media (max-width: 640px) {
   .backdrop {
     padding:
@@ -74,9 +60,5 @@
   .dialog {
     width: 100%;
     border-radius: var(--radius-lg);
-    box-shadow: 0 12px 36px rgba(16, 11, 22, 0.35);
-    max-height: calc(
-      100dvh - max(5dvh, env(safe-area-inset-top)) - max(10dvh, env(safe-area-inset-bottom))
-    );
   }
 }

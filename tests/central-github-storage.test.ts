@@ -7,7 +7,6 @@ import { getUnitDataPlane, getVmvControlPlaneStore, resetAllStoresForTesting } f
 import {
   deleteStorageFile,
   readStorageFile,
-  uploadConfigImageToGitHub,
   uploadStorageFile,
 } from "@/lib/github/github-storage";
 import {
@@ -111,7 +110,6 @@ describe("Private file storage", () => {
       await expect(uploadStorageFile(bad, Buffer.from("x"), "bad")).rejects.toThrow();
       await expect(readStorageFile(bad)).rejects.toThrow();
     }
-    await expect(uploadConfigImageToGitHub("../escape.png" as "bride", { base64Content: "AAAA", mimeType: "image/png" }, unit)).rejects.toThrow();
   });
 
   describe("a candidate's files", () => {

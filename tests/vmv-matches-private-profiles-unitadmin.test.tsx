@@ -280,14 +280,13 @@ describe("Members' screens, private profiles and the bureau's dashboard", () => 
         buffer: Buffer.from([0xff, 0xd8, 0xff]),
         contentType: "image/jpeg",
       });
-      const stored = (await getUnitDataPlane(unit).seekers.getSeekerById(mine.seekerUniqueId))!;
-      await getUnitDataPlane(unit).seekers.updateSeeker({
+      await getUnitDataPlane(unit).seekers.changeSeeker(mine.seekerUniqueId, (stored) => ({
         ...stored,
         uploadedFiles: [
           makeUploadedFile(stored, unit, "photo", 1),
           makeUploadedFile(stored, unit, "document", 2, "application/pdf"),
         ],
-      });
+      }));
     });
 
     it("belongs to its author alone and takes no part in matching", async () => {

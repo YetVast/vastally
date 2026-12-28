@@ -1,5 +1,5 @@
 import type { AllianceRecord } from "@/types/alliance";
-import { buildDeterministicAllianceId, normalizeLoadedAllianceRecord } from "./alliance-helpers";
+import { normalizeLoadedAllianceRecord } from "./alliance-helpers";
 import { Collection, contains, equals, newestFirst, type DocumentDatabase } from "./document-db";
 
 export interface AllianceMutationOutcome<T = void> {
@@ -20,14 +20,6 @@ export class AllianceStore {
 
   getAllianceById(allianceId: string): Promise<AllianceRecord | null> {
     return this.alliances.get(allianceId);
-  }
-
-  getAllianceByProfilePair(
-    unitId: string,
-    profileIdA: string,
-    profileIdB: string
-  ): Promise<AllianceRecord | null> {
-    return this.alliances.get(buildDeterministicAllianceId(unitId, profileIdA, profileIdB));
   }
 
   listAlliancesForProfile(profileId: string): Promise<AllianceRecord[]> {

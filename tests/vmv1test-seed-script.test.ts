@@ -9,6 +9,7 @@ import {
   VMV1TEST_SEED_BATCH_TAG,
   VMV1TEST_SYNTHETIC_PROFILES,
 } from "@/lib/test-data/vmv1test-synthetic-profiles";
+import { adminProfilesService } from "@/services/admin-profiles.service";
 import { seekerService } from "@/services/seeker.service";
 import { listMatches } from "@/services/matches.service";
 import { syntheticProfileId } from "@/lib/test-data/profile-ids";
@@ -176,8 +177,8 @@ describe("vmv1test synthetic test data seed script", () => {
       provider: "google",
       authenticatedAt: new Date().toISOString(),
     };
-    const adminVisible = await seekerService.listSeekers(adminUser, unit);
-    expect(adminVisible).toHaveLength(21);
+    const adminVisible = await adminProfilesService.listUnifiedProfiles(adminUser, unit);
+    expect(adminVisible.total).toBe(21);
 
     // Real Seeker Matches view sees non-IGNORED opposite-gender profiles (BRIDE: 5 VERIFIED + 4 PENDING = 9)
     const authCtx: ServerAuthorizationContext = {

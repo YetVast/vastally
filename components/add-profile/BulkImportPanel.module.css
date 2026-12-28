@@ -560,19 +560,6 @@
   border-color: var(--destructive);
 }
 
-.spin {
-  animation: vmvBulkSpin 0.85s linear infinite;
-}
-
-@keyframes vmvBulkSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* Mobile Responsive Card Fallback */
 .mobileCardList {
   display: none;

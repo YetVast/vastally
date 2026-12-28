@@ -1,15 +1,7 @@
 import { json } from "@/lib/api/responses";
 import { readJson, text, unitMemberRoute } from "@/lib/api/route";
 import { assertAddProfileAllowed } from "@/lib/vmv/unit-features";
-import { sanitizeSeekerForClient } from "@/services/profile-ingestion.service";
 import { seekerService } from "@/services/seeker.service";
-
-export const GET = unitMemberRoute(async ({ ctx, unit, isAdmin }) => {
-  const seekers = isAdmin
-    ? await seekerService.listSeekers(ctx.user, unit)
-    : await seekerService.listOwnSeekers(ctx.user, unit);
-  return json({ seekers: seekers.map(sanitizeSeekerForClient) });
-});
 
 /** Creates a candidate profile from the "enter details" form. */
 export const POST = unitMemberRoute(async ({ request, ctx, unit, isAdmin }) => {

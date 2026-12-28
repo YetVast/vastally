@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Ban, Check, Plus, RefreshCw, RotateCcw, Search, X } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
 import { useApiData } from "@/lib/client/useApiData";
@@ -281,21 +282,21 @@ export function MembersPanel({
       </div>
 
       {dialog && (
-        <div className={styles.modalOverlay}>
-          <form
-            className={styles.modalContent}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="member-dialog-title"
-            onSubmit={submitDialog}
-          >
-            <h2 id="member-dialog-title" className={styles.modalTitle}>
-              {dialog.kind === "INVITE"
-                ? "Invite Member"
-                : declining
-                  ? "Decline Request to Join"
-                  : "Suspend Member"}
-            </h2>
+        <Modal
+          title={
+            dialog.kind === "INVITE"
+              ? "Invite Member"
+              : declining
+                ? "Decline Request to Join"
+                : "Suspend Member"
+          }
+          onClose={() => setDialog(null)}
+          isLocked={busy}
+          isCompact
+          maxWidth={560}
+          testId="member-dialog"
+        >
+          <form onSubmit={submitDialog}>
             {dialog.kind === "INVITE" ? (
               <>
                 <p className={styles.modalSubtitle}>
@@ -348,7 +349,7 @@ export function MembersPanel({
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </section>
   );

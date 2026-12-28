@@ -22,10 +22,6 @@ export interface CentralStorage {
   ): Promise<StorageOperations[Name]["result"]>;
 }
 
-export function isCentralStorageConfigured(): boolean {
-  return Boolean(process.env.YETVAST_AUTH_CLIENT_SECRET?.trim());
-}
-
 /**
  * Checks the application, storage policy and repository assignment with Yet Vast Auth and returns a
  * handle for storage operations. Never exposes credentials.

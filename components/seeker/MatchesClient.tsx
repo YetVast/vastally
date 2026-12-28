@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { AlertCircle, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { Modal } from "@/components/ui/Modal";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
 import { errorMessage } from "@/lib/errors";
@@ -475,52 +476,37 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
       />
 
       {editChoice && (
-        <div
-          className={styles.editPopupBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="saved-edit-popup-title"
-          data-testid="saved-edit-popup-modal"
-          onClick={() => setEditChoice(null)}
+        <Modal
+          title={editChoice.profile.fullName}
+          closeLabel="Close edit options"
+          onClose={() => setEditChoice(null)}
+          isCompact
+          maxWidth={400}
+          testId="saved-edit-popup-modal"
         >
-          <div className={styles.editPopupDialog} onClick={(event) => event.stopPropagation()}>
-            <div className={styles.editPopupHeader}>
-              <h2 id="saved-edit-popup-title" className={styles.editPopupTitle}>
-                {editChoice.profile.fullName}
-              </h2>
-              <button
-                type="button"
-                className={styles.editPopupCloseBtn}
-                aria-label="Close edit options"
-                onClick={() => setEditChoice(null)}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <p className={styles.editPopupSubtitle}>Choose an action for this saved profile.</p>
-            <div className={styles.editPopupActions}>
-              <Link
-                href={`${paths.editBioData(editChoice.profile.profileId)}?from=saved`}
-                className={styles.actionBtnPrimary}
-                data-testid="saved-edit-profile-option"
-                onClick={() => setEditChoice(null)}
-              >
-                <Pencil size={14} aria-hidden="true" />
-                Edit Profile
-              </Link>
-              <button
-                type="button"
-                className={styles.actionBtnDanger}
-                disabled={busy}
-                data-testid="saved-delete-profile-option"
-                onClick={() => askToDeleteSaved(editChoice)}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                Delete Profile
-              </button>
-            </div>
+          <p className={styles.editPopupSubtitle}>Choose an action for this saved profile.</p>
+          <div className={styles.editPopupActions}>
+            <Link
+              href={`${paths.editBioData(editChoice.profile.profileId)}?from=saved`}
+              className={styles.actionBtnPrimary}
+              data-testid="saved-edit-profile-option"
+              onClick={() => setEditChoice(null)}
+            >
+              <Pencil size={14} aria-hidden="true" />
+              Edit Profile
+            </Link>
+            <button
+              type="button"
+              className={styles.actionBtnDanger}
+              disabled={busy}
+              data-testid="saved-delete-profile-option"
+              onClick={() => askToDeleteSaved(editChoice)}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              Delete Profile
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {pending && (

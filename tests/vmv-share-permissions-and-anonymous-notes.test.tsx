@@ -31,6 +31,7 @@ import { MATCH_TABS } from "@/lib/seeker/match-tabs";
 import { getClientIp, maskIp } from "@/lib/utils/client-ip";
 import { resetRequestLimitsForTesting } from "@/lib/utils/rate-limit";
 import {
+  buildShareProfilePath,
   buildProfileShareMessage,
   buildProfileShareMetadata,
   buildShareProfileUrl,
@@ -229,11 +230,13 @@ describe("Sharing a profile", () => {
   it("keeps windows scrollable, with the confirmation on top", () => {
     const css = (file: string) =>
       fs.readFileSync(path.resolve("components", `${file}.module.css`), "utf-8");
-    for (const file of ["SelectShareItemsModal", "ShareProfileModal", "AnonymousNoteInfoModal"]) {
-      expect(css(`seeker/${file}`)).toContain("overflow-y: auto;");
-      expect(css(`seeker/${file}`)).toContain("touch-action: pan-y;");
+    for (const file of ["seeker/SelectShareItemsModal", "seeker/ShareProfileModal", "ui/Modal"]) {
+      expect(css(file)).toContain("overflow-y: auto;");
     }
-    expect(css("ui/ConfirmModal")).toContain("z-index: 200;");
+    const layer = (name: string) =>
+      Number(css("ui/Modal").match(new RegExp(`\\.${name} \\{\\s*z-index: (\\d+)`))?.[1]);
+    expect(layer("question")).toBeGreaterThan(layer("window"));
+    expect(layer("error")).toBeGreaterThan(layer("question"));
   });
 
   it("makes links whose secret is never stored and that fit one profile only", async () => {
@@ -520,22 +523,23 @@ describe("Sharing a profile", () => {
       selectedItems: { detailKeys: ["candidate:cd_height"], photoFileIds: ["photo_sel"] },
     });
     expect(link.scope).toBe("VIEW_SELECTED_PROFILE");
-    await getUnitDataPlane(unit).seekers.updateSeeker({
+    await getUnitDataPlane(unit).seekers.changeSeeker(profileId, () => ({
       ...profile,
       biodata: {
         ...profile.biodata,
         candidateDetails: [...details, row("cd_new", "New Field", "Post-Share Secret")],
       },
-    });
+    }));
     const secrets = /40 LPA Secret|Post-Share Secret|9876500001|photo_unsel|pdf_secret/;
 
+    const shareUrl = `${ORIGIN}${buildShareProfilePath(unit.slug, profileId, link.shareToken)}`;
     const message = buildProfileShareMessage(
       buildProfileShareMetadata(own.profile, shareUnit),
-      `${ORIGIN}${link.sharePath}`,
+      shareUrl,
       link.selectedDetails
     );
     expect(message).toBe(
-      `Harshita Gowda (vmv1test)\n1998-Jul-23 * Height: 5ft 5in\n${ORIGIN}${link.sharePath}`
+      `Harshita Gowda (vmv1test)\n1998-Jul-23 * Height: 5ft 5in\n${shareUrl}`
     );
     const { profile: shared, allowAnonymousNotes } = await viewWithLink(profileId, link.shareToken);
     expect(allowAnonymousNotes).toBe(false);

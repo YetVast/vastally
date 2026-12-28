@@ -64,10 +64,6 @@ export class SeekerStore {
     return seeker?.isDeleted ? null : seeker;
   }
 
-  updateSeeker(seeker: SeekerRecord): Promise<void> {
-    return this.seekers.save(seeker.seekerUniqueId, seeker);
-  }
-
   /** Changes one candidate in a single step; `null` when there is no such candidate. */
   changeSeeker(
     seekerUniqueId: string,

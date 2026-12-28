@@ -1,94 +1,5 @@
 /* Anonymous Note Info Modal — Pure CSS Modules + VMV Design Tokens */
 
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 170;
-  background-color: rgba(16, 11, 22, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding:
-    max(1rem, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(1rem, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
-  box-sizing: border-box;
-}
-
-.dialog {
-  width: min(100%, 540px);
-  max-height: calc(
-    100dvh - max(2rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)))
-  );
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(16, 11, 22, 0.42);
-  padding: 1.15rem 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  box-sizing: border-box;
-}
-
-.dialog::-webkit-scrollbar {
-  display: none;
-}
-
-.dialog > * {
-  flex: 0 0 auto;
-}
-
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.7rem;
-}
-
-.titleGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--primary);
-}
-
-.title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.closeIconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.closeIconBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
-}
-
 .disclaimer {
   margin: 0;
   padding: 0.6rem 0.78rem;
@@ -243,9 +154,6 @@
 }
 
 @media (max-width: 480px) {
-  .dialog {
-    padding: 1rem;
-  }
 
   .detailRow {
     grid-template-columns: 1fr;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Filter, FlaskConical, Pencil, RefreshCw, X } from "lucide-react";
-import { ProfileForm } from "@/components/profile/ProfileForm";
+import { LegacyProfileEditor } from "@/components/admin/LegacyProfileEditor";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
@@ -606,32 +606,12 @@ export function UnitProfilesPanel({
 
       {/* Records of the older `profiles` collection have their own, simpler form. */}
       {editingLegacyProfile && (
-        <div
-          className={styles.modalOverlay}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Edit profile ${editingLegacyProfile.name}`}
-          onClick={() => setEditingLegacyProfile(null)}
-        >
-          <div className={styles.editModalContent} onClick={(event) => event.stopPropagation()}>
-            <div className={styles.editModalHeader}>
-              <button
-                type="button"
-                className={styles.editCloseBtn}
-                onClick={() => setEditingLegacyProfile(null)}
-                aria-label="Close edit profile modal"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <ProfileForm
-              initialProfile={editingLegacyProfile}
-              unitSlug={unitSlug}
-              onSuccess={afterLegacyEdit}
-              onDeleteSuccess={afterLegacyEdit}
-            />
-          </div>
-        </div>
+        <LegacyProfileEditor
+          profile={editingLegacyProfile}
+          unitSlug={unitSlug}
+          onClose={() => setEditingLegacyProfile(null)}
+          onChanged={afterLegacyEdit}
+        />
       )}
     </>
   );

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
+import { Spinner } from "@/components/ui/Spinner";
 
 interface SharedProfileAuthRedirectProps {
   signInHref: string;
@@ -38,11 +39,7 @@ export function SharedProfileAuthRedirect({
     >
       <p>{authError || "Redirecting to sign in so you can view this profile securely..."}</p>
       {!authError && (
-        <Loader2
-          size={20}
-          aria-hidden="true"
-          style={{ color: "var(--primary)", animation: "spin 1s linear infinite" }}
-        />
+        <Spinner size={20} color="var(--primary)" />
       )}
     </NoticeCard>
   );

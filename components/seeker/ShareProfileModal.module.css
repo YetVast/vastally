@@ -1,81 +1,5 @@
 /* Share Profile Modal — Pure CSS Modules + VMV Design Tokens */
 
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 160;
-  background-color: rgba(16, 11, 22, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  padding:
-    max(1rem, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(1rem, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
-  box-sizing: border-box;
-}
-
-.dialog {
-  width: min(100%, 560px);
-  max-height: calc(
-    100dvh - max(2rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)))
-  );
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(16, 11, 22, 0.4);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--border);
-  padding: 1rem 1.25rem 0.8rem;
-  flex-shrink: 0;
-  background-color: var(--card);
-}
-
-.titleGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--primary);
-}
-
-.title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.closeIconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.closeIconBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
-}
-
 .scrollBody {
   flex: 1 1 auto;
   min-height: 0;
@@ -348,19 +272,6 @@
   font-weight: 600;
 }
 
-.spin {
-  animation: vmvShareSpin 0.8s linear infinite;
-}
-
-@keyframes vmvShareSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .urlFieldGroup {
   display: flex;
   flex-direction: column;
@@ -496,37 +407,6 @@
 }
 
 /* Manage / Revoke Links sibling modal */
-.manageBackdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 185;
-  background-color: rgba(16, 11, 22, 0.75);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  padding:
-    max(1rem, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(1rem, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
-  box-sizing: border-box;
-}
-
-.manageDialog {
-  width: min(100%, 520px);
-  max-height: calc(
-    100dvh - max(2rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)))
-  );
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 28px 70px rgba(16, 11, 22, 0.45);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-sizing: border-box;
-}
 
 .manageBody {
   flex: 1 1 auto;
@@ -625,7 +505,6 @@
 }
 
 @media (max-width: 480px) {
-  .header,
   .scrollBody,
   .actions {
     padding-left: 1rem;

@@ -13,7 +13,6 @@ import { getUnitDataPlane, resetAllStoresForTesting } from "@/lib/db";
 import { HttpError } from "@/lib/errors";
 import {
   getBirthDateBounds,
-  parse24HourTo12HourParts,
   to24HourFrom12HourParts,
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
@@ -69,7 +68,6 @@ describe("Adding a profile and editing its biodata", () => {
       ["12:00", "12", "00", "PM"],
       ["", "", "", "AM"],
     ] as const) {
-      expect(parse24HourTo12HourParts(time)).toEqual({ hour12, minute, meridiem });
       expect(to24HourFrom12HourParts(hour12, minute, meridiem)).toBe(time);
     }
   });

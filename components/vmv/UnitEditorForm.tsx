@@ -8,10 +8,10 @@ import {
   ArrowLeft,
   CheckCircle2,
   Eye,
-  Loader2,
   Plus,
   Trash2,
 } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiJson } from "@/lib/client/api";
 import { readUnitPicture } from "@/lib/client/uploads";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
@@ -281,7 +281,7 @@ export function UnitEditorForm({
       disabled={task !== null}
       onClick={resumeProvisioning}
     >
-      {task === "provision" && <Loader2 size={14} />}
+      {task === "provision" && <Spinner size={14} />}
       Resume Provisioning
     </button>
   );
@@ -559,7 +559,7 @@ export function UnitEditorForm({
                 onClick={() => void save()}
                 disabled={task !== null}
               >
-                {task === "save" ? <Loader2 size={15} /> : <CheckCircle2 size={15} />}
+                {task === "save" ? <Spinner size={15} /> : <CheckCircle2 size={15} />}
                 {task === "save" ? "Saving..." : "Proceed"}
               </button>
             </>
@@ -576,7 +576,7 @@ export function UnitEditorForm({
                 onClick={() => void showPreview()}
                 disabled={task !== null}
               >
-                {task === "validate" ? <Loader2 size={15} /> : <Eye size={15} />}
+                {task === "validate" ? <Spinner size={15} /> : <Eye size={15} />}
                 Preview
               </button>
             </>
@@ -589,6 +589,7 @@ export function UnitEditorForm({
           <UnitStatusPanel
             status={unit.status}
             isBusy={task !== null}
+            isChanging={task === "status"}
             onChange={(status) =>
               void manage("status", {
                 method: "PATCH",

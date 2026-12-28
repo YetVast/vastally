@@ -1,7 +1,6 @@
 import { HttpError } from "@/lib/errors";
 import type {
   UnitAdminAssignmentRecord,
-  UnitAdminAssignmentStatus,
   UnitRecord,
 } from "@/types/vmv";
 import {
@@ -71,18 +70,6 @@ export class VmvControlPlaneStore {
 
   async listUnits(): Promise<UnitRecord[]> {
     return (await this.units.find()).sort(byNewestThenId);
-  }
-
-  async listUnitAdminAssignments(
-    filter: { unitId?: string; status?: UnitAdminAssignmentStatus } = {}
-  ): Promise<UnitAdminAssignmentRecord[]> {
-    const units = filter.unitId
-      ? [await this.getUnitById(filter.unitId)].filter((unit) => unit !== null)
-      : await this.listUnits();
-    return units
-      .flatMap((unit) => unit.unitAdmins.map((admin) => toUnitAdminAssignment(unit, admin)))
-      .filter((assignment) => !filter.status || assignment.status === filter.status)
-      .sort(newestFirst("assignedAt"));
   }
 
   /**

@@ -6,7 +6,7 @@ import {
   toAllianceViewerDto,
 } from "@/lib/db/alliance-helpers";
 import {
-  deriveDefaultBirthFilter,
+  ALL_BIRTH_DATES,
   matchesBirthYearMonthFilter,
   validateBirthYearMonthFilter,
 } from "@/lib/seeker/match-filters";
@@ -234,7 +234,7 @@ export async function listMatches(
   const { tab, entryType = "all", linkage = "all", sort = "default" } = query;
   const own = await loadOwnProfiles(ctx, unit);
   const { primary } = own;
-  const defaultFilter = primary ? deriveDefaultBirthFilter() : null;
+  const defaultFilter = primary ? ALL_BIRTH_DATES : null;
   const { normalized: filter, error: filterError } = validateBirthYearMonthFilter(
     query.filter,
     defaultFilter

@@ -268,24 +268,6 @@ export function to24HourFrom12HourParts(
   return `${String(h24).padStart(2, "0")}:${minute}`;
 }
 
-export function parse24HourTo12HourParts(time24: string): {
-  hour12: string;
-  minute: string;
-  meridiem: "AM" | "PM";
-} {
-  const match = time24.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-  if (!match) return { hour12: "", minute: "", meridiem: "AM" };
-  const h24 = parseInt(match[1], 10);
-  const minute = match[2];
-  const meridiem: "AM" | "PM" = h24 >= 12 ? "PM" : "AM";
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return {
-    hour12: String(h12).padStart(2, "0"),
-    minute,
-    meridiem,
-  };
-}
-
 const PROFILE_ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /**

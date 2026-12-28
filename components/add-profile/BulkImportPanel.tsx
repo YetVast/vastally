@@ -8,11 +8,11 @@ import {
   FileText,
   Image as ImageIcon,
   Info,
-  Loader2,
   RotateCcw,
   Trash2,
   UploadCloud,
 } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { useApiData } from "@/lib/client/useApiData";
 import { prepareUpload, uploadBiodataDocument } from "@/lib/client/uploads";
 import { errorMessage } from "@/lib/errors";
@@ -56,7 +56,7 @@ const STATE_BADGES = {
   EXTRACTING: {
     label: "Extracting",
     color: styles.badgeWorking,
-    icon: <Loader2 size={12} className={styles.spin} aria-hidden="true" />,
+    icon: <Spinner size={12} />,
   },
   DRAFT_CREATED: {
     label: "Draft Created",
@@ -284,7 +284,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
               >
                 {isImporting ? (
                   <>
-                    <Loader2 size={14} className={styles.spin} aria-hidden="true" />
+                    <Spinner size={14} />
                     Processing...
                   </>
                 ) : (

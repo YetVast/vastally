@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, Copy, ListChecks, Loader2, Lock, Share2, ShieldOff, X } from "lucide-react";
+import { Check, Copy, ListChecks, Lock, Share2, ShieldOff } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { Spinner } from "@/components/ui/Spinner";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
@@ -20,7 +22,6 @@ import {
   subtractShareSelectionKeys,
 } from "@/lib/seeker/share-items";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
-import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedItems } from "@/types/profile-share";
@@ -92,7 +93,6 @@ function ShareProfileWindow({
   const { newLink, isBusy } = shareLinks;
 
   useBodyScrollLock(true);
-  useEscapeKey(true, onClose);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   const details = selection?.details ?? [];
@@ -280,245 +280,222 @@ function ShareProfileWindow({
 
   return (
     <>
-      <div
-        className={styles.backdrop}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${testId}-title`}
-        data-testid={testId}
-        onClick={(event) => {
-          event.stopPropagation();
-          onClose();
-        }}
+      <Modal
+        title="Share Profile"
+        icon={<Share2 size={18} aria-hidden="true" />}
+        closeLabel="Close share dialog"
+        onClose={onClose}
+        maxWidth={560}
+        testId={testId}
       >
-        <div className={styles.dialog} onClick={(event) => event.stopPropagation()}>
-          <div className={styles.header}>
-            <div className={styles.titleGroup}>
-              <Share2 size={18} aria-hidden="true" />
-              <h2 id={`${testId}-title`} className={styles.title}>
-                Share Profile
-              </h2>
-            </div>
-            <button
-              type="button"
-              className={styles.closeIconBtn}
-              onClick={onClose}
-              aria-label="Close share dialog"
-              data-testid={`${testId}-close-icon`}
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className={styles.scrollBody} data-testid={`${testId}-scroll-body`}>
-            {allowPublicNotesOption && (
-              <div className={styles.controlsSection}>
-                <div className={styles.actionRow} data-testid={`${testId}-action-row`}>
-                  <div
-                    className={styles.accessControlGroup}
-                    data-testid={`${testId}-access-control-group`}
-                  >
-                    <label
-                      className={styles.checkboxControl}
-                      data-testid={`${testId}-public-notes-label`}
-                    >
-                      <input
-                        type="checkbox"
-                        className={styles.checkboxInput}
-                        checked={allowPublicNotes}
-                        disabled={isBusy}
-                        onChange={(event) => void changePublicNotes(event.target.checked)}
-                        data-testid={`${testId}-public-notes-checkbox`}
-                      />
-                      <span className={styles.checkboxText}>Anyone Can Add Notes</span>
-                      {isBusy && <Loader2 size={13} className={styles.spin} aria-hidden="true" />}
-                    </label>
-
-                    {knownLinks.length > 0 && (
-                      <button
-                        type="button"
-                        className={styles.revokeControlBtn}
-                        disabled={isBusy}
-                        onClick={() => {
-                          void shareLinks.reload();
-                          setOpenWindow("links");
-                        }}
-                        data-testid={`${testId}-revoke-links-btn`}
-                      >
-                        <ShieldOff size={13} aria-hidden="true" />
-                        <span>Revoke Link/s</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {needsLink && (
-                    <label className={styles.expiryControl}>
-                      <span>Link works for</span>
-                      <select
-                        className={styles.expirySelect}
-                        value={expiresInDays ?? ""}
-                        disabled={isBusy}
-                        onChange={(event) => void changeExpiry(Number(event.target.value) || null)}
-                        data-testid={`${testId}-expiry-select`}
-                      >
-                        <option value="">Until I revoke it</option>
-                        {SHARE_LINK_DAYS.map((days) => (
-                          <option key={days} value={days}>
-                            {days} days
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-
-                {shareLinks.error && (
-                  <p
-                    className={styles.errorText}
-                    role="alert"
-                    data-testid={`${testId}-share-link-error`}
-                  >
-                    {shareLinks.error}
-                  </p>
-                )}
-              </div>
-            )}
-
-            <div className={styles.previewCard} data-testid={`${testId}-metadata`}>
-              <div className={styles.previewLinePrimary} data-testid={`${testId}-title-line`}>
-                {formatSharePreviewTitle(metadata)}
-              </div>
-              <div className={styles.previewLineSecondary} data-testid={`${testId}-dob`}>
-                {formatShareSecondaryLine(metadata, details)}
-              </div>
-              {photoCount > 0 && (
+        <div className={styles.scrollBody} data-testid={`${testId}-scroll-body`}>
+          {allowPublicNotesOption && (
+            <div className={styles.controlsSection}>
+              <div className={styles.actionRow} data-testid={`${testId}-action-row`}>
                 <div
-                  className={styles.selectedPhotoNote}
-                  data-testid={`${testId}-selected-photo-count`}
-                >
-                  {photoCount} photo{photoCount === 1 ? "" : "s"} selected
-                </div>
-              )}
-
-              {allowPublicNotesOption && (
-                <div
-                  className={styles.previewControlsRow}
-                  data-testid={`${testId}-preview-controls-row`}
+                  className={styles.accessControlGroup}
+                  data-testid={`${testId}-access-control-group`}
                 >
                   <label
-                    className={styles.preferredCheckboxLabel}
-                    data-testid={`${testId}-add-preferred-label`}
+                    className={styles.checkboxControl}
+                    data-testid={`${testId}-public-notes-label`}
                   >
                     <input
                       type="checkbox"
                       className={styles.checkboxInput}
-                      checked={isPreferredApplied}
+                      checked={allowPublicNotes}
                       disabled={isBusy}
-                      onChange={(event) => void changePreferred(event.target.checked)}
-                      data-testid={`${testId}-add-preferred-checkbox`}
+                      onChange={(event) => void changePublicNotes(event.target.checked)}
+                      data-testid={`${testId}-public-notes-checkbox`}
                     />
-                    <span>Add My Preferred Info</span>
+                    <span className={styles.checkboxText}>Anyone Can Add Notes</span>
+                    {isBusy && <Spinner size={13} />}
                   </label>
-                  <div className={styles.previewControlsRight}>
+
+                  {knownLinks.length > 0 && (
                     <button
                       type="button"
-                      className={styles.addMoreBtn}
+                      className={styles.revokeControlBtn}
                       disabled={isBusy}
-                      onClick={() => setOpenWindow("items")}
-                      data-testid={`${testId}-add-more-btn`}
+                      onClick={() => {
+                        void shareLinks.reload();
+                        setOpenWindow("links");
+                      }}
+                      data-testid={`${testId}-revoke-links-btn`}
                     >
-                      <ListChecks size={13} aria-hidden="true" />
-                      <span>Add More{selectedCount > 0 && ` (${selectedCount})`}</span>
+                      <ShieldOff size={13} aria-hidden="true" />
+                      <span>Revoke Link/s</span>
                     </button>
-                    <button
-                      type="button"
-                      className={styles.inlineClearBtn}
-                      disabled={isBusy || selectedCount === 0}
-                      onClick={clearSelection}
-                      data-testid={`${testId}-clear-selected-btn`}
-                    >
-                      Clear
-                    </button>
-                  </div>
+                  )}
                 </div>
+
+                {needsLink && (
+                  <label className={styles.expiryControl}>
+                    <span>Link works for</span>
+                    <select
+                      className={styles.expirySelect}
+                      value={expiresInDays ?? ""}
+                      disabled={isBusy}
+                      onChange={(event) => void changeExpiry(Number(event.target.value) || null)}
+                      data-testid={`${testId}-expiry-select`}
+                    >
+                      <option value="">Until I revoke it</option>
+                      {SHARE_LINK_DAYS.map((days) => (
+                        <option key={days} value={days}>
+                          {days} days
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {shareLinks.error && (
+                <p
+                  className={styles.errorText}
+                  role="alert"
+                  data-testid={`${testId}-share-link-error`}
+                >
+                  {shareLinks.error}
+                </p>
               )}
             </div>
+          )}
 
-            {isPrivateProfile && !needsLink && (
-              <div className={styles.privateNotice} data-testid={`${testId}-private-notice`}>
-                <Lock size={15} aria-hidden="true" />
-                <span>
-                  Private profile: Only you can view this profile after signing in with your
-                  account. Sharing this normal link does not change its visibility.
-                </span>
+          <div className={styles.previewCard} data-testid={`${testId}-metadata`}>
+            <div className={styles.previewLinePrimary} data-testid={`${testId}-title-line`}>
+              {formatSharePreviewTitle(metadata)}
+            </div>
+            <div className={styles.previewLineSecondary} data-testid={`${testId}-dob`}>
+              {formatShareSecondaryLine(metadata, details)}
+            </div>
+            {photoCount > 0 && (
+              <div
+                className={styles.selectedPhotoNote}
+                data-testid={`${testId}-selected-photo-count`}
+              >
+                {photoCount} photo{photoCount === 1 ? "" : "s"} selected
               </div>
             )}
 
-            <div className={styles.urlFieldGroup}>
-              <label htmlFor={`${testId}-message-input`} className={styles.urlLabel}>
-                Share Message
-              </label>
-              <textarea
-                ref={messageRef}
-                id={`${testId}-message-input`}
-                readOnly
-                rows={messageRows}
-                className={styles.messagePreview}
-                value={shareMessage}
-                onFocus={(event) => event.currentTarget.select()}
-                data-testid={`${testId}-message-input`}
-              />
-            </div>
-            <div className={styles.urlFieldGroup}>
-              <label htmlFor={`${testId}-url-input`} className={styles.urlLabel}>
-                Shareable Profile URL
-              </label>
-              <input
-                id={`${testId}-url-input`}
-                type="text"
-                readOnly
-                className={styles.urlInput}
-                value={shareUrl}
-                onFocus={(event) => event.currentTarget.select()}
-                data-testid={`${testId}-url-input`}
-              />
-            </div>
-          </div>
-
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.closeBtn}
-              onClick={onClose}
-              data-testid={`${testId}-close-btn`}
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              className={`${styles.copyBtn} ${isCopied ? styles.copyBtnCopied : ""}`}
-              onClick={() => void copy()}
-              disabled={isBusy}
-              data-testid={`${testId}-copy-btn`}
-            >
-              {isCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-              <span>{isCopied ? "Copied" : "Copy Link"}</span>
-            </button>
-            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
-              <button
-                type="button"
-                className={styles.nativeShareBtn}
-                onClick={() => void shareNatively()}
-                disabled={isBusy}
-                data-testid={`${testId}-native-share-btn`}
+            {allowPublicNotesOption && (
+              <div
+                className={styles.previewControlsRow}
+                data-testid={`${testId}-preview-controls-row`}
               >
-                <Share2 size={15} aria-hidden="true" />
-                <span>Share</span>
-              </button>
+                <label
+                  className={styles.preferredCheckboxLabel}
+                  data-testid={`${testId}-add-preferred-label`}
+                >
+                  <input
+                    type="checkbox"
+                    className={styles.checkboxInput}
+                    checked={isPreferredApplied}
+                    disabled={isBusy}
+                    onChange={(event) => void changePreferred(event.target.checked)}
+                    data-testid={`${testId}-add-preferred-checkbox`}
+                  />
+                  <span>Add My Preferred Info</span>
+                </label>
+                <div className={styles.previewControlsRight}>
+                  <button
+                    type="button"
+                    className={styles.addMoreBtn}
+                    disabled={isBusy}
+                    onClick={() => setOpenWindow("items")}
+                    data-testid={`${testId}-add-more-btn`}
+                  >
+                    <ListChecks size={13} aria-hidden="true" />
+                    <span>Add More{selectedCount > 0 && ` (${selectedCount})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.inlineClearBtn}
+                    disabled={isBusy || selectedCount === 0}
+                    onClick={clearSelection}
+                    data-testid={`${testId}-clear-selected-btn`}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
             )}
           </div>
+
+          {isPrivateProfile && !needsLink && (
+            <div className={styles.privateNotice} data-testid={`${testId}-private-notice`}>
+              <Lock size={15} aria-hidden="true" />
+              <span>
+                Private profile: Only you can view this profile after signing in with your
+                account. Sharing this normal link does not change its visibility.
+              </span>
+            </div>
+          )}
+
+          <div className={styles.urlFieldGroup}>
+            <label htmlFor={`${testId}-message-input`} className={styles.urlLabel}>
+              Share Message
+            </label>
+            <textarea
+              ref={messageRef}
+              id={`${testId}-message-input`}
+              readOnly
+              rows={messageRows}
+              className={styles.messagePreview}
+              value={shareMessage}
+              onFocus={(event) => event.currentTarget.select()}
+              data-testid={`${testId}-message-input`}
+            />
+          </div>
+          <div className={styles.urlFieldGroup}>
+            <label htmlFor={`${testId}-url-input`} className={styles.urlLabel}>
+              Shareable Profile URL
+            </label>
+            <input
+              id={`${testId}-url-input`}
+              type="text"
+              readOnly
+              className={styles.urlInput}
+              value={shareUrl}
+              onFocus={(event) => event.currentTarget.select()}
+              data-testid={`${testId}-url-input`}
+            />
+          </div>
         </div>
-      </div>
+
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.closeBtn}
+            onClick={onClose}
+            data-testid={`${testId}-close-btn`}
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            className={`${styles.copyBtn} ${isCopied ? styles.copyBtnCopied : ""}`}
+            onClick={() => void copy()}
+            disabled={isBusy}
+            data-testid={`${testId}-copy-btn`}
+          >
+            {isCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            <span>{isCopied ? "Copied" : "Copy Link"}</span>
+          </button>
+          {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+            <button
+              type="button"
+              className={styles.nativeShareBtn}
+              onClick={() => void shareNatively()}
+              disabled={isBusy}
+              data-testid={`${testId}-native-share-btn`}
+            >
+              <Share2 size={15} aria-hidden="true" />
+              <span>Share</span>
+            </button>
+          )}
+        </div>
+      </Modal>
 
       {openWindow === "items" && (
         <SelectShareItemsModal

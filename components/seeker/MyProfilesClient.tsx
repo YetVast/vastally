@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
-  Loader2,
   Pencil,
   Plus,
   Sparkles,
@@ -15,6 +14,7 @@ import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { SeekerProfileView } from "./SeekerProfileView";
 import { ProfileViewModal } from "./ProfileViewModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import { describeBirthFilter } from "@/lib/seeker/match-filters";
 import { unitPaths } from "@/lib/vmv/unit-paths";
@@ -181,7 +181,7 @@ export function MyProfilesClient({
                         data-testid={`set-primary-btn-${profile.profileId}`}
                       >
                         {isUpdatingThis ? (
-                          <Loader2 size={14} aria-hidden="true" />
+                          <Spinner size={14} />
                         ) : (
                           <Star size={14} aria-hidden="true" />
                         )}

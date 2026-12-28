@@ -233,19 +233,6 @@
   cursor: not-allowed;
 }
 
-.spin {
-  animation: vmvNoteSpin 0.8s linear infinite;
-}
-
-@keyframes vmvNoteSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .inlineIconBtn {
   display: inline-flex;
   align-items: center;

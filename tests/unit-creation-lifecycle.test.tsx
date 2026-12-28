@@ -368,7 +368,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     // Unit record and UnitAdmin assignment exist in DB as PENDING_SETUP
     const pendingUnit = await vmvStore.getUnitById(failJson.unitId);
     expect(pendingUnit?.status).toBe("PENDING_SETUP");
-    expect(await vmvStore.listUnitAdminAssignments({ unitId: failJson.unitId, status: "ACTIVE" })).toHaveLength(1);
+    expect(pendingUnit?.unitAdmins.map(({ status }) => status)).toEqual(["ACTIVE"]);
 
     // Fix storage and retry with the same idempotencyKey
     mock.setState({ failOnPathSubstring: undefined });

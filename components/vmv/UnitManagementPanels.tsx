@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { NEXT_UNIT_STATUSES } from "@/lib/vmv/unit-status";
 import type {
   AddUnitAdminInput,
@@ -38,10 +39,12 @@ const STATUS_BUTTONS: Record<UnitStatus, { label: string; className: string }> =
 export function UnitStatusPanel({
   status,
   isBusy,
+  isChanging,
   onChange,
 }: {
   status: UnitStatus;
   isBusy: boolean;
+  isChanging: boolean;
   onChange: (status: UnitStatus) => void;
 }) {
   const nextStatuses = NEXT_UNIT_STATUSES[status];
@@ -70,7 +73,7 @@ export function UnitStatusPanel({
               disabled={isBusy}
               onClick={() => onChange(next)}
             >
-              {isBusy && <Loader2 size={14} />}
+              {isChanging && <Spinner />}
               {status === "PENDING_SETUP" && next === "ACTIVE"
                 ? "Approve / Activate"
                 : STATUS_BUTTONS[next].label}

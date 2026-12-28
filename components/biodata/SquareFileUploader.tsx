@@ -8,12 +8,12 @@ import {
   Eye,
   FileText,
   Image as ImageIcon,
-  Loader2,
   Plus,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
+import { Spinner } from "@/components/ui/Spinner";
 import {
   acceptAttribute,
   formatUploadFileSize,
@@ -22,7 +22,6 @@ import {
   isPdfUpload,
   MAX_SEEKER_UPLOAD_FILES,
 } from "@/lib/seeker/file-validation";
-import { useEscapeKey } from "@/lib/ui/useDismiss";
 import type { SeekerUploadedFileDto } from "@/types/seeker";
 import styles from "./SquareFileUploader.module.css";
 
@@ -57,8 +56,6 @@ export function SquareFileUploader({
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
-
-  useEscapeKey(previewFile !== null, () => setPreviewFile(null));
 
   const atLimit = uploadCount >= maxFiles;
 
@@ -121,7 +118,7 @@ export function SquareFileUploader({
             onClick={openPicker}
           >
             <span className={styles.uploadIconCircle} aria-hidden="true">
-              {isUploading ? <Loader2 size={24} /> : <Upload size={24} />}
+              {isUploading ? <Spinner size={24} /> : <Upload size={24} />}
             </span>
             <span className={styles.uploadTriggerTitle}>
               Upload Photos / Bio-Data
@@ -159,7 +156,7 @@ export function SquareFileUploader({
                 }
               >
                 {isUploading ? (
-                  <Loader2 size={13} aria-hidden="true" />
+                  <Spinner size={13} />
                 ) : (
                   <Plus size={13} aria-hidden="true" />
                 )}
@@ -293,7 +290,7 @@ export function SquareFileUploader({
               onClick={() => handleConfirmDelete(confirmDeleteFile)}
             >
               {deletingFileId ? (
-                <Loader2 size={13} aria-hidden="true" />
+                <Spinner size={13} />
               ) : (
                 <Trash2 size={13} aria-hidden="true" />
               )}
@@ -305,7 +302,7 @@ export function SquareFileUploader({
 
       {isUploading && (
         <div className={`${styles.statusBanner} ${styles.statusProgress}`} role="status">
-          <Loader2 size={16} aria-hidden="true" />
+          <Spinner size={16} />
           <span>Uploading files to private storage...</span>
         </div>
       )}
@@ -325,69 +322,51 @@ export function SquareFileUploader({
       )}
 
       {previewFile && (
-        <div
-          className={styles.modalBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Preview of ${previewFile.originalFileName}`}
-          onClick={() => setPreviewFile(null)}
-        >
-          <div className={styles.modalDialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.modalHeader}>
-              <div>
-                <h4 className={styles.modalTitle}>
-                  {String(previewFile.fileIndex).padStart(2, "0")} —{" "}
-                  {previewFile.originalFileName}
-                </h4>
-                <div className={styles.modalSubtitle}>
-                  {getUploadFileTypeLabel(previewFile.mimeType)} ·{" "}
-                  {formatUploadFileSize(previewFile.fileSize)}
-                </div>
-              </div>
-              <div className={styles.modalHeaderActions}>
-                {isPdfUpload(previewFile.mimeType) && (
-                  <a
-                    href={previewFile.previewUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={styles.actionBtn}
-                  >
-                    <ExternalLink size={14} aria-hidden="true" />
-                    <span>Open PDF</span>
-                  </a>
-                )}
-                <button
-                  type="button"
+        <Modal
+          title={`${String(previewFile.fileIndex).padStart(2, "0")} — ${previewFile.originalFileName}`}
+          subtitle={
+            <div className={styles.previewMeta}>
+              <span>
+                {getUploadFileTypeLabel(previewFile.mimeType)} ·{" "}
+                {formatUploadFileSize(previewFile.fileSize)}
+              </span>
+              {isPdfUpload(previewFile.mimeType) && (
+                <a
+                  href={previewFile.previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className={styles.actionBtn}
-                  onClick={() => setPreviewFile(null)}
-                  aria-label="Close preview"
                 >
-                  <X size={15} aria-hidden="true" />
-                  <span>Close</span>
-                </button>
-              </div>
-            </div>
-            <div
-              className={`${styles.modalBody} ${
-                isPdfUpload(previewFile.mimeType) ? styles.modalBodyPdf : ""
-              }`}
-            >
-              {isPdfUpload(previewFile.mimeType) ? (
-                <iframe
-                  src={previewFile.previewUrl}
-                  title={`PDF preview — ${previewFile.originalFileName}`}
-                  className={styles.previewPdfFrame}
-                />
-              ) : (
-                <img
-                  src={previewFile.previewUrl}
-                  alt={previewFile.originalFileName}
-                  className={styles.previewImageLarge}
-                />
+                  <ExternalLink size={14} aria-hidden="true" />
+                  <span>Open PDF</span>
+                </a>
               )}
             </div>
+          }
+          closeLabel="Close preview"
+          onClose={() => setPreviewFile(null)}
+          maxWidth={820}
+        >
+          <div
+            className={`${styles.modalBody} ${
+              isPdfUpload(previewFile.mimeType) ? styles.modalBodyPdf : ""
+            }`}
+          >
+            {isPdfUpload(previewFile.mimeType) ? (
+              <iframe
+                src={previewFile.previewUrl}
+                title={`PDF preview — ${previewFile.originalFileName}`}
+                className={styles.previewPdfFrame}
+              />
+            ) : (
+              <img
+                src={previewFile.previewUrl}
+                alt={previewFile.originalFileName}
+                className={styles.previewImageLarge}
+              />
+            )}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

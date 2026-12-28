@@ -56,9 +56,7 @@ export function ProfileViewModal({
 
   return (
     <div
-      className={`${styles.backdrop} ${
-        hasPhotos ? styles.backdropWithPhotos : styles.backdropNoPhotos
-      }`}
+      className={styles.backdrop}
       role="dialog"
       aria-modal="true"
       aria-label={profile.fullName}
@@ -68,7 +66,7 @@ export function ProfileViewModal({
       onClick={onClose}
     >
       <div
-        className={`${styles.dialog} ${hasPhotos ? styles.dialogWithPhotos : styles.dialogNoPhotos}`}
+        className={styles.dialog}
         style={
           height === null
             ? undefined

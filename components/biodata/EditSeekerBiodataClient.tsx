@@ -13,6 +13,7 @@ import {
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { SquareFileUploader } from "@/components/biodata/SquareFileUploader";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { Modal } from "@/components/ui/Modal";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { apiJson } from "@/lib/client/api";
 import { prepareUpload } from "@/lib/client/uploads";
@@ -21,7 +22,6 @@ import { MAX_SEEKER_TOTAL_BYTES, MAX_SEEKER_UPLOAD_FILES } from "@/lib/seeker/fi
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
-import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
@@ -153,8 +153,6 @@ export function EditSeekerBiodataClient({
     setSuccessModalMessage(null);
     router.push(postSaveRedirectHref);
   };
-
-  useEscapeKey(Boolean(successModalMessage), handleCloseSuccessModal);
 
   const handleSaveBiodata = async (
     biodata: StructuredBiodata,
@@ -406,40 +404,34 @@ export function EditSeekerBiodataClient({
       />
 
       {successModalMessage && (
-        <div
-          className={styles.successModalBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="save-success-modal-title"
-          data-testid="save-success-modal"
-          onClick={handleCloseSuccessModal}
+        <Modal
+          labelledBy="save-success-modal-title"
+          onClose={handleCloseSuccessModal}
+          isCompact
+          className={styles.successModal}
+          testId="save-success-modal"
         >
-          <div
-            className={styles.successModalDialog}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={styles.successModalIcon} aria-hidden="true">
-              <CheckCircle2 size={28} />
-            </div>
-            <h2 id="save-success-modal-title" className={styles.successModalTitle}>
-              Profile Saved
-            </h2>
-            <p className={styles.successModalMessage}>{successModalMessage}</p>
-            <button
-              type="button"
-              className={styles.successModalButton}
-              onClick={handleCloseSuccessModal}
-            >
-              {isPrivateProfile
-                ? "Go to Saved Profiles"
-                : openedFromBulkImport
-                  ? "Back to Bulk Import"
-                  : isAdmin
-                    ? "Go to UnitAdmin Dashboard"
-                    : "Go to My Profile"}
-            </button>
+          <div className={styles.successModalIcon} aria-hidden="true">
+            <CheckCircle2 size={28} />
           </div>
-        </div>
+          <h2 id="save-success-modal-title" className={styles.successModalTitle}>
+            Profile Saved
+          </h2>
+          <p className={styles.successModalMessage}>{successModalMessage}</p>
+          <button
+            type="button"
+            className={styles.successModalButton}
+            onClick={handleCloseSuccessModal}
+          >
+            {isPrivateProfile
+              ? "Go to Saved Profiles"
+              : openedFromBulkImport
+                ? "Back to Bulk Import"
+                : isAdmin
+                  ? "Go to UnitAdmin Dashboard"
+                  : "Go to My Profile"}
+          </button>
+        </Modal>
       )}
     </div>
   );

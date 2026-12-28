@@ -11,7 +11,7 @@ import { mapLegacyProfileToCardDto } from "@/lib/seeker/profile-card";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
-import styles from "@/app/feed/feed.module.css";
+import styles from "./PublicFeedClient.module.css";
 
 interface PublicFeedClientProps {
   unitSlug: string;

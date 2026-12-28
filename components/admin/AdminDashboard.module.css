@@ -724,40 +724,6 @@
 }
 
 /* Legacy ProfileForm edit modal only */
-.modalOverlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(16, 11, 22, 0.62);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-  padding: max(10dvh, env(safe-area-inset-top)) 1rem max(10dvh, env(safe-area-inset-bottom));
-}
-
-.editModalContent {
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 1.25rem;
-  width: min(100%, 640px);
-  max-height: 80dvh;
-  overflow-y: auto;
-  box-shadow: var(--shadow-md);
-}
-
-.editCloseBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  cursor: pointer;
-}
 
 @media (max-width: 768px) {
   .statsGrid {
@@ -828,10 +794,4 @@
   color: var(--primary-foreground);
   font-size: 0.72rem;
   text-align: center;
-}
-
-.editModalHeader {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 0.75rem;
 }
