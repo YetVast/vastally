@@ -1,21 +1,24 @@
-import { NextRequest } from "next/server";
-import {
-  handleShareLinkByIdDelete,
-  handleShareLinkByIdPatch,
-} from "@/lib/api/profile-share-handlers";
+import { json } from "@/lib/api/responses";
+import { readMemberJson, unitMemberRoute } from "@/lib/api/route";
+import { profileShareService } from "@/services/profile-share.service";
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string; shareId: string }> }
-) {
-  const { unitSlug, profileId, shareId } = await params;
-  return handleShareLinkByIdPatch(request, unitSlug, profileId, shareId);
+interface Params {
+  unitSlug: string;
+  profileId: string;
+  shareId: string;
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string; shareId: string }> }
-) {
-  const { unitSlug, profileId, shareId } = await params;
-  return handleShareLinkByIdDelete(request, unitSlug, profileId, shareId);
-}
+/** Changes what an existing link shows; its address and permissions stay the same. */
+export const PATCH = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const body = await readMemberJson(request);
+  return json(
+    await profileShareService.updateShareLinkContent(ctx, unit, params.profileId, params.shareId, {
+      selectedItems: body.selectedItems ?? null,
+      savePreferences: body.savePreferences === true,
+    })
+  );
+});
+
+export const DELETE = unitMemberRoute<Params>(async ({ params, ctx, unit }) =>
+  json(await profileShareService.revokeShareLink(ctx, unit, params.profileId, params.shareId))
+);

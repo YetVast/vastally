@@ -1,32 +1,15 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
   getUnitDataPlane,
+  getVmvControlPlaneStore,
+  getVmvSeekerStore,
+  resetAllStoresForTesting,
 } from "@/lib/db";
-import { resolveUnitFirestoreBinding } from "@/lib/db/firebase-registry";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
-import {
-  SEEKER_CONTEXT_COOKIE_NAME,
-  signSeekerContextToken,
-} from "@/lib/auth/seeker-context";
+import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
+import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { Navbar } from "@/components/layout/Navbar";
 import {
   renderUnitHomePage,
@@ -38,42 +21,24 @@ import UnitLayout from "@/app/[unitSlug]/layout";
 import VmvAdminLayout from "@/app/vmv-admin/layout";
 import { POST as unitSeekersPost } from "@/app/api/units/[unitSlug]/seekers/route";
 import { GET as unitSeekerByIdGet } from "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/route";
-import { POST as unitSeekerRegisterPost } from "@/app/api/units/[unitSlug]/seeker/register/route";
+import { GET as unitEnterGet } from "@/app/api/units/[unitSlug]/seeker/enter/route";
 import { GET as unitFeedGet } from "@/app/api/units/[unitSlug]/feed/route";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import { memberCookie, NextRequest, registerMember, signRequestsAs } from "./helpers/app";
+import { requestCookies } from "./helpers/cookies";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
-const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
+signRequestsAs(mockSessionHolder);
 const mockPathHolder = { pathname: "/vmv1test" };
-const getVmvFirestoreSpy = vi.fn(() => ({ __fake: "vmv-control-plane-db" }));
-const getDefaultFirestoreSpy = vi.fn(() => ({ __fake: "legacy-default-db" }));
-
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) =>
-      mockCookiesHolder.values[name]
-        ? { name, value: mockCookiesHolder.values[name] }
-        : undefined,
-  })),
-}));
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
   return {
     ...actual,
     getSessionUser: vi.fn(async () => mockSessionHolder.user),
-  };
-});
-
-vi.mock("@/lib/db/firebase-registry", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/db/firebase-registry")>();
-  return {
-    ...actual,
-    getVmvFirestore: () => getVmvFirestoreSpy(),
-    getDefaultFirestore: () => getDefaultFirestoreSpy(),
   };
 });
 
@@ -117,19 +82,14 @@ function makeUnit(params: {
     theme: {},
     features: {
       publicFeedEnabled: true,
-      seekerOnboardingEnabled: true,
       addProfileEnabled: true,
-      documentSubmissionsEnabled: true,
-      githubStorageEnabled: true,
     },
     dataStoreConfig: {
-      mode: "unit_scoped_firestore",
       provisioningStatus: "READY",
     },
     createdAt: now,
     updatedAt: now,
     createdByYvUserId: "vmv_admin_root",
-    createdByUserId: "vmv_admin_root",
   };
 }
 
@@ -137,8 +97,8 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
   const APP_ORIGIN = "http://localhost:3000";
   const savedEnv = { ...process.env };
 
-  let vmvStore: InMemoryVmvControlPlaneStore;
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
+  let vmvStore: VmvControlPlaneStore;
+  let vmvSeekerStore: VmvSeekerStore;
   let unitVmv1: UnitRecord;
   let unitOther: UnitRecord;
 
@@ -177,8 +137,6 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
 
   beforeEach(async () => {
     resetAllStoresForTesting();
-    getVmvFirestoreSpy.mockClear();
-    getDefaultFirestoreSpy.mockClear();
 
     process.env = {
       ...savedEnv,
@@ -188,16 +146,8 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
       NEXT_PUBLIC_APP_ORIGIN: APP_ORIGIN,
     };
 
-    vmvStore = new InMemoryVmvControlPlaneStore();
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    setVmvControlPlaneStoreForTesting(vmvStore);
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
+    vmvStore = getVmvControlPlaneStore();
+    vmvSeekerStore = getVmvSeekerStore();
 
     unitVmv1 = makeUnit({
       unitId: "vmv1test_unit2026Dec22140000",
@@ -218,7 +168,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     await vmvStore.createUnitAtomic(unitOther);
 
     mockSessionHolder.user = null;
-    mockCookiesHolder.values = {};
+    requestCookies.clear();
     mockPathHolder.pathname = "/vmv1test";
   });
 
@@ -231,39 +181,26 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
   it("binds unit-scoped Firestore to VMV_FIREBASE_* (`vmv-control-plane`) and fails closed in production without silent memory fallback", async () => {
     const crypto = await import("crypto");
     const { getApps, deleteApp } = await import("firebase-admin/app");
-    const { VMV_FIREBASE_APP_NAME } = await import("@/lib/db/firebase-registry");
+    const { getVmvFirestore, VMV_FIREBASE_APP_NAME } = await import("@/lib/db/firebase-registry");
     const { privateKey } = crypto.generateKeyPairSync("rsa", {
       modulusLength: 2048,
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
       publicKeyEncoding: { type: "spki", format: "pem" },
     });
 
-    // When VMV_FIREBASE_* is configured (without legacy FIREBASE_*), resolveUnitFirestoreBinding
-    // initializes and uses the named `vmv-control-plane` app (never `[DEFAULT]` / legacy FIREBASE_*).
     process.env.VMV_FIREBASE_PROJECT_ID = "vmv-prod-proj";
     process.env.VMV_FIREBASE_CLIENT_EMAIL = "vmv@vmv-prod-proj.iam.gserviceaccount.com";
     process.env.VMV_FIREBASE_PRIVATE_KEY = privateKey;
-    delete process.env.FIREBASE_PROJECT_ID;
-    delete process.env.FIREBASE_CLIENT_EMAIL;
-    delete process.env.FIREBASE_PRIVATE_KEY;
-    delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
+    const firestore = getVmvFirestore();
     try {
-      const binding = resolveUnitFirestoreBinding({
-        unitId: unitVmv1.unitId,
-        dataStoreConfig: unitVmv1.dataStoreConfig,
-      });
-      expect(binding.collectionPrefix).toBe(`units/${unitVmv1.unitId}/`);
-      const apps = getApps();
-      expect(apps.some((a) => a.name === VMV_FIREBASE_APP_NAME)).toBe(true);
-      expect(apps.some((a) => a.name === "[DEFAULT]")).toBe(false);
+      expect(getApps().map((app) => app.name)).toEqual([VMV_FIREBASE_APP_NAME]);
+      expect(firestore.collection(`units/${unitVmv1.unitId}/seekers`).path).toContain(unitVmv1.unitId);
     } finally {
-      const existing = getApps().find((a) => a.name === VMV_FIREBASE_APP_NAME);
-      if (existing) await deleteApp(existing);
+      await deleteApp(getApps()[0]!);
     }
 
-    // Production without ANY Firebase credentials MUST fail closed with 503 FIRESTORE_UNAVAILABLE
-    // (never silently return InMemorySeekerStore!)
+    // Production without ANY Firebase credentials MUST fail closed with 503, never use memory
     resetAllStoresForTesting();
     process.env = {
       ...savedEnv,
@@ -278,7 +215,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
     expect(() => getUnitDataPlane(unitVmv1)).toThrow(
-      /Production VMV Firestore persistence is not configured/i
+      /database is temporarily unavailable/i
     );
   });
 
@@ -304,7 +241,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     );
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()).seeker;
-    expect(created.seekerUniqueId).toMatch(/^YVSIDEO1991Jan010747A/);
+    expect(created.seekerUniqueId).toMatch(/^VM[0-9A-Z]{12}$/);
     expect(created.unitId).toBe(unitVmv1.unitId);
     expect(created.unitSlug).toBe("vmv1test");
     expect(created.createdByUserId).toBe("unitadmin_vmv1");
@@ -375,20 +312,35 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
 
     // 2. Seeker registers in vmv_seekers, creates Candidate profile in `seekers`, and edits it
     mockSessionHolder.user = seekerUser;
-    const regRes = await unitSeekerRegisterPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/vmv1test/seeker/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", origin: APP_ORIGIN },
-        body: JSON.stringify({}),
-      }),
-      { params: Promise.resolve({ unitSlug: "vmv1test" }) }
-    );
-    expect(regRes.status).toBe(201);
-    const seekerRegId = (await regRes.json()).seeker.seekerId as string;
-    const regDoc = await vmvSeekerStore.getSeekerById(seekerRegId);
-    expect(regDoc?.yvUserId).toBe("seeker_vmv1_01");
-    const signed = signSeekerContextToken({ seeker: regDoc!, sessionUser: seekerUser });
-    mockCookiesHolder.values = { [SEEKER_CONTEXT_COOKIE_NAME]: signed.token };
+    const enter = async (slug: string) => {
+      const response = await unitEnterGet(
+        new NextRequest(`${APP_ORIGIN}/api/units/${slug}/seeker/enter`),
+        { params: Promise.resolve({ unitSlug: slug }) }
+      );
+      const cookie = new RegExp(`${SEEKER_CONTEXT_COOKIE_NAME}=([^;]+)`).exec(
+        response.headers.get("set-cookie") ?? ""
+      )?.[1];
+      if (cookie) requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, cookie);
+      return { location: response.headers.get("location"), cookie };
+    };
+    // Signing in only asks to join: the bureau decides.
+    const asked = await enter("vmv1test");
+    expect(asked.location).toContain("seeker_error=SEEKER_PENDING_APPROVAL");
+    expect(asked.cookie).toBeUndefined();
+    const { seekerId: seekerRegId } = (await vmvSeekerStore.getSeekerByUserAndUnit(
+      seekerUser.yvUserId,
+      unitVmv1.unitId
+    ))!;
+    await vmvSeekerStore.changeStatus({
+      seekerId: seekerRegId,
+      unitId: unitVmv1.unitId,
+      action: "APPROVE",
+      actorYvUserId: unitAdminVmv1.yvUserId,
+      now: new Date(),
+    });
+    const entered = await enter("vmv1test");
+    expect(entered.location).toBe(`${APP_ORIGIN}/vmv1test`);
+    expect(entered.cookie).toBeTruthy();
 
     const seekerCreateRes = await unitSeekersPost(
       new NextRequest(`${APP_ORIGIN}/api/units/vmv1test/seekers`, {
@@ -447,24 +399,9 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(adminAddManualHtml).toContain("/images/defaults/bride-default.jpg");
 
     // Seeker Unit Home does NOT render the duplicate Create Bio-Data Profile form either
-    const reg = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: seekerUser.yvUserId,
-      unitId: unitVmv1.unitId,
-      unitSlug: unitVmv1.slug,
-      email: seekerUser.email,
-      emailNormalized: seekerUser.email!.toLowerCase(),
-      emailVerified: true,
-      displayName: seekerUser.displayName,
-      now: new Date(),
-    });
-    if (!reg.ok) throw new Error(reg.message);
+    const reg = await registerMember(seekerUser, unitVmv1);
     mockSessionHolder.user = seekerUser;
-    mockCookiesHolder.values = {
-      [SEEKER_CONTEXT_COOKIE_NAME]: signSeekerContextToken({
-        seeker: reg.seeker,
-        sessionUser: seekerUser,
-      }).token,
-    };
+    requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, memberCookie(reg, seekerUser));
 
     const seekerHomeHtml = renderToStaticMarkup(await renderUnitHomePage({ unitSlug: "vmv1test" }));
     expect(seekerHomeHtml).toContain("Welcome to vmv1test");
@@ -568,15 +505,11 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     );
     expect(otherFeed.status).toBe(403);
 
-    const otherReg = await unitSeekerRegisterPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/otherunit/seeker/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", origin: APP_ORIGIN },
-        body: JSON.stringify({}),
-      }),
+    const enterOther = await unitEnterGet(
+      new NextRequest(`${APP_ORIGIN}/api/units/otherunit/seeker/enter`),
       { params: Promise.resolve({ unitSlug: "otherunit" }) }
     );
-    expect(otherReg.status).toBe(403);
+    expect(enterOther.headers.get("location")).toContain("CROSS_UNIT_ACCESS_DENIED");
 
     const vmvAdminBlocked = renderToStaticMarkup(
       await VmvAdminLayout({ children: React.createElement("div", null, "VMV_SECRET") })

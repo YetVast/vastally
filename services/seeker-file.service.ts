@@ -1,707 +1,340 @@
 import crypto from "crypto";
 import { getUnitDataPlane, getVmvSeekerStore, type UnitDataScope } from "@/lib/db";
-import { isUnitAdminRole } from "@/lib/auth/rbac";
+import { HttpError } from "@/lib/errors";
 import {
-  buildProfilePhotoFileName,
-  buildStoredSeekerFileName,
+  deleteStorageFile,
+  deleteStorageFilesQuietly,
+  fetchGitHubFileContent,
+  isPathWithinSeekerFolder,
+  uploadSeekerProfileFiles,
+  writeSeekerFileManifest,
+} from "@/lib/github/github-storage";
+import {
+  buildStoredFileName,
   hasValidSeekerUploadMagicBytes,
   isImageUpload,
-  MAX_SEEKER_FILE_BYTES,
   MAX_SEEKER_TOTAL_BYTES,
   MAX_SEEKER_UPLOAD_FILES,
   validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import {
-  deleteStorageFile,
-  fetchGitHubFileContent,
-  isPathWithinSeekerFolder,
-  isPathWithinUnitBoundary,
-  readSeekerBiodataManifestFromGitHub,
-  rollbackUploadedSeekerFilesFromGitHub,
-  uploadSeekerProfileFilesToGitHub,
-  writeSeekerBiodataManifestToGitHub,
-  type SeekerBiodataManifest,
-} from "@/lib/github/github-storage";
-import { isCentralStorageConfigured } from "@/lib/github/github-storage-auth";
-import { generatePendingSeekerId, normalizeSeekerEmail } from "@/lib/vmv/seeker-id";
-import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
-import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
-import { formatUnitIdTimestampUtc } from "@/lib/vmv/unit-id";
+  canUserAccessSeeker,
+  isDraftSeekerProfile,
+  isPrivateSeekerProfile,
+} from "@/lib/seeker/profile";
 import { generatePrefixedId } from "@/lib/utils/uuid";
-import { SeekerRecord, SeekerUploadedFile, SeekerUploadedFileDto } from "@/types/seeker";
+import { generatePendingSeekerId } from "@/lib/vmv/seeker-id";
+import { formatUnitIdTimestampUtc } from "@/lib/vmv/unit-id";
+import { unitPaths } from "@/lib/vmv/unit-paths";
+import type { SeekerRecord, SeekerUploadedFile, SeekerUploadedFileDto } from "@/types/seeker";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
-import { hasAdminPrecedenceForUnit } from "./vmv-seeker.service";
 
-const RESERVATION_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const RESERVATION_TTL_MS = 5 * 60 * 1000;
 
-export interface SeekerFilesListingResult {
+export interface SeekerFilesListing {
   files: SeekerUploadedFileDto[];
+  /** Counts every candidate that shares the same storage folder. */
   uploadCount: number;
-  candidateFileCount: number;
-  maxFiles: number;
-  remainingSlots: number;
   totalBytes: number;
+  maxFiles: number;
   maxTotalBytes: number;
-  storageSeekerId: string;
-  source: "github_manifest" | "persisted_metadata";
-  warning?: string;
 }
 
-export interface IncomingUploadFileInput {
+export interface IncomingUploadFile {
   name: string;
   mimeType: string;
   size: number;
   buffer: Buffer;
 }
 
-function createHttpError(message: string, status: number, code?: string): Error {
-  const err = new Error(message) as Error & { status?: number; code?: string };
-  err.status = status;
-  if (code) err.code = code;
-  return err;
-}
-
-function buildApiBasePath(unit?: (UnitDataScope & { slug?: string }) | null): string {
-  if (
-    unit &&
-    unit.slug &&
-    unit.unitId !== DEFAULT_LEGACY_UNIT_ID &&
-    !unit.isLegacyDefaultUnit
-  ) {
-    return `/api/units/${encodeURIComponent(unit.slug)}`;
-  }
-  return "/api";
-}
-
-export function toSeekerUploadedFileDto(
-  file: SeekerUploadedFile,
-  unit?: (UnitDataScope & { slug?: string }) | null
-): SeekerUploadedFileDto {
-  const apiBase = buildApiBasePath(unit);
+function toFileDto(file: SeekerUploadedFile, unit: UnitRecord): SeekerUploadedFileDto {
+  const { githubPath, githubSha, contentSha256, uploadedByYvUserId, ...visible } = file;
+  const profileId = encodeURIComponent(file.candidateProfileId);
   return {
-    fileId: file.fileId,
-    seekerId: file.seekerId,
-    unitId: file.unitId,
-    candidateProfileId: file.candidateProfileId,
-    fileIndex: file.fileIndex,
-    originalFileName: file.originalFileName,
-    storedFileName: file.storedFileName,
-    mimeType: file.mimeType,
-    fileSize: file.fileSize,
-    uploadedAt: file.uploadedAt,
-    uploadTimestamp: file.uploadTimestamp,
-    previewUrl: `${apiBase}/seekers/${encodeURIComponent(file.candidateProfileId)}/files/${encodeURIComponent(file.fileId)}`,
+    ...visible,
+    previewUrl: `${unitPaths(unit.slug).api}/seekers/${profileId}/files/${encodeURIComponent(file.fileId)}`,
   };
-}
-
-function assertAuthorizedCandidateAccess(
-  ctx: ServerAuthorizationContext,
-  unit: UnitRecord,
-  candidate: SeekerRecord
-): void {
-  if (!ctx.session.isValid || !ctx.userId) {
-    throw createHttpError("Authentication required.", 401);
-  }
-  if (candidate.isDeleted) {
-    throw createHttpError("Profile not found.", 404);
-  }
-  if (candidate.unitId && candidate.unitId !== unit.unitId) {
-    throw createHttpError("Profile not found in this unit.", 404);
-  }
-  // Strictly isolate PRIVATE_PROFILE_BY_USER records: ONLY the verified author may access files
-  // — even UnitAdmins and VMVAdmins are blocked (404 to prevent existence leakage).
-  if (isPrivateSeekerProfile(candidate)) {
-    if (!candidate.ownerUserId || candidate.ownerUserId !== ctx.userId) {
-      throw createHttpError("Profile not found.", 404);
-    }
-    return;
-  }
-  if (hasAdminPrecedenceForUnit(ctx, unit)) {
-    return;
-  }
-  if (
-    ctx.platformRole === "UNIT_ADMIN" &&
-    !ctx.assignedUnitIds.includes(unit.unitId)
-  ) {
-    throw createHttpError(
-      `Forbidden: You are not assigned as UnitAdmin for unit "${unit.slug}".`,
-      403,
-      "CROSS_UNIT_ACCESS_DENIED"
-    );
-  }
-  if (isUnitAdminRole(ctx.user.role) && !ctx.assignedUnitIds.includes(unit.unitId)) {
-    // Allow legacy ADMIN role on legacy default unit when unit matches
-    if (ctx.user.role === "ADMIN" && unit.isLegacyDefaultUnit) {
-      return;
-    }
-    throw createHttpError(
-      "Forbidden: Cross-unit access denied.",
-      403,
-      "CROSS_UNIT_ACCESS_DENIED"
-    );
-  }
-  if (candidate.ownerUserId) {
-    if (candidate.ownerUserId !== ctx.userId) {
-      throw createHttpError(
-        "Forbidden: You do not have permission to access files for this profile.",
-        403
-      );
-    }
-    return;
-  }
-  if (candidate.ownerEmail && ctx.user.email) {
-    if (
-      candidate.ownerEmail.trim().toLowerCase() ===
-      ctx.user.email.trim().toLowerCase()
-    ) {
-      return;
-    }
-  }
-  throw createHttpError(
-    "Forbidden: You do not have permission to access files for this profile.",
-    403
-  );
 }
 
 /**
- * Resolves the authoritative VMV Seeker registration ID (`seekerId`) that owns
- * GitHub storage for a Candidate profile record.
- *
- * Guarantees:
- * - Never uses the UnitAdmin's identity as `seekerId`.
- * - Never confuses `candidateProfileId` (`seekerUniqueId`) with `seekerId`.
- * - Once pinned on `candidate.storageSeekerId`, preserves it immutably across
- *   subsequent identity linking (`pending_...` -> canonical).
- * - If a `vmv_seekers` record was already promoted from pending to canonical before
- *   the first upload, prefers `previousPendingSeekerId` so folder ownership stays aligned.
- * - For UnitAdmin-created profiles whose assigned email has no `vmv_seekers` row yet,
- *   derives a stable deterministic pending registration ID from `(ownerEmail, unitId, createdAt)`
- *   and pins it to the Candidate record (never the UnitAdmin's ID).
+ * The storage folder of a candidate, which never changes once files are in it. It is named after
+ * the family's registration, or after the candidate when no family account is linked, as with
+ * biodatas that the bureau imported itself.
  */
 export async function resolveStorageSeekerId(
   candidate: SeekerRecord,
-  unit: UnitRecord,
-  options?: { pinIfMissing?: boolean }
+  unit: UnitDataScope
 ): Promise<string> {
-  if (candidate.storageSeekerId && candidate.storageSeekerId.trim()) {
-    return candidate.storageSeekerId.trim();
+  if (candidate.storageSeekerId) return candidate.storageSeekerId;
+
+  const { ownerUserId, ownerEmail } = candidate;
+  const registrations = getVmvSeekerStore();
+  const registration =
+    (ownerUserId && (await registrations.getSeekerByUserAndUnit(ownerUserId, unit.unitId))) ||
+    (ownerEmail && (await registrations.getSeekerByEmail(ownerEmail, unit.unitId)));
+  if (registration) return registration.previousPendingSeekerId || registration.seekerId;
+  if (ownerEmail) {
+    return generatePendingSeekerId(ownerEmail, unit.unitId, new Date(candidate.createdAt));
   }
-
-  const vmvSeekerStore = getVmvSeekerStore();
-  let resolvedId: string | null = null;
-
-  if (candidate.ownerUserId) {
-    const byUid = await vmvSeekerStore
-      .getSeekerByUserAndUnit(candidate.ownerUserId, unit.unitId)
-      .catch(() => null);
-    if (byUid) {
-      resolvedId = byUid.previousPendingSeekerId || byUid.seekerId;
-    }
-  }
-
-  if (!resolvedId && candidate.ownerEmail) {
-    const normEmail = normalizeSeekerEmail(candidate.ownerEmail);
-    if (normEmail) {
-      const byEmail = await vmvSeekerStore
-        .getSeekerByEmailAndUnit(normEmail, unit.unitId)
-        .catch(() => null);
-      if (byEmail) {
-        resolvedId = byEmail.previousPendingSeekerId || byEmail.seekerId;
-      }
-    }
-  }
-
-  if (!resolvedId && candidate.ownerEmail) {
-    const normEmail = normalizeSeekerEmail(candidate.ownerEmail);
-    const createdDate = new Date(candidate.createdAt);
-    const stableDate = Number.isNaN(createdDate.getTime())
-      ? new Date("2026-01-01T00:00:00.000Z")
-      : createdDate;
-    resolvedId = generatePendingSeekerId(normEmail, unit.unitId, stableDate);
-  }
-
-  if (!resolvedId && candidate.ownerUserId) {
-    const safeUid = candidate.ownerUserId.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_");
-    resolvedId = `unlinked_${safeUid}_${unit.unitId}`;
-  }
-
-  if (!resolvedId) {
-    throw createHttpError(
-      "Cannot determine Seeker registration owner for file storage. Assign a valid email address first.",
-      409,
-      "STORAGE_SEEKER_UNRESOLVED"
-    );
-  }
-
-  if (options?.pinIfMissing) {
-    const seekerStore = getUnitDataPlane(unit).seekers;
-    if (seekerStore.pinStorageSeekerIdAtomic) {
-      const pinned = await seekerStore.pinStorageSeekerIdAtomic({
-        candidateProfileId: candidate.seekerUniqueId,
-        storageSeekerId: resolvedId,
-        nowIso: new Date().toISOString(),
-      });
-      if (pinned?.storageSeekerId) {
-        return pinned.storageSeekerId;
-      }
-    }
-  }
-
-  return resolvedId;
+  const name = (ownerUserId || candidate.seekerUniqueId).replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `unlinked_${name}_${unit.unitId}`;
 }
 
-function buildManifest(params: {
-  storageSeekerId: string;
-  unitId: string;
-  allFilesForSeeker: SeekerUploadedFile[];
-  nextFileIndex: number;
-  nowIso: string;
-}): SeekerBiodataManifest {
-  const sorted = [...params.allFilesForSeeker].sort(
-    (a, b) => a.fileIndex - b.fileIndex
-  );
+/** Refuses a file entry that points outside the candidate's own folder. */
+function assertStoredForCandidate(
+  file: SeekerUploadedFile,
+  candidate: SeekerRecord,
+  unit: UnitRecord
+): void {
+  const folderId = candidate.storageSeekerId || file.seekerId;
+  if (
+    file.unitId !== unit.unitId ||
+    file.candidateProfileId !== candidate.seekerUniqueId ||
+    file.seekerId !== folderId ||
+    !isPathWithinSeekerFolder(file.githubPath, folderId, unit)
+  ) {
+    throw new HttpError(
+      403,
+      "Forbidden: File does not belong to this Seeker registration and unit."
+    );
+  }
+}
+
+/**
+ * A photo for somebody the caller has already allowed to see this candidate. Documents such as
+ * PDFs are refused: only the family and the bureau may open those.
+ */
+export async function readCandidatePhoto(
+  candidate: SeekerRecord,
+  fileId: string,
+  unit: UnitRecord
+): Promise<{ buffer: Buffer; contentType: string; originalFileName: string }> {
+  const file = candidate.uploadedFiles?.find((item) => item.fileId === fileId);
+  if (!file) throw new HttpError(404, "Photo not found.");
+  if (!isImageUpload(file.mimeType)) {
+    throw new HttpError(403, "Forbidden: Source documents and PDFs are strictly private.");
+  }
+  assertStoredForCandidate(file, candidate, unit);
+  const content = await fetchGitHubFileContent(file.githubPath, unit);
+  if (!content) throw new HttpError(404, "Photo could not be found in central storage.");
   return {
-    schemaVersion: 1,
-    seekerId: params.storageSeekerId,
-    unitId: params.unitId,
-    nextFileIndex: Math.max(
-      params.nextFileIndex,
-      sorted.reduce((acc, f) => Math.max(acc, f.fileIndex + 1), 1)
-    ),
-    updatedAt: params.nowIso,
-    files: sorted,
+    buffer: content.buffer,
+    contentType: file.mimeType,
+    originalFileName: file.originalFileName,
   };
 }
 
+/** Checks type, size and real content of every file, and that none was picked twice. */
+function validateUploads(files: IncomingUploadFile[]) {
+  if (files.length === 0) throw new HttpError(400, "Please select at least one file to upload.");
+  if (files.length > MAX_SEEKER_UPLOAD_FILES) {
+    throw new HttpError(
+      400,
+      `Maximum ${MAX_SEEKER_UPLOAD_FILES} files allowed per Seeker registration.`
+    );
+  }
+  const hashes = new Set<string>();
+  const validated = files.map(({ name, mimeType, buffer }) => {
+    const check = validateSeekerUploadFileMetadata({
+      name,
+      type: mimeType,
+      size: buffer.byteLength,
+    });
+    if (!check.valid || !check.normalizedMimeType || !check.sanitizedFileName) {
+      throw new HttpError(400, check.error || "Invalid upload file.");
+    }
+    const originalFileName = check.sanitizedFileName;
+    if (!hasValidSeekerUploadMagicBytes(buffer, check.normalizedMimeType)) {
+      throw new HttpError(
+        400,
+        `File "${originalFileName}" contents do not match declared format (${check.normalizedMimeType}).`
+      );
+    }
+    const contentSha256 = crypto.createHash("sha256").update(buffer).digest("hex");
+    if (hashes.has(contentSha256)) {
+      throw new HttpError(
+        409,
+        `Duplicate file "${originalFileName}" detected in this upload batch.`,
+        "DUPLICATE_FILE"
+      );
+    }
+    hashes.add(contentSha256);
+    return {
+      originalFileName,
+      mimeType: check.normalizedMimeType,
+      fileSize: buffer.byteLength,
+      contentSha256,
+      buffer,
+    };
+  });
+  if (validated.reduce((total, file) => total + file.fileSize, 0) > MAX_SEEKER_TOTAL_BYTES) {
+    throw new HttpError(400, "Total upload size across all files exceeds the 50 MB limit.");
+  }
+  return validated;
+}
+
+/** Photos and documents that belong to a candidate's profile. */
 export class SeekerFileService {
   private async getAuthorizedCandidate(
     candidateProfileId: string,
     ctx: ServerAuthorizationContext,
     unit: UnitRecord
   ): Promise<SeekerRecord> {
-    const seekerStore = getUnitDataPlane(unit).seekers;
-    const candidate = await seekerStore.getSeekerById(candidateProfileId);
-    if (!candidate) {
-      throw createHttpError("Profile not found.", 404);
+    if (!ctx.session.isValid || !ctx.userId) throw new HttpError(401, "Authentication required.");
+    const candidate = await getUnitDataPlane(unit).seekers.getSeekerById(candidateProfileId);
+    if (!candidate || (candidate.unitId && candidate.unitId !== unit.unitId)) {
+      throw new HttpError(404, "Profile not found.");
     }
-    assertAuthorizedCandidateAccess(ctx, unit, candidate);
+    if (!canUserAccessSeeker(ctx.user, candidate)) {
+      // Do not even confirm that a private profile or somebody's draft exists.
+      if (isPrivateSeekerProfile(candidate) || isDraftSeekerProfile(candidate)) {
+        throw new HttpError(404, "Profile not found.");
+      }
+      throw new HttpError(
+        403,
+        "Forbidden: You do not have permission to access files for this profile."
+      );
+    }
     return candidate;
   }
 
-  private async gatherSeekerRegistrationFiles(
-    storageSeekerId: string,
-    primaryCandidate: SeekerRecord,
+  private async getAuthorizedFile(
+    candidateProfileId: string,
+    fileId: string,
+    ctx: ServerAuthorizationContext,
     unit: UnitRecord
-  ): Promise<{ allFiles: SeekerUploadedFile[]; nextFileIndex: number }> {
-    const seekerStore = getUnitDataPlane(unit).seekers;
-    const siblings = seekerStore.listSeekersByStorageSeekerId
-      ? await seekerStore.listSeekersByStorageSeekerId(storageSeekerId)
-      : [primaryCandidate];
+  ): Promise<{ candidate: SeekerRecord; file: SeekerUploadedFile }> {
+    const candidate = await this.getAuthorizedCandidate(candidateProfileId, ctx, unit);
+    const file = candidate.uploadedFiles?.find((item) => item.fileId === fileId);
+    if (!file) throw new HttpError(404, "Uploaded file not found.");
+    assertStoredForCandidate(file, candidate, unit);
+    return { candidate, file };
+  }
 
-    const recordMap = new Map<string, SeekerRecord>();
-    recordMap.set(primaryCandidate.seekerUniqueId, primaryCandidate);
-    for (const s of siblings) {
-      recordMap.set(s.seekerUniqueId, s);
-    }
+  /** Every file in the candidate's storage folder, including those of candidates sharing it. */
+  private async readFolder(candidate: SeekerRecord, unit: UnitDataScope) {
+    const seekerId = await resolveStorageSeekerId(candidate, unit);
+    const sharing = await getUnitDataPlane(unit).seekers.listSeekersByStorageId(seekerId);
+    const files = sharing
+      .flatMap((seeker) => seeker.uploadedFiles ?? [])
+      .filter((file) => file.unitId === unit.unitId && file.seekerId === seekerId)
+      .sort((a, b) => a.fileIndex - b.fileIndex);
+    const nextFileIndex = Math.max(1, ...sharing.map((item) => item.nextUploadedFileIndex ?? 1));
+    return { seekerId, files, nextFileIndex };
+  }
 
-    const fileMap = new Map<string, SeekerUploadedFile>();
-    let nextFileIndex = 1;
-    for (const rec of recordMap.values()) {
-      for (const f of rec.uploadedFiles || []) {
-        if (f.unitId === unit.unitId && f.seekerId === storageSeekerId) {
-          fileMap.set(f.fileId, f);
-        }
-        if (f.fileIndex + 1 > nextFileIndex) nextFileIndex = f.fileIndex + 1;
-      }
-      if ((rec.nextUploadedFileIndex || 0) > nextFileIndex) {
-        nextFileIndex = rec.nextUploadedFileIndex!;
-      }
-    }
-
+  private toListing(
+    candidate: SeekerRecord,
+    folderFiles: SeekerUploadedFile[],
+    unit: UnitRecord
+  ): SeekerFilesListing {
     return {
-      allFiles: Array.from(fileMap.values()).sort((a, b) => a.fileIndex - b.fileIndex),
-      nextFileIndex,
+      files: folderFiles
+        .filter((file) => file.candidateProfileId === candidate.seekerUniqueId)
+        .map((file) => toFileDto(file, unit)),
+      uploadCount: folderFiles.length,
+      totalBytes: folderFiles.reduce((total, file) => total + file.fileSize, 0),
+      maxFiles: MAX_SEEKER_UPLOAD_FILES,
+      maxTotalBytes: MAX_SEEKER_TOTAL_BYTES,
     };
+  }
+
+  /** After a change: refreshes the backup list in storage and returns the current files. */
+  private async refreshListing(
+    candidate: SeekerRecord,
+    unit: UnitRecord
+  ): Promise<SeekerFilesListing> {
+    const folder = await this.readFolder(candidate, unit);
+    await writeSeekerFileManifest({ ...folder, unit }).catch((error) =>
+      console.error("Could not refresh the backup list of files:", error)
+    );
+    return this.toListing(candidate, folder.files, unit);
   }
 
   async listFiles(
     candidateProfileId: string,
     ctx: ServerAuthorizationContext,
-    unit: UnitRecord,
-    options?: { requestOrigin?: string; fetchImpl?: typeof fetch; readManifest?: boolean }
-  ): Promise<SeekerFilesListingResult> {
+    unit: UnitRecord
+  ): Promise<SeekerFilesListing> {
     const candidate = await this.getAuthorizedCandidate(candidateProfileId, ctx, unit);
-    const storageSeekerId = await resolveStorageSeekerId(candidate, unit, {
-      pinIfMissing: false,
-    });
-    const { allFiles: persistedSeekerFiles } = await this.gatherSeekerRegistrationFiles(
-      storageSeekerId,
-      candidate,
-      unit
-    );
-
-    let source: "github_manifest" | "persisted_metadata" = "persisted_metadata";
-    let warning: string | undefined;
-    let activeSeekerFiles = persistedSeekerFiles;
-
-    const shouldReadManifest =
-      options?.readManifest ??
-      (Boolean(candidate.storageSeekerId) &&
-        (isCentralStorageConfigured() || Boolean(options?.fetchImpl)));
-
-    if (shouldReadManifest) {
-      try {
-        const manifestRes = await readSeekerBiodataManifestFromGitHub(
-          storageSeekerId,
-          unit,
-          { requestOrigin: options?.requestOrigin, fetchImpl: options?.fetchImpl }
-        );
-        if (manifestRes?.manifest) {
-          // Enforce strict unit + seeker ownership boundary on manifest entries
-          activeSeekerFiles = manifestRes.manifest.files
-            .filter(
-              (f) =>
-                f.unitId === unit.unitId &&
-                f.seekerId === storageSeekerId &&
-                isPathWithinSeekerFolder(f.githubPath, storageSeekerId, unit)
-            )
-            .sort((a, b) => a.fileIndex - b.fileIndex);
-          source = "github_manifest";
-        }
-      } catch {
-        warning =
-          "Could not refresh directly from central storage; showing last persisted file metadata.";
-      }
-    }
-
-    const candidateFiles = activeSeekerFiles
-      .filter((f) => f.candidateProfileId === candidate.seekerUniqueId)
-      .sort((a, b) => a.fileIndex - b.fileIndex);
-
-    const totalBytes = activeSeekerFiles.reduce((acc, f) => acc + f.fileSize, 0);
-    const uploadCount = activeSeekerFiles.length;
-
-    return {
-      files: candidateFiles.map((f) => toSeekerUploadedFileDto(f, unit)),
-      uploadCount,
-      candidateFileCount: candidateFiles.length,
-      maxFiles: MAX_SEEKER_UPLOAD_FILES,
-      remainingSlots: Math.max(0, MAX_SEEKER_UPLOAD_FILES - uploadCount),
-      totalBytes,
-      maxTotalBytes: MAX_SEEKER_TOTAL_BYTES,
-      storageSeekerId,
-      source,
-      ...(warning ? { warning } : {}),
-    };
+    const { files } = await this.readFolder(candidate, unit);
+    return this.toListing(candidate, files, unit);
   }
 
   async uploadFiles(
     candidateProfileId: string,
-    incomingFiles: IncomingUploadFileInput[],
+    incomingFiles: IncomingUploadFile[],
     ctx: ServerAuthorizationContext,
     unit: UnitRecord,
-    options?: { requestOrigin?: string; fetchImpl?: typeof fetch; now?: Date }
-  ): Promise<
-    SeekerFilesListingResult & { uploaded: SeekerUploadedFileDto[] }
-  > {
-    if (!incomingFiles.length) {
-      throw createHttpError("Please select at least one file to upload.", 400);
-    }
-    if (incomingFiles.length > MAX_SEEKER_UPLOAD_FILES) {
-      throw createHttpError(
-        `Maximum ${MAX_SEEKER_UPLOAD_FILES} files allowed per Seeker registration.`,
-        400
-      );
-    }
-
+    now: Date = new Date()
+  ): Promise<SeekerFilesListing & { uploaded: SeekerUploadedFileDto[] }> {
+    const uploads = validateUploads(incomingFiles);
     const candidate = await this.getAuthorizedCandidate(candidateProfileId, ctx, unit);
-    const storageSeekerId = await resolveStorageSeekerId(candidate, unit, {
-      pinIfMissing: false,
-    });
-
-    // 1. Validate extension, MIME, size, magic bytes, and intra-batch duplicate SHA-256
-    const validated: Array<{
-      originalFileName: string;
-      normalizedMimeType: string;
-      fileSize: number;
-      buffer: Buffer;
-      contentSha256: string;
-    }> = [];
-    const batchHashes = new Set<string>();
-    let batchBytes = 0;
-
-    for (const file of incomingFiles) {
-      const metaCheck = validateSeekerUploadFileMetadata({
-        name: file.name,
-        type: file.mimeType,
-        size: file.size,
-      });
-      if (!metaCheck.valid || !metaCheck.normalizedMimeType || !metaCheck.sanitizedFileName) {
-        throw createHttpError(metaCheck.error || "Invalid upload file.", 400);
-      }
-
-      if (file.buffer.byteLength !== file.size || file.buffer.byteLength === 0) {
-        throw createHttpError(
-          `File "${metaCheck.sanitizedFileName}" could not be read or is empty.`,
-          400
-        );
-      }
-      if (file.buffer.byteLength > MAX_SEEKER_FILE_BYTES) {
-        throw createHttpError(
-          `File "${metaCheck.sanitizedFileName}" exceeds the 15 MB per-file limit.`,
-          400
-        );
-      }
-      if (
-        !hasValidSeekerUploadMagicBytes(
-          new Uint8Array(file.buffer),
-          metaCheck.normalizedMimeType
-        )
-      ) {
-        throw createHttpError(
-          `File "${metaCheck.sanitizedFileName}" contents do not match declared format (${metaCheck.normalizedMimeType}).`,
-          400
-        );
-      }
-
-      const contentSha256 = crypto
-        .createHash("sha256")
-        .update(file.buffer)
-        .digest("hex");
-      if (batchHashes.has(contentSha256)) {
-        throw createHttpError(
-          `Duplicate file "${metaCheck.sanitizedFileName}" detected in this upload batch.`,
-          409,
-          "DUPLICATE_FILE"
-        );
-      }
-      batchHashes.add(contentSha256);
-
-      batchBytes += file.buffer.byteLength;
-      if (batchBytes > MAX_SEEKER_TOTAL_BYTES) {
-        throw createHttpError(
-          "Total upload size across all files exceeds the 50 MB limit.",
-          400
-        );
-      }
-
-      validated.push({
-        originalFileName: metaCheck.sanitizedFileName,
-        normalizedMimeType: metaCheck.normalizedMimeType,
-        fileSize: file.buffer.byteLength,
-        buffer: file.buffer,
-        contentSha256,
-      });
-    }
-
-    const now = options?.now ?? new Date();
-    const nowIso = now.toISOString();
+    const { seekers } = getUnitDataPlane(unit);
+    const profileId = candidate.seekerUniqueId;
     const uploadTimestamp = formatUnitIdTimestampUtc(now);
-    const expiresAtIso = new Date(now.getTime() + RESERVATION_TTL_MS).toISOString();
+    const uploadedAt = now.toISOString();
     const reservationId = generatePrefixedId("uplres");
 
-    const seekerStore = getUnitDataPlane(unit).seekers;
-    if (
-      !seekerStore.reserveUploadSlotsAtomic ||
-      !seekerStore.finalizeUploadReservationAtomic ||
-      !seekerStore.releaseUploadReservationAtomic
-    ) {
-      throw createHttpError(
-        "Atomic upload reservation is not supported by the active data store.",
-        500
-      );
-    }
-
-    // 2. Atomically reserve slots & unique monotonic file indexes across concurrent requests
-    const reservation = await seekerStore.reserveUploadSlotsAtomic({
-      candidateProfileId: candidate.seekerUniqueId,
-      storageSeekerId,
+    const { allocatedIndexes, storageSeekerId } = await seekers.reserveUploadSlots({
+      candidateProfileId: profileId,
+      storageSeekerId: await resolveStorageSeekerId(candidate, unit),
       unitId: unit.unitId,
-      incomingFileCount: validated.length,
-      incomingTotalBytes: batchBytes,
-      incomingHashes: validated.map((v) => v.contentSha256),
+      incomingFileCount: uploads.length,
+      incomingTotalBytes: uploads.reduce((total, file) => total + file.fileSize, 0),
+      incomingHashes: uploads.map((file) => file.contentSha256),
       maxFiles: MAX_SEEKER_UPLOAD_FILES,
       maxTotalBytes: MAX_SEEKER_TOTAL_BYTES,
       reservationId,
-      nowIso,
-      expiresAtIso,
+      nowIso: uploadedAt,
+      expiresAtIso: new Date(now.getTime() + RESERVATION_TTL_MS).toISOString(),
     });
 
-    if (!reservation.ok) {
-      throw createHttpError(reservation.message, reservation.status, reservation.code);
-    }
-
-    const pinnedSeekerId = reservation.storageSeekerId;
-    // Compute next unique 1-based photo index for this profile so uploaded photos follow
-    // `<profileId>_photo<index>.<extension>` without ever overwriting an existing photo.
-    let nextPhotoIndex = 1;
-    const photoRegex = /_photo(\d+)\.[a-z0-9]+$/i;
-    for (const existing of candidate.uploadedFiles || []) {
-      const m = existing.storedFileName.match(photoRegex);
-      if (m) {
-        const parsed = parseInt(m[1]!, 10);
-        if (parsed >= nextPhotoIndex) nextPhotoIndex = parsed + 1;
-      } else if (isImageUpload(existing.mimeType) && existing.fileIndex >= nextPhotoIndex) {
-        nextPhotoIndex = existing.fileIndex + 1;
-      }
-    }
-
-    const preparedFiles = validated.map((item, i) => {
-      const fileIndex = reservation.allocatedIndexes[i]!;
-      let storedFileName: string;
-      if (isImageUpload(item.normalizedMimeType)) {
-        const photoIndex = nextPhotoIndex;
-        nextPhotoIndex += 1;
-        storedFileName = buildProfilePhotoFileName({
-          profileId: candidate.seekerUniqueId,
-          photoIndex,
-          originalFileName: item.originalFileName,
-          mimeType: item.normalizedMimeType,
-        });
-      } else {
-        storedFileName = buildStoredSeekerFileName({
-          fileIndex,
-          uploadTimestamp,
-          originalFileName: item.originalFileName,
-          mimeType: item.normalizedMimeType,
-        });
-      }
-      return {
-        ...item,
-        fileId: generatePrefixedId("file"),
-        fileIndex,
-        storedFileName,
-      };
-    });
-
-    let uploadedPaths: string[] = [];
+    let storedPaths: string[] = [];
     try {
-      // 3. Upload validated binary files into Seeker's central GitHub folder
-      const uploadRes = await uploadSeekerProfileFilesToGitHub({
-        seekerId: pinnedSeekerId,
-        candidateProfileId: candidate.seekerUniqueId,
+      const prepared = uploads.map((upload, i) => ({
+        ...upload,
+        fileIndex: allocatedIndexes[i]!,
+        storedFileName: buildStoredFileName({
+          profileId,
+          fileIndex: allocatedIndexes[i]!,
+          mimeType: upload.mimeType,
+        }),
+      }));
+      const stored = await uploadSeekerProfileFiles({
+        seekerId: storageSeekerId,
         uploadTimestamp,
-        files: preparedFiles.map((f) => ({
-          storedFileName: f.storedFileName,
-          contentBuffer: f.buffer,
-          fileIndex: f.fileIndex,
-        })),
+        files: prepared,
         unit,
-        requestOrigin: options?.requestOrigin,
-        fetchImpl: options?.fetchImpl,
       });
-      uploadedPaths = uploadRes.uploaded.map((u) => u.path);
+      storedPaths = stored.map(({ path }) => path);
 
-      const newRecords: SeekerUploadedFile[] = preparedFiles.map((f, idx) => {
-        const gh = uploadRes.uploaded[idx]!;
-        return {
-          fileId: f.fileId,
-          seekerId: pinnedSeekerId,
+      const records = prepared.map(
+        ({ buffer, ...details }, i): SeekerUploadedFile => ({
+          ...details,
+          fileId: generatePrefixedId("file"),
+          seekerId: storageSeekerId,
           unitId: unit.unitId,
-          candidateProfileId: candidate.seekerUniqueId,
-          fileIndex: f.fileIndex,
-          originalFileName: f.originalFileName,
-          storedFileName: f.storedFileName,
-          githubPath: gh.path,
-          githubSha: gh.sha,
-          mimeType: f.normalizedMimeType,
-          fileSize: f.fileSize,
-          contentSha256: f.contentSha256,
-          uploadedAt: nowIso,
+          candidateProfileId: profileId,
+          githubPath: stored[i]!.path,
+          githubSha: stored[i]!.sha,
+          uploadedAt,
           uploadTimestamp,
           uploadedByYvUserId: ctx.userId,
-        };
-      });
-
-      // 4. Write updated central GitHub manifest.json
-      const existingManifest = await readSeekerBiodataManifestFromGitHub(
-        pinnedSeekerId,
-        unit,
-        { requestOrigin: options?.requestOrigin, fetchImpl: options?.fetchImpl }
-      ).catch(() => null);
-
-      const manifestBaseMap = new Map<string, SeekerUploadedFile>();
-      for (const f of existingManifest?.manifest.files || reservation.existingFiles) {
-        if (f.unitId === unit.unitId && f.seekerId === pinnedSeekerId) {
-          manifestBaseMap.set(f.fileId, f);
-        }
-      }
-      for (const f of newRecords) {
-        manifestBaseMap.set(f.fileId, f);
-      }
-
-      const maxNextIndex = Math.max(
-        existingManifest?.manifest.nextFileIndex || 1,
-        ...Array.from(manifestBaseMap.values()).map((f) => f.fileIndex + 1)
-      );
-
-      await writeSeekerBiodataManifestToGitHub(
-        pinnedSeekerId,
-        buildManifest({
-          storageSeekerId: pinnedSeekerId,
-          unitId: unit.unitId,
-          allFilesForSeeker: Array.from(manifestBaseMap.values()),
-          nextFileIndex: maxNextIndex,
-          nowIso,
-        }),
-        unit,
-        {
-          expectedSha: existingManifest?.sha,
-          requestOrigin: options?.requestOrigin,
-          fetchImpl: options?.fetchImpl,
-        }
-      );
-
-      // 5. Commit metadata & release reservation atomically in Firestore
-      const finalizedCandidate = await seekerStore.finalizeUploadReservationAtomic({
-        candidateProfileId: candidate.seekerUniqueId,
-        reservationId,
-        storageSeekerId: pinnedSeekerId,
-        uploadedFiles: newRecords,
-        nowIso,
-      });
-
-      const { allFiles } = await this.gatherSeekerRegistrationFiles(
-        pinnedSeekerId,
-        finalizedCandidate,
-        unit
-      );
-      const candidateFiles = allFiles.filter(
-        (f) => f.candidateProfileId === finalizedCandidate.seekerUniqueId
-      );
-      const totalBytes = allFiles.reduce((acc, f) => acc + f.fileSize, 0);
-
-      return {
-        uploaded: newRecords.map((f) => toSeekerUploadedFileDto(f, unit)),
-        files: candidateFiles.map((f) => toSeekerUploadedFileDto(f, unit)),
-        uploadCount: allFiles.length,
-        candidateFileCount: candidateFiles.length,
-        maxFiles: MAX_SEEKER_UPLOAD_FILES,
-        remainingSlots: Math.max(0, MAX_SEEKER_UPLOAD_FILES - allFiles.length),
-        totalBytes,
-        maxTotalBytes: MAX_SEEKER_TOTAL_BYTES,
-        storageSeekerId: pinnedSeekerId,
-        source: "github_manifest",
-      };
-    } catch (err) {
-      // Roll back newly uploaded GitHub files and always release the reservation
-      if (uploadedPaths.length > 0) {
-        await rollbackUploadedSeekerFilesFromGitHub(
-          uploadedPaths,
-          pinnedSeekerId,
-          unit,
-          { requestOrigin: options?.requestOrigin, fetchImpl: options?.fetchImpl }
-        );
-      }
-      await seekerStore
-        .releaseUploadReservationAtomic({
-          candidateProfileId: candidate.seekerUniqueId,
-          reservationId,
-          nowIso: new Date().toISOString(),
         })
-        .catch(() => {});
-      throw err;
+      );
+      const saved = await seekers.finalizeUpload(profileId, reservationId, records);
+      return {
+        uploaded: records.map((file) => toFileDto(file, unit)),
+        ...(await this.refreshListing(saved, unit)),
+      };
+    } catch (error) {
+      await deleteStorageFilesQuietly(storedPaths, "chore: roll back failed upload");
+      await seekers
+        .releaseUpload(profileId, reservationId)
+        .catch((failure) => console.error("Could not release an upload reservation:", failure));
+      throw error;
     }
   }
 
@@ -709,168 +342,51 @@ export class SeekerFileService {
     candidateProfileId: string,
     fileId: string,
     ctx: ServerAuthorizationContext,
-    unit: UnitRecord,
-    options?: { requestOrigin?: string; fetchImpl?: typeof fetch }
+    unit: UnitRecord
   ): Promise<{ buffer: Buffer; contentType: string; file: SeekerUploadedFile }> {
-    const candidate = await this.getAuthorizedCandidate(candidateProfileId, ctx, unit);
-    const storageSeekerId = await resolveStorageSeekerId(candidate, unit, {
-      pinIfMissing: false,
-    });
-
-    const match = (candidate.uploadedFiles || []).find((f) => f.fileId === fileId);
-    if (!match) {
-      throw createHttpError("Uploaded file not found.", 404);
-    }
-
-    if (
-      match.unitId !== unit.unitId ||
-      match.candidateProfileId !== candidate.seekerUniqueId ||
-      match.seekerId !== storageSeekerId ||
-      !isPathWithinUnitBoundary(match.githubPath, unit) ||
-      !isPathWithinSeekerFolder(match.githubPath, storageSeekerId, unit)
-    ) {
-      throw createHttpError(
-        "Forbidden: File association does not match this Seeker registration and unit.",
-        403
-      );
-    }
-
-    const content = await fetchGitHubFileContent(match.githubPath, unit, {
-      requestOrigin: options?.requestOrigin,
-      fetchImpl: options?.fetchImpl,
-    });
-    if (!content) {
-      throw createHttpError("File could not be found in central storage.", 404);
-    }
-
-    return {
-      buffer: content.buffer,
-      contentType: match.mimeType || content.contentType,
-      file: match,
-    };
+    const { file } = await this.getAuthorizedFile(candidateProfileId, fileId, ctx, unit);
+    const content = await fetchGitHubFileContent(file.githubPath, unit);
+    if (!content) throw new HttpError(404, "File could not be found in central storage.");
+    return { buffer: content.buffer, contentType: file.mimeType || content.contentType, file };
   }
 
+  /** Removes the stored file first; if that fails the profile keeps showing it. */
   async deleteFile(
     candidateProfileId: string,
     fileId: string,
     ctx: ServerAuthorizationContext,
-    unit: UnitRecord,
-    options?: { requestOrigin?: string; fetchImpl?: typeof fetch; now?: Date }
-  ): Promise<SeekerFilesListingResult & { deleted: true; deletedFileId: string }> {
-    const candidate = await this.getAuthorizedCandidate(candidateProfileId, ctx, unit);
-    const storageSeekerId = await resolveStorageSeekerId(candidate, unit, {
-      pinIfMissing: false,
+    unit: UnitRecord
+  ): Promise<SeekerFilesListing & { deleted: true; deletedFileId: string }> {
+    const { candidate, file } = await this.getAuthorizedFile(candidateProfileId, fileId, ctx, unit);
+    const deleted = await deleteStorageFile(file.githubPath, "chore: delete profile file", {
+      sha: file.githubSha || undefined,
     });
-
-    const match = (candidate.uploadedFiles || []).find((f) => f.fileId === fileId);
-    if (!match) {
-      throw createHttpError("Uploaded file not found.", 404);
-    }
-
-    if (
-      match.unitId !== unit.unitId ||
-      match.candidateProfileId !== candidate.seekerUniqueId ||
-      match.seekerId !== storageSeekerId ||
-      !isPathWithinUnitBoundary(match.githubPath, unit) ||
-      !isPathWithinSeekerFolder(match.githubPath, storageSeekerId, unit)
-    ) {
-      throw createHttpError(
-        "Forbidden: File does not belong to this Seeker registration and unit.",
-        403
-      );
-    }
-
-    // 1. Delete from central GitHub storage FIRST. If GitHub fails, DO NOT remove metadata!
-    const deleted = await deleteStorageFile(
-      match.githubPath,
-      `chore(${candidate.seekerUniqueId}): delete seeker biodata file ${String(match.fileIndex).padStart(2, "0")}`,
-      {
-        unit,
-        sha: match.githubSha || undefined,
-        requestOrigin: options?.requestOrigin,
-        fetchImpl: options?.fetchImpl,
-      }
-    );
-
     if (!deleted) {
-      throw createHttpError(
-        "Failed to delete file from central repository. The file has not been removed.",
+      throw new HttpError(
         502,
+        "Failed to delete file from central repository. The file has not been removed.",
         "GITHUB_DELETE_FAILED"
       );
     }
-
-    const nowIso = (options?.now ?? new Date()).toISOString();
-    const seekerStore = getUnitDataPlane(unit).seekers;
-    if (!seekerStore.removeUploadedFileAtomic) {
-      throw createHttpError(
-        "Atomic file metadata removal is not supported by the active data store.",
-        500
-      );
-    }
-
-    // 2. Remove from persisted metadata without decrementing nextUploadedFileIndex
-    const { seeker: updatedCandidate } = await seekerStore.removeUploadedFileAtomic({
-      candidateProfileId: candidate.seekerUniqueId,
-      fileId,
-      nowIso,
-    });
-
-    const effectiveCandidate = updatedCandidate || candidate;
-    const { allFiles, nextFileIndex } = await this.gatherSeekerRegistrationFiles(
-      storageSeekerId,
-      effectiveCandidate,
-      unit
+    const updated = await getUnitDataPlane(unit).seekers.removeUploadedFile(
+      candidate.seekerUniqueId,
+      fileId
     );
-
-    // 3. Refresh manifest.json in central GitHub storage
-    const existingManifest = await readSeekerBiodataManifestFromGitHub(
-      storageSeekerId,
-      unit,
-      { requestOrigin: options?.requestOrigin, fetchImpl: options?.fetchImpl }
-    ).catch(() => null);
-
-    await writeSeekerBiodataManifestToGitHub(
-      storageSeekerId,
-      buildManifest({
-        storageSeekerId,
-        unitId: unit.unitId,
-        allFilesForSeeker: allFiles,
-        nextFileIndex: Math.max(
-          nextFileIndex,
-          existingManifest?.manifest.nextFileIndex || 1
-        ),
-        nowIso,
-      }),
-      unit,
-      {
-        expectedSha: existingManifest?.sha,
-        requestOrigin: options?.requestOrigin,
-        fetchImpl: options?.fetchImpl,
-      }
-    ).catch(() => {
-      // File is already deleted from GitHub & Firestore; manifest update failure should not mislead user about deletion,
-      // though next upload/delete will reconcile it.
-    });
-
-    const candidateFiles = allFiles.filter(
-      (f) => f.candidateProfileId === effectiveCandidate.seekerUniqueId
-    );
-    const totalBytes = allFiles.reduce((acc, f) => acc + f.fileSize, 0);
-
     return {
       deleted: true,
       deletedFileId: fileId,
-      files: candidateFiles.map((f) => toSeekerUploadedFileDto(f, unit)),
-      uploadCount: allFiles.length,
-      candidateFileCount: candidateFiles.length,
-      maxFiles: MAX_SEEKER_UPLOAD_FILES,
-      remainingSlots: Math.max(0, MAX_SEEKER_UPLOAD_FILES - allFiles.length),
-      totalBytes,
-      maxTotalBytes: MAX_SEEKER_TOTAL_BYTES,
-      storageSeekerId,
-      source: "github_manifest",
+      ...(await this.refreshListing(updated ?? candidate, unit)),
     };
+  }
+
+  /** For a candidate that is being deleted. Throws when a stored file could not be removed. */
+  async deleteAllFiles(candidate: SeekerRecord, unit: UnitDataScope): Promise<void> {
+    const files = candidate.uploadedFiles ?? [];
+    if (files.length === 0) return;
+    for (const file of files) {
+      await deleteStorageFile(file.githubPath, "chore: delete files of a removed profile");
+    }
+    await writeSeekerFileManifest({ ...(await this.readFolder(candidate, unit)), unit });
   }
 }
 

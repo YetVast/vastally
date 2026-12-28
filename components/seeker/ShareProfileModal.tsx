@@ -28,7 +28,9 @@ import {
   mergeShareSelections,
   subtractShareSelectionKeys,
 } from "@/lib/seeker/share-items";
+import { apiJson } from "@/lib/client/api";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type {
   ProfileShareLinkSummaryDto,
@@ -61,10 +63,18 @@ type RevokeTarget =
   | { kind: "single"; shareId: string; scopeLabel: string }
   | { kind: "all" };
 
-function resolveShareApiBasePath(unitSlug: string): string {
-  const cleanSlug = unitSlug.trim().toLowerCase();
-  if (cleanSlug === "vastalliance") return "/api";
-  return `/api/units/${encodeURIComponent(cleanSlug)}`;
+interface ShareLinksSummary {
+  activeLinks?: ProfileShareLinkSummaryDto[];
+  activeCount?: number;
+  shareProfilePreferences?: ShareProfilePreferences | null;
+}
+
+interface ShareLinkSaved {
+  shareId: string;
+  shareToken: string;
+  sharePath: string;
+  scope?: ProfileShareScope;
+  savedPreferences?: ShareProfilePreferences | null;
 }
 
 function notifySavedProfilesChanged(profileId: string) {
@@ -138,7 +148,6 @@ export function ShareProfileModal({
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const [generatedLink, setGeneratedLink] = useState<GeneratedShareLink | null>(null);
   const [activeLinks, setActiveLinks] = useState<ProfileShareLinkSummaryDto[]>([]);
-  const [csrfToken, setCsrfToken] = useState<string>("");
   const [toggleBusy, setToggleBusy] = useState(false);
   const [shareLinkError, setShareLinkError] = useState("");
   const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null);
@@ -172,7 +181,6 @@ export function ShareProfileModal({
     setManageLinksOpen(false);
     setGeneratedLink(null);
     setActiveLinks([]);
-    setCsrfToken("");
     setToggleBusy(false);
     setShareLinkError("");
     setRevokeTarget(null);
@@ -186,49 +194,27 @@ export function ShareProfileModal({
     };
   }, [open, profile?.profileId]);
 
-  const fetchShareLinksSummary = useCallback(async () => {
-    if (!profile || !unit || !allowPublicNotesOption) return null;
-    const apiBase = resolveShareApiBasePath(unit.unitSlug);
-    const res = await fetch(
-      `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links`,
-      { method: "GET", cache: "no-store" }
-    );
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    if (!data || typeof data !== "object") return null;
+  const shareLinksUrl =
+    profile && unit
+      ? `${unitPaths(unit.unitSlug).api}/profiles/${encodeURIComponent(profile.profileId)}/share-links`
+      : "";
 
-    if (typeof data.csrfToken === "string") {
-      setCsrfToken(data.csrfToken);
+  const fetchShareLinksSummary = useCallback(async (): Promise<ShareLinksSummary | null> => {
+    if (!shareLinksUrl || !allowPublicNotesOption) return null;
+    try {
+      const data = await apiJson<ShareLinksSummary>(shareLinksUrl);
+      setActiveLinks(data.activeLinks ?? []);
+      setSavedPreferences(data.shareProfilePreferences ?? null);
+      return data;
+    } catch {
+      // Non-fatal: the actions below surface their own errors.
+      return null;
     }
-    const links = Array.isArray(data.activeLinks)
-      ? (data.activeLinks as ProfileShareLinkSummaryDto[])
-      : [];
-    setActiveLinks(links);
-
-    if ("shareProfilePreferences" in data) {
-      setSavedPreferences((data.shareProfilePreferences as ShareProfilePreferences) ?? null);
-    }
-
-    return data as {
-      csrfToken?: string;
-      activeLinks?: ProfileShareLinkSummaryDto[];
-      activeCount?: number;
-      shareProfilePreferences?: ShareProfilePreferences | null;
-    };
-  }, [profile, unit, allowPublicNotesOption]);
+  }, [shareLinksUrl, allowPublicNotesOption]);
 
   useEffect(() => {
-    if (!open || !profile || !unit || !allowPublicNotesOption) return;
-    let cancelled = false;
-    void fetchShareLinksSummary().catch(() => {
-      if (!cancelled) {
-        // Non-fatal: actions will surface errors cleanly if needed.
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, profile, unit, allowPublicNotesOption, fetchShareLinksSummary]);
+    if (open) void fetchShareLinksSummary();
+  }, [open, fetchShareLinksSummary]);
 
   // Escape closes top-most open modal cleanly
   useEffect(() => {
@@ -333,32 +319,11 @@ export function ShareProfileModal({
   const canNativeShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
 
-  const ensureCsrfToken = async (): Promise<string> => {
-    if (csrfToken) return csrfToken;
-    const summary = await fetchShareLinksSummary();
-    return summary?.csrfToken || "";
-  };
-
   const recordNormalShareAutoSave = async () => {
     if (!allowPublicNotesOption) return;
     try {
-      const tokenToUse = await ensureCsrfToken();
-      if (!tokenToUse) return;
-      const apiBase = resolveShareApiBasePath(unit.unitSlug);
-      const res = await fetch(
-        `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-csrf-token": tokenToUse,
-          },
-          body: JSON.stringify({ mode: "record_share", csrfToken: tokenToUse }),
-        }
-      );
-      if (res.ok) {
-        notifySavedProfilesChanged(profile.profileId);
-      }
+      await apiJson(shareLinksUrl, { body: { mode: "record_share" } });
+      notifySavedProfilesChanged(profile.profileId);
     } catch {
       // Non-fatal fallback; copy/share action still completes
     }
@@ -384,35 +349,19 @@ export function ShareProfileModal({
     setToggleBusy(true);
     setShareLinkError("");
     try {
-      const tokenToUse = await ensureCsrfToken();
-      if (!tokenToUse) {
-        throw new Error("Please sign in to update shared info items.");
-      }
-      const apiBase = resolveShareApiBasePath(unit.unitSlug);
-      const res = await fetch(
-        `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links/${encodeURIComponent(targetShareId)}`,
+      const data = await apiJson<Partial<ShareLinkSaved>>(
+        `${shareLinksUrl}/${encodeURIComponent(targetShareId)}`,
         {
           method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "x-csrf-token": tokenToUse,
-          },
-          body: JSON.stringify({
+          body: {
             selectedItems: serializeSelection(nextSelection),
             ...(opts?.savePreferences ? { savePreferences: true } : {}),
-            csrfToken: tokenToUse,
-          }),
+          },
+          errorMessage: "Unable to update shared info items.",
         }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to update shared info items.");
-      }
-
-      if (data.savedPreferences !== undefined) {
-        setSavedPreferences((data.savedPreferences as ShareProfilePreferences) ?? null);
-      }
-      void fetchShareLinksSummary().catch(() => {});
+      if (data.savedPreferences !== undefined) setSavedPreferences(data.savedPreferences);
+      void fetchShareLinksSummary();
 
       if (!opts?.silent) {
         notify({
@@ -447,53 +396,31 @@ export function ShareProfileModal({
     setToggleBusy(true);
     setShareLinkError("");
     try {
-      const tokenToUse = await ensureCsrfToken();
-      if (!tokenToUse) {
-        throw new Error("Please sign in to generate a share link.");
-      }
-
       const serialized = serializeSelection(nextSelection);
-      const apiBase = resolveShareApiBasePath(unit.unitSlug);
-      const res = await fetch(
-        `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-csrf-token": tokenToUse,
-          },
-          body: JSON.stringify({
-            allowPublicNotes: nextAllowNotes,
-            ...(serialized ? { selectedItems: serialized } : {}),
-            ...(previousShareId ? { replaceShareId: previousShareId } : {}),
-            ...(opts?.savePreferences ? { savePreferences: true } : {}),
-            csrfToken: tokenToUse,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to generate share link.");
-      }
+      const data = await apiJson<ShareLinkSaved>(shareLinksUrl, {
+        body: {
+          allowPublicNotes: nextAllowNotes,
+          ...(serialized ? { selectedItems: serialized } : {}),
+          ...(previousShareId ? { replaceShareId: previousShareId } : {}),
+          ...(opts?.savePreferences ? { savePreferences: true } : {}),
+        },
+        errorMessage: "Unable to generate share link.",
+      });
 
       const nextLink: GeneratedShareLink = {
-        shareId: String(data.shareId),
-        shareToken: String(data.shareToken),
-        sharePath: String(data.sharePath),
+        shareId: data.shareId,
+        shareToken: data.shareToken,
+        sharePath: data.sharePath,
         scope:
-          (data.scope as ProfileShareScope) ||
-          (nextAllowNotes
-            ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES"
-            : "VIEW_SELECTED_PROFILE"),
+          data.scope ??
+          (nextAllowNotes ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES" : "VIEW_SELECTED_PROFILE"),
         allowsNotes: nextAllowNotes,
       };
       setGeneratedLink(nextLink);
       setAllowPublicNotes(nextAllowNotes);
-      if (data.savedPreferences !== undefined) {
-        setSavedPreferences((data.savedPreferences as ShareProfilePreferences) ?? null);
-      }
+      if (data.savedPreferences !== undefined) setSavedPreferences(data.savedPreferences);
       notifySavedProfilesChanged(profile.profileId);
-      void fetchShareLinksSummary().catch(() => {});
+      void fetchShareLinksSummary();
 
       if (!opts?.silent) {
         notify({
@@ -648,48 +575,24 @@ export function ShareProfileModal({
     setRevokeBusy(true);
     setRevokeError("");
     try {
-      const tokenToUse = await ensureCsrfToken();
-      if (!tokenToUse) {
-        throw new Error("Unable to authorize revocation. Please reopen the dialog.");
-      }
-      const apiBase = resolveShareApiBasePath(unit.unitSlug);
-
       if (revokeTarget.kind === "single") {
-        const res = await fetch(
-          `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links/${encodeURIComponent(revokeTarget.shareId)}`,
-          {
-            method: "DELETE",
-            headers: { "x-csrf-token": tokenToUse },
-          }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data?.error || "Unable to revoke share link.");
-        }
+        await apiJson(`${shareLinksUrl}/${encodeURIComponent(revokeTarget.shareId)}`, {
+          method: "DELETE",
+          errorMessage: "Unable to revoke share link.",
+        });
         if (generatedLink?.shareId === revokeTarget.shareId) {
           setGeneratedLink(null);
           setAllowPublicNotes(false);
         }
         setActiveLinks((prev) => prev.filter((l) => l.shareId !== revokeTarget.shareId));
         setRevokeTarget(null);
-        await fetchShareLinksSummary().catch(() => {});
+        await fetchShareLinksSummary();
         notify({ type: "success", message: "Share link revoked." });
       } else {
-        const res = await fetch(
-          `${apiBase}/profiles/${encodeURIComponent(profile.profileId)}/share-links`,
-          {
-            method: "DELETE",
-            headers: {
-              "Content-Type": "application/json",
-              "x-csrf-token": tokenToUse,
-            },
-            body: JSON.stringify({ csrfToken: tokenToUse }),
-          }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data?.error || "Unable to revoke active share links.");
-        }
+        await apiJson(shareLinksUrl, {
+          method: "DELETE",
+          errorMessage: "Unable to revoke active share links.",
+        });
         setGeneratedLink(null);
         setAllowPublicNotes(false);
         setActiveLinks([]);

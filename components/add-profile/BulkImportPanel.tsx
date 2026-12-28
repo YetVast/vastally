@@ -17,6 +17,7 @@ import {
   Trash2,
   UploadCloud,
 } from "lucide-react";
+import { apiFetch, apiJson } from "@/lib/client/api";
 import {
   BULK_ACCEPT_ATTRIBUTE,
   MAX_BULK_IMPORT_FILES,
@@ -26,6 +27,7 @@ import {
 import { formatUploadFileSize } from "@/lib/seeker/file-validation";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { generateUUID } from "@/lib/utils/uuid";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   BulkImportCandidateOutcome,
   BulkImportDraftRowDto,
@@ -47,8 +49,7 @@ interface BulkQueueItem {
 }
 
 interface BulkImportPanelProps {
-  apiBasePath: string;
-  editBioDataPrefix: string;
+  unitSlug: string;
   onBusyChange?: (busy: boolean) => void;
 }
 
@@ -81,10 +82,11 @@ function formatProcessingLabel(state: BulkProcessingState): string {
 }
 
 export function BulkImportPanel({
-  apiBasePath,
-  editBioDataPrefix,
+  unitSlug,
   onBusyChange,
 }: BulkImportPanelProps) {
+  const paths = unitPaths(unitSlug);
+  const apiBase = paths.api;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<BulkQueueItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -121,13 +123,10 @@ export function BulkImportPanel({
     setLoadingDrafts(true);
     setDraftsError("");
     try {
-      const res = await fetch(`${apiBasePath}/profiles/bulk-import`, {
-        cache: "no-store",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || "Unable to load saved Draft profiles.");
-      }
+      const data = await apiJson<{ drafts?: BulkImportDraftRowDto[] }>(
+        `${apiBase}/profiles/bulk-import`,
+        { errorMessage: "Unable to load saved Draft profiles." }
+      );
       if (Array.isArray(data.drafts)) {
         setPersistedDrafts(data.drafts);
       }
@@ -136,7 +135,7 @@ export function BulkImportPanel({
     } finally {
       setLoadingDrafts(false);
     }
-  }, [apiBasePath]);
+  }, [apiBase]);
 
   useEffect(() => {
     void fetchPersistedDrafts();
@@ -225,7 +224,7 @@ export function BulkImportPanel({
       }
       updateQueueItem(item.id, { processingState: "PARSING" });
 
-      const res = await fetch(`${apiBasePath}/profiles/bulk-import/item`, {
+      const res = await apiFetch(`${apiBase}/profiles/bulk-import/item`, {
         method: "POST",
         body: formData,
       });
@@ -751,8 +750,8 @@ export function BulkImportPanel({
                       <td>{idx + 1}</td>
                       <td className={styles.nameCell}>
                         <span>{row.profileName}</span>
-                        {row.hasTemporaryId && (
-                          <span className={styles.tempIdNote}>Temp ID</span>
+                        {!row.hasActualName && (
+                          <span className={styles.tempIdNote}>Name missing</span>
                         )}
                       </td>
                       <td>
@@ -778,7 +777,7 @@ export function BulkImportPanel({
                       </td>
                       <td>
                         <Link
-                          href={`${editBioDataPrefix}/${encodeURIComponent(row.profileId)}?from=bulk-import`}
+                          href={`${paths.editBioData(row.profileId)}?from=bulk-import`}
                           className={styles.reviewLink}
                         >
                           <Pencil size={13} aria-hidden="true" />
@@ -857,8 +856,8 @@ export function BulkImportPanel({
                     >
                       {row.extractionStatus === "SUCCESS" ? "Success" : "Partial"}
                     </span>
-                    {row.hasTemporaryId && (
-                      <span className={styles.tempIdNote}>Temp ID</span>
+                    {!row.hasActualName && (
+                      <span className={styles.tempIdNote}>Name missing</span>
                     )}
                   </div>
                   <div className={styles.mobileCardMeta}>
@@ -866,7 +865,7 @@ export function BulkImportPanel({
                   </div>
                   <div>
                     <Link
-                      href={`${editBioDataPrefix}/${encodeURIComponent(row.profileId)}?from=bulk-import`}
+                      href={`${paths.editBioData(row.profileId)}?from=bulk-import`}
                       className={styles.reviewLink}
                     >
                       <Pencil size={13} aria-hidden="true" />

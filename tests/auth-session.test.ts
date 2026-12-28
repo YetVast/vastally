@@ -9,6 +9,7 @@ describe("Session Management & RBAC Security", () => {
     role: "ADMIN",
     displayName: "Yagnik Patel",
     email: "yvnowyv@gmail.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-11-16T22:00:00.000Z",
   };

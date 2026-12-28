@@ -13,7 +13,9 @@ import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { apiJson } from "@/lib/client/api";
 import type { ShareUnitContext } from "@/lib/seeker/share";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   AllianceTimelineEntry,
   AllianceViewerDto,
@@ -29,11 +31,8 @@ interface SharedProfileClientProps {
   canEdit: boolean;
   editHref: string | null;
   actorProfileId: string | null;
-  apiBasePath: string;
   returnHref: string;
   shareUnit: ShareUnitContext;
-  actionCsrfToken: string;
-  commentCsrfToken: string;
   /** True when opened via a valid capability share link (no account required). */
   anonymousShareMode?: boolean;
   /** Raw opaque capability token bound strictly to this profile for anonymous note submission. */
@@ -63,11 +62,8 @@ export function SharedProfileClient({
   canEdit,
   editHref,
   actorProfileId,
-  apiBasePath,
   returnHref,
   shareUnit,
-  actionCsrfToken,
-  commentCsrfToken,
   anonymousShareMode = false,
   anonymousShareToken = "",
   allowAnonymousNotes = true,
@@ -134,29 +130,19 @@ export function SharedProfileClient({
       await runWithLoading(
         "Sending contact request...",
         async () => {
-          const res = await fetch(`${apiBasePath}/alliances/action`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-csrf-token": actionCsrfToken,
-            },
-            body: JSON.stringify({
+          const data = await apiJson<{
+            targetProfile?: CandidateProfileCardDto;
+            alliance?: AllianceViewerDto;
+          }>(`${unitPaths(shareUnit.unitSlug).api}/alliances/action`, {
+            body: {
               action: "CONTACT",
               actorProfileId,
               targetProfileId: profile.profileId,
-              csrfToken: actionCsrfToken,
-            }),
+            },
+            errorMessage: "Unable to complete contact request.",
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to complete contact request.");
-          }
-          if (data.targetProfile) {
-            setProfile(data.targetProfile as CandidateProfileCardDto);
-          }
-          if (data.alliance) {
-            setAlliance(data.alliance as AllianceViewerDto);
-          }
+          if (data.targetProfile) setProfile(data.targetProfile);
+          if (data.alliance) setAlliance(data.alliance);
           setContactConfirmOpen(false);
           notify({
             type: "success",
@@ -259,8 +245,7 @@ export function SharedProfileClient({
           ) : alliance ? (
             <AllianceActivityPanel
               alliance={alliance}
-              apiBasePath={apiBasePath}
-              commentCsrfToken={commentCsrfToken}
+              unitSlug={shareUnit.unitSlug}
               onCommentsUpdated={handleCommentsUpdated}
               hideComposer={true}
             />
@@ -271,7 +256,7 @@ export function SharedProfileClient({
             allowAnonymousNotes ? (
               <AnonymousNoteComposer
                 targetProfileId={profile.profileId}
-                apiBasePath={apiBasePath}
+                unitSlug={shareUnit.unitSlug}
                 shareToken={anonymousShareToken}
                 variant="sticky-footer"
               />
@@ -280,8 +265,7 @@ export function SharedProfileClient({
             <AllianceNoteComposer
               allianceId={alliance?.allianceId ?? null}
               targetProfileId={profile.profileId}
-              apiBasePath={apiBasePath}
-              commentCsrfToken={commentCsrfToken}
+              unitSlug={shareUnit.unitSlug}
               currentPrivateEntries={alliance?.myPrivateEntries ?? []}
               onCommentsUpdated={handleCommentsUpdated}
               onAllianceUpdated={handleAllianceUpdated}

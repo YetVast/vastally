@@ -1,481 +1,146 @@
-import fs from "fs";
-import path from "path";
-import type { Firestore } from "firebase-admin/firestore";
-import {
-  getDefaultFirestore,
-  getVmvFirestore,
-  hasVmvFirebaseConfig,
-  resolveUnitFirestoreBinding,
-} from "@/lib/db/firebase-registry";
+import { FirestoreDocumentDatabase, type DocumentDatabase } from "@/lib/db/document-db";
+import { getVmvFirestore, hasVmvFirebaseConfig } from "@/lib/db/firebase-registry";
+import { LocalFileDocumentDatabase } from "@/lib/db/local-file-db";
 import { isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import type { SeekerRecord } from "@/types/seeker";
 import type { UnitRecord } from "@/types/vmv";
 
-export interface MigrationOptions {
-  mode: "dry-run" | "apply" | "verify-only";
-  unitSlug?: string;
-  localTestDbPath?: string;
+/**
+ * Rewrites the old names of "not verified" (PENDING, PENDING_REVIEW, UNVERIFIED) in stored
+ * profiles. The app already understands the old names; this only tidies up the database.
+ */
+export type MigrationMode = "dry-run" | "apply" | "verify-only";
+
+export interface MigrationReport {
+  mode: MigrationMode;
+  collections: CollectionReport[];
+  changed: number;
+  /** Records that still carry an old name afterwards. */
+  remaining: number;
 }
 
-export interface CollectionMigrationStats {
-  collectionPath: string;
-  statusField: "status" | "profileStatus";
+interface CollectionReport {
+  name: string;
   examined: number;
   changed: number;
-  skipped: number;
-  failed: number;
-  remainingLegacy: number;
-  verifiedReadBack: number;
+  remaining: number;
   anomalies: string[];
 }
 
-export interface MigrationReport {
-  mode: MigrationOptions["mode"];
-  target: string;
-  startedAt: string;
-  completedAt: string;
-  collections: CollectionMigrationStats[];
-  totals: {
-    examined: number;
-    changed: number;
-    skipped: number;
-    failed: number;
-    remainingLegacy: number;
-    verifiedReadBack: number;
-  };
-  readBackVerified: boolean;
-}
+const OLD_NAMES = ["PENDING", "PENDING_REVIEW", "UNVERIFIED"];
+const CURRENT_NAMES = ["NOT_VERIFIED", "VERIFIED", "IGNORED", "DRAFT", "PRIVATE"];
 
-const LEGACY_VALUES_TO_MIGRATE = new Set(["PENDING", "PENDING_REVIEW", "UNVERIFIED"]);
-
-const COLLECTIONS_SPEC: Array<{
-  name: string;
-  statusField: "status" | "profileStatus";
-  checkPrivateSeeker?: boolean;
-}> = [
-  { name: "profiles", statusField: "status" },
-  { name: "seekers", statusField: "status", checkPrivateSeeker: true },
-  { name: "document_submissions", statusField: "status" },
-  { name: "seeker_submissions", statusField: "profileStatus" },
-];
+const statusOf = (record: object): string => {
+  const { status } = record as { status?: unknown };
+  return typeof status === "string" ? status.trim().toUpperCase() : "";
+};
 
 export function shouldMigrateStatusValue(raw: unknown): boolean {
-  if (typeof raw !== "string") return false;
-  return LEGACY_VALUES_TO_MIGRATE.has(raw.trim().toUpperCase());
+  return OLD_NAMES.includes(statusOf({ status: raw }));
 }
 
-/**
- * Pure migration engine over a Firestore instance (real Cloud Firestore or mock/emulator).
- * Never deletes/recreates documents, never modifies ownership, timestamps, biodata, photos,
- * comments, activity, moderation history, or Yet Vast Auth identities (`vmv_seekers`).
- */
-export async function migrateFirestoreCollection(params: {
-  db: Firestore;
-  collectionPath: string;
-  statusField: "status" | "profileStatus";
-  checkPrivateSeeker?: boolean;
-  mode: MigrationOptions["mode"];
-}): Promise<CollectionMigrationStats> {
-  const stats: CollectionMigrationStats = {
-    collectionPath: params.collectionPath,
-    statusField: params.statusField,
-    examined: 0,
-    changed: 0,
-    skipped: 0,
-    failed: 0,
-    remainingLegacy: 0,
-    verifiedReadBack: 0,
-    anomalies: [],
-  };
+/** Private profiles never enter moderation, so an unexpected status there is only reported. */
+const needsChange = (record: object) =>
+  OLD_NAMES.includes(statusOf(record)) && !isPrivateSeekerProfile(record as SeekerRecord);
 
-  const colRef = params.db.collection(params.collectionPath);
-  const snap = await colRef.get();
-  const updatedDocIds: string[] = [];
-
-  for (const doc of snap.docs) {
-    stats.examined += 1;
-    try {
-      const data = (doc.data() || {}) as Record<string, unknown>;
-      const rawStatus = data[params.statusField];
-      const upperStatus = typeof rawStatus === "string" ? rawStatus.trim().toUpperCase() : "";
-
-      // Never touch private seeker profiles — preserve PRIVATE strictly!
-      if (params.checkPrivateSeeker) {
-        const asSeeker = data as unknown as SeekerRecord;
-        if (isPrivateSeekerProfile(asSeeker) || upperStatus === "PRIVATE") {
-          if (upperStatus !== "PRIVATE") {
-            stats.anomalies.push(
-              `${params.collectionPath}/${doc.id}: Private profile had status "${String(rawStatus)}" instead of "PRIVATE"; left untouched for manual review.`
-            );
-          }
-          stats.skipped += 1;
-          continue;
-        }
-      }
-
-      if (upperStatus === "VERIFIED" || upperStatus === "IGNORED" || upperStatus === "NOT_VERIFIED") {
-        stats.skipped += 1;
-        continue;
-      }
-
-      if (upperStatus === "DRAFT" || upperStatus === "UPLOADING" || upperStatus === "APPROVED" || upperStatus === "REJECTED") {
-        stats.skipped += 1;
-        continue;
-      }
-
-      if (!shouldMigrateStatusValue(rawStatus)) {
-        stats.skipped += 1;
-        if (rawStatus !== undefined && rawStatus !== null && upperStatus !== "") {
-          stats.anomalies.push(
-            `${params.collectionPath}/${doc.id}: Unexpected status value "${String(rawStatus)}" skipped.`
-          );
-        }
-        continue;
-      }
-
-      if (params.mode === "verify-only") {
-        stats.remainingLegacy += 1;
-        continue;
-      }
-
-      if (params.mode === "dry-run") {
-        stats.changed += 1;
-        continue;
-      }
-
-      // Apply minimal single-field update: preserves doc ID, ownership, timestamps,
-      // biodata, photos, comments, activity, and moderation history verbatim!
-      await doc.ref.update({
-        [params.statusField]: "NOT_VERIFIED",
-      });
-      stats.changed += 1;
-      updatedDocIds.push(doc.id);
-    } catch (err) {
-      stats.failed += 1;
-      stats.anomalies.push(
-        `${params.collectionPath}/${doc.id}: Failed — ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-
-  // Independent read-back verification after apply
-  if (params.mode === "apply") {
-    for (const id of updatedDocIds) {
-      const readBack = await colRef.doc(id).get();
-      const val = readBack.data()?.[params.statusField];
-      if (val === "NOT_VERIFIED") {
-        stats.verifiedReadBack += 1;
-      } else {
-        stats.failed += 1;
-        stats.anomalies.push(
-          `${params.collectionPath}/${id}: Read-back mismatch! Expected "NOT_VERIFIED", got "${String(val)}".`
-        );
-      }
-    }
-
-    const postCheckSnap = await colRef.get();
-    for (const doc of postCheckSnap.docs) {
-      const data = (doc.data() || {}) as Record<string, unknown>;
-      if (params.checkPrivateSeeker && isPrivateSeekerProfile(data as unknown as SeekerRecord)) {
-        continue;
-      }
-      if (shouldMigrateStatusValue(data[params.statusField])) {
-        stats.remainingLegacy += 1;
-      }
-    }
-  }
-
-  return stats;
-}
-
-/**
- * Safe local JSON test-database migration runner (used in local dev/CI tests).
- */
-export function migrateLocalTestDbFile(
-  filePath: string,
-  mode: MigrationOptions["mode"]
-): MigrationReport {
-  const startedAt = new Date().toISOString();
-  const absPath = path.resolve(filePath);
-  const raw = JSON.parse(fs.readFileSync(absPath, "utf-8")) as {
-    units?: Record<string, Record<string, Record<string, Record<string, unknown>>>>;
-    profiles?: Record<string, Record<string, unknown>>;
-    seekers?: Record<string, Record<string, unknown>>;
-    document_submissions?: Record<string, Record<string, unknown>>;
-    seeker_submissions?: Record<string, Record<string, unknown>>;
-  };
-
-  const collections: CollectionMigrationStats[] = [];
-
-  const processBucket = (
-    collectionPath: string,
-    bucket: Record<string, Record<string, unknown>> | undefined,
-    statusField: "status" | "profileStatus",
-    checkPrivateSeeker?: boolean
-  ) => {
-    const stats: CollectionMigrationStats = {
-      collectionPath,
-      statusField,
-      examined: 0,
-      changed: 0,
-      skipped: 0,
-      failed: 0,
-      remainingLegacy: 0,
-      verifiedReadBack: 0,
-      anomalies: [],
-    };
-    if (!bucket) {
-      collections.push(stats);
-      return;
-    }
-
-    const updatedIds: string[] = [];
-    for (const [docId, docData] of Object.entries(bucket)) {
-      stats.examined += 1;
-      const rawStatus = docData?.[statusField];
-      const upperStatus = typeof rawStatus === "string" ? rawStatus.trim().toUpperCase() : "";
-
-      if (checkPrivateSeeker && (isPrivateSeekerProfile(docData as unknown as SeekerRecord) || upperStatus === "PRIVATE")) {
-        stats.skipped += 1;
-        continue;
-      }
-      if (!shouldMigrateStatusValue(rawStatus)) {
-        stats.skipped += 1;
-        continue;
-      }
-      if (mode === "verify-only") {
-        stats.remainingLegacy += 1;
-        continue;
-      }
-      stats.changed += 1;
-      if (mode === "apply") {
-        docData[statusField] = "NOT_VERIFIED";
-        updatedIds.push(docId);
-      }
-    }
-
-    if (mode === "apply") {
-      for (const id of updatedIds) {
-        if (bucket[id]?.[statusField] === "NOT_VERIFIED") {
-          stats.verifiedReadBack += 1;
-        } else {
-          stats.failed += 1;
-        }
-      }
-      for (const docData of Object.values(bucket)) {
-        if (checkPrivateSeeker && isPrivateSeekerProfile(docData as unknown as SeekerRecord)) {
-          continue;
-        }
-        if (shouldMigrateStatusValue(docData?.[statusField])) {
-          stats.remainingLegacy += 1;
-        }
-      }
-    }
-    collections.push(stats);
-  };
-
-  for (const spec of COLLECTIONS_SPEC) {
-    processBucket(spec.name, raw[spec.name as keyof typeof raw] as Record<string, Record<string, unknown>> | undefined, spec.statusField, spec.checkPrivateSeeker);
-  }
-  if (raw.units) {
-    for (const [unitId, unitData] of Object.entries(raw.units)) {
-      for (const spec of COLLECTIONS_SPEC) {
-        processBucket(
-          `units/${unitId}/${spec.name}`,
-          unitData[spec.name],
-          spec.statusField,
-          spec.checkPrivateSeeker
-        );
-      }
-    }
-  }
+async function migrateCollection(
+  db: DocumentDatabase,
+  name: string,
+  mode: MigrationMode
+): Promise<CollectionReport> {
+  const documents = await db.find(name, []);
+  const outdated = documents.filter(({ data }) => needsChange(data));
+  const anomalies = documents
+    .filter(({ data }) => {
+      const status = statusOf(data);
+      return status && !needsChange(data) && !CURRENT_NAMES.includes(status);
+    })
+    .map(({ id, data }) => `${name}/${id}: status "${statusOf(data)}" was left as it is.`);
 
   if (mode === "apply") {
-    fs.writeFileSync(absPath, JSON.stringify(raw, null, 2), "utf-8");
+    for (const { id } of outdated) {
+      await db.transact(async (tx) => {
+        const current = await tx.get(name, id);
+        if (current && needsChange(current)) {
+          tx.set(name, id, { ...current, status: "NOT_VERIFIED" });
+        }
+      });
+    }
   }
-
-  const totals = collections.reduce(
-    (acc, c) => ({
-      examined: acc.examined + c.examined,
-      changed: acc.changed + c.changed,
-      skipped: acc.skipped + c.skipped,
-      failed: acc.failed + c.failed,
-      remainingLegacy: acc.remainingLegacy + c.remainingLegacy,
-      verifiedReadBack: acc.verifiedReadBack + c.verifiedReadBack,
-    }),
-    { examined: 0, changed: 0, skipped: 0, failed: 0, remainingLegacy: 0, verifiedReadBack: 0 }
-  );
-
+  const after = mode === "apply" ? await db.find(name, []) : documents;
   return {
-    mode,
-    target: `local-test-db:${absPath}`,
-    startedAt,
-    completedAt: new Date().toISOString(),
-    collections,
-    totals,
-    readBackVerified:
-      mode === "apply"
-        ? totals.failed === 0 && totals.remainingLegacy === 0 && totals.verifiedReadBack === totals.changed
-        : mode === "verify-only"
-          ? totals.remainingLegacy === 0 && totals.failed === 0
-          : false,
+    name,
+    examined: documents.length,
+    changed: mode === "verify-only" ? 0 : outdated.length,
+    remaining: after.filter(({ data }) => needsChange(data)).length,
+    anomalies,
   };
 }
 
-function parseArgs(argv: string[]): MigrationOptions {
-  let mode: MigrationOptions["mode"] = "dry-run";
-  let unitSlug: string | undefined;
-  let localTestDbPath: string | undefined;
+export async function migrateStatuses(
+  db: DocumentDatabase,
+  mode: MigrationMode,
+  unitSlug?: string
+): Promise<MigrationReport> {
+  const units = (await db.find("vmv_units", [])).map(({ data }) => data as UnitRecord);
+  const selected = units.filter((unit) => !unitSlug || unit.slug?.toLowerCase() === unitSlug);
+  if (unitSlug && selected.length === 0) throw new Error(`Unit "${unitSlug}" was not found.`);
 
+  const prefixes = new Set(
+    selected.map((unit) => (unit.isLegacyDefaultUnit ? "" : `units/${unit.unitId}/`))
+  );
+  if (!unitSlug) prefixes.add("");
+
+  const collections: CollectionReport[] = [];
+  for (const prefix of prefixes) {
+    for (const name of ["profiles", "seekers"]) {
+      collections.push(await migrateCollection(db, `${prefix}${name}`, mode));
+    }
+  }
+  const total = (field: "changed" | "remaining") =>
+    collections.reduce((sum, report) => sum + report[field], 0);
+  return { mode, collections, changed: total("changed"), remaining: total("remaining") };
+}
+
+function parseOptions(argv: string[]) {
+  const options: { mode: MigrationMode; unitSlug?: string; localPath?: string } = {
+    mode: "dry-run",
+  };
   for (const arg of argv) {
-    if (arg === "--dry-run") {
-      mode = "dry-run";
-    } else if (arg === "--apply") {
-      mode = "apply";
-    } else if (arg === "--verify-only") {
-      mode = "verify-only";
-    } else if (arg.startsWith("--unit-slug=")) {
-      unitSlug = arg.slice("--unit-slug=".length).trim().toLowerCase();
-    } else if (arg.startsWith("--local-test-db=")) {
-      localTestDbPath = arg.slice("--local-test-db=".length).trim();
+    const [name, value = ""] = arg.split(/=(.*)/s);
+    if (name === "--dry-run" || name === "--apply" || name === "--verify-only") {
+      options.mode = name.slice(2) as MigrationMode;
+    } else if (name === "--unit-slug") {
+      options.unitSlug = value.trim().toLowerCase();
+    } else if (name === "--local-test-db") {
+      options.localPath = value.trim();
     } else {
       throw new Error(
         `Unknown option "${arg}". Supported options: --dry-run (default), --apply, --verify-only, --unit-slug=<slug>, --local-test-db=<path>.`
       );
     }
   }
-  return { mode, unitSlug, localTestDbPath };
+  return options;
 }
 
-function printReport(report: MigrationReport): void {
-  console.log(`[migrate:status] Mode: ${report.mode.toUpperCase()}`);
-  console.log(`[migrate:status] Target: ${report.target}`);
-  console.log(`[migrate:status] Started: ${report.startedAt}`);
-  for (const col of report.collections) {
-    console.log(
-      `  - ${col.collectionPath} (${col.statusField}): examined=${col.examined} changed=${col.changed} skipped=${col.skipped} failed=${col.failed} remainingLegacy=${col.remainingLegacy} verifiedReadBack=${col.verifiedReadBack}`
-    );
-    for (const anomaly of col.anomalies) {
-      console.warn(`    [ANOMALY] ${anomaly}`);
-    }
-  }
-  console.log(
-    `[migrate:status] Totals: examined=${report.totals.examined} changed=${report.totals.changed} skipped=${report.totals.skipped} failed=${report.totals.failed} remainingLegacy=${report.totals.remainingLegacy} verifiedReadBack=${report.totals.verifiedReadBack}`
-  );
-  console.log(`[migrate:status] Read-back verified: ${report.readBackVerified}`);
-}
-
-export async function runStatusMigrationCli(argv: string[]): Promise<number> {
-  const options = parseArgs(argv);
-
-  if (options.localTestDbPath) {
-    const report = migrateLocalTestDbFile(options.localTestDbPath, options.mode);
-    printReport(report);
-    if (report.totals.failed > 0 || (options.mode !== "dry-run" && !report.readBackVerified)) {
-      return 1;
-    }
-    return 0;
-  }
-
-  const hasVmv = hasVmvFirebaseConfig();
-  const hasDefault = Boolean(
-    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.FIRESTORE_EMULATOR_HOST?.trim()
-  );
-
-  if (!hasVmv && !hasDefault) {
+export async function run(argv: string[]): Promise<number> {
+  const { mode, unitSlug, localPath } = parseOptions(argv);
+  if (!localPath && !hasVmvFirebaseConfig() && !process.env.FIRESTORE_EMULATOR_HOST?.trim()) {
     console.error(
-      "[migrate:status] ERROR: No Firestore credentials configured in environment.\n" +
-        "Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL, and VMV_FIREBASE_PRIVATE_KEY " +
-        "(or FIREBASE_PROJECT_ID / FIRESTORE_EMULATOR_HOST) before running against Firestore.\n" +
-        "No database records were examined or modified."
+      "[migrate:status] ERROR: No Firestore credentials configured. Set VMV_FIREBASE_PROJECT_ID, VMV_FIREBASE_CLIENT_EMAIL and VMV_FIREBASE_PRIVATE_KEY first. Nothing was read or changed."
     );
     return 2;
   }
+  const db = localPath
+    ? new LocalFileDocumentDatabase(localPath)
+    : new FirestoreDocumentDatabase(getVmvFirestore);
+  const report = await migrateStatuses(db, mode, unitSlug);
 
-  const startedAt = new Date().toISOString();
-  const controlDb = hasVmv ? getVmvFirestore() : getDefaultFirestore();
-  const collections: CollectionMigrationStats[] = [];
-
-  // Enumerate registered units from vmv_units (READ-ONLY — never modifies vmv_units!)
-  const unitsSnap = await controlDb.collection("vmv_units").get();
-  const units = unitsSnap.docs.map((d) => d.data() as UnitRecord);
-  const filteredUnits = options.unitSlug
-    ? units.filter((u) => u.slug?.toLowerCase() === options.unitSlug)
-    : units;
-
-  if (options.unitSlug && filteredUnits.length === 0) {
-    console.error(`[migrate:status] ERROR: Unit slug "${options.unitSlug}" not found in vmv_units.`);
-    return 1;
+  console.log(`[migrate:status] Mode: ${mode}`);
+  for (const { name, examined, changed, remaining, anomalies } of report.collections) {
+    console.log(`  - ${name}: examined=${examined} changed=${changed} remaining=${remaining}`);
+    anomalies.forEach((text) => console.warn(`    [ANOMALY] ${text}`));
   }
-
-  const visited = new Set<string>();
-  const runForBinding = async (db: Firestore, prefix: string, labelPrefix: string) => {
-    for (const spec of COLLECTIONS_SPEC) {
-      const colPath = `${prefix}${spec.name}`;
-      const visitKey = `${labelPrefix}::${colPath}`;
-      if (visited.has(visitKey)) continue;
-      visited.add(visitKey);
-      const stats = await migrateFirestoreCollection({
-        db,
-        collectionPath: colPath,
-        statusField: spec.statusField,
-        checkPrivateSeeker: spec.checkPrivateSeeker,
-        mode: options.mode,
-      });
-      collections.push(stats);
-    }
-  };
-
-  if (!options.unitSlug) {
-    await runForBinding(hasDefault ? getDefaultFirestore() : controlDb, "", "root");
-  }
-
-  for (const unit of filteredUnits) {
-    const binding = resolveUnitFirestoreBinding({
-      unitId: unit.unitId,
-      isLegacyDefaultUnit: unit.isLegacyDefaultUnit,
-      dataStoreConfig: unit.dataStoreConfig,
-    });
-    await runForBinding(
-      binding.db,
-      binding.collectionPrefix,
-      binding.collectionPrefix ? "control" : unit.unitId
-    );
-  }
-
-  const totals = collections.reduce(
-    (acc, c) => ({
-      examined: acc.examined + c.examined,
-      changed: acc.changed + c.changed,
-      skipped: acc.skipped + c.skipped,
-      failed: acc.failed + c.failed,
-      remainingLegacy: acc.remainingLegacy + c.remainingLegacy,
-      verifiedReadBack: acc.verifiedReadBack + c.verifiedReadBack,
-    }),
-    { examined: 0, changed: 0, skipped: 0, failed: 0, remainingLegacy: 0, verifiedReadBack: 0 }
-  );
-
-  const report: MigrationReport = {
-    mode: options.mode,
-    target: hasVmv
-      ? `firestore:${process.env.VMV_FIREBASE_PROJECT_ID || "(vmv)"}`
-      : `firestore:${process.env.FIREBASE_PROJECT_ID || process.env.FIRESTORE_EMULATOR_HOST || "(default)"}`,
-    startedAt,
-    completedAt: new Date().toISOString(),
-    collections,
-    totals,
-    readBackVerified:
-      options.mode === "apply"
-        ? totals.failed === 0 && totals.remainingLegacy === 0 && totals.verifiedReadBack === totals.changed
-        : options.mode === "verify-only"
-          ? totals.remainingLegacy === 0 && totals.failed === 0
-          : false,
-  };
-
-  printReport(report);
-
-  if (totals.failed > 0 || (options.mode !== "dry-run" && !report.readBackVerified)) {
-    return 1;
-  }
-  return 0;
+  console.log(`[migrate:status] Total: changed=${report.changed} remaining=${report.remaining}`);
+  return mode !== "dry-run" && report.remaining > 0 ? 1 : 0;
 }

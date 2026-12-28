@@ -1,12 +1,13 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
-import { getSessionSecret } from "@/lib/auth/session";
+import { nowInSeconds, signToken, verifyToken } from "@/lib/auth/signed-token";
+import { HttpError } from "@/lib/errors";
 import type { VastSessionUser } from "@/types/user";
 import type { VmvSeekerRecord, VmvSeekerUnitContext } from "@/types/vmv-seeker";
 
 export const SEEKER_CONTEXT_COOKIE_NAME = "vmv_seeker_context";
-const TOKEN_DOMAIN_PREFIX = "vmv-seeker-context-v1.";
+const TOKEN_PURPOSE = "vmv-seeker-context-v1.";
 const DEFAULT_CONTEXT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
 export interface SeekerContextTokenPayload extends VmvSeekerUnitContext {
@@ -15,21 +16,6 @@ export interface SeekerContextTokenPayload extends VmvSeekerUnitContext {
   iat: number;
   exp: number;
   nonce: string;
-}
-
-function base64UrlEncode(value: string): string {
-  return Buffer.from(value, "utf-8").toString("base64url");
-}
-
-function base64UrlDecode(value: string): string {
-  return Buffer.from(value, "base64url").toString("utf-8");
-}
-
-function signPayload(encodedPayload: string): string {
-  return crypto
-    .createHmac("sha256", getSessionSecret())
-    .update(`${TOKEN_DOMAIN_PREFIX}${encodedPayload}`)
-    .digest("base64url");
 }
 
 /**
@@ -43,32 +29,24 @@ export function signSeekerContextToken(params: {
 }): { token: string; maxAgeSeconds: number; payload: SeekerContextTokenPayload } {
   const { seeker, sessionUser } = params;
   if (seeker.status !== "ACTIVE" || !seeker.yvUserId || !seeker.yvUserId.trim()) {
-    const err = new Error(
-      "Cannot issue unit-bound Seeker context for a pending or inactive registration."
-    ) as Error & { status?: number; code?: string };
-    err.status = 403;
-    err.code = seeker.status === "SUSPENDED" ? "SEEKER_SUSPENDED" : "SEEKER_NOT_ACTIVE";
-    throw err;
+    throw new HttpError(
+      403,
+      "Cannot issue unit-bound Seeker context for a pending or inactive registration.",
+      seeker.status === "SUSPENDED" ? "SEEKER_SUSPENDED" : "SEEKER_NOT_ACTIVE"
+    );
+  }
+  if (
+    seeker.role !== "SEEKER" ||
+    seeker.yvUserId.trim().toLowerCase() !== sessionUser.yvUserId.trim().toLowerCase()
+  ) {
+    throw new HttpError(
+      403,
+      "Forbidden: Seeker registration does not belong to the authenticated identity.",
+      "INVALID_SEEKER_CONTEXT"
+    );
   }
 
-  if (seeker.role !== "SEEKER") {
-    const err = new Error("Invalid Seeker role for unit context token.") as Error & {
-      status?: number;
-    };
-    err.status = 403;
-    throw err;
-  }
-
-  if (seeker.yvUserId.trim().toLowerCase() !== sessionUser.yvUserId.trim().toLowerCase()) {
-    const err = new Error(
-      "Forbidden: Seeker registration does not belong to the authenticated identity."
-    ) as Error & { status?: number; code?: string };
-    err.status = 403;
-    err.code = "INVALID_SEEKER_CONTEXT";
-    throw err;
-  }
-
-  const nowSeconds = Math.floor(Date.now() / 1000);
+  const nowSeconds = nowInSeconds();
   const requestedTtl = params.ttlSeconds ?? DEFAULT_CONTEXT_TTL_SECONDS;
   const maxSessionRemaining =
     typeof sessionUser.exp === "number" ? Math.max(0, sessionUser.exp - nowSeconds) : requestedTtl;
@@ -92,13 +70,7 @@ export function signSeekerContextToken(params: {
     nonce: crypto.randomBytes(12).toString("hex"),
   };
 
-  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
-  const signature = signPayload(encodedPayload);
-  return {
-    token: `${encodedPayload}.${signature}`,
-    maxAgeSeconds,
-    payload,
-  };
+  return { token: signToken(payload, TOKEN_PURPOSE), maxAgeSeconds, payload };
 }
 
 /**
@@ -109,57 +81,23 @@ export function verifySeekerContextToken(
   token: string | null | undefined,
   expectedSession?: Pick<VastSessionUser, "yvUserId" | "sessionId"> | null
 ): SeekerContextTokenPayload | null {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [encodedPayload, signature] = parts;
-  if (!encodedPayload || !signature) return null;
+  const payload = verifyToken<SeekerContextTokenPayload>(token, TOKEN_PURPOSE);
+  if (!payload || payload.v !== 1 || payload.role !== "SEEKER") return null;
+  const { yvUserId, seekerId, unitId, unitSlug, sessionId } = payload;
+  const isFilled = (value: unknown): value is string =>
+    typeof value === "string" && value.trim() !== "";
+  if (![yvUserId, seekerId, unitId, unitSlug, sessionId].every(isFilled)) return null;
 
-  const expectedSignature = signPayload(encodedPayload);
-  if (signature.length !== expectedSignature.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(base64UrlDecode(encodedPayload)) as Partial<SeekerContextTokenPayload>;
-    const nowSeconds = Math.floor(Date.now() / 1000);
-
-    if (parsed.v !== 1) return null;
-    if (parsed.role !== "SEEKER") return null;
-    if (typeof parsed.exp !== "number" || parsed.exp <= nowSeconds) return null;
+  if (expectedSession) {
+    const expectedSessionId = expectedSession.sessionId?.trim();
     if (
-      typeof parsed.yvUserId !== "string" ||
-      !parsed.yvUserId.trim() ||
-      typeof parsed.seekerId !== "string" ||
-      !parsed.seekerId.trim() ||
-      typeof parsed.unitId !== "string" ||
-      !parsed.unitId.trim() ||
-      typeof parsed.unitSlug !== "string" ||
-      !parsed.unitSlug.trim() ||
-      typeof parsed.sessionId !== "string" ||
-      !parsed.sessionId.trim()
+      yvUserId!.trim().toLowerCase() !== expectedSession.yvUserId.trim().toLowerCase() ||
+      (expectedSessionId && sessionId !== expectedSessionId)
     ) {
       return null;
     }
-
-    if (expectedSession) {
-      if (parsed.yvUserId.trim().toLowerCase() !== expectedSession.yvUserId.trim().toLowerCase()) {
-        return null;
-      }
-      if (
-        expectedSession.sessionId &&
-        expectedSession.sessionId.trim() &&
-        parsed.sessionId !== expectedSession.sessionId.trim()
-      ) {
-        return null;
-      }
-    }
-
-    return parsed as SeekerContextTokenPayload;
-  } catch {
-    return null;
   }
+  return payload as SeekerContextTokenPayload;
 }
 
 /**

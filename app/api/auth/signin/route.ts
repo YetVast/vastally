@@ -1,74 +1,49 @@
 import { isAuthError } from "@yetvast/auth";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getAuthServerOrigin,
-  initiateYetVastGoogleLogin,
-  sanitizeRelativeReturnTo,
-} from "@/lib/auth/oauth";
+import { json } from "@/lib/api/responses";
+import { initiateYetVastGoogleLogin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
+import { OAUTH_FLOW_TTL_SECONDS, signOAuthFlow } from "@/lib/auth/oauth-flow";
 import { OAUTH_COOKIE_NAME } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
+/** Starts Google sign-in through Yet Vast Auth and remembers the attempt in a short-lived cookie. */
 export async function GET(request: NextRequest) {
   const requestOrigin = request.nextUrl.origin;
   const returnTo = sanitizeRelativeReturnTo(request.nextUrl.searchParams.get("returnTo"));
 
   try {
-    const redirectResult = await initiateYetVastGoogleLogin({ requestOrigin });
-
-    const flowData = JSON.stringify({
-      state: redirectResult.state,
-      codeVerifier: redirectResult.codeVerifier,
-      applicationId: redirectResult.applicationId,
-      redirectUri: redirectResult.redirectUri,
-      appOrigin: redirectResult.appOrigin,
-      ...(returnTo ? { returnTo } : {}),
-    });
-
-    const response = NextResponse.redirect(redirectResult.authorizeUrl, 302);
-
+    const { authorizeUrl, state, codeVerifier, applicationId, redirectUri, appOrigin } =
+      await initiateYetVastGoogleLogin({ requestOrigin });
+    const response = NextResponse.redirect(authorizeUrl, 302);
     response.cookies.set({
       name: OAUTH_COOKIE_NAME,
-      value: flowData,
+      value: signOAuthFlow({
+        state,
+        codeVerifier,
+        applicationId,
+        redirectUri,
+        appOrigin,
+        ...(returnTo ? { returnTo } : {}),
+      }),
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
-      maxAge: 600, // 10 minutes
+      maxAge: OAUTH_FLOW_TTL_SECONDS,
     });
-
     return response;
   } catch (error) {
-    const status =
-      isAuthError(error) && error.httpStatus >= 400 && error.httpStatus < 600
-        ? error.httpStatus
-        : 500;
-    const code = isAuthError(error) ? error.code : "SIGNIN_INITIATION_FAILED";
-    const safeMessage = isAuthError(error)
-      ? error.safeMessage
-      : "Failed to initiate authentication.";
-    const details = error instanceof Error ? error.message : String(error);
-
-    console.error("Sign-in initiation failed:", {
-      code,
-      status,
-      requestOrigin,
-      details,
-    });
-
-    return NextResponse.json(
+    console.error("Sign-in initiation failed:", { requestOrigin, error });
+    const known = isAuthError(error) ? error : null;
+    const status = known && known.httpStatus >= 400 && known.httpStatus < 600 ? known.httpStatus : 500;
+    return json(
       {
         error: "Failed to initiate sign-in",
-        code,
-        safeMessage,
-        details,
-        diagnostics: {
-          requestOrigin,
-          authServerOrigin: getAuthServerOrigin(),
-          callbackPath: "/api/auth/callback",
-        },
+        code: known?.code ?? "SIGNIN_INITIATION_FAILED",
+        safeMessage: known?.safeMessage ?? "Failed to initiate authentication.",
       },
-      { status },
+      status
     );
   }
 }

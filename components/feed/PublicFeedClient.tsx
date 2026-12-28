@@ -6,17 +6,18 @@ import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
+import { apiJson } from "@/lib/client/api";
 import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
 import { parseBirthYearMonth } from "@/lib/seeker/match-filters";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
 import styles from "@/app/feed/feed.module.css";
 
 interface PublicFeedClientProps {
-  unitSlug?: string;
-  unitDisplayName?: string;
-  apiBasePath?: string;
+  unitSlug: string;
+  unitDisplayName: string;
 }
 
 function mapPublicProfileToCardDto(item: PublicProfileItem): CandidateProfileCardDto {
@@ -61,18 +62,12 @@ function mapPublicProfileToCardDto(item: PublicProfileItem): CandidateProfileCar
 
 export function PublicFeedClient({
   unitSlug,
-  unitDisplayName = "VMV",
-  apiBasePath = "/api",
+  unitDisplayName,
 }: PublicFeedClientProps) {
   const { showError } = useLoadingOverlay();
-  const resolvedUnitSlug = useMemo(() => {
-    if (unitSlug && unitSlug.trim()) return unitSlug.trim().toLowerCase();
-    const m = apiBasePath.match(/\/api\/units\/([^/]+)/i);
-    return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : "vastalliance";
-  }, [unitSlug, apiBasePath]);
   const shareUnit = useMemo(
-    () => ({ unitSlug: resolvedUnitSlug, unitDisplayName }),
-    [resolvedUnitSlug, unitDisplayName]
+    () => ({ unitSlug, unitDisplayName }),
+    [unitSlug, unitDisplayName]
   );
   const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -90,12 +85,10 @@ export function PublicFeedClient({
       params.set("page", page.toString());
       params.set("limit", "9");
 
-      const res = await fetch(`${apiBasePath}/feed?${params.toString()}`);
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.error || "Unable to load verified profiles.");
-      }
-      const data: PublicProfileListResult = await res.json();
+      const data = await apiJson<PublicProfileListResult>(
+        `${unitPaths(unitSlug).api}/feed?${params.toString()}`,
+        { errorMessage: "Unable to load verified profiles." }
+      );
       setProfiles(data.profiles || []);
       setTotalCount(data.total || 0);
       setTotalPages(data.totalPages || 1);
@@ -107,7 +100,7 @@ export function PublicFeedClient({
     } finally {
       setLoading(false);
     }
-  }, [apiBasePath, search, page, showError]);
+  }, [unitSlug, search, page, showError]);
 
   useEffect(() => {
     fetchFeed();

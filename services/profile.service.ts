@@ -1,256 +1,102 @@
+import { assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
-import { generateUniqueProfileId } from "@/lib/profile-id/generator";
-import { assertAdmin, assertAuthenticated, isSeekerRole, isUnitAdminRole } from "@/lib/auth/rbac";
-import {
-  AdminStats,
-  CreateProfileInput,
-  ProfileDetailItem,
-  ProfileListQuery,
-  ProfileListResult,
-  ProfileRecord,
-  UpdateProfileInput,
-} from "@/types/profile";
-import { VastSessionUser } from "@/types/user";
+import { HttpError } from "@/lib/errors";
 import { generateUUID } from "@/lib/utils/uuid";
+import type { ProfileDetailItem, ProfileRecord } from "@/types/profile";
+import type { VastSessionUser } from "@/types/user";
 
+/** The filled-in rows of the edit form; anything else a client sends is left out. */
+function readDetails(raw: unknown): Pick<ProfileDetailItem, "id" | "label" | "value">[] {
+  if (!Array.isArray(raw)) return [];
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  return raw
+    .filter((row): row is object => typeof row === "object" && row !== null)
+    .map((row) => {
+      const { id, label, value } = row as Record<string, unknown>;
+      return { id: text(id), label: text(label), value: text(value) };
+    })
+    .filter((row) => row.label && row.value);
+}
+
+/**
+ * Records of the older `profiles` directory. New candidates are stored as seekers; these records
+ * can still be viewed, edited and deleted by their creator and by UnitAdmins.
+ */
 export class ProfileService {
-  private getStore(unit?: UnitDataScope | null) {
+  private store(unit?: UnitDataScope | null) {
     return getUnitDataPlane(unit).profiles;
   }
 
-  /**
-   * Creates a new profile with strict validation and server-side role enforcement.
-   */
-  async createProfile(
-    user: VastSessionUser,
-    input: CreateProfileInput,
-    unit?: UnitDataScope | null
-  ): Promise<ProfileRecord> {
-    assertAuthenticated(user);
-    const store = this.getStore(unit);
-
-    const trimmedName = input.name?.trim();
-    if (!trimmedName) {
-      const err = new Error("Profile name is mandatory and cannot be empty.");
-      (err as unknown as { status: number }).status = 400;
-      throw err;
-    }
-
-    // Seeker one-profile restriction (scoped to active unit)
-    if (isSeekerRole(user.role)) {
-      const existing = await store.getActiveProfileByUserId(user.yvUserId);
-      if (existing) {
-        const err = new Error("A Match Seeker can create only one active profile.");
-        (err as unknown as { status: number }).status = 409;
-        throw err;
-      }
-    }
-
-    // Generate unique immutable profile ID
-    const profileId = await generateUniqueProfileId(trimmedName, (id) =>
-      store.checkProfileIdExists(id)
-    );
-
-    const now = new Date().toISOString();
-    const isAdmin = isUnitAdminRole(user.role);
-    const creationSource = isAdmin
-      ? user.role === "UNIT_ADMIN"
-        ? "UNIT_ADMIN"
-        : "ADMIN"
-      : user.role === "SEEKER"
-        ? "SEEKER"
-        : "MATCH_SEEKER";
-    const tags: string[] = isAdmin ? ["Added by Admin"] : [];
-
-    // Filter and sanitize detail rows
-    const details: ProfileDetailItem[] = (input.details || [])
-      .filter((d) => d.label?.trim() && d.value?.trim())
-      .map((d, idx) => ({
-        id: generateUUID(),
-        label: d.label.trim(),
-        value: d.value.trim(),
-        ...(d.section ? { section: d.section } : {}),
-        sortOrder: d.sortOrder ?? idx + 1,
-      }));
-
-    const profile: ProfileRecord = {
-      profileId,
-      name: trimmedName,
-      details,
-      createdBy: user.displayName || user.email || user.yvUserId,
-      createdByUserId: user.yvUserId,
-      creationSource,
-      createdAt: now,
-      updatedAt: now,
-      status: "NOT_VERIFIED",
-      tags,
-      moderationHistory: [],
-      isDeleted: false,
-    };
-
-    await store.saveProfile(profile);
-    return profile;
-  }
-
-  /**
-   * Retrieves a profile by ID with strict ownership/UnitAdmin access checks.
-   */
-  async getProfileById(
+  private async getEditableProfile(
     profileId: string,
     user: VastSessionUser,
     unit?: UnitDataScope | null
   ): Promise<ProfileRecord> {
     assertAuthenticated(user);
-    const store = this.getStore(unit);
-
-    const profile = await store.getProfileById(profileId);
-    if (!profile) {
-      const err = new Error("Profile not found.");
-      (err as unknown as { status: number }).status = 404;
-      throw err;
-    }
-
-    // UnitAdmins can view any profile in their unit. Seekers can view ONLY their own profile.
+    const profile = await this.store(unit).getProfileById(profileId);
+    if (!profile) throw new HttpError(404, "Profile not found.");
     if (!isUnitAdminRole(user.role) && profile.createdByUserId !== user.yvUserId) {
-      const err = new Error("Forbidden: You do not have permission to view this profile.");
-      (err as unknown as { status: number }).status = 403;
-      throw err;
+      throw new HttpError(403, "Forbidden: You do not have permission to change this profile.");
     }
-
     return profile;
   }
 
-  /**
-   * Retrieves the currently authenticated Seeker's active profile within the unit.
-   */
+  /** The signed-in member's own active directory profile, if any. */
   async getOwnProfile(
     user: VastSessionUser,
     unit?: UnitDataScope | null
   ): Promise<ProfileRecord | null> {
     assertAuthenticated(user);
-    return this.getStore(unit).getActiveProfileByUserId(user.yvUserId);
+    return this.store(unit).getActiveProfileByUserId(user.yvUserId);
   }
 
-  /**
-   * Updates an existing profile preserving immutable fields.
-   */
   async updateProfile(
     profileId: string,
     user: VastSessionUser,
-    input: UpdateProfileInput,
+    input: { name?: unknown; details?: unknown },
     unit?: UnitDataScope | null
   ): Promise<ProfileRecord> {
-    assertAuthenticated(user);
-    const store = this.getStore(unit);
+    const existing = await this.getEditableProfile(profileId, user, unit);
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!name) throw new HttpError(400, "Profile name is mandatory and cannot be empty.");
 
-    const existing = await store.getProfileById(profileId);
-    if (!existing) {
-      const err = new Error("Profile not found.");
-      (err as unknown as { status: number }).status = 404;
-      throw err;
-    }
-
-    if (!isUnitAdminRole(user.role) && existing.createdByUserId !== user.yvUserId) {
-      const err = new Error("Forbidden: You do not have permission to edit this profile.");
-      (err as unknown as { status: number }).status = 403;
-      throw err;
-    }
-
-    const trimmedName = input.name?.trim();
-    if (!trimmedName) {
-      const err = new Error("Profile name is mandatory and cannot be empty.");
-      (err as unknown as { status: number }).status = 400;
-      throw err;
-    }
-
-    const updatedDetails: ProfileDetailItem[] = (input.details || [])
-      .filter((d) => d.label?.trim() && d.value?.trim())
-      .map((d, idx) => ({
-        id: d.id || generateUUID(),
-        label: d.label.trim(),
-        value: d.value.trim(),
-        ...(d.section ? { section: d.section } : {}),
-        sortOrder: d.sortOrder ?? idx + 1,
-      }));
-
+    const sectionById = new Map(existing.details.map((d) => [d.id, d.section]));
     const updated: ProfileRecord = {
       ...existing,
-      name: trimmedName,
-      details: updatedDetails,
+      name,
+      details: readDetails(input.details).map((row, index) => {
+        // The edit form does not send sections, so a row keeps the one it already had.
+        const section = row.id ? sectionById.get(row.id) : undefined;
+        return {
+          id: row.id || generateUUID(),
+          label: row.label,
+          value: row.value,
+          ...(section ? { section } : {}),
+          sortOrder: index + 1,
+        };
+      }),
       updatedAt: new Date().toISOString(),
-      // Preserved invariants:
-      profileId: existing.profileId,
-      createdBy: existing.createdBy,
-      createdByUserId: existing.createdByUserId,
-      creationSource: existing.creationSource,
-      createdAt: existing.createdAt,
-      status: existing.status,
-      tags: existing.tags,
-      moderationHistory: existing.moderationHistory,
       isDeleted: false,
     };
-
-    await store.saveProfile(updated);
+    await this.store(unit).saveProfile(updated);
     return updated;
   }
 
-  /**
-   * Soft-deletes a profile with authorization checks.
-   */
+  /** Marks a profile as deleted; it disappears from every list. */
   async deleteProfile(
     profileId: string,
     user: VastSessionUser,
     unit?: UnitDataScope | null
   ): Promise<void> {
-    assertAuthenticated(user);
-    const store = this.getStore(unit);
-
-    const existing = await store.getProfileById(profileId);
-    if (!existing) {
-      const err = new Error("Profile not found.");
-      (err as unknown as { status: number }).status = 404;
-      throw err;
-    }
-
-    if (!isUnitAdminRole(user.role) && existing.createdByUserId !== user.yvUserId) {
-      const err = new Error("Forbidden: You do not have permission to delete this profile.");
-      (err as unknown as { status: number }).status = 403;
-      throw err;
-    }
-
-    const softDeleted: ProfileRecord = {
+    const existing = await this.getEditableProfile(profileId, user, unit);
+    const now = new Date().toISOString();
+    await this.store(unit).saveProfile({
       ...existing,
       isDeleted: true,
-      deletedAt: new Date().toISOString(),
+      deletedAt: now,
       deletedBy: user.yvUserId,
-      updatedAt: new Date().toISOString(),
-    };
-
-    await store.saveProfile(softDeleted);
-  }
-
-  /**
-   * UnitAdmin-only: list all profiles in unit with filters, search, and pagination.
-   */
-  async listProfiles(
-    user: VastSessionUser,
-    query: ProfileListQuery,
-    unit?: UnitDataScope | null
-  ): Promise<ProfileListResult> {
-    assertAdmin(user);
-    return this.getStore(unit).listProfiles(query);
-  }
-
-  /**
-   * UnitAdmin-only: get aggregated overview statistics for the unit.
-   */
-  async getAdminStats(
-    user: VastSessionUser,
-    includeTest = false,
-    unit?: UnitDataScope | null
-  ): Promise<AdminStats> {
-    assertAdmin(user);
-    return this.getStore(unit).getStats(includeTest);
+      updatedAt: now,
+    });
   }
 }
 

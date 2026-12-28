@@ -22,7 +22,7 @@ import {
 import { GET as signInGet } from "@/app/api/auth/signin/route";
 import { GET as callbackGet } from "@/app/api/auth/callback/route";
 import { GET as signOutGet, POST as signOutPost } from "@/app/api/auth/signout/route";
-import { profileService } from "@/services/profile.service";
+import { signOAuthFlow, verifyOAuthFlow, type OAuthFlow } from "@/lib/auth/oauth-flow";
 
 let harnessCounter = 0;
 
@@ -243,12 +243,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
 
     const flowCookieRaw = getCookieHeaderValue(signinRes, OAUTH_COOKIE_NAME);
     expect(flowCookieRaw).toBeTruthy();
-    const flowData = JSON.parse(flowCookieRaw!) as {
-      state: string;
-      codeVerifier: string;
-      applicationId: string;
-      appOrigin: string;
-    };
+    const flowData = verifyOAuthFlow(flowCookieRaw)!;
     expect(flowData.applicationId).toBe(approved.applicationId);
     expect(flowData.appOrigin).toBe(consumerOrigin);
 
@@ -295,33 +290,22 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     const rawSetCookieHeader = callbackRes.headers.get("set-cookie") ?? "";
     expect(rawSetCookieHeader.toLowerCase()).not.toContain("domain=");
 
-    // 4. Persist user profile tied to canonical yvUserId
-    const createdProfile = await profileService.createProfile(
-      {
-        yvUserId: verifiedSession!.yvUserId,
-        role: verifiedSession!.role,
-        displayName: verifiedSession!.displayName,
-        email: verifiedSession!.email,
-        provider: verifiedSession!.provider,
-        authenticatedAt: verifiedSession!.authenticatedAt,
-      },
-      {
-        name: "Aarav Patel",
-        details: [{ label: "City", value: "Ahmedabad" }],
-      },
+    // 4. Signing out clears the session, but a link on another website cannot do it
+    const signOutUrl = `${consumerOrigin}/api/auth/signout`;
+    for (const response of [
+      await signOutGet(new NextRequest(signOutUrl)),
+      await signOutPost(new NextRequest(signOutUrl, { method: "POST" })),
+    ]) {
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(`${consumerOrigin}/`);
+      expect(getCookieHeaderValue(response, SESSION_COOKIE_NAME)).toBe("");
+    }
+    const forgedSignOut = await signOutGet(
+      new NextRequest(signOutUrl, { headers: { "sec-fetch-site": "cross-site" } }),
     );
-    expect(createdProfile.createdByUserId).toBe("seeker_existing_01");
+    expect(forgedSignOut.headers.get("set-cookie")).toBeNull();
 
-    // 5. Logout clears host-bound session and OAuth cookies
-    const signoutRes = await signOutGet(new NextRequest(`${consumerOrigin}/api/auth/signout`));
-    expect(signoutRes.status).toBe(307);
-    expect(signoutRes.headers.get("location")).toBe(`${consumerOrigin}/`);
-    const postSignoutRes = await signOutPost(
-      new NextRequest(`${consumerOrigin}/api/auth/signout`, { method: "POST" }),
-    );
-    expect(postSignoutRes.status).toBe(307);
-
-    // 6. Subsequent login retains existing identity and profile ownership
+    // 5. Signing in again gives the same identity
     const signinRes2 = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
     expect(signinRes2.status).toBe(302);
     const authorizeUrl2 = new URL(signinRes2.headers.get("location")!);
@@ -359,17 +343,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     const session2 = verifySessionToken(getCookieHeaderValue(callbackRes2, SESSION_COOKIE_NAME)!);
     expect(session2?.yvUserId).toBe("seeker_existing_01");
 
-    const retainedProfile = await profileService.getOwnProfile({
-      yvUserId: session2!.yvUserId,
-      role: session2!.role,
-      displayName: session2!.displayName,
-      email: session2!.email,
-      provider: session2!.provider,
-      authenticatedAt: session2!.authenticatedAt,
-    });
-    expect(retainedProfile?.profileId).toBe(createdProfile.profileId);
-
-    // 7. VMVAdmin canonical user routes to /vmv-admin after callback
+    // 6. VMVAdmin canonical user routes to /vmv-admin after callback
     const adminSigninRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
     const adminAuthUrl = new URL(adminSigninRes.headers.get("location")!);
     const adminFlowCookie = getCookieHeaderValue(adminSigninRes, OAUTH_COOKIE_NAME)!;
@@ -422,15 +396,12 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
 
     const res = await signInGet(new NextRequest("https://wrong-origin.example.test/api/auth/signin"));
     expect(res.status).toBe(400);
-    const body = (await res.json()) as {
-      error: string;
-      code: string;
-      details: string;
-      diagnostics: { requestOrigin: string };
-    };
-    expect(body.code).toBe("CONFIGURATION_INVALID");
-    expect(body.details).toContain("wrong-origin.example.test");
-    expect(body.diagnostics.requestOrigin).toBe("https://wrong-origin.example.test");
+    // The visitor gets the code; origins and settings are only written to the server log.
+    expect(await res.json()).toEqual({
+      error: "Failed to initiate sign-in",
+      code: "CONFIGURATION_INVALID",
+      safeMessage: "Request origin does not match configured application origin.",
+    });
   });
 
   it("fails closed with explicit diagnostics for unknown applications instead of falling back", async () => {
@@ -444,13 +415,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       new NextRequest("https://unregistered-consumer.example.test/api/auth/signin"),
     );
     expect(res.status).toBe(404);
-    const body = (await res.json()) as {
-      code: string;
-      diagnostics: { appOrigin?: string; requestOrigin: string; callbackPath: string };
-    };
-    expect(body.code).toBe("APPLICATION_NOT_REGISTERED");
-    expect(body.diagnostics.requestOrigin).toBe("https://unregistered-consumer.example.test");
-    expect(body.diagnostics.callbackPath).toBe("/api/auth/callback");
+    expect(await res.json()).toMatchObject({ code: "APPLICATION_NOT_REGISTERED" });
   });
 
   it("validates discovered primaryOrigin, canonical callbackUrl path, and approval status", async () => {
@@ -523,11 +488,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
 
     const signinRes = await signInGet(new NextRequest(`${consumerOrigin}/api/auth/signin`));
     const flowCookieRaw = getCookieHeaderValue(signinRes, OAUTH_COOKIE_NAME)!;
-    const flowData = JSON.parse(flowCookieRaw) as {
-      state: string;
-      codeVerifier: string;
-      applicationId: string;
-    };
+    const flowData = verifyOAuthFlow(flowCookieRaw)!;
 
     // State mismatch rejected cleanly without session cookie
     const badStateRes = await callbackGet(
@@ -622,13 +583,7 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
     expect(authorizeUrl.searchParams.get("provider")).toBe("google");
 
     const flowCookieRaw = getCookieHeaderValue(signinRes, OAUTH_COOKIE_NAME)!;
-    const flowData = JSON.parse(flowCookieRaw) as {
-      state: string;
-      codeVerifier: string;
-      applicationId: string;
-      redirectUri: string;
-      appOrigin: string;
-    };
+    const flowData = verifyOAuthFlow(flowCookieRaw)!;
     expect(flowData.applicationId).toBe("vmv-yetvast-com");
     expect(flowData.redirectUri).toBe(`${vmvOrigin}/api/auth/callback`);
     expect(flowData.codeVerifier.length).toBeGreaterThanOrEqual(43);
@@ -706,18 +661,18 @@ describe("VastAlliance Dynamic Yet Vast Auth Identity Discovery & Full OAuth Lif
       new NextRequest(`${consumerOrigin}/api/auth/callback?code=abc&state=state-1`, {
         headers: {
           cookie: `${OAUTH_COOKIE_NAME}=${encodeURIComponent(
-            JSON.stringify({
+            signOAuthFlow({
               state: "state-1",
               applicationId: approved.applicationId,
               appOrigin: consumerOrigin,
-            }),
+            } as unknown as OAuthFlow),
           )}`,
         },
       }),
     );
     expect(missingVerifierRes.status).toBe(307);
     expect(new URL(missingVerifierRes.headers.get("location")!).searchParams.get("auth_error")).toContain(
-      "Missing PKCE verification state",
+      "Invalid or expired sign-in attempt",
     );
     expect(getCookieHeaderValue(missingVerifierRes, SESSION_COOKIE_NAME)).toBeUndefined();
 

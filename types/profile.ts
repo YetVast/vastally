@@ -38,42 +38,6 @@ export interface ProfileRecord {
   isTestProfile?: boolean;        // Isolated test profile flag (excluded from public feed & real stats)
 }
 
-export interface CreateProfileInput {
-  name: string;
-  details?: Array<{ label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
-}
-
-export interface UpdateProfileInput {
-  name: string;
-  details: Array<{ id?: string; label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
-}
-
-export interface AdminStats {
-  totalProfiles: number;
-  pendingProfiles: number;
-  verifiedProfiles: number;
-  ignoredProfiles: number;
-  addedByAdmin: number;
-  addedBySeeker: number;
-}
-
-export interface ProfileListQuery {
-  status?: ProfileStatus;
-  creationSource?: CreationSource;
-  search?: string;
-  page?: number;
-  limit?: number;
-  includeTest?: boolean;
-}
-
-export interface ProfileListResult {
-  profiles: ProfileRecord[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-}
-
 export interface PublicProfileItem {
   profileId: string;
   name: string;

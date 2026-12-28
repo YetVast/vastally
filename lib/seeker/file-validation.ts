@@ -76,77 +76,27 @@ export function sanitizeOriginalFileName(rawName: string): string {
   return `${cleaned.slice(0, stemLen)}${ext}`;
 }
 
-/**
- * Produces a filesystem/GitHub-safe ASCII slug from the filename stem.
- */
-export function slugifyFileStem(fileName: string): string {
-  const safe = sanitizeOriginalFileName(fileName);
-  const ext = extractFileExtension(safe);
-  const stem = ext ? safe.slice(0, -ext.length) : safe;
-  const slug = stem
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60)
-    .replace(/-+$/g, "");
-  return slug || "file";
-}
+const STORED_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+};
 
 /**
- * Formats a stored GitHub filename matching:
- *   `<NN>_<YYYYmmmDDHHmmss>_<slug>.<ext>`
- * e.g. `01_2026Dec22153045_bride-photo.jpg`
+ * The name a file gets in storage: `<profileId>_photo<number>.jpg` for photos and
+ * `<profileId>_file<number>.pdf` for documents. The name it had on somebody's phone or computer
+ * often contains a person's name, so it is only kept in the database.
  */
-export function buildStoredSeekerFileName(params: {
-  fileIndex: number;
-  uploadTimestamp: string;
-  originalFileName: string;
-  mimeType: string;
-}): string {
-  const paddedIndex = String(params.fileIndex).padStart(2, "0");
-  const slug = slugifyFileStem(params.originalFileName);
-  const rawExt = extractFileExtension(params.originalFileName);
-  const canonicalMime = normalizeUploadMimeType(params.mimeType);
-  const fallbackExt =
-    canonicalMime === "application/pdf"
-      ? ".pdf"
-      : canonicalMime === "image/png"
-        ? ".png"
-        : canonicalMime === "image/webp"
-          ? ".webp"
-          : ".jpg";
-  const ext = ALLOWED_EXT_SET.has(rawExt) ? rawExt : fallbackExt;
-  return `${paddedIndex}_${params.uploadTimestamp}_${slug}${ext}`;
-}
-
-/**
- * Formats a predictable profile photo filename matching:
- *   `<profileId>_photo<index>.<extension>`
- * e.g. `ANANYAK1997Mar140642A_photo1.jpg`
- */
-export function buildProfilePhotoFileName(params: {
+export function buildStoredFileName(params: {
   profileId: string;
-  photoIndex: number;
-  originalFileName: string;
+  fileIndex: number;
   mimeType: string;
 }): string {
-  const safeProfileId = params.profileId
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, "");
-  const safeIndex = Math.max(1, Math.floor(params.photoIndex));
-  const rawExt = extractFileExtension(params.originalFileName);
-  const canonicalMime = normalizeUploadMimeType(params.mimeType);
-  const fallbackExt =
-    canonicalMime === "image/png"
-      ? ".png"
-      : canonicalMime === "image/webp"
-        ? ".webp"
-        : ".jpg";
-  const ext =
-    ALLOWED_EXT_SET.has(rawExt) && rawExt !== ".pdf" ? rawExt : fallbackExt;
-  return `${safeProfileId || "profile"}_photo${safeIndex}${ext}`;
+  const profileId = params.profileId.replace(/[^a-zA-Z0-9_-]/g, "") || "profile";
+  const kind = isImageUpload(params.mimeType) ? "photo" : "file";
+  const extension = STORED_EXTENSIONS[normalizeUploadMimeType(params.mimeType)] ?? "";
+  return `${profileId}_${kind}${params.fileIndex}${extension}`;
 }
 
 /**

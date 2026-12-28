@@ -1,35 +1,22 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getUnitDataPlane,
+  getVmvControlPlaneStore,
+  getVmvSeekerStore,
   resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import { issueCsrfToken } from "@/lib/auth/csrf";
 import {
   SEEKER_CONTEXT_COOKIE_NAME,
   signSeekerContextToken,
 } from "@/lib/auth/seeker-context";
+import { allianceService } from "@/services/alliance.service";
 import { seekerService } from "@/services/seeker.service";
+import { getSharedProfileForViewer } from "@/services/shared-profile.service";
+import { resolveServerAuthContext } from "@/lib/auth/context";
 import { GET as matchesGet } from "@/app/api/units/[unitSlug]/matches/route";
 import { POST as allianceActionPost } from "@/app/api/units/[unitSlug]/alliances/action/route";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
@@ -39,7 +26,7 @@ import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { NotificationToast } from "@/components/ui/NotificationToast";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { buildProfilePhotoFileName } from "@/lib/seeker/file-validation";
+import { buildStoredFileName } from "@/lib/seeker/file-validation";
 import fs from "fs";
 import path from "path";
 import {
@@ -48,21 +35,14 @@ import {
 } from "@/lib/seeker/match-filters";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import { NextRequest, registerMember, signRequestsAs } from "./helpers/app";
+import { requestCookies } from "./helpers/cookies";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const APP_ORIGIN = "http://localhost:3000";
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
-const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
-
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) =>
-      mockCookiesHolder.values[name]
-        ? { name, value: mockCookiesHolder.values[name] }
-        : undefined,
-  })),
-}));
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -102,25 +82,14 @@ const unitAlpha: UnitRecord = {
   theme: {},
   features: {
     publicFeedEnabled: true,
-    seekerOnboardingEnabled: true,
     addProfileEnabled: true,
-    documentSubmissionsEnabled: true,
-    githubStorageEnabled: true,
   },
   dataStoreConfig: {
-    mode: "unit_scoped_firestore",
-    githubRepoName: "YVSApps_Data_VastMatchesVerse",
-    provisioningStatus: "READY",
-  },
-  storageConfig: {
-    mode: "unit_scoped_firestore",
-    githubRepoName: "YVSApps_Data_VastMatchesVerse",
     provisioningStatus: "READY",
   },
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
   createdByYvUserId: "yv_root",
-  createdByUserId: "yv_root",
 };
 
 const adminUser: VastSessionUser = {
@@ -164,31 +133,21 @@ const secondGroomViewer: VastSessionUser = {
 };
 
 describe("Matches redesign: dynamic birth filter, account linkage, hidden profiles, and ProfileViewModal", () => {
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
+  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeeker(user: VastSessionUser) {
-    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: user.yvUserId,
-      unitId: unitAlpha.unitId,
-      unitSlug: unitAlpha.slug,
-      email: user.email,
-      emailNormalized: user.email!.toLowerCase(),
-      emailVerified: true,
-      displayName: user.displayName,
-      now: new Date("2026-12-24T00:00:00.000Z"),
-    });
-    if (!res.ok) throw new Error(res.message);
+    const res = await registerMember(user, unitAlpha, new Date("2026-12-24T00:00:00.000Z"));
     mockSessionHolder.user = user;
-    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signSeekerContextToken({
-      seeker: res.seeker,
+    requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, signSeekerContextToken({
+      seeker: res,
       sessionUser: user,
-    }).token;
-    return res.seeker;
+    }).token);
+    return res;
   }
 
   async function postAction(user: VastSessionUser, body: Record<string, unknown>) {
     await bindSeeker(user);
-    const csrf = issueCsrfToken(user, "seeker-alliance-action");
+    const csrf = issueCsrfToken(user);
     return allianceActionPost(
       new NextRequest(`${APP_ORIGIN}/api/units/alpha/alliances/action`, {
         method: "POST",
@@ -206,21 +165,12 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
   beforeEach(async () => {
     resetAllStoresForTesting();
     mockSessionHolder.user = null;
-    mockCookiesHolder.values = {};
+    requestCookies.clear();
     process.env.SESSION_SECRET = "test-session-secret-for-matches-redesign-2026-secure";
 
-    const cp = new InMemoryVmvControlPlaneStore();
+    const cp = getVmvControlPlaneStore();
     await cp.createUnitAtomic(unitAlpha);
-    setVmvControlPlaneStoreForTesting(cp);
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+    vmvSeekerStore = getVmvSeekerStore();
   });
 
   it("enforces strict account linkage (email alone != linked), allows Save/Hide/Unhide/Contact on unlinked profiles, blocks interests, and isolates hidden profiles per user", async () => {
@@ -335,12 +285,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     const openHtml = renderToStaticMarkup(
       React.createElement(MatchesClient, {
         unitDisplayName: "Alpha Unit",
-        apiBasePath: "/api/units/alpha",
-        matchesBasePath: "/alpha/matches",
-        myProfileHref: "/alpha/profile",
-        addProfileHref: "/alpha/addprofile",
-        actionCsrfToken: "tok",
-        commentCsrfToken: "tok",
+        unitSlug: "alpha",
         initialData: openData,
       })
     );
@@ -402,8 +347,29 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(contactUnlinked.status).toBe(200);
     const contactBody = await contactUnlinked.json();
     expect(contactBody.alliance.contacted).toBe(true);
-    expect(contactBody.targetProfile.contactDetailsVisible).toBe(true);
-    expect(contactBody.targetProfile.contactDetails).toHaveLength(2);
+    // Nobody from the family has an account to say yes, so the bureau is asked first.
+    expect(contactBody.targetProfile.contactDetailsVisible).toBe(false);
+    expect(contactBody.targetProfile.contactDetails).toEqual([]);
+    expect(await allianceService.listContactRequests(unitAlpha)).toMatchObject([
+      {
+        requestId: contactBody.alliance.allianceId,
+        requestedBy: { profileId: groomProfile.seekerUniqueId },
+        candidate: { profileId: unlinkedWithContact.seekerUniqueId },
+      },
+    ]);
+
+    // The number appears once the bureau has agreed, and the request is off the bureau's list.
+    await allianceService.answerContactRequest(unitAlpha, contactBody.alliance.allianceId, "SHARE");
+    expect(await allianceService.listContactRequests(unitAlpha)).toEqual([]);
+    const { context } = await resolveServerAuthContext({ unit: unitAlpha });
+    const opened = await getSharedProfileForViewer(
+      context,
+      unitAlpha,
+      unlinkedWithContact.seekerUniqueId
+    );
+    if (!opened.ok) throw new Error(opened.reason);
+    expect(opened.profile.contactDetailsVisible).toBe(true);
+    expect(opened.profile.contactDetails).toHaveLength(2);
 
     // Ensure stored record has NO fabricated receiverId
     const storedAl = await getUnitDataPlane(unitAlpha).alliances.getAllianceById(
@@ -483,7 +449,7 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     // 11. Shared ProfileViewModal: actual profile name (no "Profile View"), exact order, carousel,
     //     Options order (Contact [no count] ... Notes pinned extreme right), All Details, no "Collapsed" label
     const multiPhotoProfile = {
-      ...contactBody.targetProfile,
+      ...opened.profile,
       photos: [
         {
           fileId: "ph1",
@@ -601,18 +567,14 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     const savedPrivateHtml = renderToStaticMarkup(
       React.createElement(MatchesClient, {
         unitDisplayName: "Alpha Unit",
-        apiBasePath: "/api/units/alpha",
-        matchesBasePath: "/alpha/matches",
-        myProfileHref: "/alpha/profile",
-        addProfileHref: "/alpha/addprofile",
-        actionCsrfToken: "tok",
-        commentCsrfToken: "tok",
+        unitSlug: "alpha",
         initialData: {
           tab: "saved",
           primaryProfile: null,
           allOwnProfilesCount: 0,
           defaultFilter: null,
           appliedFilter: { mode: "all" },
+          totalItems: 1,
           items: [
             {
               profile: {
@@ -666,31 +628,14 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     );
     expect(emailLinks).toContain('href="mailto:family%40example.com"');
 
-    // Photo naming helper: `<profileId>_photo<index>.<extension>`
-    expect(
-      buildProfilePhotoFileName({
-        profileId: "ANANYAK1997Mar140642A",
-        photoIndex: 1,
-        originalFileName: "portrait.JPG",
-        mimeType: "image/jpeg",
-      })
-    ).toBe("ANANYAK1997Mar140642A_photo1.jpg");
-    expect(
-      buildProfilePhotoFileName({
-        profileId: "ANANYAK1997Mar140642A",
-        photoIndex: 2,
-        originalFileName: "second.png",
-        mimeType: "image/png",
-      })
-    ).toBe("ANANYAK1997Mar140642A_photo2.png");
-    expect(
-      buildProfilePhotoFileName({
-        profileId: "ANANYAK1997Mar140642A",
-        photoIndex: 3,
-        originalFileName: "third.webp",
-        mimeType: "image/webp",
-      })
-    ).toBe("ANANYAK1997Mar140642A_photo3.webp");
+    // Stored files are named after the random profile ID, never after what the family called them.
+    const names = (["image/jpeg", "image/png", "image/webp", "application/pdf"] as const).map(
+      (mimeType, i) => buildStoredFileName({ profileId: "VM7K2", fileIndex: i + 1, mimeType })
+    );
+    expect(new Set(names).size).toBe(4);
+    names.forEach((name, i) =>
+      expect(name).toMatch(new RegExp(`^VM7K2.*${i + 1}.*\\.${["jpg", "png", "webp", "pdf"][i]}$`))
+    );
 
     // Dynamic 18-year max birth month calculation & server-side enforcement
     const dec2026 = new Date(Date.UTC(2026, 11, 24));

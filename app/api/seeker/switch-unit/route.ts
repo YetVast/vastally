@@ -1,148 +1,58 @@
-import { NextRequest, NextResponse } from "next/server";
+import { json } from "@/lib/api/responses";
+import { readJson, signedInRoute, text } from "@/lib/api/route";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import { assertProtectedMutation } from "@/lib/auth/csrf";
 import {
   clearSeekerContextCookie,
   setSeekerContextCookie,
   signSeekerContextToken,
 } from "@/lib/auth/seeker-context";
+import { HttpError } from "@/lib/errors";
 import { normalizeUnitSlug } from "@/lib/vmv/slug";
-import {
-  hasAdminPrecedenceForUnit,
-  vmvSeekerService,
-  VmvSeekerError,
-} from "@/services/vmv-seeker.service";
-
-export const dynamic = "force-dynamic";
-
-const NO_STORE = { "Cache-Control": "no-store" } as const;
+import { unitPaths } from "@/lib/vmv/unit-paths";
+import { hasAdminPrecedenceForUnit, vmvSeekerService } from "@/services/vmv-seeker.service";
 
 /**
- * Explicit, CSRF-protected unit-switch endpoint for multi-unit Seekers.
- * Preserves the Yet Vast Auth session cookie untouched and only replaces
- * `vmv_seeker_context` after the target unit and Seeker registration succeed.
+ * Moves a member to another unit. The current unit cookie is replaced only after the other unit
+ * has accepted them, so a refusal leaves them where they were.
  */
-export async function POST(request: NextRequest) {
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON payload." },
-      { status: 400, headers: NO_STORE }
+export const POST = signedInRoute(async ({ request }) => {
+  const targetSlug = normalizeUnitSlug(text((await readJson(request)).targetUnitSlug) ?? "");
+  if (!targetSlug) throw new HttpError(400, "targetUnitSlug is required.");
+
+  const { context, unit } = await resolveServerAuthContext({ unitSlug: targetSlug });
+  if (!context) throw new HttpError(401, "Authentication required");
+  if (!unit) throw new HttpError(404, "Target unit not found.");
+  if (unit.status !== "ACTIVE") {
+    throw new HttpError(
+      403,
+      `Unit "${unit.slug}" is currently ${unit.status.toLowerCase()}.`,
+      "UNIT_INACTIVE"
     );
   }
 
-  const rawSlug = typeof body?.targetUnitSlug === "string" ? body.targetUnitSlug : "";
-  const targetSlug = normalizeUnitSlug(rawSlug);
-  if (!targetSlug) {
-    return NextResponse.json(
-      { error: "targetUnitSlug is required." },
-      { status: 400, headers: NO_STORE }
-    );
-  }
-
-  let resolved;
-  try {
-    resolved = await resolveServerAuthContext({ unitSlug: targetSlug });
-  } catch (error) {
-    const err = error as Error & { status?: number; code?: string };
-    return NextResponse.json(
-      { error: err.message, ...(err.code ? { code: err.code } : {}) },
-      { status: err.status || 503, headers: NO_STORE }
-    );
-  }
-
-  if (!resolved.context) {
-    return NextResponse.json(
-      {
-        error: resolved.sessionRevoked
-          ? "Session expired. Please sign in again."
-          : "Authentication required",
-      },
-      { status: 401, headers: NO_STORE }
-    );
-  }
-
-  try {
-    assertProtectedMutation(
-      request,
-      resolved.context.user,
-      "seeker-switch-unit",
-      typeof body.csrfToken === "string" ? body.csrfToken : null
-    );
-  } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 403, headers: NO_STORE }
-    );
-  }
-
-  if (resolved.unitNotFound || !resolved.unit) {
-    return NextResponse.json({ error: "Target unit not found." }, { status: 404, headers: NO_STORE });
-  }
-
-  const targetUnit = resolved.unit;
-  if (targetUnit.status !== "ACTIVE") {
-    return NextResponse.json(
-      {
-        error: `Unit "${targetUnit.slug}" is currently ${targetUnit.status.toLowerCase()}.`,
-        code: "UNIT_INACTIVE",
-      },
-      { status: 403, headers: NO_STORE }
-    );
-  }
-
-  // Administrators switching to an administered unit clear any prior Seeker context.
-  if (hasAdminPrecedenceForUnit(resolved.context, targetUnit)) {
-    const response = NextResponse.json(
-      {
-        switched: true,
-        role: resolved.context.platformRole,
-        unitContext: null,
-        redirectTo: `/${targetUnit.slug}`,
-      },
-      { status: 200, headers: NO_STORE }
-    );
+  const redirectTo = unitPaths(unit.slug).home;
+  if (hasAdminPrecedenceForUnit(context, unit)) {
+    const response = json({
+      switched: true,
+      role: context.platformRole,
+      unitContext: null,
+      redirectTo,
+    });
     clearSeekerContextCookie(response);
     return response;
   }
 
-  try {
-    const result = await vmvSeekerService.resolveOrRegisterSeekerForUnit(
-      resolved.context,
-      targetUnit
-    );
-    const { token, maxAgeSeconds } = signSeekerContextToken({
-      seeker: result.seeker,
-      sessionUser: resolved.context.user,
-    });
-
-    const response = NextResponse.json(
-      {
-        switched: true,
-        seeker: result.selfDto,
-        unitContext: result.unitContext,
-        created: result.created,
-        linked: result.linked,
-        redirectTo: `/${targetUnit.slug}`,
-      },
-      { status: 200, headers: NO_STORE }
-    );
-    setSeekerContextCookie(response, token, maxAgeSeconds);
-    return response;
-  } catch (error) {
-    // Do NOT clear or alter existing unit context cookie on failure.
-    if (error instanceof VmvSeekerError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status, headers: NO_STORE }
-      );
-    }
-    const err = error as Error & { status?: number; code?: string };
-    return NextResponse.json(
-      { error: err.message || "Failed to switch unit.", ...(err.code ? { code: err.code } : {}) },
-      { status: err.status || 500, headers: NO_STORE }
-    );
-  }
-}
+  const { seeker, selfDto, unitContext, created, linked } =
+    await vmvSeekerService.resolveOrRegisterSeekerForUnit(context, unit);
+  const cookie = signSeekerContextToken({ seeker, sessionUser: context.user });
+  const response = json({
+    switched: true,
+    seeker: selfDto,
+    unitContext,
+    created,
+    linked,
+    redirectTo,
+  });
+  setSeekerContextCookie(response, cookie.token, cookie.maxAgeSeconds);
+  return response;
+});

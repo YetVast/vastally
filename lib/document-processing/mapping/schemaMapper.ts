@@ -1,5 +1,5 @@
 import { StructuredBiodata } from "@/types/biodata";
-import { CreateProfileInput, ProfileDetailSection } from "@/types/profile";
+import { ProfileDetailItem, ProfileDetailSection } from "@/types/profile";
 import { normalizeBiodataSections } from "./biodataOrdering";
 
 /**
@@ -8,13 +8,8 @@ import { normalizeBiodataSections } from "./biodataOrdering";
  * original labels, and user-customized `sortOrder` while remaining backward compatible
  * with legacy v0 and v2 biodata payloads.
  */
-export function mapBiodataToProfileInput(biodata: StructuredBiodata): CreateProfileInput {
-  const details: Array<{
-    label: string;
-    value: string;
-    section?: ProfileDetailSection;
-    sortOrder?: number;
-  }> = [];
+export function mapBiodataToProfileInput(biodata: StructuredBiodata) {
+  const details: Array<Required<Omit<ProfileDetailItem, "id">>> = [];
   const seenPairs = new Set<string>();
   let nextSortOrder = 1;
 

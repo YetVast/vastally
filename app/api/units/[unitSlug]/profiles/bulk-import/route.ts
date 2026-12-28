@@ -1,21 +1,8 @@
-import { NextRequest } from "next/server";
-import {
-  handleBulkImportBatchPost,
-  handleBulkImportDraftsGet,
-} from "@/lib/api/profile-ingestion-handlers";
+import { json } from "@/lib/api/responses";
+import { unitMemberRoute } from "@/lib/api/route";
+import { profileIngestionService } from "@/services/profile-ingestion.service";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleBulkImportDraftsGet(unitSlug);
-}
-
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleBulkImportBatchPost(request, unitSlug);
-}
+/** Draft profiles from earlier imports that the caller may review. */
+export const GET = unitMemberRoute(async ({ ctx, unit }) =>
+  json({ drafts: await profileIngestionService.listAccessibleDraftProfiles(ctx.user, unit) })
+);

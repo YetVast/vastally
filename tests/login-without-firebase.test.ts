@@ -18,7 +18,8 @@ import {
   resetAllStoresForTesting,
   setVmvControlPlaneStoreForTesting,
 } from "@/lib/db";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
+import { MemoryDocumentDatabase } from "@/lib/db/document-db";
+import { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import {
   OAUTH_COOKIE_NAME,
@@ -251,7 +252,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     expect(isVmvControlPlanePersistenceConfigured()).toBe(false);
     // Unit persistence itself MUST still fail closed in production without VMV Firebase credentials
     expect(() => getVmvControlPlaneStore()).toThrow(
-      /Production VMV Firestore persistence is not configured/i
+      /database is temporarily unavailable/i
     );
     expect(firebaseInitSpy).not.toHaveBeenCalled();
 
@@ -282,7 +283,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
     // 3. /vmv-admin renders cleanly with signed-in VMVAdmin and explicit persistence notice (no empty-state disguise, no auth redirect)
     const vmvHtml = renderToStaticMarkup(await VmvAdminUnitsPage());
     expect(vmvHtml).toContain("Unable to Load Units:");
-    expect(vmvHtml).toContain("Production VMV Firestore persistence is not configured.");
+    expect(vmvHtml).toContain("The database is temporarily unavailable.");
     expect(vmvHtml).not.toContain("No matrimony units configured yet.");
 
     // 4. Logout clears cookies cleanly without Firebase error
@@ -292,7 +293,7 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
         headers: { cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(first.rawSessionToken!)}` },
       })
     );
-    expect(signOutRes.status).toBe(307);
+    expect(signOutRes.status).toBe(303);
     expect(signOutRes.headers.get("location")).toBe(`${APP_ORIGIN}/`);
     expect(firebaseInitSpy).not.toHaveBeenCalled();
 
@@ -326,7 +327,8 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
   });
 
   it("completes OAuth callback without touching VMV persistence, then resolves embedded UnitAdmin role independently", async () => {
-    const vmvStore = new InMemoryVmvControlPlaneStore();
+    const vmvStore = new VmvControlPlaneStore(new MemoryDocumentDatabase());
+    setVmvControlPlaneStoreForTesting(vmvStore);
     await vmvStore.createUnitAtomic({
       unitId: "demo_one_unit2026Dec22100000",
       slug: "demo-1",
@@ -348,21 +350,15 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       theme: {},
       features: {
         publicFeedEnabled: true,
-        seekerOnboardingEnabled: true,
         addProfileEnabled: true,
-        documentSubmissionsEnabled: true,
-        githubStorageEnabled: true,
       },
       dataStoreConfig: {
-        mode: "unit_scoped_firestore",
         provisioningStatus: "READY",
       },
       createdAt: "2026-12-22T10:00:00.000Z",
       updatedAt: "2026-12-22T10:00:00.000Z",
       createdByYvUserId: VMV_ADMIN_ID,
-      createdByUserId: VMV_ADMIN_ID,
     });
-    setVmvControlPlaneStoreForTesting(vmvStore);
     const listSpy = vi.spyOn(vmvStore, "listAssignmentsForUser");
     expect(isVmvControlPlanePersistenceConfigured()).toBe(true);
 

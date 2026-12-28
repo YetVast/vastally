@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { ProfileRecord } from "@/types/profile";
-import { VastSessionUser } from "@/types/user";
+import { apiJson } from "@/lib/client/api";
 import { generatePrefixedId } from "@/lib/utils/uuid";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import styles from "./ProfileForm.module.css";
 import { Check, Edit3, Plus, Trash2 } from "lucide-react";
 
@@ -52,41 +53,42 @@ interface DetailRowState {
   error?: string;
 }
 
-interface ProfileFormProps {
-  initialProfile?: ProfileRecord | null;
-  currentUser: VastSessionUser;
-  isAdminCreatingForOther?: boolean;
-  apiBasePath?: string;
-  onSuccess?: (profile: ProfileRecord) => void;
-  onDeleteSuccess?: () => void;
+/** Saved rows start locked. */
+function toDetailRows(details: ProfileRecord["details"]): DetailRowState[] {
+  return details.map((d) => {
+    const isStandard = STANDARD_LABELS.includes(d.label) && d.label !== CUSTOM_OPTION_KEY;
+    return {
+      id: d.id,
+      label: d.label,
+      isCustom: !isStandard,
+      customLabel: isStandard ? "" : d.label,
+      value: d.value,
+      isLocked: true,
+    };
+  });
 }
 
+interface ProfileFormProps {
+  initialProfile: ProfileRecord;
+  unitSlug: string;
+  onSuccess: () => void;
+  onDeleteSuccess: () => void;
+}
+
+/** Views, edits and deletes one record of the older `profiles` directory. */
 export function ProfileForm({
   initialProfile,
-  currentUser,
-  isAdminCreatingForOther = false,
-  apiBasePath = "/api",
+  unitSlug,
   onSuccess,
   onDeleteSuccess,
 }: ProfileFormProps) {
-  const [profile, setProfile] = useState<ProfileRecord | null>(initialProfile || null);
-  const [name, setName] = useState(initialProfile?.name || "");
+  const [profile, setProfile] = useState(initialProfile);
+  const [name, setName] = useState(initialProfile.name);
   const [nameError, setNameError] = useState("");
+  const [details, setDetails] = useState(() => toDetailRows(initialProfile.details ?? []));
+  const profileUrl = `${unitPaths(unitSlug).api}/profiles/${encodeURIComponent(profile.profileId)}`;
 
-  // Map initial details to row states (all initial details start in locked state)
-  const [details, setDetails] = useState<DetailRowState[]>(() => {
-    if (!initialProfile?.details?.length) return [];
-    return initialProfile.details.map((d) => ({
-      id: d.id,
-      label: d.label,
-      isCustom: !STANDARD_LABELS.includes(d.label) || d.label === CUSTOM_OPTION_KEY,
-      customLabel: !STANDARD_LABELS.includes(d.label) ? d.label : "",
-      value: d.value,
-      isLocked: true,
-    }));
-  });
-
-  const [isSavedState, setIsSavedState] = useState<boolean>(Boolean(initialProfile));
+  const [isSavedState, setIsSavedState] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -207,51 +209,16 @@ export function ProfileForm({
 
     setIsSubmitting(true);
     try {
-      let endpoint = `${apiBasePath}/profiles`;
-      let method = "POST";
-
-      if (profile) {
-        endpoint = `${apiBasePath}/profiles/${profile.profileId}`;
-        method = "PUT";
-      } else if (isAdminCreatingForOther) {
-        endpoint = `${apiBasePath}/admin/profiles`;
-        method = "POST";
-      }
-
-      const res = await fetch(endpoint, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: trimmedName,
-          details: preparedDetails,
-        }),
+      const { profile: savedProfile } = await apiJson<{ profile: ProfileRecord }>(profileUrl, {
+        method: "PUT",
+        body: { name: trimmedName, details: preparedDetails },
+        errorMessage: "Failed to save profile",
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to save profile");
-      }
-
-      const savedProfile: ProfileRecord = data.profile;
       setProfile(savedProfile);
+      setDetails(toDetailRows(savedProfile.details));
       setIsSavedState(true);
       setSuccessMessage("Profile saved successfully.");
-
-      // Lock all detail rows in state
-      setDetails(
-        savedProfile.details.map((d) => ({
-          id: d.id,
-          label: d.label,
-          isCustom: !STANDARD_LABELS.includes(d.label) || d.label === CUSTOM_OPTION_KEY,
-          customLabel: !STANDARD_LABELS.includes(d.label) ? d.label : "",
-          value: d.value,
-          isLocked: true,
-        }))
-      );
-
-      if (onSuccess) {
-        onSuccess(savedProfile);
-      }
+      onSuccess();
     } catch (err) {
       setErrorMessage((err as Error).message);
     } finally {
@@ -261,27 +228,13 @@ export function ProfileForm({
 
   // Handle Delete Confirmation
   const handleDeleteProfile = async () => {
-    if (!profile) return;
     setIsDeleting(true);
     setErrorMessage("");
 
     try {
-      const res = await fetch(`${apiBasePath}/profiles/${profile.profileId}`, {
-        method: "DELETE",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to delete profile");
-      }
+      await apiJson(profileUrl, { method: "DELETE", errorMessage: "Failed to delete profile" });
       setShowDeleteModal(false);
-      setProfile(null);
-      setName("");
-      setDetails([]);
-      setIsSavedState(false);
-      setSuccessMessage("Profile has been deleted.");
-      if (onDeleteSuccess) {
-        onDeleteSuccess();
-      }
+      onDeleteSuccess();
     } catch (err) {
       setErrorMessage((err as Error).message);
     } finally {
@@ -294,16 +247,11 @@ export function ProfileForm({
       <div className={styles.formHeader}>
         <div className={styles.titleArea}>
           <h2 className={styles.title}>
-            {profile ? (isSavedState ? "Profile Overview" : "Edit Profile") : "Create Bio-Data Profile"}
+            {isSavedState ? "Profile Overview" : "Edit Profile"}
           </h2>
-          <p className={styles.subtitle}>
-            {profile
-              ? `Profile ID: ${profile.profileId}`
-              : "Enter candidate personal bio-data details below."}
-          </p>
+          <p className={styles.subtitle}>Profile ID: {profile.profileId}</p>
         </div>
 
-        {profile && (
           <div className={styles.statusArea}>
             <span
               className={`${styles.badge} ${profile.status === "VERIFIED"
@@ -324,10 +272,8 @@ export function ProfileForm({
               <span className={styles.tagAdmin}>Added by UnitAdmin</span>
             )}
           </div>
-        )}
       </div>
 
-      {profile && (
         <div className={styles.metaInfo}>
           <div className={styles.metaItem}>
             <span className={styles.metaLabel}>Profile ID:</span>
@@ -350,7 +296,6 @@ export function ProfileForm({
             <span>{new Date(profile.updatedAt).toLocaleString()}</span>
           </div>
         </div>
-      )}
 
       {errorMessage && (
         <div className={`${styles.alertBox} ${styles.alertError}`}>{errorMessage}</div>
@@ -519,15 +464,13 @@ export function ProfileForm({
                 {isSubmitting ? "Saving..." : "Save Profile"}
               </button>
 
-              {profile && (
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  onClick={() => setIsSavedState(true)}
-                >
-                  Cancel
-                </button>
-              )}
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => setIsSavedState(true)}
+              >
+                Cancel
+              </button>
             </>
           )}
         </div>
@@ -540,7 +483,7 @@ export function ProfileForm({
             <h3 className={styles.modalTitle}>Confirm Profile Deletion</h3>
             <p className={styles.modalBody}>
               Are you sure you want to delete profile{" "}
-              <strong>{profile?.profileId}</strong> ({profile?.name})? This will archive the
+              <strong>{profile.profileId}</strong> ({profile.name})? This will archive the
               profile and mark it as deleted.
             </p>
             <div className={styles.modalActions}>

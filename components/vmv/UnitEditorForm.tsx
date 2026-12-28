@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
+import { ApiError, apiJson } from "@/lib/client/api";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import type {
   EmbeddedUnitAdminRecord,
@@ -34,6 +35,10 @@ interface UnitEditorFormProps {
   createdSuccessBanner?: boolean;
 }
 
+interface UnitSavedResponse {
+  unit: UnitRecord;
+}
+
 interface ImageSlotState {
   action: UnitSelectionImageAction;
   previewUrl?: string;
@@ -43,6 +48,9 @@ interface ImageSlotState {
   existingPath?: string;
   existingUrl?: string;
 }
+
+const unitRecordHref = (unitId: string) =>
+  `/vmv-admin/editunit/${encodeURIComponent(unitId)}`;
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -374,12 +382,10 @@ export function UnitEditorForm({
     if (unit?.unitId) {
       params.set("excludeUnitId", unit.unitId);
     }
-    const res = await fetch(`/api/units/validate-slug?${params.toString()}`);
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setFormError(payload.error || "Failed to validate Unit Slug availability.");
-      return null;
-    }
+    const payload = await apiJson<{ valid?: boolean; available?: boolean; error?: string }>(
+      `/api/units/validate-slug?${params.toString()}`,
+      { errorMessage: "Failed to validate Unit Slug availability." }
+    );
     if (!payload.valid || !payload.available) {
       setFormError(payload.error || `Unit slug "/${normalizedSlug}" is already in use.`);
       return null;
@@ -416,6 +422,11 @@ export function UnitEditorForm({
     setFormError("");
   };
 
+  const openCreatedUnit = (unitId: string) => {
+    router.push(`${unitRecordHref(unitId)}?created=1`);
+    router.refresh();
+  };
+
   const handleProceed = async () => {
     if (submitLockRef.current || isSubmitting) return;
     submitLockRef.current = true;
@@ -450,25 +461,14 @@ export function UnitEditorForm({
         ...(unit?.unitId ? { unitId: unit.unitId } : {}),
       };
 
-      const res = await fetch(submitApiUrl, {
+      const data = await apiJson<UnitSavedResponse>(submitApiUrl, {
         method: mode === "create" ? "POST" : "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: payload,
+        errorMessage: "Failed to save unit configuration.",
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (data.recoverable && data.unitId && typeof data.detailsUrl === "string") {
-          setRecoverableUnit({
-            unitId: data.unitId,
-            detailsUrl: data.detailsUrl,
-          });
-        }
-        throw new Error(data.error || "Failed to save unit configuration.");
-      }
-
-      const savedUnit: UnitRecord = data.unit;
-      if (!savedUnit || !savedUnit.unitId) {
+      const savedUnit = data.unit;
+      if (!savedUnit?.unitId) {
         throw new Error("Unit creation response did not include a persisted unit identifier.");
       }
       setRecoverableUnit(null);
@@ -499,14 +499,7 @@ export function UnitEditorForm({
       rotateIdempotencyKey();
 
       if (mode === "create") {
-        const canonicalPath =
-          typeof data.detailsUrl === "string" &&
-          data.detailsUrl.startsWith("/vmv-admin/editunit/")
-            ? data.detailsUrl
-            : `/vmv-admin/editunit/${encodeURIComponent(savedUnit.unitId)}`;
-        const separator = canonicalPath.includes("?") ? "&" : "?";
-        router.push(`${canonicalPath}${separator}created=1`);
-        router.refresh();
+        openCreatedUnit(savedUnit.unitId);
         return;
       }
 
@@ -514,6 +507,12 @@ export function UnitEditorForm({
       setFormSuccess("Unit updated and saved.");
       router.refresh();
     } catch (err) {
+      if (err instanceof ApiError && err.data.recoverable && typeof err.data.unitId === "string") {
+        setRecoverableUnit({
+          unitId: err.data.unitId,
+          detailsUrl: unitRecordHref(err.data.unitId),
+        });
+      }
       setFormError(err instanceof Error ? err.message : "Failed to save unit.");
     } finally {
       submitLockRef.current = false;
@@ -528,26 +527,14 @@ export function UnitEditorForm({
     setFormError("");
     setFormSuccess("");
     try {
-      const res = await fetch(
+      const { unit: provisionedUnit } = await apiJson<UnitSavedResponse>(
         `/api/vmv-admin/units/${encodeURIComponent(targetUnitId)}/provision`,
-        { method: "POST" }
+        { method: "POST", errorMessage: "Failed to resume unit provisioning." }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to resume unit provisioning.");
-      }
-      const provisionedUnit: UnitRecord = data.unit;
       setUnit(provisionedUnit);
       setRecoverableUnit(null);
       if (mode === "create") {
-        const canonicalPath =
-          typeof data.detailsUrl === "string" &&
-          data.detailsUrl.startsWith("/vmv-admin/editunit/")
-            ? data.detailsUrl
-            : `/vmv-admin/editunit/${encodeURIComponent(provisionedUnit.unitId)}`;
-        const separator = canonicalPath.includes("?") ? "&" : "?";
-        router.push(`${canonicalPath}${separator}created=1`);
-        router.refresh();
+        openCreatedUnit(provisionedUnit.unitId);
         return;
       }
       setFormSuccess("Unit provisioning completed and unit is now active.");
@@ -576,21 +563,15 @@ export function UnitEditorForm({
     setFormError("");
     setFormSuccess("");
     try {
-      const res = await fetch(
+      const data = await apiJson<UnitSavedResponse>(
         `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/status`,
         {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: targetStatus }),
+          body: { status: targetStatus },
+          errorMessage: `Failed to transition status to ${targetStatus}.`,
         }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to transition status to ${targetStatus}.`);
-      }
-      if (data.unit) {
-        syncUnitStateFromResponse(data.unit as UnitRecord);
-      }
+      syncUnitStateFromResponse(data.unit);
       setFormSuccess(`Unit status updated to ${targetStatus}.`);
       router.refresh();
     } catch (err) {
@@ -600,40 +581,46 @@ export function UnitEditorForm({
     }
   };
 
-  const handleAddEmbeddedAdmin = async () => {
-    if (!unit?.unitId || isUpdatingAdmins) return;
+  const saveUnitAdmins = async (
+    method: "POST" | "PATCH" | "DELETE",
+    body: object,
+    messages: { success: string; failure: string }
+  ): Promise<boolean> => {
+    if (!unit?.unitId || isUpdatingAdmins) return false;
     setIsUpdatingAdmins(true);
     setFormError("");
     setFormSuccess("");
     try {
-      const res = await fetch(
+      const data = await apiJson<UnitSavedResponse>(
         `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: newAdminEmail.trim(),
-            displayName: newAdminDisplayName.trim() || undefined,
-            yvUserId: newAdminYvUserId.trim() || null,
-          }),
-        }
+        { method, body, errorMessage: messages.failure }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to add UnitAdmin.");
-      }
-      if (data.unit) {
-        syncUnitStateFromResponse(data.unit as UnitRecord);
-      }
+      syncUnitStateFromResponse(data.unit);
+      setFormSuccess(messages.success);
+      router.refresh();
+      return true;
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : messages.failure);
+      return false;
+    } finally {
+      setIsUpdatingAdmins(false);
+    }
+  };
+
+  const handleAddEmbeddedAdmin = async () => {
+    const added = await saveUnitAdmins(
+      "POST",
+      {
+        email: newAdminEmail.trim(),
+        displayName: newAdminDisplayName.trim() || undefined,
+        yvUserId: newAdminYvUserId.trim() || null,
+      },
+      { success: "UnitAdmin assignment added.", failure: "Failed to add UnitAdmin." }
+    );
+    if (added) {
       setNewAdminEmail("");
       setNewAdminDisplayName("");
       setNewAdminYvUserId("");
-      setFormSuccess("UnitAdmin assignment added.");
-      router.refresh();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to add UnitAdmin.");
-    } finally {
-      setIsUpdatingAdmins(false);
     }
   };
 
@@ -641,72 +628,20 @@ export function UnitEditorForm({
     entry: EmbeddedUnitAdminRecord,
     patch: { email?: string; displayName?: string; status?: EmbeddedUnitAdminRecord["status"] }
   ) => {
-    if (!unit?.unitId || isUpdatingAdmins) return;
-    setIsUpdatingAdmins(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const res = await fetch(
-        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            targetYvUserId: entry.yvUserId,
-            targetEmail: entry.email,
-            ...patch,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to update UnitAdmin assignment.");
-      }
-      if (data.unit) {
-        syncUnitStateFromResponse(data.unit as UnitRecord);
-      }
-      setEditingAdminKey(null);
-      setFormSuccess("UnitAdmin assignment updated.");
-      router.refresh();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to update UnitAdmin.");
-    } finally {
-      setIsUpdatingAdmins(false);
-    }
+    const updated = await saveUnitAdmins(
+      "PATCH",
+      { targetYvUserId: entry.yvUserId, targetEmail: entry.email, ...patch },
+      { success: "UnitAdmin assignment updated.", failure: "Failed to update UnitAdmin assignment." }
+    );
+    if (updated) setEditingAdminKey(null);
   };
 
-  const handleRemoveEmbeddedAdmin = async (entry: EmbeddedUnitAdminRecord) => {
-    if (!unit?.unitId || isUpdatingAdmins) return;
-    setIsUpdatingAdmins(true);
-    setFormError("");
-    setFormSuccess("");
-    try {
-      const res = await fetch(
-        `/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}/unit-admins`,
-        {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            targetYvUserId: entry.yvUserId,
-            targetEmail: entry.email,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to remove UnitAdmin assignment.");
-      }
-      if (data.unit) {
-        syncUnitStateFromResponse(data.unit as UnitRecord);
-      }
-      setFormSuccess("UnitAdmin assignment removed.");
-      router.refresh();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to remove UnitAdmin.");
-    } finally {
-      setIsUpdatingAdmins(false);
-    }
-  };
+  const handleRemoveEmbeddedAdmin = (entry: EmbeddedUnitAdminRecord) =>
+    saveUnitAdmins(
+      "DELETE",
+      { targetYvUserId: entry.yvUserId, targetEmail: entry.email },
+      { success: "UnitAdmin assignment removed.", failure: "Failed to remove UnitAdmin assignment." }
+    );
 
   const isPreview = step === "preview";
   const pageTitle = mode === "create" ? "Add Unit" : "Edit Unit";

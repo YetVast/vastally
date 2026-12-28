@@ -1,6 +1,5 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONNECTION_CENTRE_SCHEMA_VERSION,
@@ -8,8 +7,7 @@ import {
   REPOSITORY_ACCESS_LABEL,
   type ConnectionDiagnosticsReport,
 } from "@yetvast/auth";
-import { resetAllStoresForTesting, setVmvControlPlaneStoreForTesting } from "@/lib/db";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
+import { resetAllStoresForTesting } from "@/lib/db";
 import { validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
 import YetVastAuthConnectionCentrePage from "@/app/yetvastauth/page";
@@ -19,10 +17,12 @@ import {
   POST as diagnosticsPost,
 } from "@/app/api/yetvastauth/diagnostics/route";
 import type { VastSessionUser } from "@/types/user";
+import { NextRequest, signRequestsAs } from "./helpers/app";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -278,6 +278,7 @@ describe("Yet Vast Auth Connection Centre Integration", () => {
     role: "SEEKER",
     displayName: "Ordinary Seeker",
     email: "seeker@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-19T09:00:00.000Z",
     sessionId: "sess_seeker_cc_01",
@@ -293,7 +294,6 @@ describe("Yet Vast Auth Connection Centre Integration", () => {
       YETVAST_AUTH_CLIENT_SECRET: TEST_CLIENT_SECRET,
       YETVAST_VMV_ADMIN_USER_ID: "different_admin_id",
     };
-    setVmvControlPlaneStoreForTesting(new InMemoryVmvControlPlaneStore());
     mockSessionHolder.user = null;
     mockPathHolder.pathname = "/yetvastauth";
   });

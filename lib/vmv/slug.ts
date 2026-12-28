@@ -20,7 +20,7 @@ export const RESERVED_UNIT_SLUGS = new Set([
   "profile",
   "addprofile",
   "editbiodata",
-  "vastalliance",
+  "settings",
   "onboarding",
   "units",
   "unit",
@@ -73,10 +73,10 @@ export function validateUnitSlug(
       error: "Unit slug may only contain lowercase letters, numbers, and hyphens.",
     };
   }
-  if (
-    RESERVED_UNIT_SLUGS.has(normalized) &&
-    !(options?.allowLegacyDefaultSlug && normalized === DEFAULT_LEGACY_UNIT_SLUG)
-  ) {
+  const isUnavailable =
+    RESERVED_UNIT_SLUGS.has(normalized) ||
+    (normalized === DEFAULT_LEGACY_UNIT_SLUG && !options?.allowLegacyDefaultSlug);
+  if (isUnavailable) {
     return {
       valid: false,
       slug: normalized,

@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import { AddProfileModal } from "./AddProfileModal";
 
 interface AddProfileModalTriggerProps {
-  href: string;
-  apiBasePath: string;
-  unitBasePath: string;
+  unitSlug: string;
   className?: string;
   style?: React.CSSProperties;
   isPrivateMode?: boolean;
@@ -15,9 +14,7 @@ interface AddProfileModalTriggerProps {
 }
 
 export function AddProfileModalTrigger({
-  href,
-  apiBasePath,
-  unitBasePath,
+  unitSlug,
   className,
   style,
   isPrivateMode = false,
@@ -28,7 +25,7 @@ export function AddProfileModalTrigger({
   return (
     <>
       <Link
-        href={href}
+        href={unitPaths(unitSlug).addProfile}
         className={className}
         style={style}
         onClick={(e) => {
@@ -44,9 +41,7 @@ export function AddProfileModalTrigger({
       <AddProfileModal
         open={open}
         onClose={() => setOpen(false)}
-        apiBasePath={apiBasePath}
-        unitBasePath={unitBasePath}
-        addProfileHref={href}
+        unitSlug={unitSlug}
         isPrivateMode={isPrivateMode}
       />
     </>

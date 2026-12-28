@@ -32,3 +32,9 @@ body::-webkit-scrollbar,
   padding: 0.1rem 1rem;
   box-sizing: border-box;
 }
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

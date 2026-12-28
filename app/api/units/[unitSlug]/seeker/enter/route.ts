@@ -1,137 +1,71 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { publicRoute } from "@/lib/api/route";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import { resolveTrustedAppOrigin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
+import { resolveAppOrigin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
 import {
   readSeekerContextCookie,
   setSeekerContextCookie,
   signSeekerContextToken,
 } from "@/lib/auth/seeker-context";
-import {
-  hasAdminPrecedenceForUnit,
-  vmvSeekerService,
-  VmvSeekerError,
-} from "@/services/vmv-seeker.service";
+import { errorCode, HttpError } from "@/lib/errors";
+import { unitPaths } from "@/lib/vmv/unit-paths";
+import { hasAdminPrecedenceForUnit, vmvSeekerService } from "@/services/vmv-seeker.service";
 
-export const dynamic = "force-dynamic";
+/** Only pages of the unit being entered are valid destinations. */
+function readDestination(next: string | null, unitHome: string): string {
+  const path = sanitizeRelativeReturnTo(next);
+  const isInsideUnit =
+    path === unitHome || path?.startsWith(`${unitHome}/`) || path?.startsWith(`${unitHome}?`);
+  return path && isInsideUnit ? path : unitHome;
+}
 
-function sanitizeUnitTargetPath(raw: string | null, unitSlug: string): string {
-  const unitBase = `/${encodeURIComponent(unitSlug)}`;
-  const cleaned = sanitizeRelativeReturnTo(raw);
-  if (!cleaned) return unitBase;
-  if (cleaned === unitBase || cleaned.startsWith(`${unitBase}/`) || cleaned.startsWith(`${unitBase}?`)) {
-    return cleaned;
+function readAppOrigin(requestOrigin: string): string {
+  try {
+    return resolveAppOrigin(requestOrigin);
+  } catch {
+    return requestOrigin;
   }
-  return unitBase;
 }
 
 /**
- * Browser entrypoint after Yet Vast Auth sign-in for a specific VMV unit.
- * - Preserves VMV_ADMIN and assigned UNIT_ADMIN role precedence (never auto-converts to Seeker).
- * - Blocks silent cross-unit switching if an active `vmv_seeker_context` cookie is bound to another unit.
- * - Executes Method 1 (self-registration), Method 2 (verified-email identity linking),
- *   or repeat-login retrieval atomically in `vmv_seekers`.
- * - Sets host-bound `vmv_seeker_context` cookie strictly for ACTIVE identity-linked registrations.
+ * Where the browser lands after signing in for one unit: finds or creates the registration, sets
+ * the unit cookie and continues to the page that was asked for. It never replaces the cookie of
+ * another unit; switching units is a separate, deliberate action.
  */
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-
-  let origin: string;
-  try {
-    origin = await resolveTrustedAppOrigin(request.nextUrl.origin);
-  } catch {
-    origin = request.nextUrl.origin;
-  }
-
-  let resolved;
-  try {
-    resolved = await resolveServerAuthContext({ unitSlug });
-  } catch (error) {
-    const err = error as Error & { code?: string };
-    const code = err.code || "FIRESTORE_UNAVAILABLE";
-    return NextResponse.redirect(
-      new URL(`/${encodeURIComponent(unitSlug)}?seeker_error=${encodeURIComponent(code)}`, origin)
-    );
-  }
-
-  if (resolved.unitNotFound || !resolved.unit) {
-    return NextResponse.json({ error: "Unit not found." }, { status: 404 });
-  }
-
-  const unit = resolved.unit;
-  const safeNext = sanitizeUnitTargetPath(request.nextUrl.searchParams.get("next"), unit.slug);
-
-  if (!resolved.context) {
-    const returnTo = `/api/units/${encodeURIComponent(unit.slug)}/seeker/enter${
-      safeNext !== `/${encodeURIComponent(unit.slug)}`
-        ? `?next=${encodeURIComponent(safeNext)}`
-        : ""
-    }`;
-    return NextResponse.redirect(
-      new URL(`/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`, origin)
-    );
-  }
-
-  if (unit.status !== "ACTIVE") {
-    return NextResponse.redirect(
-      new URL(`/${encodeURIComponent(unit.slug)}?seeker_error=UNIT_INACTIVE`, origin)
-    );
-  }
-
-  // Role precedence: never auto-convert VMV_ADMIN or assigned UNIT_ADMIN into Seekers.
-  if (hasAdminPrecedenceForUnit(resolved.context, unit)) {
-    return NextResponse.redirect(new URL(safeNext, origin));
-  }
-
-  // Strict UnitAdmin isolation: unassigned UnitAdmin cannot enter another unit as a Seeker.
-  if (
-    resolved.context.platformRole === "UNIT_ADMIN" &&
-    !resolved.context.assignedUnitIds.includes(unit.unitId)
-  ) {
-    return NextResponse.redirect(
-      new URL(`/${encodeURIComponent(unit.slug)}?seeker_error=CROSS_UNIT_ACCESS_DENIED`, origin)
-    );
-  }
-
-  // Strict multi-unit guard: never silently switch an active unit-bound Seeker context.
-  const existingCookie = await readSeekerContextCookie(resolved.context.user);
-  if (
-    existingCookie.present &&
-    existingCookie.payload &&
-    existingCookie.payload.unitId !== unit.unitId
-  ) {
-    return NextResponse.redirect(
-      new URL(
-        `/${encodeURIComponent(unit.slug)}?unit_error=active_unit_bound&activeUnit=${encodeURIComponent(
-          existingCookie.payload.unitSlug
-        )}`,
-        origin
-      )
-    );
-  }
+export const GET = publicRoute<{ unitSlug: string }>(async ({ request, params }) => {
+  const { origin: requestOrigin, searchParams } = request.nextUrl;
+  const origin = readAppOrigin(requestOrigin);
+  const redirect = (path: string) => NextResponse.redirect(new URL(path, origin));
+  const home = unitPaths(params.unitSlug).home;
+  const refuse = (code: string) => redirect(`${home}?seeker_error=${encodeURIComponent(code)}`);
 
   try {
-    const result = await vmvSeekerService.resolveOrRegisterSeekerForUnit(
-      resolved.context,
-      unit
-    );
-    const { token, maxAgeSeconds } = signSeekerContextToken({
-      seeker: result.seeker,
-      sessionUser: resolved.context.user,
-    });
+    const { context, unit } = await resolveServerAuthContext({ unitSlug: params.unitSlug });
+    if (!unit) throw new HttpError(404, "Unit not found.");
 
-    const response = NextResponse.redirect(new URL(safeNext, origin));
-    setSeekerContextCookie(response, token, maxAgeSeconds);
+    const destination = readDestination(searchParams.get("next"), home);
+    if (!context) {
+      const returnTo = unitPaths(unit.slug).enter(destination === home ? undefined : destination);
+      return redirect(`/api/auth/signin?returnTo=${encodeURIComponent(returnTo)}`);
+    }
+    if (unit.status !== "ACTIVE") return refuse("UNIT_INACTIVE");
+    if (hasAdminPrecedenceForUnit(context, unit)) return redirect(destination);
+    if (context.platformRole === "UNIT_ADMIN") return refuse("CROSS_UNIT_ACCESS_DENIED");
+
+    const { payload } = await readSeekerContextCookie(context.user);
+    if (payload && payload.unitId !== unit.unitId) {
+      const activeUnit = encodeURIComponent(payload.unitSlug);
+      return redirect(`${home}?unit_error=active_unit_bound&activeUnit=${activeUnit}`);
+    }
+
+    const { seeker } = await vmvSeekerService.resolveOrRegisterSeekerForUnit(context, unit);
+    const cookie = signSeekerContextToken({ seeker, sessionUser: context.user });
+    const response = redirect(destination);
+    setSeekerContextCookie(response, cookie.token, cookie.maxAgeSeconds);
     return response;
   } catch (error) {
-    const code =
-      error instanceof VmvSeekerError
-        ? error.code
-        : (error as { code?: string }).code || "SEEKER_REGISTRATION_FAILED";
-    return NextResponse.redirect(
-      new URL(`/${encodeURIComponent(unit.slug)}?seeker_error=${encodeURIComponent(code)}`, origin)
-    );
+    if (error instanceof HttpError && error.status === 404) throw error;
+    if (!(error instanceof HttpError)) console.error("Entering a unit failed:", error);
+    return refuse(errorCode(error, "SEEKER_REGISTRATION_FAILED"));
   }
-}
+});

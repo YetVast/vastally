@@ -22,6 +22,8 @@ import {
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
+import { apiJson } from "@/lib/client/api";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
   SeekerProfileType,
@@ -34,13 +36,15 @@ import styles from "./EditSeekerBiodata.module.css";
 interface EditSeekerBiodataClientProps {
   initialSeeker: SeekerRecord;
   currentUser: VastSessionUser;
-  unitSlug?: string;
-  apiBasePath?: string;
-  dashboardHref?: string;
-  myProfileHref?: string;
-  savedProfilesHref?: string;
-  bulkImportHref?: string;
+  unitSlug: string;
   returnSource?: string | null;
+}
+
+interface ServerFileSummary {
+  files?: SeekerUploadedFileDto[];
+  uploaded?: SeekerUploadedFileDto[];
+  uploadCount?: number;
+  totalBytes?: number;
 }
 
 function seedFilesFromSeeker(
@@ -69,44 +73,27 @@ export function EditSeekerBiodataClient({
   initialSeeker,
   currentUser,
   unitSlug,
-  apiBasePath,
-  dashboardHref,
-  myProfileHref,
-  savedProfilesHref,
-  bulkImportHref,
   returnSource = null,
 }: EditSeekerBiodataClientProps) {
   const router = useRouter();
   const { runWithLoading } = useLoadingOverlay();
   const isAdmin = isUnitAdminRole(currentUser.role);
-  const resolvedApiBase =
-    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
-  const resolvedDashboardHref = dashboardHref ?? "/unitadmin";
-  const resolvedMyProfileHref =
-    myProfileHref ?? (unitSlug ? `/${encodeURIComponent(unitSlug)}/profile` : "/profile");
-  const resolvedSavedProfilesHref =
-    savedProfilesHref ??
-    (unitSlug ? `/${encodeURIComponent(unitSlug)}/matches?tab=saved` : "/matches?tab=saved");
-  const resolvedBulkImportHref =
-    bulkImportHref ??
-    (unitSlug
-      ? `/${encodeURIComponent(unitSlug)}/addprofile?method=bulk`
-      : "/addprofile?method=bulk");
+  const paths = unitPaths(unitSlug);
+  const bulkImportHref = `${paths.addProfile}?method=bulk`;
   const openedFromBulkImport = returnSource === "bulk-import";
 
   const [seeker, setSeeker] = useState<SeekerRecord>(initialSeeker);
   const isPrivateProfile = isPrivateSeekerProfile(seeker);
   const isDraftProfile = isDraftSeekerProfile(seeker);
-  const hasTemporaryId = Boolean(seeker.importMetadata?.hasTemporaryId);
   const missingFields = seeker.importMetadata?.missingFields || [];
   const importWarnings = seeker.importMetadata?.warnings || [];
   const postSaveRedirectHref = isPrivateProfile
-    ? resolvedSavedProfilesHref
+    ? `${paths.matches}?tab=saved`
     : openedFromBulkImport
-      ? resolvedBulkImportHref
+      ? bulkImportHref
       : isAdmin
-        ? resolvedDashboardHref
-        : resolvedMyProfileHref;
+        ? paths.home
+        : paths.myProfile;
   const [selectedProfileType, setSelectedProfileType] = useState<SeekerProfileType | null>(
     initialSeeker.profileTypeUnknown ? null : initialSeeker.profileType
   );
@@ -115,28 +102,23 @@ export function EditSeekerBiodataClient({
   const [successModalMessage, setSuccessModalMessage] = useState<string | null>(null);
 
   // Persisted GitHub storage file metadata (never temporary client state)
-  const initialSeeded = seedFilesFromSeeker(initialSeeker, resolvedApiBase);
+  const initialSeeded = seedFilesFromSeeker(initialSeeker, paths.api);
   const [uploadedFiles, setUploadedFiles] =
     useState<SeekerUploadedFileDto[]>(initialSeeded);
   const [uploadCount, setUploadCount] = useState<number>(initialSeeded.length);
   const [totalBytes, setTotalBytes] = useState<number>(() =>
     initialSeeded.reduce((sum, f) => sum + f.fileSize, 0)
   );
-  const [filesWarning, setFilesWarning] = useState<string | undefined>(undefined);
   const [isUploadingFiles, setIsUploadingFiles] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState("");
   const [uploadError, setUploadError] = useState("");
 
   const terminology = getProfileTerminology(selectedProfileType);
-  const filesEndpoint = `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}/files`;
+  const candidateEndpoint = `${paths.api}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`;
+  const filesEndpoint = `${candidateEndpoint}/files`;
 
   const applyServerFileSummary = useCallback(
-    (data: {
-      files?: SeekerUploadedFileDto[];
-      uploadCount?: number;
-      totalBytes?: number;
-      warning?: string;
-    }) => {
+    (data: ServerFileSummary) => {
       if (Array.isArray(data.files)) {
         setUploadedFiles(data.files);
       }
@@ -146,7 +128,6 @@ export function EditSeekerBiodataClient({
       if (typeof data.totalBytes === "number") {
         setTotalBytes(data.totalBytes);
       }
-      setFilesWarning(data.warning);
     },
     []
   );
@@ -156,9 +137,7 @@ export function EditSeekerBiodataClient({
     let active = true;
     async function loadPersistedFiles() {
       try {
-        const res = await fetch(filesEndpoint, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await apiJson<ServerFileSummary>(filesEndpoint);
         if (active) {
           applyServerFileSummary(data);
         }
@@ -213,35 +192,24 @@ export function EditSeekerBiodataClient({
       await runWithLoading(
         "Saving profile bio-data...",
         async () => {
-          const res = await fetch(
-            `${resolvedApiBase}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`,
-            {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                biodata: reviewedBiodata,
-                profileType: nextProfileType,
-                ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
-                ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
-              }),
-            }
-          );
-
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data?.seeker) {
-            throw new Error(data?.error || `Failed to save ${terminology.biodataLabel}.`);
-          }
+          const data = await apiJson<{ seeker: SeekerRecord }>(candidateEndpoint, {
+            method: "PUT",
+            body: {
+              biodata: reviewedBiodata,
+              profileType: nextProfileType,
+              ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
+              ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
+            },
+            errorMessage: `Failed to save ${terminology.biodataLabel}.`,
+          });
 
           const wasDraftBeforeSave = isDraftSeekerProfile(seeker);
           setSeeker(data.seeker);
-          if (
-            !data.seeker?.profileTypeUnknown &&
-            (data.seeker?.profileType === "BRIDE" ||
-              data.seeker?.profileType === "GROOM")
-          ) {
+          if (!data.seeker.profileTypeUnknown) {
             setSelectedProfileType(data.seeker.profileType);
           }
           // Show success modal STRICTLY after backend confirms persistence
+          const { biodataTitle } = getProfileTerminology(data.seeker.profileType);
           const finalLabel = formatProfileStatusLabel(data.seeker.status);
           const destinationLabel = isPrivateProfile
             ? "Saved Profiles"
@@ -252,10 +220,10 @@ export function EditSeekerBiodataClient({
                 : "My Profile";
           setSuccessModalMessage(
             isPrivateProfile
-              ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
+              ? `${biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
               : wasDraftBeforeSave
-                ? `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} reviewed and saved. Status transitioned from Draft to ${finalLabel} (existing profile ID ${data.seeker.seekerUniqueId} updated). Closing this message will take you to ${destinationLabel}.`
-                : `${getProfileTerminology(data.seeker?.profileType ?? nextProfileType).biodataTitle} saved successfully. Closing this message will take you to ${destinationLabel}.`
+                ? `${biodataTitle} reviewed and saved. Status transitioned from Draft to ${finalLabel} (existing profile ID ${data.seeker.seekerUniqueId} updated). Closing this message will take you to ${destinationLabel}.`
+                : `${biodataTitle} saved successfully. Closing this message will take you to ${destinationLabel}.`
           );
         },
         {
@@ -322,20 +290,13 @@ export function EditSeekerBiodataClient({
             formData.append("files[]", file);
           }
 
-          const res = await fetch(filesEndpoint, {
-            method: "POST",
+          const data = await apiJson<ServerFileSummary>(filesEndpoint, {
             body: formData,
+            errorMessage: `Failed to upload ${terminology.photosLabel} / ${terminology.biodataLabel}.`,
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(
-              data?.error ||
-                `Failed to upload ${terminology.photosLabel} / ${terminology.biodataLabel}.`
-            );
-          }
 
           applyServerFileSummary(data);
-          const addedCount = Array.isArray(data.uploaded) ? data.uploaded.length : picked.length;
+          const addedCount = data.uploaded?.length ?? picked.length;
           setUploadSuccess(
             `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
           );
@@ -361,13 +322,10 @@ export function EditSeekerBiodataClient({
     await runWithLoading(
       "Deleting document...",
       async () => {
-        const res = await fetch(`${filesEndpoint}/${encodeURIComponent(fileId)}`, {
-          method: "DELETE",
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data?.error || "Failed to delete file from central storage.");
-        }
+        const data = await apiJson<ServerFileSummary>(
+          `${filesEndpoint}/${encodeURIComponent(fileId)}`,
+          { method: "DELETE", errorMessage: "Failed to delete file from central storage." }
+        );
         applyServerFileSummary(data);
         setUploadSuccess(
           `File deleted. Upload capacity updated (${data.uploadCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
@@ -389,7 +347,6 @@ export function EditSeekerBiodataClient({
       isUploading={isUploadingFiles}
       uploadSuccess={uploadSuccess}
       uploadError={uploadError}
-      warning={filesWarning}
       onFilesSelected={handleFilesSelected}
       onDeleteFile={handleDeleteFile}
     />
@@ -428,13 +385,13 @@ export function EditSeekerBiodataClient({
 
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           {openedFromBulkImport && (
-            <Link href={resolvedBulkImportHref} className={styles.backLink}>
+            <Link href={bulkImportHref} className={styles.backLink}>
               <ArrowLeft size={15} />
               Back to Bulk Import
             </Link>
           )}
           {isAdmin && (
-            <Link href={resolvedDashboardHref} className={styles.backLink}>
+            <Link href={paths.home} className={styles.backLink}>
               <ArrowLeft size={15} />
               Back to UnitAdmin Dashboard
             </Link>
@@ -442,7 +399,7 @@ export function EditSeekerBiodataClient({
         </div>
       </div>
 
-      {(isDraftProfile || hasTemporaryId) && (
+      {isDraftProfile && (
         <div
           role="status"
           className={`${styles.statusBanner} ${styles.statusWarning}`}
@@ -450,23 +407,14 @@ export function EditSeekerBiodataClient({
         >
           <AlertCircle size={18} className={styles.statusIcon} />
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", fontWeight: 500 }}>
-            <strong>
-              {isDraftProfile
-                ? "Draft Profile — Review Required Before Submission"
-                : "Temporary Profile ID Assigned"}
-            </strong>
+            <strong>Draft Profile — Review Required Before Submission</strong>
             <span>
-              {hasTemporaryId
-                ? `Temporary ID (${seeker.seekerUniqueId}) was assigned because key identity details were missing during extraction. The ID is not used as the candidate name and remains immutable. `
-                : ""}
               {missingFields.length > 0
                 ? `Missing or unconfirmed fields: ${missingFields.join(", ")}. `
                 : ""}
-              {isDraftProfile
-                ? isPrivateProfile
-                  ? "Saving updates this existing record privately."
-                  : "Saving updates this existing record (no duplicate created) and moves status from Draft to Not Verified."
-                : "Please verify all fields before saving."}
+              {isPrivateProfile
+                ? "Saving updates this existing record privately."
+                : "Saving updates this existing record (no duplicate created) and moves status from Draft to Not Verified."}
             </span>
             {importWarnings.length > 0 && (
               <span style={{ fontSize: "0.82rem" }}>{importWarnings.join(" ")}</span>

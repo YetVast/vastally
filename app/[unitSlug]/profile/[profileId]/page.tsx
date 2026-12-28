@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import {
   buildSharedProfilePageMetadata,
   renderSharedProfilePage,
-} from "@/lib/vmv/unit-pages";
+} from "@/lib/vmv/shared-profile-page";
 
 export const dynamic = "force-dynamic";
 

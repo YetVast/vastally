@@ -4,11 +4,9 @@ export interface StoredDocument {
   fileName: string;
 }
 
+/** Private files that are never reachable by a public address. */
 export interface IDocumentStorage {
-  /**
-   * Saves an uploaded document to private storage.
-   * Returns a unique private storage path / key.
-   */
+  /** Returns the path under which the document can be read again. */
   saveDocument(
     buffer: Buffer,
     fileName: string,
@@ -16,9 +14,9 @@ export interface IDocumentStorage {
     userId: string
   ): Promise<string>;
 
-  /**
-   * Retrieves a private document by its storage path.
-   * Returns null if not found.
-   */
+  /** `null` when there is no such document; any other problem is an error. */
   getDocument(storagePath: string): Promise<StoredDocument | null>;
+
+  /** Does nothing when the document is already gone. */
+  deleteDocument(storagePath: string): Promise<void>;
 }

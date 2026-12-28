@@ -1,10 +1,21 @@
-import { NextRequest } from "next/server";
-import { handleFeedGet } from "@/lib/api/unit-handlers";
+import { requirePublicUnit } from "@/lib/api/access";
+import { json } from "@/lib/api/responses";
+import { publicRoute } from "@/lib/api/route";
+import { getUnitDataPlane } from "@/lib/db";
+import { HttpError } from "@/lib/errors";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleFeedGet(request, unitSlug);
-}
+export const GET = publicRoute<{ unitSlug: string }>(async ({ request, params }) => {
+  const unit = await requirePublicUnit(params.unitSlug);
+  if (unit.features.publicFeedEnabled === false) {
+    throw new HttpError(403, "Public feed is currently disabled for this unit.");
+  }
+
+  const query = request.nextUrl.searchParams;
+  return json(
+    await getUnitDataPlane(unit).profiles.listPublicProfiles({
+      search: query.get("search") || undefined,
+      page: Number.parseInt(query.get("page") ?? "", 10) || 1,
+      limit: Number.parseInt(query.get("limit") ?? "", 10) || 12,
+    })
+  );
+});

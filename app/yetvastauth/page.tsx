@@ -1,9 +1,9 @@
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAuthError, type ConnectionDiagnosticsReport } from "@yetvast/auth";
 import { ConnectionCentreView } from "@yetvast/auth-ui";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { createVmvAuthClient } from "@/lib/auth/oauth";
+import { getRequestOrigin } from "@/lib/auth/request-origin";
 import "@/components/yetvastauth/connection-centre.css";
 
 export const dynamic = "force-dynamic";
@@ -14,27 +14,11 @@ export default async function YetVastAuthConnectionCentrePage() {
     redirect("/api/auth/signin?returnTo=/yetvastauth");
   }
 
-  let requestOrigin: string | undefined;
-  try {
-    const hdrs = await headers();
-    const host =
-      hdrs.get("x-forwarded-host")?.split(",")[0]?.trim() ||
-      hdrs.get("host")?.trim();
-    const proto = hdrs.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-    if (host) {
-      requestOrigin = `${proto}://${host}`;
-    }
-  } catch {
-    requestOrigin = undefined;
-  }
-
   let initialReport: ConnectionDiagnosticsReport | null = null;
   let initialError: string | null = null;
 
   try {
-    const { authClient } = createVmvAuthClient({
-      ...(requestOrigin ? { requestOrigin } : {}),
-    });
+    const { authClient } = createVmvAuthClient({ requestOrigin: await getRequestOrigin() });
     initialReport = await authClient.runConnectionDiagnostics({
       yvUserId: resolved.context.userId,
       scope: "end_user",
@@ -55,9 +39,7 @@ export default async function YetVastAuthConnectionCentrePage() {
         initialReport={initialReport}
         initialError={initialError}
         recheckUrl="/api/yetvastauth/diagnostics"
-        applicationName={
-          initialReport?.application.application.name ?? "VastAlliance"
-        }
+        applicationName={initialReport?.application.application.name ?? "VastMatchesVerse"}
       />
     </section>
   );

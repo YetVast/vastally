@@ -1,6 +1,5 @@
 import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
 import {
-  generateSeekerBaseId,
   resolveProfileTypeMetadata,
 } from "@/lib/seeker/profile";
 import type {
@@ -890,18 +889,6 @@ export const VMV1TEST_SYNTHETIC_PROFILES: readonly SyntheticProfileFixture[] = [
     },
   },
 ];
-
-/**
- * Computes the deterministic expected `seekerUniqueId` base matching `lib/seeker/profile.ts`.
- */
-export function getExpectedBaseSeekerId(fixture: SyntheticProfileFixture): string {
-  return generateSeekerBaseId(
-    fixture.firstName,
-    fixture.surname,
-    fixture.dateOfBirth,
-    fixture.timeOfBirth
-  );
-}
 
 /**
  * Builds a complete `StructuredBiodata` payload compatible with `seekerService.updateSeekerBiodata`

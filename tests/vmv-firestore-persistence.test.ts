@@ -1,32 +1,17 @@
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   formatUnitIdTimestampUtc,
   generateUnitId,
-  isValidGeneratedUnitId,
   normalizeUnitNameForId,
-  UNIT_ID_MONTHS,
 } from "@/lib/vmv/unit-id";
+import { resetAllStoresForTesting, setVmvControlPlaneStoreForTesting } from "@/lib/db";
+import { FirestoreDocumentDatabase } from "@/lib/db/document-db";
 import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { FirestoreVmvControlPlaneStore, VMV_UNITS_COLLECTION } from "@/lib/db/firestore-vmv-store";
-import { hasVmvFirebaseConfig, VMV_FIREBASE_APP_NAME } from "@/lib/db/firebase-registry";
+  getVmvFirestore,
+  hasVmvFirebaseConfig,
+  VMV_FIREBASE_APP_NAME,
+} from "@/lib/db/firebase-registry";
+import { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { evaluateSessionValidity } from "@/lib/auth/revocation";
@@ -35,8 +20,12 @@ import { vmvPlatformService } from "@/services/vmv-platform.service";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { NextRequest, signRequestsAs } from "./helpers/app";
+import { createFakeFirestore } from "./helpers/fake-firestore";
 
+const VMV_UNITS_COLLECTION = "vmv_units";
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+signRequestsAs(mockSessionHolder);
 const getVmvFirestoreSpy = vi.fn();
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
@@ -55,174 +44,6 @@ vi.mock("@/lib/db/firebase-registry", async (importOriginal) => {
   };
 });
 
-interface FakeDocSnapshot {
-  id: string;
-  exists: boolean;
-  data: () => Record<string, unknown> | undefined;
-}
-
-/**
- * Minimal realistic fake Firestore Admin SDK supporting:
- * - collection(name) tracking (proves ONLY `vmv_units` is ever accessed)
- * - atomic create() rejecting existing docs
- * - set() overwriting the targeted doc
- * - where(field, "==" | "array-contains", value) & limit(n)
- * - serialized runTransaction(fn)
- */
-function createFakeFirestore() {
-  const collections = new Map<string, Map<string, Record<string, unknown>>>();
-  const accessedCollections: string[] = [];
-  let createCalls = 0;
-  let txChain: Promise<void> = Promise.resolve();
-
-  function getOrCreateCol(name: string) {
-    accessedCollections.push(name);
-    let col = collections.get(name);
-    if (!col) {
-      col = new Map();
-      collections.set(name, col);
-    }
-    return col;
-  }
-
-  function makeQuery(
-    colName: string,
-    filters: Array<{ field: string; op: string; value: unknown }> = [],
-    limitCount?: number
-  ) {
-    const queryObj = {
-      __kind: "query" as const,
-      colName,
-      filters,
-      limitCount,
-      where(field: string, op: string, value: unknown) {
-        return makeQuery(colName, [...filters, { field, op, value }], limitCount);
-      },
-      limit(n: number) {
-        return makeQuery(colName, filters, n);
-      },
-      async get() {
-        const col = getOrCreateCol(colName);
-        let docs = Array.from(col.entries())
-          .filter(([, data]) =>
-            filters.every((f) => {
-              const actual = data[f.field];
-              if (f.op === "==") return actual === f.value;
-              if (f.op === "array-contains") {
-                return Array.isArray(actual) && actual.includes(f.value);
-              }
-              return false;
-            })
-          )
-          .map(([id, data]) => ({
-            id,
-            exists: true,
-            data: () => JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
-          }));
-        if (limitCount !== undefined) {
-          docs = docs.slice(0, limitCount);
-        }
-        return {
-          empty: docs.length === 0,
-          docs,
-        };
-      },
-    };
-    return queryObj;
-  }
-
-  function makeDocRef(colName: string, docId: string) {
-    return {
-      __kind: "doc" as const,
-      colName,
-      id: docId,
-      async get(): Promise<FakeDocSnapshot> {
-        const col = getOrCreateCol(colName);
-        const found = col.get(docId);
-        return {
-          id: docId,
-          exists: Boolean(found),
-          data: () => (found ? (JSON.parse(JSON.stringify(found)) as Record<string, unknown>) : undefined),
-        };
-      },
-    };
-  }
-
-  const fakeDb = {
-    collection(name: string) {
-      const col = getOrCreateCol(name);
-      return {
-        doc: (id: string) => makeDocRef(name, id),
-        where: (field: string, op: string, value: unknown) =>
-          makeQuery(name, [{ field, op, value }]),
-        async get() {
-          const docs = Array.from(col.entries()).map(([id, data]) => ({
-            id,
-            exists: true,
-            data: () => JSON.parse(JSON.stringify(data)) as Record<string, unknown>,
-          }));
-          return { empty: docs.length === 0, docs };
-        },
-      };
-    },
-    async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
-      let result!: T;
-      const run = async () => {
-        const stagedWrites: Array<() => void> = [];
-        const tx = {
-          async get(target: ReturnType<typeof makeDocRef> | ReturnType<typeof makeQuery>) {
-            return target.get();
-          },
-          create(ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) {
-            createCalls += 1;
-            const col = getOrCreateCol(ref.colName);
-            if (col.has(ref.id)) {
-              const err = new Error(`Document ${ref.colName}/${ref.id} already exists.`) as Error & {
-                code?: string;
-              };
-              err.code = "ALREADY_EXISTS";
-              throw err;
-            }
-            const cloned = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
-            stagedWrites.push(() => {
-              if (col.has(ref.id)) {
-                throw new Error("ALREADY_EXISTS");
-              }
-              col.set(ref.id, cloned);
-            });
-          },
-          set(ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) {
-            const col = getOrCreateCol(ref.colName);
-            const cloned = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
-            stagedWrites.push(() => {
-              col.set(ref.id, cloned);
-            });
-          },
-        };
-        result = await fn(tx);
-        for (const apply of stagedWrites) {
-          apply();
-        }
-      };
-
-      const next = txChain.then(run, run);
-      txChain = next.then(
-        () => undefined,
-        () => undefined
-      );
-      await next;
-      return result;
-    },
-  };
-
-  return {
-    fakeDb,
-    collections,
-    accessedCollections,
-    getCreateCalls: () => createCalls,
-  };
-}
-
 function makeBaseUnitRecord(overrides: Partial<UnitRecord> = {}): UnitRecord {
   const nowDate = new Date("2026-12-22T14:35:08.000Z");
   const iso = nowDate.toISOString();
@@ -238,13 +59,9 @@ function makeBaseUnitRecord(overrides: Partial<UnitRecord> = {}): UnitRecord {
     theme: {},
     features: {
       publicFeedEnabled: true,
-      seekerOnboardingEnabled: true,
       addProfileEnabled: true,
-      documentSubmissionsEnabled: true,
-      githubStorageEnabled: true,
     },
     dataStoreConfig: {
-      mode: "unit_scoped_firestore",
       provisioningStatus: "PROVISIONING_PENDING",
     },
     provisioningState: {
@@ -255,7 +72,6 @@ function makeBaseUnitRecord(overrides: Partial<UnitRecord> = {}): UnitRecord {
     createdAt: iso,
     updatedAt: iso,
     createdByYvUserId: "yv_admin_cfg_1",
-    createdByUserId: "yv_admin_cfg_1",
     ...overrides,
   };
 }
@@ -272,13 +88,14 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
     role: "VMV_ADMIN",
     displayName: "Test VMV Admin",
     email: "vmvadmin@example.test",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-22T14:00:00.000Z",
     sessionId: "sess_vmv_a",
   };
 
   let fake: ReturnType<typeof createFakeFirestore>;
-  let store: FirestoreVmvControlPlaneStore;
+  let store: VmvControlPlaneStore;
 
   beforeEach(() => {
     resetAllStoresForTesting();
@@ -304,20 +121,13 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
     delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
     fake = createFakeFirestore();
-    getVmvFirestoreSpy.mockImplementation(() => fake.fakeDb);
+    getVmvFirestoreSpy.mockImplementation(() => fake.db);
 
-    // Constructing FirestoreVmvControlPlaneStore MUST be lazy (zero Firebase init!)
-    store = new FirestoreVmvControlPlaneStore();
+    // Opening the store must not connect to Firebase yet.
+    store = new VmvControlPlaneStore(new FirestoreDocumentDatabase(getVmvFirestore));
     expect(getVmvFirestoreSpy).not.toHaveBeenCalled();
 
     setVmvControlPlaneStoreForTesting(store);
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
 
     const mock = createMockYetVastCentralStorage({
       primaryOrigin: APP_ORIGIN,
@@ -351,7 +161,6 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       const sample = new Date("2026-12-22T14:35:08.000Z");
       expect(formatUnitIdTimestampUtc(sample)).toBe("2026Dec22143508");
       expect(generateUnitId("Hyderabad", sample)).toBe("hyderabad_unit2026Dec22143508");
-      expect(isValidGeneratedUnitId("hyderabad_unit2026Dec22143508")).toBe(true);
 
       // Midnight & single-digit leading zeroes (24-hour format)
       expect(generateUnitId("North Chennai", new Date("2026-01-05T00:04:09.000Z"))).toBe(
@@ -367,16 +176,12 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       );
 
       // Every single month abbreviation Jan..Dec matches specification
-      UNIT_ID_MONTHS.forEach((expectedMonth, idx) => {
+      const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+      months.forEach((expectedMonth, idx) => {
         const dt = new Date(Date.UTC(2026, idx, 1, 2, 3, 4));
         const id = generateUnitId("Sample", dt);
         expect(id).toBe(`sample_unit2026${expectedMonth}01020304`);
-        expect(isValidGeneratedUnitId(id)).toBe(true);
       });
-
-      // Rejects random suffixes / malformed IDs
-      expect(isValidGeneratedUnitId("hyderabad_unit2026Dec22143508_abc123")).toBe(false);
-      expect(isValidGeneratedUnitId("hyderabad_unit2026dec22143508")).toBe(false);
     });
 
     it("uses one UTC timestamp for unitId & createdAt, ignores client unitId, preserves ID on updates, and returns 409 on same-second collision", async () => {
@@ -484,12 +289,13 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
         role: "UNIT_ADMIN", // Tampered/stale role claim in cookie MUST NOT elevate
         displayName: "Regular User",
         email: "regular@example.test",
+        emailVerified: true,
         provider: "google",
         authenticatedAt: "2026-12-22T14:00:00.000Z",
         sessionId: "sess_reg_outage",
       };
 
-      const roleRes = await resolvePlatformRoleAndUnits(nonAdminUser.yvUserId, nonAdminUser.email);
+      const roleRes = await resolvePlatformRoleAndUnits(nonAdminUser);
       expect(roleRes.roleLookupUnavailable).toBe(true);
       expect(roleRes.platformRole).toBe("SEEKER");
       expect(roleRes.assignedUnitIds).toEqual([]);
@@ -510,21 +316,18 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       expect((await evaluateSessionValidity(parsedB!)).isValid).toBe(true);
     });
 
-    it("handles /api/auth/me cleanly during unit lookup outage without dropping the authenticated session", async () => {
+    it("answers 503 during an outage, without details and without ending the session", async () => {
       getVmvFirestoreSpy.mockImplementation(() => {
-        const err = new Error("Firestore unreachable") as Error & { code?: string };
-        err.code = "UNAVAILABLE";
-        throw err;
+        throw Object.assign(new Error("Firestore unreachable at secret-host"), { code: 14 });
       });
       mockSessionHolder.user = vmvAdmin;
+      expect((await resolveServerAuthContext()).context?.platformRole).toBe("VMV_ADMIN");
 
-      const { GET: meGet } = await import("@/app/api/auth/me/route");
-      const res = await meGet(new NextRequest(`${APP_ORIGIN}/api/auth/me?unitSlug=hyderabad`));
-      expect(res.status).toBe(200);
-      const data = await res.json();
-      expect(data.authenticated).toBe(true);
-      expect(data.user.yvUserId).toBe(ADMIN_ID);
-      expect(data.persistenceUnavailable).toBe(true);
+      const { GET: unitsGet } = await import("@/app/api/vmv-admin/units/route");
+      const res = await unitsGet(new NextRequest(`${APP_ORIGIN}/api/vmv-admin/units`));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(await res.text()).not.toContain("secret-host");
     });
   });
 
@@ -538,9 +341,8 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
         unitAdminEmails: ["nc@example.test"],
       });
 
-      expect(fake.getCreateCalls()).toBe(1);
       expect(Array.from(fake.collections.keys())).toEqual([VMV_UNITS_COLLECTION]);
-      expect(new Set(fake.accessedCollections)).toEqual(new Set([VMV_UNITS_COLLECTION]));
+      expect(fake.accessed).toEqual(new Set([VMV_UNITS_COLLECTION]));
 
       const unitDocs = fake.collections.get(VMV_UNITS_COLLECTION)!;
       expect(unitDocs.size).toBe(1);
@@ -569,6 +371,13 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       });
       await store.createUnitAtomic(unitA);
       await store.createUnitAtomic(unitB);
+
+      const sharedAdmin = {
+        yvUserId: "yv_uadmin_shared",
+        email: "shared@example.test",
+        emailVerified: true,
+        displayName: "Shared Coordinator",
+      };
 
       // Add multiple UnitAdmins concurrently on unitA without losing either write
       const [add1, add2] = await Promise.all([
@@ -614,7 +423,7 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
         displayName: "Shared Coordinator",
       });
 
-      const bothUnits = await resolvePlatformRoleAndUnits("yv_uadmin_shared", "shared@example.test");
+      const bothUnits = await resolvePlatformRoleAndUnits(sharedAdmin);
       expect(bothUnits.platformRole).toBe("UNIT_ADMIN");
       expect(bothUnits.assignedUnitIds.sort()).toEqual([unitA.unitId, unitB.unitId].sort());
 
@@ -623,7 +432,7 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
         targetYvUserId: "yv_uadmin_shared",
         status: "SUSPENDED",
       });
-      const afterSuspend = await resolvePlatformRoleAndUnits("yv_uadmin_shared", "shared@example.test");
+      const afterSuspend = await resolvePlatformRoleAndUnits(sharedAdmin);
       expect(afterSuspend.platformRole).toBe("UNIT_ADMIN");
       expect(afterSuspend.assignedUnitIds).toEqual([unitB.unitId]);
 
@@ -631,9 +440,9 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       await vmvPlatformService.removeUnitAdmin(vmvAdmin, unitA.unitId, {
         targetYvUserId: "yv_uadmin_shared",
       });
-      const afterRemove = await resolvePlatformRoleAndUnits("yv_uadmin_shared", "shared@example.test");
+      const afterRemove = await resolvePlatformRoleAndUnits(sharedAdmin);
       expect(afterRemove.assignedUnitIds).toEqual([unitB.unitId]);
-      expect(new Set(fake.accessedCollections)).toEqual(new Set([VMV_UNITS_COLLECTION]));
+      expect(fake.accessed).toEqual(new Set([VMV_UNITS_COLLECTION]));
     });
 
     it("keeps unit lifecycle `status` transitions strictly independent from `provisioningState`", async () => {
@@ -711,6 +520,7 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
         role: "UNIT_ADMIN",
         displayName: "Unit Admin",
         email: "uadmin@example.test",
+        emailVerified: true,
         provider: "google",
         authenticatedAt: "2026-12-22T14:36:00.000Z",
         sessionId: "sess_uadmin_1",
@@ -718,8 +528,8 @@ describe("VMV Firestore Persistence — Strict Auth Isolation, Unit IDs & Single
       for (const forbiddenPatch of [
         { status: "SUSPENDED" },
         { provisioningState: { stage: "COMPLETED", attempts: 1, updatedAt: new Date().toISOString() } },
-        { storageConfig: { mode: "unit_scoped_firestore", provisioningStatus: "READY" } },
-        { dataStoreConfig: { mode: "unit_scoped_firestore", provisioningStatus: "READY" } },
+        { storageConfig: { provisioningStatus: "READY" } },
+        { dataStoreConfig: { provisioningStatus: "READY" } },
         { unitAdmins: [] },
         { createdAt: "2020-01-01T00:00:00.000Z" },
       ]) {

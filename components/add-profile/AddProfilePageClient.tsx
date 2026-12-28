@@ -11,10 +11,7 @@ interface AddProfilePageClientProps {
   initialGroomImageUrl?: string | null;
   initialAdminContactPhone?: string | null;
   referenceYear?: number;
-  unitSlug?: string;
-  apiBasePath: string;
-  unitBasePath: string;
-  addProfileHref: string;
+  unitSlug: string;
   isPrivateMode?: boolean;
   initialMethod?: string | null;
 }
@@ -35,9 +32,6 @@ export function AddProfilePageClient({
   initialAdminContactPhone = null,
   referenceYear,
   unitSlug,
-  apiBasePath,
-  unitBasePath,
-  addProfileHref,
   isPrivateMode = false,
   initialMethod = null,
 }: AddProfilePageClientProps) {
@@ -72,8 +66,6 @@ export function AddProfilePageClient({
           initialAdminContactPhone={initialAdminContactPhone}
           referenceYear={referenceYear}
           unitSlug={unitSlug}
-          apiBasePath={apiBasePath}
-          unitBasePath={unitBasePath}
           isPrivateMode={isPrivateMode}
         />
       </div>
@@ -85,9 +77,7 @@ export function AddProfilePageClient({
       open={true}
       inline={true}
       onClose={() => {}}
-      apiBasePath={apiBasePath}
-      unitBasePath={unitBasePath}
-      addProfileHref={addProfileHref}
+      unitSlug={unitSlug}
       initialStep={mapMethodToStep(initialMethod)}
       isPrivateMode={isPrivateMode}
       initialBrideImageUrl={initialBrideImageUrl}

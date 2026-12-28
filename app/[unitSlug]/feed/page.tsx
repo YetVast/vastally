@@ -1,6 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PublicFeedClient } from "@/components/feed/PublicFeedClient";
+import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 
 export const dynamic = "force-dynamic";
@@ -18,30 +19,14 @@ export default async function UnitFeedPage({
 
   if (unit.features.publicFeedEnabled === false) {
     return (
-      <div
-        style={{
-          maxWidth: "560px",
-          margin: "4rem auto",
-          backgroundColor: "var(--card)",
-          border: "1px solid var(--border)",
-          borderRadius: "var(--radius-lg)",
-          padding: "2.5rem",
-          textAlign: "center",
-        }}
+      <NoticeCard
+        title="Public Directory Disabled"
+        actions={
+          <NoticeLink href={unitPaths(unit.slug).home}>← Return to {unit.displayName}</NoticeLink>
+        }
       >
-        <h1 style={{ fontSize: "1.4rem", fontWeight: 700, marginBottom: "0.75rem" }}>
-          Public Directory Disabled
-        </h1>
-        <p style={{ color: "var(--muted-foreground)", marginBottom: "1.25rem" }}>
-          The public verified directory is currently disabled for {unit.displayName}.
-        </p>
-        <Link
-          href={`/${encodeURIComponent(unit.slug)}`}
-          style={{ color: "var(--primary)", fontWeight: 600 }}
-        >
-          ← Return to {unit.displayName}
-        </Link>
-      </div>
+        The public verified directory is currently disabled for {unit.displayName}.
+      </NoticeCard>
     );
   }
 
@@ -49,7 +34,6 @@ export default async function UnitFeedPage({
     <PublicFeedClient
       unitSlug={unit.slug}
       unitDisplayName={unit.displayName}
-      apiBasePath={`/api/units/${encodeURIComponent(unit.slug)}`}
     />
   );
 }

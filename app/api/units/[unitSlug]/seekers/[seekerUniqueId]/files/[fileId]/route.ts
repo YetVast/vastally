@@ -1,25 +1,27 @@
-import { NextRequest } from "next/server";
-import {
-  handleSeekerFileByIdDelete,
-  handleSeekerFileByIdGet,
-} from "@/lib/api/unit-handlers";
+import { fileResponse, json } from "@/lib/api/responses";
+import { unitMemberRoute } from "@/lib/api/route";
+import { seekerFileService } from "@/services/seeker-file.service";
 
-export async function GET(
-  request: NextRequest,
-  {
-    params,
-  }: { params: Promise<{ unitSlug: string; seekerUniqueId: string; fileId: string }> }
-) {
-  const { unitSlug, seekerUniqueId, fileId } = await params;
-  return handleSeekerFileByIdGet(request, unitSlug, seekerUniqueId, fileId);
+interface Params {
+  unitSlug: string;
+  seekerUniqueId: string;
+  fileId: string;
 }
 
-export async function DELETE(
-  request: NextRequest,
-  {
-    params,
-  }: { params: Promise<{ unitSlug: string; seekerUniqueId: string; fileId: string }> }
-) {
-  const { unitSlug, seekerUniqueId, fileId } = await params;
-  return handleSeekerFileByIdDelete(request, unitSlug, seekerUniqueId, fileId);
-}
+export const GET = unitMemberRoute<Params>(async ({ params, ctx, unit }) => {
+  const { buffer, contentType, file } = await seekerFileService.getFileContentForPreview(
+    params.seekerUniqueId,
+    params.fileId,
+    ctx,
+    unit
+  );
+  return fileResponse({
+    buffer,
+    contentType,
+    fileName: file.originalFileName || file.storedFileName,
+  });
+});
+
+export const DELETE = unitMemberRoute<Params>(async ({ params, ctx, unit }) =>
+  json(await seekerFileService.deleteFile(params.seekerUniqueId, params.fileId, ctx, unit))
+);

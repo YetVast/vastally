@@ -18,60 +18,52 @@ import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
+import { apiJson } from "@/lib/client/api";
 import { formatProfileStatusLabel, normalizeModerationStatus } from "@/lib/seeker/status";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   UnifiedAdminProfileCounts,
   UnifiedAdminProfileDto,
 } from "@/services/admin-profiles.service";
-import type { AdminStats, ProfileRecord, ProfileStatus } from "@/types/profile";
-import type { VastSessionUser } from "@/types/user";
+import type { ProfileRecord, ProfileStatus } from "@/types/profile";
 import styles from "./AdminDashboard.module.css";
 
 interface AdminDashboardProps {
-  currentUser: VastSessionUser;
-  initialStats?: AdminStats | null;
+  /** The first page of profiles, when the server already looked it up. */
+  initialStats?: UnifiedAdminProfileCounts;
   initialProfiles?: UnifiedAdminProfileDto[];
   testDataEnabled?: boolean;
-  unitSlug?: string;
-  unitDisplayName?: string;
-  apiBasePath?: string;
-  unitBasePath?: string;
-  settingsHref?: string;
-  addProfileHref?: string;
-  testHrefBase?: string;
+  unitId: string;
+  unitSlug: string;
+  unitDisplayName: string;
+}
+
+function withModerationStatus(profile: UnifiedAdminProfileDto): UnifiedAdminProfileDto {
+  return {
+    ...profile,
+    status: normalizeModerationStatus(profile.status),
+    cardDto: {
+      ...profile.cardDto,
+      status: normalizeModerationStatus(profile.cardDto.status),
+    },
+  };
 }
 
 export function AdminDashboard({
-  currentUser,
   initialStats,
   initialProfiles,
   testDataEnabled = false,
+  unitId,
   unitSlug,
   unitDisplayName,
-  apiBasePath,
-  unitBasePath,
-  settingsHref,
-  addProfileHref,
-  testHrefBase,
 }: AdminDashboardProps) {
+  const paths = unitPaths(unitSlug);
+  const apiBase = paths.api;
+  const shareUnit = { unitSlug, unitDisplayName };
   const { notify } = useNotification();
   const { startLoading, stopLoading, runWithLoading, showError } = useLoadingOverlay();
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  const resolvedApiBase =
-    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
-  const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
-  const resolvedDisplayName = unitDisplayName || "VMV Unit";
-  const resolvedSettingsHref =
-    settingsHref ?? `/editunit/${encodeURIComponent(unitSlug || "vastalliance")}`;
-  const resolvedAddProfileHref =
-    addProfileHref ?? (unitSlug ? `/${unitSlug}/addprofile` : "/addprofile");
-  const resolvedTestHrefBase = testHrefBase ?? "/unitadmin/test";
-  const shareUnit = {
-    unitSlug: (unitSlug || "vastalliance").trim().toLowerCase(),
-    unitDisplayName: resolvedDisplayName,
-  };
 
   const [counts, setCounts] = useState<UnifiedAdminProfileCounts>({
     totalProfiles: initialStats?.totalProfiles ?? 0,
@@ -174,26 +166,18 @@ export function AdminDashboard({
         params.set("page", String(effPage));
         params.set("limit", "10");
 
-        const res = await fetch(
-          `${resolvedApiBase}/admin/unified-profiles?${params.toString()}`,
-          { cache: "no-store", signal: controller.signal }
-        );
-        const data = await res.json().catch(() => ({}));
+        const data = await apiJson<{
+          profiles?: UnifiedAdminProfileDto[];
+          counts?: UnifiedAdminProfileCounts;
+          total?: number;
+          totalPages?: number;
+        }>(`${apiBase}/admin/unified-profiles?${params.toString()}`, {
+          signal: controller.signal,
+          errorMessage: "Failed to load profiles.",
+        });
         if (reqSeq !== requestSeqRef.current) return;
-        if (!res.ok) {
-          throw new Error(data?.error || "Failed to load profiles.");
-        }
 
-        setProfiles(
-          (data.profiles || []).map((p: UnifiedAdminProfileDto) => ({
-            ...p,
-            status: normalizeModerationStatus(p.status),
-            cardDto: {
-              ...p.cardDto,
-              status: normalizeModerationStatus(p.cardDto.status),
-            },
-          }))
-        );
+        setProfiles((data.profiles || []).map(withModerationStatus));
         if (data.counts) {
           setCounts(data.counts);
         }
@@ -217,7 +201,7 @@ export function AdminDashboard({
       }
     },
     [
-      resolvedApiBase,
+      apiBase,
       statusFilter,
       profileTypeFilter,
       createdByFilter,
@@ -302,6 +286,11 @@ export function AdminDashboard({
     });
   };
 
+  const handleLegacyProfileChanged = () => {
+    setEditingLegacyProfile(null);
+    void fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true });
+  };
+
   const handleOpenRow = (profile: UnifiedAdminProfileDto) => {
     setModalFeedback("");
     setModalError("");
@@ -322,27 +311,18 @@ export function AdminDashboard({
       await runWithLoading(
         `Updating status to ${formatProfileStatusLabel(nextStatus)}...`,
         async () => {
-          const res = await fetch(
-            `${resolvedApiBase}/admin/unified-profiles/${encodeURIComponent(targetProfile.profileId)}/status`,
+          const data = await apiJson<{
+            profile: UnifiedAdminProfileDto;
+            counts?: UnifiedAdminProfileCounts;
+          }>(
+            `${apiBase}/admin/unified-profiles/${encodeURIComponent(targetProfile.profileId)}/status`,
             {
               method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ status: nextStatus }),
+              body: { status: nextStatus },
+              errorMessage: "Status update failed.",
             }
           );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data?.profile) {
-            throw new Error(data?.error || "Status update failed.");
-          }
-
-          const updated: UnifiedAdminProfileDto = {
-            ...data.profile,
-            status: normalizeModerationStatus(data.profile.status),
-            cardDto: {
-              ...data.profile.cardDto,
-              status: normalizeModerationStatus(data.profile.cardDto.status),
-            },
-          };
+          const updated = withModerationStatus(data.profile);
           if (selectedProfile?.profileId === targetProfile.profileId) {
             setSelectedProfile(updated);
           }
@@ -406,16 +386,16 @@ export function AdminDashboard({
       {/* Compact Header */}
       <div className={styles.headerArea}>
         <div className={styles.titleArea}>
-          <h1>{resolvedDisplayName} — UnitAdmin Dashboard</h1>
+          <h1>{unitDisplayName} — UnitAdmin Dashboard</h1>
         </div>
 
         <div className={styles.headerActions}>
-          <Link href={resolvedSettingsHref} className={styles.editUnitButton}>
+          <Link href={paths.settings} className={styles.editUnitButton}>
             <Settings size={15} aria-hidden="true" />
             Edit VMV Unit
           </Link>
           <Link
-            href={resolvedAddProfileHref}
+            href={paths.addProfile}
             className={styles.addProfileButton}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -635,7 +615,7 @@ export function AdminDashboard({
             </button>
             {testDataEnabled && (
               <Link
-                href={`${resolvedTestHrefBase}${resolvedTestHrefBase.includes("?") ? "&" : "?"}module=profiles`}
+                href={`/unitadmin/test?unit=${encodeURIComponent(unitId)}&module=profiles`}
                 className={styles.iconBtn}
               >
                 <FlaskConical size={14} aria-hidden="true" />
@@ -853,7 +833,7 @@ export function AdminDashboard({
             <>
               {selectedProfile.sourceCollection === "seekers" ? (
                 <Link
-                  href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(selectedProfile.profileId)}`}
+                  href={paths.editBioData(selectedProfile.profileId)}
                   className={styles.modalEditBtn}
                 >
                   <Pencil size={14} aria-hidden="true" />
@@ -941,13 +921,10 @@ export function AdminDashboard({
               </button>
             </div>
             <ProfileForm
-              currentUser={currentUser}
               initialProfile={editingLegacyProfile}
-              apiBasePath={resolvedApiBase}
-              onSuccess={() => {
-                setEditingLegacyProfile(null);
-                fetchUnifiedProfiles({ message: "Refreshing profiles...", showOverlay: true });
-              }}
+              unitSlug={unitSlug}
+              onSuccess={handleLegacyProfileChanged}
+              onDeleteSuccess={handleLegacyProfileChanged}
             />
           </div>
         </div>
@@ -956,9 +933,7 @@ export function AdminDashboard({
       <AddProfileModal
         open={addProfileModalOpen}
         onClose={() => setAddProfileModalOpen(false)}
-        apiBasePath={resolvedApiBase}
-        unitBasePath={resolvedUnitBase}
-        addProfileHref={resolvedAddProfileHref}
+        unitSlug={unitSlug}
       />
     </div>
   );

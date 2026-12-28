@@ -1,37 +1,13 @@
-import path from "path";
 import crypto from "crypto";
-import { IDocumentStorage, StoredDocument } from "./types";
-import { getUnitStorageBucket } from "@/lib/db/firebase-registry";
-import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
-import type { UnitDataStoreConfig } from "@/types/vmv";
+import path from "path";
+import { getVmvStorageBucket } from "@/lib/db/firebase-registry";
+import type { IDocumentStorage, StoredDocument } from "./types";
 
-export interface StorageUnitScope {
-  unitId: string;
-  isLegacyDefaultUnit?: boolean;
-  dataStoreConfig?: UnitDataStoreConfig;
-}
-
-/**
- * Production Firebase / Google Cloud Storage adapter for private document persistence.
- * Uploads files to a private storage bucket without public access URLs.
- */
+/** Keeps documents in a private Firebase Storage bucket, one folder per bureau. */
 export class FirebasePrivateDocumentStorage implements IDocumentStorage {
-  private bucket: any;
-  private pathPrefix: string;
+  private readonly bucket = getVmvStorageBucket();
 
-  constructor(scope?: StorageUnitScope) {
-    this.bucket = getUnitStorageBucket(scope?.unitId, scope?.dataStoreConfig);
-    if (
-      scope &&
-      scope.unitId !== DEFAULT_LEGACY_UNIT_ID &&
-      !scope.isLegacyDefaultUnit &&
-      scope.dataStoreConfig?.mode !== "dedicated_firebase_app"
-    ) {
-      this.pathPrefix = `units/${scope.unitId}/`;
-    } else {
-      this.pathPrefix = "";
-    }
-  }
+  constructor(private readonly folder: string) {}
 
   async saveDocument(
     buffer: Buffer,
@@ -39,51 +15,33 @@ export class FirebasePrivateDocumentStorage implements IDocumentStorage {
     mimeType: string,
     userId: string
   ): Promise<string> {
-    const timestamp = Date.now();
-    const randomHex = crypto.randomBytes(16).toString("hex");
-    const safeExt = path.extname(fileName) || ".bin";
-    const storagePath = `${this.pathPrefix}private_documents/${userId}/${timestamp}_${randomHex}${safeExt}`;
-
-    const file = this.bucket.file(storagePath);
-
-    await file.save(buffer, {
+    const name = `${Date.now()}_${crypto.randomBytes(16).toString("hex")}`;
+    const extension = path.extname(fileName) || ".bin";
+    const storagePath = `${this.folder}private_documents/${userId}/${name}${extension}`;
+    await this.bucket.file(storagePath).save(buffer, {
       metadata: {
         contentType: mimeType,
-        metadata: {
-          originalFileName: fileName,
-          userId,
-          uploadedAt: new Date().toISOString(),
-          fileSize: buffer.byteLength,
-        },
+        metadata: { originalFileName: fileName, userId, uploadedAt: new Date().toISOString() },
       },
       private: true,
       resumable: false,
     });
-
     return storagePath;
   }
 
   async getDocument(storagePath: string): Promise<StoredDocument | null> {
-    try {
-      const file = this.bucket.file(storagePath);
-      const [exists] = await file.exists();
-      if (!exists) return null;
+    const file = this.bucket.file(storagePath);
+    const [exists] = await file.exists();
+    if (!exists) return null;
+    const [[buffer], [metadata]] = await Promise.all([file.download(), file.getMetadata()]);
+    return {
+      buffer,
+      mimeType: metadata.contentType || "application/octet-stream",
+      fileName: String(metadata.metadata?.originalFileName || path.basename(storagePath)),
+    };
+  }
 
-      const [buffer] = await file.download();
-      const [metadata] = await file.getMetadata();
-
-      const mimeType = metadata.contentType || "application/octet-stream";
-      const fileName =
-        metadata.metadata?.originalFileName || path.basename(storagePath);
-
-      return {
-        buffer,
-        mimeType,
-        fileName,
-      };
-    } catch (err) {
-      console.error("Error retrieving document from Firebase Storage:", err);
-      return null;
-    }
+  async deleteDocument(storagePath: string): Promise<void> {
+    await this.bucket.file(storagePath).delete({ ignoreNotFound: true });
   }
 }

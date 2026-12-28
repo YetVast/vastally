@@ -5,10 +5,7 @@ import {
   isVmvAdminUserId,
   resolvePlatformRoleAndUnits,
 } from "@/lib/auth/rbac";
-import {
-  resolveDefaultLegacyUnit,
-  resolveUnitBySlug,
-} from "@/lib/vmv/unit-resolver";
+import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import type {
   CanonicalVastRole,
@@ -21,7 +18,6 @@ import type { UnitRecord } from "@/types/vmv";
 export interface ResolveAuthContextOptions {
   unitSlug?: string | null;
   unit?: UnitRecord | null;
-  defaultToLegacyUnit?: boolean;
   /**
    * When false, validates strictly the Yet Vast Auth session cookie and env-configured
    * VMV Admin identity without touching VMV Firestore.
@@ -61,8 +57,6 @@ export async function resolveServerAuthContext(
     if (!unit) {
       unitNotFound = true;
     }
-  } else if (!unit && options?.defaultToLegacyUnit) {
-    unit = await resolveDefaultLegacyUnit();
   }
 
   if (!rawUser || !rawUser.yvUserId) {
@@ -86,7 +80,7 @@ export async function resolveServerAuthContext(
 
   const shouldResolveUnitRoles = options?.resolveUnitRoles !== false;
   const live = shouldResolveUnitRoles
-    ? await resolvePlatformRoleAndUnits(rawUser.yvUserId, rawUser.email, rawUser.displayName)
+    ? await resolvePlatformRoleAndUnits(rawUser)
     : {
         platformRole: isVmvAdminUserId(rawUser.yvUserId)
           ? ("VMV_ADMIN" as CanonicalVastRole)

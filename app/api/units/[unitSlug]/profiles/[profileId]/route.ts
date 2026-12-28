@@ -1,30 +1,25 @@
-import { NextRequest } from "next/server";
-import {
-  handleProfileByIdDelete,
-  handleProfileByIdGet,
-  handleProfileByIdPut,
-} from "@/lib/api/unit-handlers";
+import { json } from "@/lib/api/responses";
+import { readJson, unitMemberRoute } from "@/lib/api/route";
+import { profileService } from "@/services/profile.service";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleProfileByIdGet(unitSlug, profileId);
+interface Params {
+  unitSlug: string;
+  profileId: string;
 }
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleProfileByIdPut(request, unitSlug, profileId);
-}
+export const PUT = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const { name, details } = await readJson(request);
+  return json({
+    profile: await profileService.updateProfile(
+      params.profileId,
+      ctx.user,
+      { name, details },
+      unit
+    ),
+  });
+});
 
-export async function DELETE(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleProfileByIdDelete(unitSlug, profileId);
-}
+export const DELETE = unitMemberRoute<Params>(async ({ params, ctx, unit }) => {
+  await profileService.deleteProfile(params.profileId, ctx.user, unit);
+  return json({ success: true, message: "Profile deleted successfully" });
+});

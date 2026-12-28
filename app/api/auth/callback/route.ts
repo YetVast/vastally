@@ -1,164 +1,109 @@
-import { NextRequest, NextResponse } from "next/server";
-import {
-  exchangeYetVastCode,
-  resolveTrustedAppOrigin,
-  sanitizeRelativeReturnTo,
-} from "@/lib/auth/oauth";
-import { resolveUserRole } from "@/lib/auth/admin-identity";
-import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
 import crypto from "crypto";
+import { isAuthError } from "@yetvast/auth";
+import { NextRequest, NextResponse } from "next/server";
+import { json } from "@/lib/api/responses";
+import { resolveUserRole } from "@/lib/auth/admin-identity";
+import { exchangeYetVastCode, resolveAppOrigin, sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
+import { verifyOAuthFlow } from "@/lib/auth/oauth-flow";
+import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import { secureEquals } from "@/lib/auth/signed-token";
 
 export const dynamic = "force-dynamic";
 
-interface StoredOAuthFlowData {
-  state?: unknown;
-  codeVerifier?: unknown;
-  applicationId?: unknown;
-  redirectUri?: unknown;
-  appOrigin?: unknown;
-  returnTo?: unknown;
-}
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-function timingSafeMatches(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
+/** Finishes Google sign-in: checks the attempt, exchanges the code and starts this app's session. */
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const code = searchParams.get("code");
-  const state = searchParams.get("state");
-  const errorParam = searchParams.get("error");
-  const errorDesc = searchParams.get("error_description");
-
   let origin: string;
   try {
-    origin = await resolveTrustedAppOrigin(request.nextUrl.origin);
+    origin = resolveAppOrigin(request.nextUrl.origin);
   } catch (error) {
-    return NextResponse.json(
-      {
-        error: "Invalid application origin during OAuth callback",
-        details: error instanceof Error ? error.message : String(error),
-      },
-      { status: 400 },
-    );
+    console.error("OAuth callback reached an unapproved origin:", error);
+    return json({ error: "Invalid application origin during OAuth callback" }, 400);
   }
 
   const redirectWithError = (message: string) => {
     const response = NextResponse.redirect(
-      new URL(`/?auth_error=${encodeURIComponent(message)}`, origin),
+      new URL(`/?auth_error=${encodeURIComponent(message)}`, origin)
     );
     response.cookies.delete(OAUTH_COOKIE_NAME);
     return response;
   };
 
-  if (errorParam) {
-    console.error("OAuth provider returned error:", errorParam, errorDesc);
-    return redirectWithError(errorDesc || errorParam);
+  const { searchParams } = request.nextUrl;
+  const providerError = searchParams.get("error");
+  if (providerError) {
+    const description = searchParams.get("error_description");
+    console.error("OAuth provider returned error:", providerError, description);
+    return redirectWithError(description || providerError);
   }
+  const code = searchParams.get("code");
+  const state = searchParams.get("state");
+  if (!code || !state) return redirectWithError("Missing authorization code or state");
 
-  if (!code || !state) {
-    return redirectWithError("Missing authorization code or state");
-  }
-
-  // Verify OAuth state and codeVerifier from cookie
-  const oauthCookie = request.cookies.get(OAUTH_COOKIE_NAME)?.value;
-  if (!oauthCookie) {
-    return redirectWithError("OAuth session expired. Please sign in again.");
-  }
-
-  let flowData: StoredOAuthFlowData;
-  try {
-    flowData = JSON.parse(oauthCookie) as StoredOAuthFlowData;
-  } catch {
-    return redirectWithError("Corrupt OAuth state.");
-  }
-
-  if (typeof flowData.state !== "string" || !timingSafeMatches(flowData.state, state)) {
-    return redirectWithError("Invalid OAuth state parameter.");
-  }
-
-  if (typeof flowData.codeVerifier !== "string" || !flowData.codeVerifier.trim()) {
-    return redirectWithError("Missing PKCE verification state. Please sign in again.");
-  }
-
-  if (typeof flowData.appOrigin === "string" && flowData.appOrigin !== origin) {
+  const flowCookie = request.cookies.get(OAUTH_COOKIE_NAME)?.value;
+  if (!flowCookie) return redirectWithError("OAuth session expired. Please sign in again.");
+  const flow = verifyOAuthFlow(flowCookie);
+  if (!flow) return redirectWithError("Invalid or expired sign-in attempt. Please sign in again.");
+  if (!secureEquals(flow.state, state)) return redirectWithError("Invalid OAuth state parameter.");
+  if (flow.appOrigin !== origin) {
     return redirectWithError("Application origin changed during sign-in. Please try again.");
   }
 
   try {
     const { assertion, applicationId } = await exchangeYetVastCode({
       code,
-      codeVerifier: flowData.codeVerifier,
-      ...(typeof flowData.redirectUri === "string" ? { redirectUri: flowData.redirectUri } : {}),
+      codeVerifier: flow.codeVerifier,
+      redirectUri: flow.redirectUri,
       appOrigin: origin,
     });
-
-    if (
-      typeof flowData.applicationId === "string" &&
-      flowData.applicationId !== applicationId
-    ) {
+    if (flow.applicationId !== applicationId) {
       return redirectWithError(
-        "Discovered application identity mismatch during callback. Please sign in again.",
+        "Discovered application identity mismatch during callback. Please sign in again."
       );
     }
-
     if (!assertion.yvUserId) {
       return redirectWithError("Identity assertion missing canonical user ID.");
     }
-
     if (assertion.provider !== "google") {
       return redirectWithError("Only Google authentication is supported.");
     }
 
-    // Resolve only the pure env-configured VMV Admin identity during OAuth callback.
-    // Never initialize Firebase or query `vmv_units` inside the Yet Vast Auth login flow;
-    // UnitAdmin assignments are resolved independently when VMV application data is needed.
-    const platformRole = resolveUserRole(assertion.yvUserId);
-    const sessionId = crypto.randomBytes(16).toString("hex");
-    const sessionToken = signSessionToken({
-      yvUserId: assertion.yvUserId,
-      role: platformRole,
-      displayName: assertion.displayName,
-      email: assertion.email,
-      emailVerified: assertion.emailVerified === true,
-      provider: "google",
-      authenticatedAt: assertion.authenticatedAt,
-      sessionId,
-      assertionJti: assertion.jti,
-      authKind: assertion.authKind,
-    });
-
-    const safeReturnTo =
-      typeof flowData.returnTo === "string"
-        ? sanitizeRelativeReturnTo(flowData.returnTo)
-        : null;
-
-    let targetUrl = safeReturnTo || "/";
-    if (!safeReturnTo && platformRole === "VMV_ADMIN") {
-      targetUrl = "/vmv-admin";
-    }
-    const response = NextResponse.redirect(new URL(targetUrl, origin));
-
-    // Set host-bound session cookie (never sets domain=.yetvast.com)
+    // Unit roles are looked up later, when they are needed, so signing in never depends on the
+    // database.
+    const role = resolveUserRole(assertion.yvUserId);
+    const returnTo =
+      sanitizeRelativeReturnTo(flow.returnTo) ?? (role === "VMV_ADMIN" ? "/vmv-admin" : "/");
+    const response = NextResponse.redirect(new URL(returnTo, origin));
+    // No `domain`, so the cookie stays on this host only.
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
-      value: sessionToken,
+      value: signSessionToken(
+        {
+          yvUserId: assertion.yvUserId,
+          role,
+          displayName: assertion.displayName,
+          email: assertion.email,
+          emailVerified: assertion.emailVerified === true,
+          provider: "google",
+          authenticatedAt: assertion.authenticatedAt,
+          assertionJti: assertion.jti,
+          authKind: assertion.authKind,
+        },
+        SESSION_TTL_SECONDS
+      ),
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
-      maxAge: 7 * 24 * 60 * 60, // 7 days
+      maxAge: SESSION_TTL_SECONDS,
     });
-
-    // Clear temporary OAuth flow cookie
     response.cookies.delete(OAUTH_COOKIE_NAME);
-
     return response;
   } catch (error) {
     console.error("Token exchange failed:", error);
-    return redirectWithError(error instanceof Error ? error.message : "Authentication failed");
+    return redirectWithError(
+      isAuthError(error) ? error.safeMessage : "Authentication failed. Please sign in again."
+    );
   }
 }

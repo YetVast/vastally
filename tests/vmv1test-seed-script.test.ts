@@ -1,16 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  getUnitDataPlane,
-  resetAllStoresForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
-} from "@/lib/db";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import { getUnitDataPlane, getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import {
   buildSyntheticBiodata,
-  getExpectedBaseSeekerId,
   isOwnedByVmv1TestSeed,
   parseConfiguredTestOwners,
   SYNTHETIC_TEST_DATA_TAG,
@@ -18,8 +10,9 @@ import {
   VMV1TEST_SYNTHETIC_PROFILES,
 } from "@/lib/test-data/vmv1test-synthetic-profiles";
 import { seekerService } from "@/services/seeker.service";
-import { allianceService } from "@/services/alliance.service";
-import { runSeedCli } from "@/scripts/seed-vmv-test-data-cli";
+import { listMatches } from "@/services/matches.service";
+import { syntheticProfileId } from "@/lib/test-data/profile-ids";
+import { run as runSeedCli } from "@/scripts/seed-vmv-test-data-cli";
 import type { UnitRecord } from "@/types/vmv";
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 
@@ -38,25 +31,14 @@ function buildTestUnit(): UnitRecord {
     theme: {},
     features: {
       publicFeedEnabled: true,
-      seekerOnboardingEnabled: true,
       addProfileEnabled: true,
-      documentSubmissionsEnabled: true,
-      githubStorageEnabled: true,
     },
     dataStoreConfig: {
-      mode: "unit_scoped_firestore",
-      githubRepoName: "YVSApps_Data_VastMatchesVerse",
-      provisioningStatus: "READY",
-    },
-    storageConfig: {
-      mode: "unit_scoped_firestore",
-      githubRepoName: "YVSApps_Data_VastMatchesVerse",
       provisioningStatus: "READY",
     },
     createdAt: now,
     updatedAt: now,
     createdByYvUserId: "real-admin-uid",
-    createdByUserId: "real-admin-uid",
   };
 }
 
@@ -87,7 +69,7 @@ describe("vmv1test synthetic test data seed script", () => {
       expect(names.has(fullName)).toBe(false);
       names.add(fullName);
 
-      const baseId = getExpectedBaseSeekerId(fixture);
+      const baseId = syntheticProfileId(fixture);
       expect(ids.has(baseId)).toBe(false);
       ids.add(baseId);
 
@@ -132,12 +114,9 @@ describe("vmv1test synthetic test data seed script", () => {
 
   it("seeds idempotently without modifying vmv_units, keeps real records safe on cleanup, and respects visibility rules", async () => {
     const unit = buildTestUnit();
-    const controlPlane = new InMemoryVmvControlPlaneStore();
+    const controlPlane = getVmvControlPlaneStore();
     await controlPlane.createUnitAtomic(unit);
     const unitSnapshotBefore = JSON.stringify(await controlPlane.getUnitById(unit.unitId));
-
-    setVmvControlPlaneStoreForTesting(controlPlane);
-    setVmvSeekerStoreForTesting(new InMemoryVmvSeekerStore());
 
     // Create a real user profile beforehand — must NEVER be modified or deleted!
     const realUser: VastSessionUser = {
@@ -213,7 +192,7 @@ describe("vmv1test synthetic test data seed script", () => {
       unitSlug: unit.slug,
       unitRole: "SEEKER",
     };
-    const matches = await allianceService.listMatches(authCtx, unit, {
+    const matches = await listMatches(authCtx, unit, {
       tab: "open",
       filter: { mode: "all" },
     });

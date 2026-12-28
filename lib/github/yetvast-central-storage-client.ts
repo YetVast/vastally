@@ -1,14 +1,9 @@
 /**
- * Server-only HTTP client for Yet Vast Auth's centrally authorized Dual-Mode GitHub Storage API
- * (`storage_mode: "yetvast_owned"`).
+ * Server-only client for Yet Vast Auth's central storage API (`storage_mode: "yetvast_owned"`).
  *
- * Security invariants:
- * - Executes strictly on the server; never imported by browser/client bundles.
- * - Uses VMV's registered server-to-server client secret (`YETVAST_AUTH_CLIENT_SECRET`).
- * - Never handles, receives, caches, or logs GitHub PATs or OAuth tokens.
- * - Never invokes `/api/services/github/token` or GitHub OAuth connect intents.
- * - Never hardcodes a GitHub owner/organization; owner is always resolved from Yet Vast Auth.
- * - Never misclassifies application authentication errors as GitHub connection errors.
+ * Every storage operation runs inside Yet Vast Auth: this app proves who it is with
+ * `YETVAST_AUTH_CLIENT_SECRET` and never holds GitHub credentials. The repository owner always comes
+ * from Yet Vast Auth, never from this code.
  */
 
 export type CentralStorageErrorCategory =
@@ -24,61 +19,150 @@ export type CentralStorageErrorCategory =
   | "SERVICE_UNAVAILABLE"
   | "STORAGE_OPERATION_ERROR";
 
-export type CentralStorageErrorCode =
-  | "MISSING_CLIENT_SECRET"
-  | "INVALID_CLIENT_CREDENTIALS"
-  | "APPLICATION_NOT_REGISTERED"
-  | "APPLICATION_NOT_APPROVED"
-  | "ORIGIN_MISMATCH"
-  | "STORAGE_POLICY_DISABLED"
-  | "REPOSITORY_NOT_ASSIGNED"
-  | "CAPABILITY_DENIED"
-  | "CENTRAL_PAT_UNAVAILABLE"
-  | "REPOSITORY_NOT_ACCESSIBLE"
-  | "REPOSITORY_PUBLIC"
-  | "PERSISTENCE_CONFLICT"
-  | "RATE_LIMITED"
-  | "SERVICE_UNAVAILABLE"
-  | "CONFIGURATION_INVALID"
-  | "STORAGE_OPERATION_ERROR";
+interface ErrorDefinition {
+  category: CentralStorageErrorCategory;
+  status: number;
+  message: string;
+  remediation?: string;
+}
 
+const ERROR_DEFINITIONS = {
+  MISSING_CLIENT_SECRET: {
+    category: "APPLICATION_AUTH_ERROR",
+    status: 503,
+    message:
+      "Application credential YETVAST_AUTH_CLIENT_SECRET is not configured on the VMV server.",
+    remediation:
+      "Generate a Client Secret for this application in Yet Vast Auth and set YETVAST_AUTH_CLIENT_SECRET in the server environment variables.",
+  },
+  INVALID_CLIENT_CREDENTIALS: {
+    category: "APPLICATION_AUTH_ERROR",
+    status: 401,
+    message:
+      "Application authentication failed: YETVAST_AUTH_CLIENT_SECRET is invalid for this application registration.",
+    remediation:
+      "Verify or regenerate the Client Secret for this application in Yet Vast Auth and update YETVAST_AUTH_CLIENT_SECRET in the deployment environment.",
+  },
+  CONFIGURATION_INVALID: {
+    category: "APPLICATION_AUTH_ERROR",
+    status: 500,
+    message: "The central storage configuration is invalid.",
+  },
+  APPLICATION_NOT_REGISTERED: {
+    category: "APPLICATION_AUTH_ERROR",
+    status: 404,
+    message: "Application registration could not be found in Yet Vast Auth.",
+    remediation:
+      "Verify the application is registered in Yet Vast Auth and matches this deployment's origin.",
+  },
+  APPLICATION_NOT_APPROVED: {
+    category: "APPLICATION_NOT_APPROVED",
+    status: 403,
+    message: "Application registration is not approved in Yet Vast Auth.",
+    remediation:
+      "Approve the application registration in Yet Vast Auth before enabling central storage.",
+  },
+  ORIGIN_MISMATCH: {
+    category: "ORIGIN_MISMATCH",
+    status: 400,
+    message: "Application origin does not match the registered origin in Yet Vast Auth.",
+    remediation:
+      "Align NEXT_PUBLIC_APP_ORIGIN and the deployed URL with the primaryOrigin registered in Yet Vast Auth.",
+  },
+  STORAGE_POLICY_DISABLED: {
+    category: "STORAGE_POLICY_DISABLED",
+    status: 403,
+    message:
+      "Central Yet Vast-Owned storage policy is disabled for this application in Yet Vast Auth.",
+    remediation: "Enable Yet Vast-Owned storage for this application in Yet Vast Auth Admin.",
+  },
+  REPOSITORY_NOT_ASSIGNED: {
+    category: "REPOSITORY_NOT_ASSIGNED",
+    status: 403,
+    message:
+      "The designated storage repository is not assigned to this application in Yet Vast Auth.",
+    remediation:
+      "Assign the application's private storage repository in Yet Vast Auth Admin with Read, Create, Update, and Delete permissions.",
+  },
+  CAPABILITY_DENIED: {
+    category: "CAPABILITY_DENIED",
+    status: 403,
+    message: "The application lacks permission for the requested central storage operation.",
+    remediation:
+      "Review and enable the required read, create, update, and delete permissions on the repository assignment in Yet Vast Auth Admin.",
+  },
+  CENTRAL_PAT_UNAVAILABLE: {
+    category: "CENTRAL_PAT_UNAVAILABLE",
+    status: 503,
+    message:
+      "Central storage service credential is currently unavailable or invalid in Yet Vast Auth.",
+    remediation:
+      "A Yet Vast Auth platform administrator must verify the central storage credential configuration and health.",
+  },
+  REPOSITORY_NOT_ACCESSIBLE: {
+    category: "REPOSITORY_NOT_ACCESSIBLE",
+    status: 404,
+    message: "Assigned central storage repository or resource was not found.",
+    remediation:
+      "Confirm the assigned private repository exists and is accessible to Yet Vast Auth.",
+  },
+  REPOSITORY_PUBLIC: {
+    category: "REPOSITORY_PUBLIC",
+    status: 403,
+    message:
+      "The assigned central storage repository is not private. Storage is blocked until it is private.",
+    remediation: "Set repository visibility to private in GitHub immediately.",
+  },
+  PERSISTENCE_CONFLICT: {
+    category: "STORAGE_OPERATION_ERROR",
+    status: 409,
+    message: "Storage conflict occurred; please retry the operation.",
+  },
+  RATE_LIMITED: {
+    category: "SERVICE_UNAVAILABLE",
+    status: 429,
+    message: "Central storage rate limit reached. Please retry shortly.",
+  },
+  SERVICE_UNAVAILABLE: {
+    category: "SERVICE_UNAVAILABLE",
+    status: 503,
+    message: "Yet Vast Auth central storage service is temporarily unavailable.",
+    remediation: "Check network connectivity and verify YETVAST_AUTH_ORIGIN.",
+  },
+  INVALID_STORAGE_PATH: {
+    category: "STORAGE_OPERATION_ERROR",
+    status: 400,
+    message: "Invalid storage path.",
+  },
+  STORAGE_OPERATION_ERROR: {
+    category: "STORAGE_OPERATION_ERROR",
+    status: 502,
+    message: "The central storage operation failed.",
+  },
+} satisfies Record<string, ErrorDefinition>;
+
+export type CentralStorageErrorCode = keyof typeof ERROR_DEFINITIONS;
+
+/** Written for administrators: pages for members only ever show a generic message instead. */
 export class CentralStorageError extends Error {
-  public readonly code: CentralStorageErrorCode;
-  public readonly category: CentralStorageErrorCategory;
-  public readonly httpStatus: number;
-  public readonly rawCode: string;
-  public readonly remediation?: string;
+  readonly category: CentralStorageErrorCategory;
+  readonly status: number;
+  readonly remediation?: string;
 
-  constructor(options: {
-    code: CentralStorageErrorCode;
-    category: CentralStorageErrorCategory;
-    message: string;
-    httpStatus: number;
-    rawCode?: string;
-    remediation?: string;
-    cause?: unknown;
-  }) {
-    super(options.message, { cause: options.cause });
+  constructor(
+    readonly code: CentralStorageErrorCode,
+    options: { message?: string; status?: number; cause?: unknown } = {}
+  ) {
+    const definition: ErrorDefinition = ERROR_DEFINITIONS[code];
+    super(options.message || definition.message, { cause: options.cause });
     this.name = "CentralStorageError";
-    this.code = options.code;
-    this.category = options.category;
-    this.httpStatus = options.httpStatus;
-    this.rawCode = options.rawCode ?? options.code;
-    this.remediation = options.remediation;
+    this.category = definition.category;
+    this.status = options.status ?? definition.status;
+    this.remediation = definition.remediation;
   }
 }
 
-export interface DiscoveredStorageApplication {
-  applicationId: string;
-  name: string;
-  primaryOrigin: string;
-  callbackUrl: string;
-  allowedRedirectUris?: string[];
-  status: string;
-  ownershipVerificationStatus?: string;
-}
-
-export interface NormalizedRepositoryCapabilities {
+export interface RepositoryCapabilities {
   read: boolean;
   create: boolean;
   update: boolean;
@@ -86,610 +170,308 @@ export interface NormalizedRepositoryCapabilities {
   repositoryCreate: boolean;
 }
 
-export interface AssignedCentralRepository {
+export interface AssignedRepository {
   owner: string;
   name: string;
-  fullName: string;
-  private?: boolean;
   defaultBranch?: string;
-  capabilities: NormalizedRepositoryCapabilities;
+  capabilities: RepositoryCapabilities;
 }
 
-export interface CentralStorageCapabilitiesResponse {
-  applicationId: string;
-  enabled: boolean;
-  enabledModes: Array<"user_owned" | "yetvast_owned">;
-  userOwned: {
-    enabled: boolean;
-    available: boolean;
-    allowConnect: boolean;
-    allowRepositoryDiscovery: boolean;
-    allowRepositoryCreate: boolean;
-    allowFileRead: boolean;
-    allowFileCreate: boolean;
-    allowFileUpdate: boolean;
-    allowFileDelete: boolean;
-    allowedRepoPatterns?: string[];
-  };
-  yetVastOwned: {
-    enabled: boolean;
-    available: boolean;
-    allowRepositoryCreate: boolean;
-    repositoryOwner: string | null;
-    assignedRepositories: AssignedCentralRepository[];
-  };
-}
-
-export interface CentralStorageStatusResponse {
-  connected: boolean;
-  storageMode: "user_owned" | "yetvast_owned";
+export interface CentralStorageStatus {
   serviceAvailable?: boolean;
-  authMechanism?: "github_pat" | "oauth_token" | null;
-  enabledModes: Array<"user_owned" | "yetvast_owned">;
-  capabilities: CentralStorageCapabilitiesResponse;
+  capabilities?: {
+    yetVastOwned?: {
+      enabled: boolean;
+      available: boolean;
+      allowRepositoryCreate: boolean;
+      assignedRepositories?: AssignedRepository[];
+    };
+  };
 }
 
-export type CentralStorageOperationName =
-  | "list_repositories"
-  | "get_repository"
-  | "inspect_repository"
-  | "get_default_branch"
-  | "get_file"
-  | "read_file"
-  | "get_file_sha"
-  | "put_file"
-  | "create_file"
-  | "update_file"
-  | "delete_file"
-  | "list_tree"
-  | "is_repo_safe_to_init"
-  | "upload_batch"
-  | "create_repository"
-  | "ensure_private_repository";
-
-export interface CentralStorageOperationPayload {
-  operation: CentralStorageOperationName;
-  owner?: string;
-  repository?: string;
-  path?: string;
-  ref?: string;
-  branch?: string;
-  contentBase64?: string;
-  message?: string;
-  expectedSha?: string;
-  retryOnConflict?: boolean;
-  sha?: string;
-  recursive?: boolean;
-  allowedFiles?: string[];
-  files?: Array<{
-    path: string;
-    contentBase64: string;
-    message: string;
-  }>;
-  rollbackMessage?: string;
-  description?: string;
-  autoInit?: boolean;
-  private?: boolean;
-}
-
-export interface CentralStorageOperationResult<T = unknown> {
-  ok: true;
-  storageMode: "yetvast_owned";
-  operation: CentralStorageOperationName;
-  applicationId: string;
-  owner?: string;
-  repository?: string;
-  data: T;
-}
-
-export interface CentralRepoMetadata {
+export interface RepositoryInfo {
   id: number;
   name: string;
-  fullName: string;
   ownerLogin: string;
   private: boolean;
   defaultBranch: string;
-  description?: string | null;
-  updatedAt?: string | null;
 }
 
-export interface CentralFileContentData {
-  file: {
-    path: string;
-    contentBase64: string;
-    sha: string;
-    size: number;
-    contentType: string;
-  } | null;
-}
-
-export interface CentralTreeEntry {
-  path: string;
-  mode?: string;
-  type: "blob" | "tree" | "commit" | string;
-  sha: string;
-  size?: number;
-}
-
-export interface CentralClientRuntimeConfig {
-  authServerOrigin: string;
-  clientSecret: string;
-  origin?: string;
-}
-
-function assertServerRuntime(): void {
-  if (typeof (globalThis as { window?: unknown }).window !== "undefined") {
-    throw new CentralStorageError({
-      code: "CONFIGURATION_INVALID",
-      category: "APPLICATION_AUTH_ERROR",
-      message: "Central storage client cannot execute in a browser runtime.",
-      httpStatus: 500,
-    });
-  }
-}
-
-function normalizeOriginUrl(raw: string, label: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    throw new CentralStorageError({
-      code: "CONFIGURATION_INVALID",
-      category: "APPLICATION_AUTH_ERROR",
-      message: `${label} cannot be empty.`,
-      httpStatus: 500,
-    });
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new CentralStorageError({
-      code: "CONFIGURATION_INVALID",
-      category: "APPLICATION_AUTH_ERROR",
-      message: `${label} "${raw}" is not a valid URL.`,
-      httpStatus: 500,
-    });
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new CentralStorageError({
-      code: "CONFIGURATION_INVALID",
-      category: "APPLICATION_AUTH_ERROR",
-      message: `${label} must use http: or https: protocol.`,
-      httpStatus: 500,
-    });
-  }
-  return parsed.origin.toLowerCase();
-}
-
-export function resolveCentralAuthConfig(options?: {
-  requestOrigin?: string | undefined;
-  authServerOrigin?: string | undefined;
-  clientSecret?: string | undefined;
-}): CentralClientRuntimeConfig {
-  assertServerRuntime();
-
-  const rawAuthOrigin =
-    options?.authServerOrigin?.trim() ||
-    process.env.YETVAST_AUTH_ORIGIN?.trim() ||
-    "https://auth.yetvast.com";
-  const authServerOrigin = normalizeOriginUrl(rawAuthOrigin, "YETVAST_AUTH_ORIGIN");
-
-  const clientSecret =
-    options?.clientSecret !== undefined
-      ? options.clientSecret.trim()
-      : process.env.YETVAST_AUTH_CLIENT_SECRET?.trim() || "";
-
-  if (!clientSecret) {
-    throw new CentralStorageError({
-      code: "MISSING_CLIENT_SECRET",
-      category: "APPLICATION_AUTH_ERROR",
-      message:
-        "Application credential YETVAST_AUTH_CLIENT_SECRET is not configured on the VMV server.",
-      httpStatus: 503,
-      remediation:
-        "Generate a Client Secret for this application in Yet Vast Auth and set YETVAST_AUTH_CLIENT_SECRET in the server environment variables.",
-    });
-  }
-
-  const configuredOriginRaw =
-    process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || process.env.APP_ORIGIN?.trim();
-  const normalizedConfigured = configuredOriginRaw
-    ? normalizeOriginUrl(configuredOriginRaw, "NEXT_PUBLIC_APP_ORIGIN")
-    : undefined;
-  const normalizedRequest = options?.requestOrigin?.trim()
-    ? normalizeOriginUrl(options.requestOrigin, "Request origin")
-    : undefined;
-
-  if (normalizedConfigured && normalizedRequest && normalizedConfigured !== normalizedRequest) {
-    throw new CentralStorageError({
-      code: "ORIGIN_MISMATCH",
-      category: "ORIGIN_MISMATCH",
-      message: `Request origin "${normalizedRequest}" does not match configured application origin "${normalizedConfigured}".`,
-      httpStatus: 400,
-      remediation:
-        "Ensure NEXT_PUBLIC_APP_ORIGIN matches the deployed domain and the application's registered primaryOrigin in Yet Vast Auth.",
-    });
-  }
-
-  return {
-    authServerOrigin,
-    clientSecret,
-    origin: normalizedConfigured ?? normalizedRequest,
+/** What each storage operation needs besides the repository, and what it returns. */
+export interface StorageOperations {
+  inspect_repository: { params: object; result: { repository: RepositoryInfo | null } };
+  ensure_private_repository: {
+    params: { private: true; autoInit: true; description: string };
+    result: { alreadyExists: boolean; repository: RepositoryInfo };
+  };
+  read_file: {
+    params: { path: string; ref: string };
+    result: {
+      file: {
+        path: string;
+        contentBase64: string;
+        sha: string;
+        size: number;
+        contentType: string;
+      } | null;
+    };
+  };
+  get_file_sha: { params: { path: string; ref: string }; result: { sha: string | null } };
+  put_file: {
+    params: {
+      path: string;
+      branch: string;
+      contentBase64: string;
+      message: string;
+      expectedSha?: string;
+      retryOnConflict: boolean;
+    };
+    result: { path: string; sha: string };
+  };
+  delete_file: {
+    params: { path: string; branch: string; message: string; sha?: string };
+    result: { deleted: boolean };
+  };
+  upload_batch: {
+    params: {
+      branch: string;
+      files: Array<{ path: string; contentBase64: string; message: string }>;
+      rollbackMessage: string;
+    };
+    result: unknown;
   };
 }
 
-/**
- * Strips any GitHub URLs or token-like strings from upstream error text before
- * returning errors to callers or UI layers.
- */
-export function sanitizeUpstreamErrorMessage(message: string): string {
-  return message
-    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\b|\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, "[REDACTED]")
-    .replace(/https?:\/\/(?:api\.)?github\.com[^\s"')]*?/gi, "[central-storage]");
+export interface CentralClientConfig {
+  authServerOrigin: string;
+  clientSecret: string;
+  applicationId: string;
 }
 
-function mapAuthorityError(
-  endpoint: string,
-  status: number,
-  payload: Record<string, unknown>,
-): CentralStorageError {
-  const rawCode =
-    typeof payload.error === "string"
-      ? payload.error
-      : typeof payload.code === "string"
-        ? payload.code
-        : "UNKNOWN_ERROR";
-  const rawMessage = sanitizeUpstreamErrorMessage(
-    typeof payload.safeMessage === "string"
-      ? payload.safeMessage
-      : typeof payload.message === "string"
-        ? payload.message
-        : `Yet Vast Auth request to ${endpoint} failed (HTTP ${status}).`,
-  );
-  const lower = rawMessage.toLowerCase();
+const LOOKUP_TIMEOUT_MS = 15_000;
+const STORAGE_TIMEOUT_MS = 60_000;
 
-  // Application authentication & registration errors (never classify as GitHub errors)
-  if (rawCode === "INVALID_CLIENT_CREDENTIALS" || (endpoint === "/api/applications/discover" && status === 401)) {
-    return new CentralStorageError({
-      code: "INVALID_CLIENT_CREDENTIALS",
-      category: "APPLICATION_AUTH_ERROR",
-      rawCode,
-      httpStatus: 401,
-      message:
-        "Application authentication failed: YETVAST_AUTH_CLIENT_SECRET is invalid for this application registration.",
-      remediation:
-        "Verify or regenerate the Client Secret for this application in Yet Vast Auth and update YETVAST_AUTH_CLIENT_SECRET in the deployment environment.",
-    });
+function normalizeOrigin(raw: string, label: string): string {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol === "http:" || url.protocol === "https:") return url.origin.toLowerCase();
+  } catch {
+    // Reported below.
   }
-
-  if (
-    rawCode === "APPLICATION_PENDING_APPROVAL" ||
-    rawCode === "APPLICATION_REJECTED" ||
-    rawCode === "APPLICATION_SUSPENDED" ||
-    rawCode === "APPLICATION_DELETED" ||
-    rawCode === "APPLICATION_DELETION_REQUESTED" ||
-    lower.includes("must be approved") ||
-    lower.includes("only approved applications")
-  ) {
-    return new CentralStorageError({
-      code: "APPLICATION_NOT_APPROVED",
-      category: "APPLICATION_NOT_APPROVED",
-      rawCode,
-      httpStatus: 403,
-      message: rawMessage || "Application registration is not approved in Yet Vast Auth.",
-      remediation:
-        "Approve the application registration in Yet Vast Auth before enabling central storage.",
-    });
-  }
-
-  if (rawCode === "APPLICATION_NOT_REGISTERED") {
-    return new CentralStorageError({
-      code: "APPLICATION_NOT_REGISTERED",
-      category: "APPLICATION_AUTH_ERROR",
-      rawCode,
-      httpStatus: status || 404,
-      message: "Application registration could not be found in Yet Vast Auth.",
-      remediation:
-        "Verify the application is registered in Yet Vast Auth and matches this deployment's origin.",
-    });
-  }
-
-  if (
-    rawCode === "ORIGIN_MISMATCH" ||
-    rawCode === "INVALID_REDIRECT_URI" ||
-    (endpoint === "/api/applications/discover" &&
-      (lower.includes("origin") || lower.includes("mismatch")))
-  ) {
-    return new CentralStorageError({
-      code: "ORIGIN_MISMATCH",
-      category: "ORIGIN_MISMATCH",
-      rawCode,
-      httpStatus: 400,
-      message: rawMessage || "Application origin does not match the registered origin in Yet Vast Auth.",
-      remediation:
-        "Align NEXT_PUBLIC_APP_ORIGIN and the deployed URL with the primaryOrigin registered in Yet Vast Auth.",
-    });
-  }
-
-  if (rawCode === "SERVICE_NOT_ENABLED" || lower.includes("yet vast-owned") && lower.includes("not authorized")) {
-    return new CentralStorageError({
-      code: "STORAGE_POLICY_DISABLED",
-      category: "STORAGE_POLICY_DISABLED",
-      rawCode,
-      httpStatus: 403,
-      message:
-        "Central Yet Vast-Owned storage policy is disabled for this application in Yet Vast Auth.",
-      remediation:
-        "Enable Yet Vast-Owned storage for this application in Yet Vast Auth Admin.",
-    });
-  }
-
-  if (
-    rawCode === "PROVIDER_DISABLED" ||
-    rawCode === "SERVICE_GRANT_EXPIRED" ||
-    lower.includes("central github pat") ||
-    lower.includes("pat storage is not configured") ||
-    lower.includes("credential") && endpoint === "/api/services/github/storage"
-  ) {
-    return new CentralStorageError({
-      code: "CENTRAL_PAT_UNAVAILABLE",
-      category: "CENTRAL_PAT_UNAVAILABLE",
-      rawCode,
-      httpStatus: status === 401 ? 503 : status || 503,
-      message:
-        "Central storage service credential is currently unavailable or invalid in Yet Vast Auth.",
-      remediation:
-        "A Yet Vast Auth platform administrator must verify the central storage credential configuration and health.",
-    });
-  }
-
-  if (rawCode === "SERVICE_PERMISSION_INSUFFICIENT") {
-    if (lower.includes("not assigned") || lower.includes("not authorized to access the requested repository")) {
-      return new CentralStorageError({
-        code: "REPOSITORY_NOT_ASSIGNED",
-        category: "REPOSITORY_NOT_ASSIGNED",
-        rawCode,
-        httpStatus: 403,
-        message: "The designated storage repository is not assigned to this application in Yet Vast Auth.",
-        remediation:
-          "Assign the application's private storage repository in Yet Vast Auth Admin with required capabilities.",
-      });
-    }
-    return new CentralStorageError({
-      code: "CAPABILITY_DENIED",
-      category: "CAPABILITY_DENIED",
-      rawCode,
-      httpStatus: 403,
-      message: rawMessage || "The application lacks permission for the requested central storage operation.",
-      remediation:
-        "Review and enable the required read, create, update, and delete permissions on the repository assignment in Yet Vast Auth Admin.",
-    });
-  }
-
-  if (rawCode === "SERVICE_GRANT_NOT_FOUND" || status === 404) {
-    return new CentralStorageError({
-      code: "REPOSITORY_NOT_ACCESSIBLE",
-      category: "REPOSITORY_NOT_ACCESSIBLE",
-      rawCode,
-      httpStatus: 404,
-      message: rawMessage || "Assigned central storage repository or resource was not found.",
-      remediation:
-        "Confirm the assigned private repository exists and is accessible to Yet Vast Auth.",
-    });
-  }
-
-  if (rawCode === "PERSISTENCE_CONFLICT" || status === 409) {
-    return new CentralStorageError({
-      code: "PERSISTENCE_CONFLICT",
-      category: "STORAGE_OPERATION_ERROR",
-      rawCode,
-      httpStatus: 409,
-      message: rawMessage || "Storage conflict occurred; please retry the operation.",
-    });
-  }
-
-  if (rawCode === "RATE_LIMITED" || status === 429) {
-    return new CentralStorageError({
-      code: "RATE_LIMITED",
-      category: "SERVICE_UNAVAILABLE",
-      rawCode,
-      httpStatus: 429,
-      message: "Central storage rate limit reached. Please retry shortly.",
-    });
-  }
-
-  if (rawCode === "CONFIGURATION_INVALID") {
-    if (lower.includes("private")) {
-      return new CentralStorageError({
-        code: "REPOSITORY_PUBLIC",
-        category: "REPOSITORY_PUBLIC",
-        rawCode,
-        httpStatus: 400,
-        message: "Assigned central storage repository must be private.",
-        remediation: "Change repository visibility to private immediately.",
-      });
-    }
-    return new CentralStorageError({
-      code: "CONFIGURATION_INVALID",
-      category: "APPLICATION_AUTH_ERROR",
-      rawCode,
-      httpStatus: status || 400,
-      message: rawMessage,
-    });
-  }
-
-  if (rawCode === "PROVIDER_UNAVAILABLE" || status === 502 || status === 503 || status === 504) {
-    return new CentralStorageError({
-      code: "SERVICE_UNAVAILABLE",
-      category: "SERVICE_UNAVAILABLE",
-      rawCode,
-      httpStatus: status || 503,
-      message: rawMessage || "Yet Vast Auth central storage service is temporarily unavailable.",
-    });
-  }
-
-  return new CentralStorageError({
-    code: "STORAGE_OPERATION_ERROR",
-    category: "STORAGE_OPERATION_ERROR",
-    rawCode,
-    httpStatus: status || 502,
-    message: rawMessage,
+  throw new CentralStorageError("CONFIGURATION_INVALID", {
+    message: `${label} "${raw}" is not a valid http(s) URL.`,
   });
 }
 
+/** Removes GitHub addresses and token-like text from messages that came from upstream. */
+function sanitizeUpstreamMessage(message: string): string {
+  return message
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g, "[REDACTED]")
+    .replace(/https?:\/\/(?:api\.)?github\.com[^\s"')]*/gi, "[central-storage]");
+}
+
+function toCentralStorageError(
+  endpoint: string,
+  status: number,
+  payload: Record<string, unknown>
+): CentralStorageError {
+  const text = (...keys: string[]) =>
+    keys.map((key) => payload[key]).find((value) => typeof value === "string") as
+      | string
+      | undefined;
+  const upstreamCode = text("error", "code") ?? "UNKNOWN_ERROR";
+  const message = sanitizeUpstreamMessage(
+    text("safeMessage", "message") ??
+      `Yet Vast Auth request to ${endpoint} failed (HTTP ${status}).`
+  );
+  const lower = message.toLowerCase();
+  const isDiscovery = endpoint === DISCOVER_PATH;
+
+  if (upstreamCode === "INVALID_CLIENT_CREDENTIALS" || (isDiscovery && status === 401)) {
+    return new CentralStorageError("INVALID_CLIENT_CREDENTIALS");
+  }
+  if (
+    /^APPLICATION_(PENDING_APPROVAL|REJECTED|SUSPENDED|DELETED|DELETION_REQUESTED)$/.test(
+      upstreamCode
+    ) ||
+    lower.includes("must be approved") ||
+    lower.includes("only approved applications")
+  ) {
+    return new CentralStorageError("APPLICATION_NOT_APPROVED", { message });
+  }
+  if (upstreamCode === "APPLICATION_NOT_REGISTERED") {
+    return new CentralStorageError("APPLICATION_NOT_REGISTERED");
+  }
+  if (
+    upstreamCode === "ORIGIN_MISMATCH" ||
+    upstreamCode === "INVALID_REDIRECT_URI" ||
+    (isDiscovery && /origin|mismatch/.test(lower))
+  ) {
+    return new CentralStorageError("ORIGIN_MISMATCH", { message });
+  }
+  if (
+    upstreamCode === "SERVICE_NOT_ENABLED" ||
+    (lower.includes("yet vast-owned") && lower.includes("not authorized"))
+  ) {
+    return new CentralStorageError("STORAGE_POLICY_DISABLED");
+  }
+  if (
+    upstreamCode === "PROVIDER_DISABLED" ||
+    upstreamCode === "SERVICE_GRANT_EXPIRED" ||
+    lower.includes("central github pat") ||
+    lower.includes("pat storage is not configured") ||
+    (lower.includes("credential") && endpoint === STORAGE_PATH)
+  ) {
+    return new CentralStorageError("CENTRAL_PAT_UNAVAILABLE");
+  }
+  if (upstreamCode === "SERVICE_PERMISSION_INSUFFICIENT") {
+    return /not assigned|not authorized to access the requested repository/.test(lower)
+      ? new CentralStorageError("REPOSITORY_NOT_ASSIGNED")
+      : new CentralStorageError("CAPABILITY_DENIED", { message });
+  }
+  if (upstreamCode === "SERVICE_GRANT_NOT_FOUND" || status === 404) {
+    return new CentralStorageError("REPOSITORY_NOT_ACCESSIBLE", { message });
+  }
+  if (upstreamCode === "PERSISTENCE_CONFLICT" || status === 409) {
+    return new CentralStorageError("PERSISTENCE_CONFLICT", { message });
+  }
+  if (upstreamCode === "RATE_LIMITED" || status === 429) {
+    return new CentralStorageError("RATE_LIMITED");
+  }
+  if (upstreamCode === "CONFIGURATION_INVALID") {
+    return lower.includes("private")
+      ? new CentralStorageError("REPOSITORY_PUBLIC")
+      : new CentralStorageError("CONFIGURATION_INVALID", { message, status });
+  }
+  if (upstreamCode === "PROVIDER_UNAVAILABLE" || [502, 503, 504].includes(status)) {
+    return new CentralStorageError("SERVICE_UNAVAILABLE", { message, status });
+  }
+  return new CentralStorageError("STORAGE_OPERATION_ERROR", { message, status });
+}
+
+const DISCOVER_PATH = "/api/applications/discover";
+const STATUS_PATH = "/api/services/github/status";
+const STORAGE_PATH = "/api/services/github/storage";
+
 async function postJson<T>(
-  config: CentralClientRuntimeConfig,
-  endpointPath: string,
+  authServerOrigin: string,
+  path: string,
   body: Record<string, unknown>,
-  fetchImpl?: typeof fetch,
+  timeoutMs: number
 ): Promise<T> {
-  const fetchFn = fetchImpl ?? fetch;
-  const url = `${config.authServerOrigin}${endpointPath}`;
   let response: Response;
+  let payload: unknown;
   try {
-    response = await fetchFn(url, {
+    response = await fetch(`${authServerOrigin}${path}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch (err) {
-    throw new CentralStorageError({
-      code: "SERVICE_UNAVAILABLE",
-      category: "SERVICE_UNAVAILABLE",
-      message: `Unable to reach Yet Vast Auth at ${config.authServerOrigin}.`,
-      httpStatus: 503,
-      remediation: "Check network connectivity and verify YETVAST_AUTH_ORIGIN.",
-      cause: err,
+    payload = await response.json().catch(() => ({}));
+  } catch (cause) {
+    throw new CentralStorageError("SERVICE_UNAVAILABLE", {
+      message: `Unable to reach Yet Vast Auth at ${authServerOrigin}.`,
+      cause,
     });
   }
-
-  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    throw mapAuthorityError(endpointPath, response.status, payload);
+    throw toCentralStorageError(path, response.status, (payload ?? {}) as Record<string, unknown>);
   }
-  return payload as unknown as T;
+  return payload as T;
 }
 
-/**
- * Authenticates VMV against Yet Vast Auth using `YETVAST_AUTH_CLIENT_SECRET` (and optional
- * registered origin) via `POST /api/applications/discover`.
- */
-export async function discoverApplicationForStorage(options?: {
-  requestOrigin?: string | undefined;
-  authServerOrigin?: string | undefined;
-  clientSecret?: string | undefined;
-  fetchImpl?: typeof fetch | undefined;
-}): Promise<{
-  application: DiscoveredStorageApplication;
-  config: CentralClientRuntimeConfig;
-}> {
-  const config = resolveCentralAuthConfig(options);
-  const payload = await postJson<DiscoveredStorageApplication>(
-    config,
-    "/api/applications/discover",
-    {
-      client_secret: config.clientSecret,
-      ...(config.origin ? { origin: config.origin } : {}),
-    },
-    options?.fetchImpl,
+/** Signs this app in to Yet Vast Auth and checks that its registration is usable. */
+export async function connectToCentralStorage(
+  requestOrigin?: string
+): Promise<CentralClientConfig> {
+  const clientSecret = process.env.YETVAST_AUTH_CLIENT_SECRET?.trim();
+  if (!clientSecret) throw new CentralStorageError("MISSING_CLIENT_SECRET");
+  const authServerOrigin = normalizeOrigin(
+    process.env.YETVAST_AUTH_ORIGIN?.trim() || "https://auth.yetvast.com",
+    "YETVAST_AUTH_ORIGIN"
   );
 
-  if (!payload.applicationId || typeof payload.applicationId !== "string") {
-    throw new CentralStorageError({
-      code: "APPLICATION_NOT_REGISTERED",
-      category: "APPLICATION_AUTH_ERROR",
+  const configured = process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() || process.env.APP_ORIGIN?.trim();
+  const configuredOrigin = configured && normalizeOrigin(configured, "NEXT_PUBLIC_APP_ORIGIN");
+  const currentOrigin = requestOrigin && normalizeOrigin(requestOrigin, "Request origin");
+  if (configuredOrigin && currentOrigin && configuredOrigin !== currentOrigin) {
+    throw new CentralStorageError("ORIGIN_MISMATCH", {
+      message: `Request origin "${currentOrigin}" does not match configured application origin "${configuredOrigin}".`,
+    });
+  }
+  const origin = configuredOrigin || currentOrigin;
+
+  const application = await postJson<{
+    applicationId?: string;
+    primaryOrigin?: string;
+    allowedRedirectUris?: string[];
+    status?: string;
+  }>(
+    authServerOrigin,
+    DISCOVER_PATH,
+    { client_secret: clientSecret, ...(origin ? { origin } : {}) },
+    LOOKUP_TIMEOUT_MS
+  );
+
+  const { applicationId, primaryOrigin, status } = application;
+  if (!applicationId || typeof applicationId !== "string") {
+    throw new CentralStorageError("APPLICATION_NOT_REGISTERED", {
       message: "Yet Vast Auth returned an invalid application registration response.",
-      httpStatus: 502,
+      status: 502,
     });
   }
-
-  if (payload.status && payload.status !== "APPROVED" && payload.status !== "active") {
-    throw new CentralStorageError({
-      code: "APPLICATION_NOT_APPROVED",
-      category: "APPLICATION_NOT_APPROVED",
-      message: `Application "${payload.applicationId}" is not approved (status=${payload.status}).`,
-      httpStatus: 403,
-      remediation: "Approve the application registration in Yet Vast Auth.",
+  if (status && status !== "APPROVED" && status !== "active") {
+    throw new CentralStorageError("APPLICATION_NOT_APPROVED", {
+      message: `Application "${applicationId}" is not approved (status=${status}).`,
     });
   }
-
-  if (config.origin && payload.primaryOrigin) {
-    const discoveredOrigin = normalizeOriginUrl(payload.primaryOrigin, "Discovered primaryOrigin");
-    const allowedMatch =
-      discoveredOrigin === config.origin ||
-      (payload.allowedRedirectUris ?? []).some((uri) => {
-        try {
-          return normalizeOriginUrl(uri, "Allowed redirect URI") === config.origin;
-        } catch {
-          return false;
-        }
-      });
-    if (!allowedMatch) {
-      throw new CentralStorageError({
-        code: "ORIGIN_MISMATCH",
-        category: "ORIGIN_MISMATCH",
-        message: `Application origin "${config.origin}" does not match registered origin "${discoveredOrigin}" for "${payload.applicationId}".`,
-        httpStatus: 400,
-        remediation:
-          "Ensure NEXT_PUBLIC_APP_ORIGIN and request host match the primaryOrigin registered in Yet Vast Auth.",
-      });
-    }
+  const registeredOrigins = [primaryOrigin, ...(application.allowedRedirectUris ?? [])].flatMap(
+    (url) => (url && URL.canParse(url) ? [new URL(url).origin.toLowerCase()] : [])
+  );
+  if (origin && primaryOrigin && !registeredOrigins.includes(origin)) {
+    throw new CentralStorageError("ORIGIN_MISMATCH", {
+      message: `Application origin "${origin}" does not match registered origin "${primaryOrigin}" for "${applicationId}".`,
+    });
   }
-
-  return { application: payload, config };
+  return { authServerOrigin, clientSecret, applicationId };
 }
 
-export async function getCentralStorageCapabilities(params: {
-  applicationId: string;
-  config: CentralClientRuntimeConfig;
-  fetchImpl?: typeof fetch | undefined;
-}): Promise<CentralStorageCapabilitiesResponse> {
-  return postJson<CentralStorageCapabilitiesResponse>(
-    params.config,
-    "/api/services/github/capabilities",
+export function getCentralStorageStatus(
+  config: CentralClientConfig
+): Promise<CentralStorageStatus> {
+  return postJson(
+    config.authServerOrigin,
+    STATUS_PATH,
     {
-      app_id: params.applicationId,
-      client_secret: params.config.clientSecret,
-    },
-    params.fetchImpl,
-  );
-}
-
-export async function getCentralStorageStatus(params: {
-  applicationId: string;
-  config: CentralClientRuntimeConfig;
-  fetchImpl?: typeof fetch | undefined;
-}): Promise<CentralStorageStatusResponse> {
-  return postJson<CentralStorageStatusResponse>(
-    params.config,
-    "/api/services/github/status",
-    {
-      app_id: params.applicationId,
-      client_secret: params.config.clientSecret,
+      app_id: config.applicationId,
+      client_secret: config.clientSecret,
       storage_mode: "yetvast_owned",
     },
-    params.fetchImpl,
+    LOOKUP_TIMEOUT_MS
   );
 }
 
-export async function invokeCentralStorageOperation<T = unknown>(params: {
-  applicationId: string;
-  config: CentralClientRuntimeConfig;
-  payload: CentralStorageOperationPayload;
-  fetchImpl?: typeof fetch | undefined;
-}): Promise<CentralStorageOperationResult<T>> {
-  return postJson<CentralStorageOperationResult<T>>(
-    params.config,
-    "/api/services/github/storage",
+export async function runStorageOperation<Name extends keyof StorageOperations>(
+  config: CentralClientConfig,
+  repository: { owner: string; repo: string },
+  operation: Name,
+  params: StorageOperations[Name]["params"]
+): Promise<StorageOperations[Name]["result"]> {
+  const response = await postJson<{ data: StorageOperations[Name]["result"] }>(
+    config.authServerOrigin,
+    STORAGE_PATH,
     {
-      app_id: params.applicationId,
-      client_secret: params.config.clientSecret,
+      app_id: config.applicationId,
+      client_secret: config.clientSecret,
       storage_mode: "yetvast_owned",
-      ...params.payload,
+      operation,
+      owner: repository.owner,
+      repository: repository.repo,
+      ...params,
     },
-    params.fetchImpl,
+    STORAGE_TIMEOUT_MS
   );
+  return response.data;
 }

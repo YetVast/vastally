@@ -25,14 +25,17 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
+import { apiJson } from "@/lib/client/api";
 import {
   describeBirthFilter,
   getMaxSelectableBirthYearMonth,
   parseBirthYearMonth,
 } from "@/lib/seeker/match-filters";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   AllianceActionType,
   AllianceTimelineEntry,
+  AllianceViewerDto,
   BirthYearMonthFilter,
   CandidateProfileCardDto,
   MatchesResponseDto,
@@ -47,17 +50,9 @@ import { SeekerProfileView } from "./SeekerProfileView";
 import styles from "./MatchesClient.module.css";
 
 interface MatchesClientProps {
-  unitSlug?: string;
+  unitSlug: string;
   unitDisplayName: string;
-  apiBasePath: string;
-  matchesBasePath: string;
-  myProfileHref: string;
-  addProfileHref: string;
-  editBioDataPrefix?: string;
   initialData: MatchesResponseDto;
-  actionCsrfToken: string;
-  commentCsrfToken: string;
-  profileStatusCsrfToken?: string;
 }
 
 const MATCH_TABS: Array<{
@@ -195,16 +190,10 @@ function notifyNavbarTab(tab: MatchSectionTab) {
 export function MatchesClient({
   unitSlug,
   unitDisplayName,
-  apiBasePath,
-  matchesBasePath,
-  myProfileHref,
-  addProfileHref,
-  editBioDataPrefix,
   initialData,
-  actionCsrfToken,
-  commentCsrfToken,
-  profileStatusCsrfToken,
 }: MatchesClientProps) {
+  const paths = unitPaths(unitSlug);
+  const apiBase = paths.api;
   const { notify } = useNotification();
   const {
     startLoading,
@@ -216,16 +205,9 @@ export function MatchesClient({
   } = useLoadingOverlay();
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const resolvedEditPrefix =
-    editBioDataPrefix ?? matchesBasePath.replace(/\/matches$/, "/editBioData");
-  const resolvedUnitSlug = useMemo(() => {
-    if (unitSlug && unitSlug.trim()) return unitSlug.trim().toLowerCase();
-    const match = matchesBasePath.match(/^\/([^/]+)\/matches(?:\/|$)/i);
-    return match?.[1] ? decodeURIComponent(match[1]).toLowerCase() : "vastalliance";
-  }, [unitSlug, matchesBasePath]);
   const shareUnit = useMemo(
-    () => ({ unitSlug: resolvedUnitSlug, unitDisplayName }),
-    [resolvedUnitSlug, unitDisplayName]
+    () => ({ unitSlug, unitDisplayName }),
+    [unitSlug, unitDisplayName]
   );
 
   const maxAllowedBirthYm = useMemo(() => getMaxSelectableBirthYearMonth(), []);
@@ -432,18 +414,12 @@ export function MatchesClient({
 
       try {
         const qs = buildFilterQuery(tab, filter, opts);
-        const res = await fetch(`${apiBasePath}/matches?${qs}`, {
-          cache: "no-store",
+        const data = await apiJson<Partial<MatchesResponseDto>>(`${apiBase}/matches?${qs}`, {
           signal: controller.signal,
+          errorMessage: "Unable to load profiles.",
         });
-        const data = (await res.json().catch(() => ({}))) as Partial<MatchesResponseDto> & {
-          error?: string;
-        };
         if (reqSeq !== requestSeqRef.current) {
           return false;
-        }
-        if (!res.ok) {
-          throw new Error(data?.error || "Unable to load profiles.");
         }
         setActiveTab(data.tab || tab);
         setPrimaryProfile(data.primaryProfile ?? null);
@@ -480,7 +456,7 @@ export function MatchesClient({
       }
     },
     [
-      apiBasePath,
+      apiBase,
       buildFilterQuery,
       endNavigationLoading,
       notify,
@@ -625,7 +601,7 @@ export function MatchesClient({
     setActiveTab(tab);
     notifyNavbarTab(tab);
     if (typeof window !== "undefined") {
-      const nextUrl = `${matchesBasePath}?tab=${encodeURIComponent(tab)}`;
+      const nextUrl = `${paths.matches}?tab=${encodeURIComponent(tab)}`;
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history.pushState(null, "", nextUrl);
       }
@@ -831,23 +807,14 @@ export function MatchesClient({
         await runWithLoading(
           "Removing saved profile...",
           async () => {
-            const res = await fetch(`${apiBasePath}/alliances/action`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-csrf-token": actionCsrfToken,
-              },
-              body: JSON.stringify({
+            await apiJson(`${apiBase}/alliances/action`, {
+              body: {
                 action: "UNSAVE",
                 actorProfileId: pendingConfirm.profile.profileId,
                 targetProfileId: pendingConfirm.profile.profileId,
-                csrfToken: actionCsrfToken,
-              }),
+              },
+              errorMessage: "Unable to remove saved profile.",
             });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              throw new Error(data?.error || "Unable to remove saved profile.");
-            }
             const removedName = pendingConfirm.profile.fullName;
             setPendingConfirm(null);
             setModalItemSnapshot(null);
@@ -881,30 +848,25 @@ export function MatchesClient({
       await runWithLoading(
         loadingLabels[action],
         async () => {
-          const res = await fetch(`${apiBasePath}/alliances/action`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-csrf-token": actionCsrfToken,
-            },
-            body: JSON.stringify({
+          const data = await apiJson<{
+            targetProfile?: CandidateProfileCardDto;
+            alliance?: AllianceViewerDto;
+          }>(`${apiBase}/alliances/action`, {
+            body: {
               action,
               actorProfileId: primaryProfile?.profileId || targetProfile.profileId,
               targetProfileId: targetProfile.profileId,
-              csrfToken: actionCsrfToken,
-            }),
+            },
+            errorMessage: "Unable to complete action.",
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to complete action.");
-          }
 
           // Keep user in the EXACT same Profile View modal and update its snapshot in-place!
-          if (data.targetProfile && data.alliance) {
+          const { targetProfile: updatedProfile, alliance: updatedAlliance } = data;
+          if (updatedProfile && updatedAlliance) {
             setModalItemSnapshot((prev) => ({
-              profile: data.targetProfile as CandidateProfileCardDto,
-              alliance: data.alliance as MatchListItemDto["alliance"],
-              ...(prev?.isPrivateProfile || (data.targetProfile as CandidateProfileCardDto).isPrivateProfile
+              profile: updatedProfile,
+              alliance: updatedAlliance,
+              ...(prev?.isPrivateProfile || updatedProfile.isPrivateProfile
                 ? { isPrivateProfile: true }
                 : {}),
             }));
@@ -1411,7 +1373,7 @@ export function MatchesClient({
     );
   };
 
-  const privateProfileHref = `${addProfileHref}${addProfileHref.includes("?") ? "&" : "?"}mode=private`;
+  const privateProfileHref = `${paths.addProfile}?mode=private`;
 
   return (
     <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
@@ -1772,7 +1734,7 @@ export function MatchesClient({
             your account and designate it as Primary to view eligible matches.
           </p>
           <Link
-            href={addProfileHref}
+            href={paths.addProfile}
             className={styles.primaryLinkBtn}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -1794,11 +1756,11 @@ export function MatchesClient({
             as Primary. Reactivate a profile in My Profile or add a new active profile.
           </p>
           <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", justifyContent: "center" }}>
-            <Link href={myProfileHref} className={styles.primaryLinkBtn}>
+            <Link href={paths.myProfile} className={styles.primaryLinkBtn}>
               Go to My Profile
             </Link>
             <Link
-              href={addProfileHref}
+              href={paths.addProfile}
               className={styles.filterBtnSecondary}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -1896,8 +1858,7 @@ export function MatchesClient({
           modalItemSnapshot?.alliance ? (
             <AllianceActivityPanel
               alliance={modalItemSnapshot.alliance}
-              apiBasePath={apiBasePath}
-              commentCsrfToken={commentCsrfToken}
+              unitSlug={unitSlug}
               onCommentsUpdated={handleCommentsUpdated}
               hideComposer={true}
             />
@@ -1908,8 +1869,7 @@ export function MatchesClient({
             <AllianceNoteComposer
               allianceId={modalItemSnapshot.alliance?.allianceId ?? null}
               targetProfileId={modalItemSnapshot.profile.profileId}
-              apiBasePath={apiBasePath}
-              commentCsrfToken={commentCsrfToken}
+              unitSlug={unitSlug}
               currentPrivateEntries={modalItemSnapshot.alliance?.myPrivateEntries ?? []}
               onCommentsUpdated={handleCommentsUpdated}
               onAllianceUpdated={(nextAlliance, nextEntries, autoSaved) => {
@@ -1974,7 +1934,7 @@ export function MatchesClient({
             </p>
             <div className={styles.editPopupActions}>
               <Link
-                href={`${resolvedEditPrefix}/${encodeURIComponent(editPopupItem.profile.profileId)}?from=saved`}
+                href={`${paths.editBioData(editPopupItem.profile.profileId)}?from=saved`}
                 className={styles.actionBtnPrimary}
                 data-testid="saved-edit-profile-option"
                 onClick={() => setEditPopupItem(null)}
@@ -2020,9 +1980,7 @@ export function MatchesClient({
       <AddProfileModal
         open={addProfileModalOpen}
         onClose={() => setAddProfileModalOpen(false)}
-        apiBasePath={apiBasePath}
-        unitBasePath={resolvedEditPrefix.replace(/\/editBioData$/, "")}
-        addProfileHref={addProfileHref}
+        unitSlug={unitSlug}
       />
     </div>
   );

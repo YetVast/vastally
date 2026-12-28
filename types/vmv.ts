@@ -7,34 +7,8 @@ export type UnitStatus =
 
 export type UnitAdminAssignmentStatus = "ACTIVE" | "SUSPENDED" | "REVOKED";
 
-export type UnitDataStoreMode = "unit_scoped_firestore" | "dedicated_firebase_app";
-
 export interface UnitDataStoreConfig {
-  mode: UnitDataStoreMode;
-  firebaseProjectId?: string;
-  firebaseDatabaseId?: string;
-  credentialsEnvKey?: string;
-  storageBucket?: string;
-  githubRepoName?: string;
-  provisioningStatus: "READY" | "MANUAL_CONFIG" | "PROVISIONING_PENDING";
-}
-
-export interface UnitStorageConfig extends UnitDataStoreConfig {
-  githubFolderPath?: string;
-  githubUnitDataPath?: string;
-  githubBiodataFolderPath?: string;
-}
-
-export interface UnitContactInfo {
-  phone?: string;
-  email?: string;
-}
-
-export interface UnitBrandingConfig {
-  brideSelectionImagePath?: string;
-  brideSelectionImageUrl?: string;
-  groomSelectionImagePath?: string;
-  groomSelectionImageUrl?: string;
+  provisioningStatus: "READY" | "PROVISIONING_PENDING";
 }
 
 export interface UnitThemeConfig {
@@ -45,10 +19,7 @@ export interface UnitThemeConfig {
 
 export interface UnitFeaturesConfig {
   publicFeedEnabled: boolean;
-  seekerOnboardingEnabled: boolean;
   addProfileEnabled: boolean;
-  documentSubmissionsEnabled: boolean;
-  githubStorageEnabled: boolean;
 }
 
 export type UnitSelectionImageAction = "KEEP" | "UPLOAD" | "REMOVE";
@@ -95,8 +66,6 @@ export interface UnitRecord {
   name: string;
   displayName: string;
   description?: string;
-  contact?: UnitContactInfo;
-  branding?: UnitBrandingConfig;
   /** Embedded authoritative UnitAdmin assignments stored in the same unit document */
   unitAdmins: EmbeddedUnitAdminRecord[];
   /** Active normalized UnitAdmin email list kept synchronized with `unitAdmins` */
@@ -115,28 +84,18 @@ export interface UnitRecord {
   /** Optional unit-folder central storage asset path & authenticated proxy URL for Groom image */
   groomSelectionImagePath?: string;
   groomSelectionImageUrl?: string;
-  /** Stable central storage folder paths under YVSApps_Data_VastMatchesVerse */
-  githubFolderPath?: string;
-  githubUnitDataPath?: string;
-  githubBiodataFolderPath?: string;
   /** Explicit recoverable provisioning lifecycle metadata (independent of `status`) */
   provisioningState?: UnitProvisioningState;
-  /** Optional legacy metadata preserved for backward compatibility */
-  contactPhone?: string;
   /** Business lifecycle status (`PENDING_SETUP` | `ACTIVE` | `SUSPENDED` | `REJECTED` | `ARCHIVED`) */
   status: UnitStatus;
   theme: UnitThemeConfig;
   features: UnitFeaturesConfig;
-  storageConfig?: UnitStorageConfig;
   dataStoreConfig: UnitDataStoreConfig;
   idempotencyKey?: string;
   createdAt: string;
   updatedAt: string;
   createdByYvUserId: string;
   updatedByYvUserId?: string;
-  /** Backward-compatible aliases synchronized with `createdByYvUserId` / `updatedByYvUserId` */
-  createdByUserId: string;
-  updatedByUserId?: string;
   activatedAt?: string;
   isLegacyDefaultUnit?: boolean;
 }
@@ -166,7 +125,6 @@ export interface UnitAdminAssignmentRecord {
   displayName: string;
   status: UnitAdminAssignmentStatus;
   assignedByYvUserId: string;
-  assignedByUserId: string;
   assignedByName: string;
   assignedAt: string;
   updatedAt: string;

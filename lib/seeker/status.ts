@@ -1,3 +1,5 @@
+import { HttpError } from "@/lib/errors";
+
 /**
  * Single source of truth for canonical VMV profile statuses.
  *
@@ -11,13 +13,6 @@
 
 export type ModerationProfileStatus = "VERIFIED" | "NOT_VERIFIED" | "IGNORED";
 export type CanonicalProfileStatus = ModerationProfileStatus | "PRIVATE" | "DRAFT";
-
-export const LEGACY_NOT_VERIFIED_STATUSES = [
-  "NOT_VERIFIED",
-  "PENDING",
-  "PENDING_REVIEW",
-  "UNVERIFIED",
-] as const;
 
 export function isNotVerifiedLikeStatus(raw: unknown): boolean {
   const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
@@ -63,6 +58,15 @@ export function parseModerationStatusParam(
     return "NOT_VERIFIED";
   }
   return null;
+}
+
+/** For a status sent by a client that must be one of the three. */
+export function requireModerationStatus(raw: unknown): ModerationProfileStatus {
+  const status = parseModerationStatusParam(raw);
+  if (!status) {
+    throw new HttpError(400, 'Status must be "NOT_VERIFIED", "VERIFIED", or "IGNORED".');
+  }
+  return status;
 }
 
 export function formatProfileStatusLabel(status: CanonicalProfileStatus | string): string {

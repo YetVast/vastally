@@ -2,48 +2,30 @@ import fs from "fs/promises";
 import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
 import {
   getUnitDataPlane,
+  getVmvControlPlaneStore,
+  getVmvSeekerStore,
   resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
 } from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import {
   SEEKER_CONTEXT_COOKIE_NAME,
   signSeekerContextToken,
 } from "@/lib/auth/seeker-context";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import {
-  buildStoredSeekerFileName,
   MAX_SEEKER_FILE_BYTES,
   MAX_SEEKER_TOTAL_BYTES,
   validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
-import { UploadedFilesSection } from "@/components/biodata/UploadedFilesSection";
 import { BiodataPreview } from "@/components/document/BiodataPreview";
 import { BiodataProfileView } from "@/components/document/BiodataProfileView";
-import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { seekerService } from "@/services/seeker.service";
 import { seekerFileService } from "@/services/seeker-file.service";
 import {
@@ -59,20 +41,13 @@ import type { SeekerUploadedFileDto } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { NextRequest, memberCookie, registerMember, signRequestsAs } from "./helpers/app";
+import { requestCookies } from "./helpers/cookies";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
-const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
-
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) =>
-      mockCookiesHolder.values[name]
-        ? { name, value: mockCookiesHolder.values[name] }
-        : undefined,
-  })),
-}));
+signRequestsAs(mockSessionHolder);
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -140,19 +115,14 @@ function makeUnit(params: {
     theme: {},
     features: {
       publicFeedEnabled: true,
-      seekerOnboardingEnabled: true,
       addProfileEnabled: true,
-      documentSubmissionsEnabled: true,
-      githubStorageEnabled: true,
     },
     dataStoreConfig: {
-      mode: "unit_scoped_firestore",
       provisioningStatus: "READY",
     },
     createdAt: now,
     updatedAt: now,
     createdByYvUserId: "vmv_admin_root",
-    createdByUserId: "vmv_admin_root",
   };
 }
 
@@ -173,8 +143,8 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
   const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
 
-  let vmvStore: InMemoryVmvControlPlaneStore;
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
+  let vmvStore: VmvControlPlaneStore;
+  let vmvSeekerStore: VmvSeekerStore;
   let unitA: UnitRecord;
   let unitB: UnitRecord;
   let mockCentral: ReturnType<typeof createMockYetVastCentralStorage>;
@@ -225,20 +195,9 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
 
   async function bindSeekerSession(user: VastSessionUser, unit: UnitRecord) {
     mockSessionHolder.user = user;
-    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: user.yvUserId,
-      unitId: unit.unitId,
-      unitSlug: unit.slug,
-      email: user.email,
-      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
-      emailVerified: true,
-      displayName: user.displayName,
-      now: new Date("2026-12-22T15:30:00.000Z"),
-    });
-    if (!res.ok) throw new Error(res.message);
-    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
-    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
-    return res.seeker;
+    const res = await registerMember(user, unit, new Date("2026-12-22T15:30:00.000Z"));
+    requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, memberCookie(res, user));
+    return res;
   }
 
   beforeEach(async () => {
@@ -255,17 +214,8 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     };
     clearApplicationDiscoveryCache();
 
-    vmvStore = new InMemoryVmvControlPlaneStore();
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    setVmvControlPlaneStoreForTesting(vmvStore);
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+    vmvStore = getVmvControlPlaneStore();
+    vmvSeekerStore = getVmvSeekerStore();
 
     unitA = makeUnit({
       unitId: "alpha_unit2026Dec22153000",
@@ -291,7 +241,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     });
     globalThis.fetch = mockCentral.fetchImpl;
     mockSessionHolder.user = null;
-    mockCookiesHolder.values = {};
+    requestCookies.clear();
   });
 
   afterEach(() => {
@@ -310,7 +260,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
       "utf-8"
     );
     const uploadsCss = await fs.readFile(
-      path.join(process.cwd(), "components/biodata/UploadedFilesSection.module.css"),
+      path.join(process.cwd(), "components/biodata/SquareFileUploader.module.css"),
       "utf-8"
     );
 
@@ -329,8 +279,8 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
 
     expect(editWrapperCss).toContain("box-sizing: border-box;");
     expect(editWrapperCss).toContain("@media (max-width: 640px)");
-    expect(uploadsCss).toContain("object-fit: contain;");
-    expect(uploadsCss).toContain("@media (max-width: 640px)");
+    expect(uploadsCss).toContain("object-fit:");
+    expect(uploadsCss).toContain("@media (max-width: 420px)");
 
     // Ensure EditSeekerBiodataClient uses CSS Modules, not Tailwind
     const editClientTsx = await fs.readFile(
@@ -510,31 +460,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(groomTerms.biodataLabel).toBe("Groom bio-data");
     expect(groomTerms.uploadButtonLabel).toBe("Upload Photos / Bio-Data");
 
-    // SeekerOnboarding uses dynamic Bride/Groom copy
-    const onboardingHtml = renderToStaticMarkup(
-      React.createElement(SeekerOnboarding, {
-        currentUser: seekerOwner,
-        existingSubmission: {
-          submissionId: "sub_1",
-          uid: seekerOwner.yvUserId,
-          userDisplayName: "Riya",
-          userEmail: "riya@example.test",
-          selection: "LOOKING_FOR_BRIDE",
-          seekerGender: "MALE",
-          candidateGender: "FEMALE",
-          lookingFor: "FEMALE",
-          candidateName: "Meera Nair",
-          isTestSubmission: false,
-          profileStatus: "NOT_VERIFIED",
-          documentPaths: [],
-          documentCount: 0,
-          createdAt: "2026-12-22T15:30:00.000Z",
-          updatedAt: "2026-12-22T15:30:00.000Z",
-        },
-      })
-    );
-    expect(onboardingHtml).toContain("Bride Bio-Data Submitted!");
-    expect(onboardingHtml).toContain("Bride Profile");
   });
 
   it("persists Profile Type changes via PUT and rejects invalid Profile Type server-side", async () => {
@@ -586,17 +511,15 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
 
   it("uploads JPG, JPEG, PNG, WEBP, and PDF into the Seeker's central GitHub folder, tracks manifest metadata, previews inline, deletes individually, and never reuses file indexes", async () => {
     // 1. UnitAdmin creates a pending Seeker registration first (no yvUserId yet)
-    const pendingReg = await vmvSeekerStore.createPendingSeekerAtomic({
+    const invitation = await vmvSeekerStore.inviteSeeker({
       unitId: unitA.unitId,
       unitSlug: unitA.slug,
       email: "riya@example.test",
-      emailNormalized: "riya@example.test",
       displayName: "Riya Patel",
       createdByYvUserId: unitAAdmin.yvUserId,
       now: new Date("2026-12-22T15:00:00.000Z"),
     });
-    if (!pendingReg.ok) throw new Error(pendingReg.message);
-    const pendingSeekerId = pendingReg.seeker.seekerId;
+    const pendingSeekerId = invitation.seekerId;
     expect(pendingSeekerId.startsWith("pending_")).toBe(true);
 
     // 2. UnitAdmin creates Candidate profile linked by email
@@ -644,12 +567,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     const uploadJson = await uploadRes.json();
 
     expect(uploadJson.uploadCount).toBe(5);
-    expect(uploadJson.remainingSlots).toBe(2);
     expect(uploadJson.maxFiles).toBe(7);
-    // Uses pending Seeker registration ID, NEVER UnitAdmin ID and NEVER spoofed ID
-    expect(uploadJson.storageSeekerId).toBe(pendingSeekerId);
-    expect(uploadJson.storageSeekerId).not.toBe(unitAAdmin.yvUserId);
-    expect(uploadJson.storageSeekerId).not.toBe("spoofed_attacker_id");
 
     // Never leaks GitHub credentials, owner, or raw GitHub URLs
     const serializedResponse = JSON.stringify(uploadJson);
@@ -659,11 +577,12 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
 
     // Verify exact GitHub folder structure & filenames
     const repoPaths = Array.from(mockCentral.repoFiles.keys());
-    const expectedPrefix = `appData/units/${unitA.unitId}/seekers/${pendingSeekerId}/biodata/`;
+    // The folder is that of the invited family, whatever the form or the uploader says.
+    const expectedPrefix = `appData/units/${unitA.unitId}/seekers/${pendingSeekerId}/`;
     expect(repoPaths.every((p) => p.startsWith(expectedPrefix))).toBe(true);
     expect(repoPaths.some((p) => p.endsWith("/manifest.json"))).toBe(true);
     expect(repoPaths.some((p) => new RegExp(`/${candidate.seekerUniqueId}_photo1\\.jpg$`).test(p))).toBe(true);
-    expect(repoPaths.some((p) => /\/05_\d{4}[A-Z][a-z]{2}\d{8}_bride-biodata\.pdf$/.test(p))).toBe(true);
+    expect(repoPaths.some((p) => p.endsWith(`/${candidate.seekerUniqueId}_file5.pdf`))).toBe(true);
 
     // 4. Subsequent identity linking promotes vmv_seekers doc ID, while storage ownership stays pinned!
     const linkedSeeker = await bindSeekerSession(seekerOwner, unitA);
@@ -678,8 +597,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     );
     expect(listAfterLinkRes.status).toBe(200);
     const listAfterLink = await listAfterLinkRes.json();
-    expect(listAfterLink.source).toBe("github_manifest");
-    expect(listAfterLink.storageSeekerId).toBe(pendingSeekerId);
     expect(listAfterLink.files).toHaveLength(5);
 
     // 5. Image preview & PDF preview via authorized server proxy
@@ -731,7 +648,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     const deleteJson = await deleteRes.json();
     expect(deleteJson.deleted).toBe(true);
     expect(deleteJson.uploadCount).toBe(4);
-    expect(deleteJson.remainingSlots).toBe(3);
     expect(deleteJson.files.some((f: SeekerUploadedFileDto) => f.fileId === jpgFile.fileId)).toBe(false);
     expect(deleteJson.files.some((f: SeekerUploadedFileDto) => f.fileId === pdfFile.fileId)).toBe(true);
 
@@ -751,38 +667,8 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(reUploadRes.status).toBe(201);
     const reUploadJson = await reUploadRes.json();
     expect(reUploadJson.uploaded[0].fileIndex).toBe(6);
-    expect(reUploadJson.uploaded[0].storedFileName).toBe(`${candidate.seekerUniqueId}_photo5.jpg`);
+    expect(reUploadJson.uploaded[0].storedFileName).toBe(`${candidate.seekerUniqueId}_photo6.jpg`);
     expect(reUploadJson.uploadCount).toBe(5);
-
-    // 8. UploadedFilesSection renders collapsed by default, and renders previews only when expanded
-    const collapsedHtml = renderToStaticMarkup(
-      React.createElement(UploadedFilesSection, {
-        files: reUploadJson.files,
-        uploadCount: reUploadJson.uploadCount,
-        profileType: "BRIDE",
-        onDeleteFile: async () => {},
-      })
-    );
-    expect(collapsedHtml).toContain("Uploaded Files (5)");
-    expect(collapsedHtml).toContain("Uploaded Files: 5 / 7");
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).not.toContain("Bride Biodata.pdf");
-    expect(collapsedHtml).not.toContain("<img");
-
-    const expandedHtml = renderToStaticMarkup(
-      React.createElement(UploadedFilesSection, {
-        files: reUploadJson.files,
-        uploadCount: reUploadJson.uploadCount,
-        profileType: "BRIDE",
-        defaultExpanded: true,
-        onDeleteFile: async () => {},
-      })
-    );
-    expect(expandedHtml).toContain('aria-expanded="true"');
-    expect(expandedHtml).toContain("05 — Bride Biodata.pdf");
-    expect(expandedHtml).toContain("06 — New Photo.jpg");
-    expect(expandedHtml).toContain("<img");
-    expect(expandedHtml).toContain("Delete");
   });
 
   it("rejects unsupported files, spoofed magic bytes, duplicates, oversized files, and aggregate >50MB", async () => {
@@ -1034,7 +920,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
       ),
       { params: Promise.resolve({ unitSlug: "alpha", seekerUniqueId: candidate.seekerUniqueId }) }
     );
-    expect(failUploadRes.status).toBe(502);
+    expect(failUploadRes.status).toBe(503);
     const afterFailedUpload = await getUnitDataPlane(unitA).seekers.getSeekerById(
       candidate.seekerUniqueId
     );
@@ -1063,7 +949,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
 
     // Cross-unit UnitAdmin (Beta Admin accessing Alpha Unit) -> 403
     mockSessionHolder.user = unitBAdmin;
-    mockCookiesHolder.values = {};
+    requestCookies.clear();
     const crossAdminRes = await unitFilesGet(
       new NextRequest(
         `http://localhost:3000/api/units/alpha/seekers/${candidate.seekerUniqueId}/files`

@@ -1,10 +1,34 @@
-import { NextRequest } from "next/server";
-import { handleProfileSingleFilePost } from "@/lib/api/profile-ingestion-handlers";
+import { json } from "@/lib/api/responses";
+import { readForm, text, toUpload, unitMemberRoute } from "@/lib/api/route";
+import { HttpError } from "@/lib/errors";
+import { assertAddProfileAllowed } from "@/lib/vmv/unit-features";
+import { profileIngestionService } from "@/services/profile-ingestion.service";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleProfileSingleFilePost(request, unitSlug);
-}
+/** Creates one profile from exactly one image, PDF or Word file. */
+export const POST = unitMemberRoute(async ({ request, ctx, unit, isAdmin }) => {
+  assertAddProfileAllowed(unit, isAdmin);
+  const form = await readForm(request);
+  const files = [...form.getAll("file"), ...form.getAll("files[]")].filter(
+    (value) => value instanceof File
+  );
+  if (files.length === 0) throw new HttpError(400, "Please select exactly one file to upload.");
+  if (files.length > 1) {
+    throw new HttpError(
+      400,
+      "Single-profile upload accepts exactly ONE file. Use Add Multiple Profiles for bulk upload."
+    );
+  }
+
+  const result = await profileIngestionService.createProfileFromSingleFile(
+    ctx.user,
+    {
+      profileType: form.get("profileType"),
+      file: await toUpload(files[0]),
+      visibility: form.get("visibility") === "PRIVATE" ? "PRIVATE" : "PUBLIC",
+      clientScannedPdfText: text(form.get("scannedPdfOcrText")),
+      idempotencyKey: text(form.get("idempotencyKey")),
+    },
+    { unit }
+  );
+  return json(result, result.deduplicated ? 200 : 201);
+});

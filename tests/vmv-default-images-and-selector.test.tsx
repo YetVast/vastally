@@ -20,7 +20,6 @@ import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
 import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
-import { SeekerOnboarding } from "@/components/seeker/SeekerOnboarding";
 import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import {
@@ -248,14 +247,12 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     expect(selectorCss).toContain(":disabled");
   });
 
-  it("uses canonical default images in AddProfileModal (single-file & paste), AddProfileForm, and SeekerOnboarding with Extract & Continue preserved", () => {
+  it("uses canonical default images in AddProfileModal (single-file & paste) and AddProfileForm with Extract & Continue preserved", () => {
     const singleFileHtml = renderToStaticMarkup(
       React.createElement(AddProfileModal, {
         open: true,
         onClose: () => {},
-        apiBasePath: "/api",
-        unitBasePath: "",
-        addProfileHref: "/addprofile",
+        unitSlug: "vastalliance",
         initialStep: "single-file",
       })
     );
@@ -273,9 +270,7 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
       React.createElement(AddProfileModal, {
         open: true,
         onClose: () => {},
-        apiBasePath: "/api",
-        unitBasePath: "",
-        addProfileHref: "/addprofile",
+        unitSlug: "vastalliance",
         initialStep: "paste",
       })
     );
@@ -286,6 +281,7 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     const manualHtml = renderToStaticMarkup(
       React.createElement(AddProfileForm, {
         currentUser: SEEKER_USER,
+        unitSlug: "alpha",
         referenceYear: 2026,
       })
     );
@@ -293,13 +289,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     expect(manualHtml).toContain(`src="${DEFAULT_GROOM_IMAGE_PATH}"`);
     expect(manualHtml).not.toMatch(/[👩👨]/);
 
-    const onboardingHtml = renderToStaticMarkup(
-      React.createElement(SeekerOnboarding, {
-        currentUser: SEEKER_USER,
-      })
-    );
-    expect(onboardingHtml).toContain(`src="${DEFAULT_BRIDE_IMAGE_PATH}"`);
-    expect(onboardingHtml).toContain(`src="${DEFAULT_GROOM_IMAGE_PATH}"`);
   });
 
   it("renders canonical Bride/Groom defaults when no photo exists and preserves uploaded photos across cards, modals, My Profile, Matches tabs, AdminDashboard, and UnitEditorForm", () => {
@@ -353,14 +342,10 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     const myProfileHtml = renderToStaticMarkup(
       React.createElement(MyProfilesClient, {
         unitDisplayName: "Alpha",
-        apiBasePath: "/api/units/alpha",
-        addProfileHref: "/alpha/addprofile",
-        editBioDataPrefix: "/alpha/editBioData",
-        matchesHref: "/alpha/matches?tab=open",
+        unitSlug: "alpha",
         initialProfiles: [BRIDE_NO_PHOTO, BRIDE_WITH_PHOTO],
         initialPrimaryProfileId: BRIDE_NO_PHOTO.profileId,
         initialDefaultFilter: null,
-        primaryCsrfToken: "tok",
       })
     );
     expect(myProfileHtml).toContain(`src="${DEFAULT_BRIDE_IMAGE_PATH}"`);
@@ -373,12 +358,7 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
       const tabHtml = renderToStaticMarkup(
         React.createElement(MatchesClient, {
           unitDisplayName: "Alpha",
-          apiBasePath: "/api/units/alpha",
-          matchesBasePath: "/alpha/matches",
-          myProfileHref: "/alpha/profile",
-          addProfileHref: "/alpha/addprofile",
-          actionCsrfToken: "tok",
-          commentCsrfToken: "tok",
+          unitSlug: "alpha",
           initialData: {
             tab,
             primaryProfile: GROOM_NO_PHOTO,
@@ -389,6 +369,7 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
               { profile: BRIDE_NO_PHOTO, alliance: null },
               { profile: GROOM_NO_PHOTO, alliance: null },
             ],
+            totalItems: 2,
             counts: { open: 2, received: 2, sent: 2, contacted: 2, saved: 2, hidden: 2 },
           },
         })
@@ -400,7 +381,7 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     // UnitAdmin Dashboard table + mobile cards
     const adminHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
-        currentUser: { ...SEEKER_USER, role: "UNIT_ADMIN" },
+        unitId: "unit_alpha",
         unitSlug: "alpha",
         unitDisplayName: "Alpha",
         initialProfiles: [
@@ -436,8 +417,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
           pendingProfiles: 1,
           verifiedProfiles: 1,
           ignoredProfiles: 0,
-          addedByAdmin: 0,
-          addedBySeeker: 2,
         },
       })
     );
@@ -462,19 +441,14 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
           theme: {},
           features: {
             publicFeedEnabled: true,
-            seekerOnboardingEnabled: true,
             addProfileEnabled: true,
-            documentSubmissionsEnabled: true,
-            githubStorageEnabled: true,
           },
           dataStoreConfig: {
-            mode: "unit_scoped_firestore",
             provisioningStatus: "READY",
           },
           createdAt: "2026-12-26T00:00:00.000Z",
           updatedAt: "2026-12-26T00:00:00.000Z",
           createdByYvUserId: "usr_admin",
-          createdByUserId: "usr_admin",
         },
       })
     );

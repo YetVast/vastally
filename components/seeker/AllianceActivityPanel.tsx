@@ -5,7 +5,9 @@ import { Check, Info, Lock, Loader2, Pencil, Send, Share2, Trash2, X } from "luc
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { apiJson } from "@/lib/client/api";
 import { collectBrowserDeviceMetadata } from "@/lib/seeker/device-metadata";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { AllianceTimelineEntry, AllianceViewerDto } from "@/types/alliance";
 import { AnonymousNoteInfoModal } from "./AnonymousNoteInfoModal";
 import styles from "./AllianceActivityPanel.module.css";
@@ -13,8 +15,7 @@ import styles from "./AllianceActivityPanel.module.css";
 interface AllianceNoteComposerProps {
   allianceId?: string | null;
   targetProfileId?: string;
-  apiBasePath: string;
-  commentCsrfToken: string;
+  unitSlug: string;
   currentPrivateEntries: AllianceTimelineEntry[];
   onCommentsUpdated?: (allianceId: string, nextPrivateEntries: AllianceTimelineEntry[]) => void;
   onAllianceUpdated?: (
@@ -24,6 +25,14 @@ interface AllianceNoteComposerProps {
   ) => void;
   onNoteAdded?: () => void;
   variant?: "inline" | "sticky-footer";
+}
+
+interface NoteSavedResponse {
+  comment: AllianceTimelineEntry;
+  comments?: AllianceTimelineEntry[];
+  allianceId?: string;
+  alliance?: AllianceViewerDto;
+  autoSaved?: boolean;
 }
 
 /**
@@ -36,8 +45,7 @@ interface AllianceNoteComposerProps {
 export function AllianceNoteComposer({
   allianceId,
   targetProfileId,
-  apiBasePath,
-  commentCsrfToken,
+  unitSlug,
   currentPrivateEntries,
   onCommentsUpdated,
   onAllianceUpdated,
@@ -60,39 +68,23 @@ export function AllianceNoteComposer({
     }
     setIsSubmitting(true);
     setError("");
+    const { api } = unitPaths(unitSlug);
     const endpoint = allianceId
-      ? `${apiBasePath}/alliances/${encodeURIComponent(allianceId)}/comments`
-      : `${apiBasePath}/profiles/${encodeURIComponent(targetProfileId!)}/notes`;
+      ? `${api}/alliances/${encodeURIComponent(allianceId)}/comments`
+      : `${api}/profiles/${encodeURIComponent(targetProfileId!)}/notes`;
     try {
       await runWithLoading(
         "Saving private note...",
         async () => {
-          const res = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-csrf-token": commentCsrfToken,
-            },
-            body: JSON.stringify({
-              message: trimmed,
-              csrfToken: commentCsrfToken,
-            }),
+          const data = await apiJson<NoteSavedResponse>(endpoint, {
+            body: { message: trimmed },
+            errorMessage: "Unable to save private comment.",
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to save private comment.");
-          }
-          const nextComments: AllianceTimelineEntry[] = Array.isArray(data.comments)
-            ? data.comments
-            : [...currentPrivateEntries, data.comment];
-          const resolvedAllianceId =
-            (typeof data.allianceId === "string" && data.allianceId) ||
-            data.alliance?.allianceId ||
-            allianceId ||
-            "";
+          const nextComments = data.comments ?? [...currentPrivateEntries, data.comment];
+          const resolvedAllianceId = data.allianceId || data.alliance?.allianceId || allianceId;
           const autoSaved = Boolean(data.autoSaved);
           if (data.alliance && onAllianceUpdated) {
-            onAllianceUpdated(data.alliance as AllianceViewerDto, nextComments, autoSaved);
+            onAllianceUpdated(data.alliance, nextComments, autoSaved);
           } else if (resolvedAllianceId) {
             onCommentsUpdated?.(resolvedAllianceId, nextComments);
           }
@@ -162,7 +154,7 @@ export function AllianceNoteComposer({
 
 interface AnonymousNoteComposerProps {
   targetProfileId: string;
-  apiBasePath: string;
+  unitSlug: string;
   shareToken: string;
   onNoteSubmitted?: (submittedAt: string) => void;
   variant?: "inline" | "sticky-footer";
@@ -175,7 +167,7 @@ interface AnonymousNoteComposerProps {
  */
 export function AnonymousNoteComposer({
   targetProfileId,
-  apiBasePath,
+  unitSlug,
   shareToken,
   onNoteSubmitted,
   variant = "sticky-footer",
@@ -200,8 +192,9 @@ export function AnonymousNoteComposer({
         "Submitting note...",
         async () => {
           const clientMetadata = await collectBrowserDeviceMetadata();
+          // Deliberately plain fetch: visitors have no account, so there is no CSRF token to send.
           const res = await fetch(
-            `${apiBasePath}/profiles/${encodeURIComponent(targetProfileId)}/share-notes`,
+            `${unitPaths(unitSlug).api}/profiles/${encodeURIComponent(targetProfileId)}/share-notes`,
             {
               method: "POST",
               headers: {
@@ -303,8 +296,7 @@ export function AnonymousNoteComposer({
 
 interface AllianceActivityPanelProps {
   alliance: AllianceViewerDto;
-  apiBasePath: string;
-  commentCsrfToken: string;
+  unitSlug: string;
   onCommentsUpdated?: (allianceId: string, nextPrivateEntries: AllianceTimelineEntry[]) => void;
   /** When true, omits the inline composer because it is pinned in the static modal footer. */
   hideComposer?: boolean;
@@ -334,8 +326,7 @@ function formatEventTime(iso: string): string {
  */
 export function AllianceActivityPanel({
   alliance,
-  apiBasePath,
-  commentCsrfToken,
+  unitSlug,
   onCommentsUpdated,
   hideComposer = false,
 }: AllianceActivityPanelProps) {
@@ -351,6 +342,8 @@ export function AllianceActivityPanel({
   const [infoEntry, setInfoEntry] = useState<AllianceTimelineEntry | null>(null);
 
   const effectivePrivateEntries = alliance.myPrivateEntries;
+  const entryUrl = (entryId: string) =>
+    `${unitPaths(unitSlug).api}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`;
 
   const combinedTimeline = useMemo(() => {
     const merged = [
@@ -369,25 +362,12 @@ export function AllianceActivityPanel({
       await runWithLoading(
         "Updating private note...",
         async () => {
-          const res = await fetch(
-            `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
-            {
-              method: "PATCH",
-              headers: {
-                "Content-Type": "application/json",
-                "x-csrf-token": commentCsrfToken,
-              },
-              body: JSON.stringify({
-                message: trimmed,
-                csrfToken: commentCsrfToken,
-              }),
-            }
-          );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to update private comment.");
-          }
-          if (Array.isArray(data.comments)) {
+          const data = await apiJson<{ comments?: AllianceTimelineEntry[] }>(entryUrl(entryId), {
+            method: "PATCH",
+            body: { message: trimmed },
+            errorMessage: "Unable to update private comment.",
+          });
+          if (data.comments) {
             onCommentsUpdated?.(alliance.allianceId, data.comments);
           }
           setEditingEntryId(null);
@@ -418,20 +398,11 @@ export function AllianceActivityPanel({
       await runWithLoading(
         "Deleting private note...",
         async () => {
-          const res = await fetch(
-            `${apiBasePath}/alliances/${encodeURIComponent(alliance.allianceId)}/comments/${encodeURIComponent(entryId)}`,
-            {
-              method: "DELETE",
-              headers: {
-                "x-csrf-token": commentCsrfToken,
-              },
-            }
-          );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to delete private note.");
-          }
-          if (Array.isArray(data.comments)) {
+          const data = await apiJson<{ comments?: AllianceTimelineEntry[] }>(entryUrl(entryId), {
+            method: "DELETE",
+            errorMessage: "Unable to delete private note.",
+          });
+          if (data.comments) {
             onCommentsUpdated?.(alliance.allianceId, data.comments);
           }
           setPendingDeleteEntryId(null);
@@ -621,8 +592,7 @@ export function AllianceActivityPanel({
       {!hideComposer && (
         <AllianceNoteComposer
           allianceId={alliance.allianceId}
-          apiBasePath={apiBasePath}
-          commentCsrfToken={commentCsrfToken}
+          unitSlug={unitSlug}
           currentPrivateEntries={effectivePrivateEntries}
           onCommentsUpdated={onCommentsUpdated}
           variant="inline"

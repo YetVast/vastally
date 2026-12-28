@@ -19,15 +19,18 @@ export type AllianceEventType =
   | "PRIVATE_COMMENT"
   | "ANONYMOUS_PRIVATE_COMMENT";
 
-export type AllianceActionType =
-  | "SEND_INTEREST"
-  | "ACCEPT_INTEREST"
-  | "CANCEL_INTEREST"
-  | "SAVE"
-  | "UNSAVE"
-  | "HIDE"
-  | "UNHIDE"
-  | "CONTACT";
+export const ALLIANCE_ACTIONS = [
+  "SEND_INTEREST",
+  "ACCEPT_INTEREST",
+  "CANCEL_INTEREST",
+  "SAVE",
+  "UNSAVE",
+  "HIDE",
+  "UNHIDE",
+  "CONTACT",
+] as const;
+
+export type AllianceActionType = (typeof ALLIANCE_ACTIONS)[number];
 
 export type MatchSectionTab =
   | "open"
@@ -121,10 +124,13 @@ export interface AllianceRecord {
 
   /** Relationship interest lifecycle */
   interestState: AllianceInterestState;
-  /** Automatically enabled upon ACCEPT_INTEREST */
+  /**
+   * The contact details may be shown: interest was accepted, or, for a family without an account,
+   * the bureau agreed to a contact request.
+   */
   contactEnabled: boolean;
   contactEnabledAt: string | null;
-  /** Set true once CONTACT mutation succeeds; rendered as non-clickable "Contacted" status */
+  /** Somebody used the contact button. Until `contactEnabled` this is a request to the bureau. */
   contacted: boolean;
   contactedAt: string | null;
   contactedByUserId: string | null;
@@ -273,13 +279,8 @@ export interface MatchesResponseDto {
   appliedFilter: BirthYearMonthFilter;
   appliedSort?: MatchSortOption;
   items: MatchListItemDto[];
+  /** All results of this section; `items` may hold only the first of them. */
+  totalItems: number;
   counts: MatchTabCountsDto;
   filterError?: string;
-}
-
-export interface AllianceActionRequestBody {
-  action: AllianceActionType;
-  actorProfileId: string;
-  targetProfileId: string;
-  csrfToken?: string;
 }

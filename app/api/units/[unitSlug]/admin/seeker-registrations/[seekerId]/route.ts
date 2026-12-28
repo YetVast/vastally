@@ -1,23 +1,20 @@
-import { NextRequest } from "next/server";
-import {
-  handleAdminSeekerRegistrationByIdGet,
-  handleAdminSeekerRegistrationByIdPatch,
-} from "@/lib/api/unit-seeker-admin-handlers";
+import { json } from "@/lib/api/responses";
+import { readJson, unitAdminRoute } from "@/lib/api/route";
+import { vmvSeekerService } from "@/services/vmv-seeker.service";
 
-export const dynamic = "force-dynamic";
-
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; seekerId: string }> }
-) {
-  const { unitSlug, seekerId } = await params;
-  return handleAdminSeekerRegistrationByIdGet(unitSlug, seekerId);
-}
-
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; seekerId: string }> }
-) {
-  const { unitSlug, seekerId } = await params;
-  return handleAdminSeekerRegistrationByIdPatch(request, unitSlug, seekerId);
-}
+/** Approves, suspends (or declines) and reactivates a registration. */
+export const PATCH = unitAdminRoute<{ unitSlug: string; seekerId: string }>(
+  async ({ request, params, ctx, unit }) => {
+    const { action, reason } = await readJson(request);
+    const seekerId = decodeURIComponent(params.seekerId);
+    return json({
+      seeker: await vmvSeekerService.updateSeekerStatusByUnitAdmin(
+        ctx,
+        unit,
+        seekerId,
+        action,
+        reason
+      ),
+    });
+  }
+);

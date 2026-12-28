@@ -17,12 +17,14 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { apiFetch, apiJson } from "@/lib/client/api";
 import {
   SINGLE_FILE_ACCEPT_ATTRIBUTE,
   validateIngestionFileMetadata,
 } from "@/lib/document-processing/extraction/bulkFileValidation";
 import { formatUploadFileSize } from "@/lib/seeker/file-validation";
 import { generateUUID } from "@/lib/utils/uuid";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { SeekerProfileType } from "@/types/seeker";
 import {
   PROFILE_TYPE_SELECTION_LABELS,
@@ -42,9 +44,7 @@ export type AddProfileModalStep =
 interface AddProfileModalProps {
   open: boolean;
   onClose: () => void;
-  apiBasePath: string;
-  unitBasePath: string;
-  addProfileHref: string;
+  unitSlug: string;
   initialStep?: AddProfileModalStep;
   isPrivateMode?: boolean;
   initialBrideImageUrl?: string | null;
@@ -62,9 +62,7 @@ export function AddProfileModal(props: AddProfileModalProps) {
 function AddProfileModalInner({
   open,
   onClose,
-  apiBasePath,
-  unitBasePath,
-  addProfileHref,
+  unitSlug,
   initialStep = "root",
   isPrivateMode = false,
   initialBrideImageUrl = null,
@@ -126,17 +124,13 @@ function AddProfileModalInner({
 
   if (!open && !inline) return null;
 
-  const editBioDataPrefix = `${unitBasePath}/editBioData`;
-  const manualHref = (() => {
-    const sep = addProfileHref.includes("?") ? "&" : "?";
-    const base = `${addProfileHref}${sep}method=manual`;
-    return isPrivateMode && !base.includes("mode=private") ? `${base}&mode=private` : base;
-  })();
+  const paths = unitPaths(unitSlug);
+  const manualHref = `${paths.addProfile}?method=manual${isPrivateMode ? "&mode=private" : ""}`;
 
   const navigateToEditor = (seekerUniqueId: string) => {
     const query = isPrivateMode ? "?from=saved" : "?from=import";
     if (!inline) onClose();
-    router.push(`${editBioDataPrefix}/${encodeURIComponent(seekerUniqueId)}${query}`);
+    router.push(`${paths.editBioData(seekerUniqueId)}${query}`);
   };
 
   const handleBack = () => {
@@ -179,19 +173,21 @@ function AddProfileModalInner({
       if (!pasteIdemRef.current) {
         pasteIdemRef.current = `paste_${generateUUID()}`;
       }
-      const res = await fetch(`${apiBasePath}/profiles/paste`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          profileType: direction,
-          text: pastedText,
-          ...(isPrivateMode ? { visibility: "PRIVATE" } : {}),
-          idempotencyKey: pasteIdemRef.current,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.seeker?.seekerUniqueId) {
-        throw new Error(data?.error || "Unable to extract and create profile from pasted text.");
+      const errorMessage = "Unable to extract and create profile from pasted text.";
+      const data = await apiJson<{ seeker?: { seekerUniqueId?: string } }>(
+        `${paths.api}/profiles/paste`,
+        {
+          body: {
+            profileType: direction,
+            text: pastedText,
+            ...(isPrivateMode ? { visibility: "PRIVATE" } : {}),
+            idempotencyKey: pasteIdemRef.current,
+          },
+          errorMessage,
+        }
+      );
+      if (!data.seeker?.seekerUniqueId) {
+        throw new Error(errorMessage);
       }
       pasteIdemRef.current = null;
       navigateToEditor(data.seeker.seekerUniqueId);
@@ -249,7 +245,7 @@ function AddProfileModalInner({
       if (isPrivateMode) formData.append("visibility", "PRIVATE");
       if (scannedPdfOcrText) formData.append("scannedPdfOcrText", scannedPdfOcrText);
 
-      const res = await fetch(`${apiBasePath}/profiles/single-file`, {
+      const res = await apiFetch(`${paths.api}/profiles/single-file`, {
         method: "POST",
         body: formData,
       });
@@ -749,11 +745,7 @@ function AddProfileModalInner({
         )}
 
         {step === "bulk" && (
-          <BulkImportPanel
-            apiBasePath={apiBasePath}
-            editBioDataPrefix={editBioDataPrefix}
-            onBusyChange={setBulkBusy}
-          />
+          <BulkImportPanel unitSlug={unitSlug} onBusyChange={setBulkBusy} />
         )}
       </div>
     </>

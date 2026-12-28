@@ -1,28 +1,9 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
+import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import {
   SEEKER_CONTEXT_COOKIE_NAME,
   signSeekerContextToken,
@@ -30,25 +11,18 @@ import {
 import {
   checkGitHubConnectionStatus,
   DATA_REPO_NAME,
-  resolveActiveCentralStorageContext,
+  openCentralStorage,
 } from "@/lib/github/github-storage-auth";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import type { VastSessionUser } from "@/types/user";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { callRoute, NextRequest, memberCookie, registerMember, signRequestsAs } from "./helpers/app";
+import { requestCookies } from "./helpers/cookies";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
-const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
-
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) =>
-      mockCookiesHolder.values[name]
-        ? { name, value: mockCookiesHolder.values[name] }
-        : undefined,
-  })),
-}));
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -66,27 +40,16 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
   const CLIENT_SECRET = "vmv-valid-client-secret-32chars-01";
   const VMV_ADMIN_ID = "yv_vmv_admin_1";
 
-  let vmvStore: InMemoryVmvControlPlaneStore;
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
+  let vmvStore: VmvControlPlaneStore;
+  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeekerToUnit(
     user: VastSessionUser,
     unit: { unitId: string; slug: string }
   ) {
     mockSessionHolder.user = user;
-    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: user.yvUserId,
-      unitId: unit.unitId,
-      unitSlug: unit.slug,
-      email: user.email,
-      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
-      emailVerified: true,
-      displayName: user.displayName,
-      now: new Date(),
-    });
-    if (!res.ok) throw new Error(res.message);
-    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
-    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+    const res = await registerMember(user, unit);
+    requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, memberCookie(res, user));
   }
 
   const vmvAdminUser: VastSessionUser = {
@@ -94,6 +57,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     role: "VMV_ADMIN",
     displayName: "VMV Admin",
     email: "vmvadmin@yetvast.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T10:00:00Z",
     sessionId: "sess_vmv_admin_1",
@@ -104,6 +68,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     role: "UNIT_ADMIN",
     displayName: "Unit A Admin",
     email: "admin-a@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T10:00:00Z",
     sessionId: "sess_unit_admin_a",
@@ -114,6 +79,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     role: "UNIT_ADMIN",
     displayName: "Unit B Admin",
     email: "admin-b@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T10:00:00Z",
     sessionId: "sess_unit_admin_b",
@@ -124,6 +90,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     role: "SEEKER",
     displayName: "Seeker A",
     email: "seekera@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T10:00:00Z",
     sessionId: "sess_seeker_a",
@@ -134,6 +101,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     role: "SEEKER",
     displayName: "Seeker B",
     email: "seekerb@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T10:00:00Z",
     sessionId: "sess_seeker_b",
@@ -141,18 +109,9 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
   beforeEach(() => {
     resetAllStoresForTesting();
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
-    vmvStore = new InMemoryVmvControlPlaneStore();
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    setVmvControlPlaneStoreForTesting(vmvStore);
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    mockCookiesHolder.values = {};
+    vmvStore = getVmvControlPlaneStore();
+    vmvSeekerStore = getVmvSeekerStore();
+    requestCookies.clear();
 
     process.env.YETVAST_VMV_ADMIN_USER_ID = VMV_ADMIN_ID;
     process.env.YETVAST_AUTH_ORIGIN = AUTH_ORIGIN;
@@ -176,15 +135,12 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     });
     globalThis.fetch = mock.fetchImpl;
 
-    const status = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    const status = await checkGitHubConnectionStatus(APP_ORIGIN);
     expect(status.connected).toBe(true);
     expect(status.centralStatusLabel).toBe("Central Storage: Connected");
     expect(status.connectionStatus).toBe("READY");
     expect(status.repoName).toBe(DATA_REPO_NAME);
-    expect(status.repoPrivate).toBe(true);
-    expect(status.githubLogin).toBeUndefined();
-    expect(status.repoFullName).toBeUndefined();
-    expect(status.grantId).toBeUndefined();
+    expect(JSON.stringify(status)).not.toContain("yetvasts");
 
     const html = renderToStaticMarkup(
       React.createElement(VmvUnitsListClient, {
@@ -212,7 +168,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
     // 1. Missing client secret
     delete process.env.YETVAST_AUTH_CLIENT_SECRET;
-    const missingStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    const missingStatus = await checkGitHubConnectionStatus(APP_ORIGIN);
     expect(missingStatus.connected).toBe(false);
     expect(missingStatus.centralStatusLabel).toBe("Central Storage: Configuration Required");
     expect(missingStatus.errorCode).toBe("MISSING_CLIENT_SECRET");
@@ -230,7 +186,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
     // 2. Invalid/stale client secret
     process.env.YETVAST_AUTH_CLIENT_SECRET = "stale-secret-from-deleted-app";
-    const invalidStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    const invalidStatus = await checkGitHubConnectionStatus(APP_ORIGIN);
     expect(invalidStatus.connected).toBe(false);
     expect(invalidStatus.errorCode).toBe("INVALID_CLIENT_CREDENTIALS");
     expect(invalidStatus.errorCategory).toBe("APPLICATION_AUTH_ERROR");
@@ -239,7 +195,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     // 3. Application not approved
     process.env.YETVAST_AUTH_CLIENT_SECRET = CLIENT_SECRET;
     mock.setState({ applicationStatus: "PENDING" });
-    const pendingStatus = await checkGitHubConnectionStatus(APP_ORIGIN, undefined, VMV_ADMIN_ID);
+    const pendingStatus = await checkGitHubConnectionStatus(APP_ORIGIN);
     expect(pendingStatus.connected).toBe(false);
     expect(pendingStatus.errorCode).toBe("APPLICATION_NOT_APPROVED");
     expect(pendingStatus.errorCategory).toBe("APPLICATION_NOT_APPROVED");
@@ -248,8 +204,6 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     mock.setState({ applicationStatus: "APPROVED" });
     const mismatchStatus = await checkGitHubConnectionStatus(
       "https://wrong-origin.example.com",
-      undefined,
-      VMV_ADMIN_ID,
     );
     expect(mismatchStatus.connected).toBe(false);
     expect(mismatchStatus.errorCode).toBe("ORIGIN_MISMATCH");
@@ -296,14 +250,12 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
   it("runs complete end-to-end unit, AppAdmin, seeker upload/read/delete, cross-tenant denial, and revocation flow", async () => {
     const { POST: createUnitPost } = await import("@/app/api/vmv-admin/units/route");
-    const { POST: unitSeekerSubPost } = await import(
-      "@/app/api/units/[unitSlug]/seeker/submissions/route"
+    const { POST: seekersPost } = await import("@/app/api/units/[unitSlug]/seekers/route");
+    const { POST: filesPost } = await import(
+      "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/files/route"
     );
-    const { POST: unitSeekerUploadPost } = await import(
-      "@/app/api/units/[unitSlug]/seeker/upload/route"
-    );
-    const { DELETE: unitSeekerDocDelete } = await import(
-      "@/app/api/units/[unitSlug]/seeker/submissions/[submissionId]/route"
+    const { DELETE: fileDelete } = await import(
+      "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/files/[fileId]/route"
     );
     const { GET: unitContentGet } = await import(
       "@/app/api/units/[unitSlug]/github-content/route"
@@ -318,7 +270,7 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     globalThis.fetch = mock.fetchImpl;
 
     // 1. Dynamically resolves owner from Yet Vast Auth (never hardcoded)
-    const ctx = await resolveActiveCentralStorageContext(APP_ORIGIN);
+    const ctx = await openCentralStorage(APP_ORIGIN);
     expect(ctx.owner).toBe("dynamically-resolved-owner");
     expect(ctx.repo).toBe(DATA_REPO_NAME);
 
@@ -358,38 +310,48 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
     // 3. Seeker A uploads document into Unit Alpha (no GitHub account)
     await bindSeekerToUnit(seekerA, unitA);
-    const subRes = await unitSeekerSubPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selection: "LOOKING_FOR_BRIDE", candidateName: "Priya Sharma" }),
-      }),
-      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
+    const { status: createdStatus, body: created } = await callRoute(
+      seekersPost,
+      "/api/units/unit-alpha/seekers",
+      { unitSlug: "unit-alpha" },
+      {
+        body: {
+          profileType: "BRIDE",
+          firstName: "Priya",
+          surname: "Sharma",
+          dateOfBirth: "1996-04-02",
+          timeOfBirth: "",
+        },
+      },
     );
-    expect(subRes.status).toBe(201);
-    const { submission } = await subRes.json();
+    expect(createdStatus).toBe(201);
+    const { seekerUniqueId } = created.seeker;
 
     const form = new FormData();
-    form.append("submissionId", submission.submissionId);
     form.append(
       "files[]",
       new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "biodata.pdf", {
         type: "application/pdf",
       }),
     );
-    const upRes = await unitSeekerUploadPost(
-      new NextRequest(`${APP_ORIGIN}/api/units/unit-alpha/seeker/upload`, {
-        method: "POST",
-        body: form,
-      }),
-      { params: Promise.resolve({ unitSlug: "unit-alpha" }) },
+    const filesPath = `/api/units/unit-alpha/seekers/${seekerUniqueId}/files`;
+    const uploaded = await callRoute(
+      filesPost,
+      filesPath,
+      { unitSlug: "unit-alpha", seekerUniqueId },
+      { body: form },
     );
-    expect(upRes.status).toBe(200);
-    const upJson = await upRes.json();
-    const docPath = upJson.submission.documentPaths[0].githubPath as string;
-    expect(docPath.startsWith(`appData/units/${unitA.unitId}/biodata/${submission.submissionId}/`)).toBe(
-      true,
-    );
+    expect(uploaded.status).toBe(201);
+    const { fileId } = uploaded.body.uploaded[0];
+    const docPath = [...mock.repoFiles.keys()].find((path) => path.endsWith(".pdf"))!;
+    expect(docPath.startsWith(`appData/units/${unitA.unitId}/seekers/`)).toBe(true);
+    const deleteFile = () =>
+      callRoute(
+        fileDelete,
+        `${filesPath}/${fileId}`,
+        { unitSlug: "unit-alpha", seekerUniqueId, fileId },
+        { method: "DELETE" },
+      );
 
     // 4. Seeker A reads own uploaded document
     const seekerARead = await unitContentGet(
@@ -428,30 +390,16 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
     );
     expect(seekerBRead.status).toBe(403);
 
-    const seekerBDelete = await unitSeekerDocDelete(
-      new NextRequest(
-        `${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions/${submission.submissionId}?path=${encodeURIComponent(docPath)}`,
-        { method: "DELETE" },
-      ),
-      { params: Promise.resolve({ unitSlug: "unit-alpha", submissionId: submission.submissionId }) },
-    );
-    expect(seekerBDelete.status).toBe(403);
+    expect((await deleteFile()).status).toBe(403);
 
     // 8. Seeker A deletes own document
     await bindSeekerToUnit(seekerA, unitA);
-    const seekerADelete = await unitSeekerDocDelete(
-      new NextRequest(
-        `${APP_ORIGIN}/api/units/unit-alpha/seeker/submissions/${submission.submissionId}?path=${encodeURIComponent(docPath)}`,
-        { method: "DELETE" },
-      ),
-      { params: Promise.resolve({ unitSlug: "unit-alpha", submissionId: submission.submissionId }) },
-    );
-    expect(seekerADelete.status).toBe(200);
+    expect((await deleteFile()).status).toBe(200);
     expect(mock.repoFiles.has(docPath)).toBe(false);
 
     // 9. Revoking central storage assignment immediately blocks further operations
     mock.setState({ assignedRepo: "" });
-    await expect(resolveActiveCentralStorageContext(APP_ORIGIN)).rejects.toThrow(
+    await expect(openCentralStorage(APP_ORIGIN)).rejects.toThrow(
       /not assigned/i,
     );
 

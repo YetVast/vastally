@@ -1,10 +1,24 @@
-import { NextRequest } from "next/server";
-import { handleMatchPhotoGet } from "@/lib/api/seeker-experience-handlers";
+import { fileResponse } from "@/lib/api/responses";
+import { unitMemberRoute } from "@/lib/api/route";
+import { HttpError } from "@/lib/errors";
+import { requireProfileAccess } from "@/services/profile-access.service";
+import { readCandidatePhoto } from "@/services/seeker-file.service";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; candidateProfileId: string; fileId: string }> }
-) {
-  const { unitSlug, candidateProfileId, fileId } = await params;
-  return handleMatchPhotoGet(request, unitSlug, candidateProfileId, fileId);
-}
+export const GET = unitMemberRoute<{
+  unitSlug: string;
+  candidateProfileId: string;
+  fileId: string;
+}>(async ({ params, ctx, unit }) => {
+  const { seeker } = await requireProfileAccess(
+    ctx,
+    unit,
+    params.candidateProfileId,
+    "Forbidden: You are not authorized to view photos for this profile."
+  );
+  if (!seeker) throw new HttpError(404, "Photo not found.");
+  const photo = await readCandidatePhoto(seeker, params.fileId, unit);
+  return fileResponse(
+    { ...photo, fileName: photo.originalFileName || "photo" },
+    { cacheSeconds: 300 }
+  );
+});

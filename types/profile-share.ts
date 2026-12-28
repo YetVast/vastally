@@ -130,6 +130,8 @@ export interface ProfileShareTokenRecord {
   status: ProfileShareTokenStatus;
   /** Frozen explicit allowlist of author-selected details and photos for selective sharing */
   selectedItems?: ShareSelectedItems | null;
+  /** Whether whoever made the link may see the full date of birth. Older links do not say. */
+  showFullBirthDate?: boolean;
   expiresAt: string | null;
   submissionCount: number;
   /** ISO timestamps within the rolling rate-limit window (no IP addresses stored) */

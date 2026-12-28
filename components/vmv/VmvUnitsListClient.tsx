@@ -12,7 +12,8 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import type { GitHubConnectionStatusDto } from "@/types/seeker";
+import { apiJson } from "@/lib/client/api";
+import type { GitHubConnectionStatusDto } from "@/lib/github/github-storage-auth";
 import type { UnitRecord, UnitStatus } from "@/types/vmv";
 import styles from "./VmvAdmin.module.css";
 
@@ -77,9 +78,7 @@ export function VmvUnitsListClient({
   const [actionSuccess, setActionSuccess] = useState("");
 
   const isConnected = storageStatus.connectionStatus === "READY";
-  const canInitializeStorage =
-    storageStatus.connectionStatus === "REPO_MISSING" &&
-    Boolean(storageStatus.policy?.requiredCapabilities.repositoryCreate);
+  const canInitializeStorage = storageStatus.connectionStatus === "REPO_MISSING";
 
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -107,15 +106,10 @@ export function VmvUnitsListClient({
     setUnitsError("");
     setActionError("");
     try {
-      const res = await fetch("/api/vmv-admin/units", {
-        method: "GET",
-        cache: "no-store",
+      const data = await apiJson<{ units?: UnitRecord[] }>("/api/vmv-admin/units", {
+        errorMessage: "Failed to load units.",
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to load units (HTTP ${res.status}).`);
-      }
-      setUnits(Array.isArray(data.units) ? data.units : []);
+      setUnits(data.units ?? []);
     } catch (err) {
       setUnitsError(
         err instanceof Error ? err.message : "Unable to load units from the server."
@@ -131,18 +125,12 @@ export function VmvUnitsListClient({
     setActionError("");
     setActionSuccess("");
     try {
-      const res = await fetch(
+      const { unit } = await apiJson<{ unit?: UnitRecord }>(
         `/api/vmv-admin/units/${encodeURIComponent(unitId)}/provision`,
-        { method: "POST" }
+        { method: "POST", errorMessage: "Failed to resume unit provisioning." }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to resume unit provisioning.");
-      }
-      if (data.unit) {
-        setUnits((prev) =>
-          prev.map((u) => (u.unitId === unitId ? (data.unit as UnitRecord) : u))
-        );
+      if (unit) {
+        setUnits((prev) => prev.map((u) => (u.unitId === unitId ? unit : u)));
       }
       setActionSuccess("Unit provisioning completed.");
     } catch (err) {
@@ -161,11 +149,10 @@ export function VmvUnitsListClient({
     setActionError("");
     setActionSuccess("");
     try {
-      const res = await fetch("/api/github/repository/create", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to initialize central storage.");
-      }
+      const data = await apiJson<{ status?: GitHubConnectionStatusDto }>(
+        "/api/github/repository/create",
+        { method: "POST", errorMessage: "Failed to initialize central storage." }
+      );
       if (data.status) {
         setStorageStatus(data.status);
       }
@@ -236,12 +223,6 @@ export function VmvUnitsListClient({
             )}
           </div>
 
-          {!isConnected && storageStatus.applicationId && (
-            <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)" }}>
-              Application ID:{" "}
-              <code className={styles.monoCode}>{storageStatus.applicationId}</code>
-            </div>
-          )}
         </div>
 
         {canInitializeStorage && (

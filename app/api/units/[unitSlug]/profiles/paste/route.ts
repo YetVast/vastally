@@ -1,10 +1,21 @@
-import { NextRequest } from "next/server";
-import { handleProfilePastePost } from "@/lib/api/profile-ingestion-handlers";
+import { json } from "@/lib/api/responses";
+import { readJson, text, unitMemberRoute } from "@/lib/api/route";
+import { assertAddProfileAllowed } from "@/lib/vmv/unit-features";
+import { profileIngestionService } from "@/services/profile-ingestion.service";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleProfilePastePost(request, unitSlug);
-}
+/** Creates one profile from pasted biodata text. */
+export const POST = unitMemberRoute(async ({ request, ctx, unit, isAdmin }) => {
+  assertAddProfileAllowed(unit, isAdmin);
+  const body = await readJson(request);
+  const result = await profileIngestionService.createProfileFromPasteText(
+    ctx.user,
+    {
+      profileType: body.profileType,
+      text: body.text,
+      visibility: body.visibility === "PRIVATE" ? "PRIVATE" : "PUBLIC",
+      idempotencyKey: text(body.idempotencyKey),
+    },
+    { unit }
+  );
+  return json(result, result.deduplicated ? 200 : 201);
+});

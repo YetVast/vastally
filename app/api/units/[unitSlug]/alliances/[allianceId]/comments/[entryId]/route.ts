@@ -1,21 +1,26 @@
-import { NextRequest } from "next/server";
-import {
-  handleAllianceCommentByIdDelete,
-  handleAllianceCommentByIdPatch,
-} from "@/lib/api/seeker-experience-handlers";
+import { json } from "@/lib/api/responses";
+import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
+import { allianceService } from "@/services/alliance.service";
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; allianceId: string; entryId: string }> }
-) {
-  const { unitSlug, allianceId, entryId } = await params;
-  return handleAllianceCommentByIdPatch(request, unitSlug, allianceId, entryId);
+interface Params {
+  unitSlug: string;
+  allianceId: string;
+  entryId: string;
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; allianceId: string; entryId: string }> }
-) {
-  const { unitSlug, allianceId, entryId } = await params;
-  return handleAllianceCommentByIdDelete(request, unitSlug, allianceId, entryId);
-}
+export const PATCH = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const message = text((await readMemberJson(request)).message) ?? "";
+  return json(
+    await allianceService.updatePrivateComment(
+      ctx,
+      unit,
+      params.allianceId,
+      params.entryId,
+      message
+    )
+  );
+});
+
+export const DELETE = unitMemberRoute<Params>(async ({ params, ctx, unit }) =>
+  json(await allianceService.deletePrivateComment(ctx, unit, params.allianceId, params.entryId))
+);

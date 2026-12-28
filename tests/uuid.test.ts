@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { generatePrefixedId, generateUUID, randomUUID } from "@/lib/utils/uuid";
+import { describe, expect, it } from "vitest";
+import { generatePrefixedId, generateUUID } from "@/lib/utils/uuid";
 
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -7,12 +7,6 @@ const UUID_V4_REGEX =
 describe("Centralized Cryptographically Secure UUID Utility", () => {
   it("generates an RFC 4122 version 4 compliant UUID string", () => {
     const id = generateUUID();
-    expect(id).toMatch(UUID_V4_REGEX);
-  });
-
-  it("exports randomUUID as an alias for generateUUID", () => {
-    expect(randomUUID).toBe(generateUUID);
-    const id = randomUUID();
     expect(id).toMatch(UUID_V4_REGEX);
   });
 
@@ -59,23 +53,6 @@ describe("Centralized Cryptographically Secure UUID Utility", () => {
     } finally {
       if (originalRandomUUID && globalThis.crypto) {
         globalThis.crypto.randomUUID = originalRandomUUID;
-      }
-    }
-  });
-
-  it("falls back to Node.js crypto when WebCrypto global is unavailable", () => {
-    const originalCrypto = globalThis.crypto;
-
-    try {
-      // Simulate non-browser environment without Web Crypto
-      // @ts-expect-error test mock
-      delete globalThis.crypto;
-
-      const id = generateUUID();
-      expect(id).toMatch(UUID_V4_REGEX);
-    } finally {
-      if (originalCrypto) {
-        globalThis.crypto = originalCrypto;
       }
     }
   });

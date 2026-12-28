@@ -3,20 +3,19 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeftRight, ShieldAlert } from "lucide-react";
+import { apiJson } from "@/lib/client/api";
 import styles from "./UnitSwitchNoticeCard.module.css";
 
 interface UnitSwitchNoticeCardProps {
   activeUnitSlug: string;
   requestedUnitSlug: string;
   requestedUnitName: string;
-  csrfToken: string;
 }
 
 export function UnitSwitchNoticeCard({
   activeUnitSlug,
   requestedUnitSlug,
   requestedUnitName,
-  csrfToken,
 }: UnitSwitchNoticeCardProps) {
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState("");
@@ -25,26 +24,10 @@ export function UnitSwitchNoticeCard({
     setSwitching(true);
     setError("");
     try {
-      const res = await fetch("/api/seeker/switch-unit", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
-        },
-        body: JSON.stringify({
-          targetUnitSlug: requestedUnitSlug,
-          csrfToken,
-        }),
+      const data = await apiJson<{ redirectTo?: string }>("/api/seeker/switch-unit", {
+        body: { targetUnitSlug: requestedUnitSlug },
+        errorMessage: "Unable to switch unit.",
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        redirectTo?: string;
-      };
-      if (!res.ok) {
-        setError(data.error || "Unable to switch unit.");
-        setSwitching(false);
-        return;
-      }
       window.location.href = data.redirectTo || `/${encodeURIComponent(requestedUnitSlug)}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error while switching unit.");

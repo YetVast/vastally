@@ -1,20 +1,30 @@
-import { NextRequest } from "next/server";
-import { handleAdminTestDataGet, handleAdminTestDataPost } from "@/lib/api/unit-handlers";
+import { json } from "@/lib/api/responses";
+import { readJson, text, unitAdminRoute } from "@/lib/api/route";
+import { HttpError } from "@/lib/errors";
+import {
+  assertSafeTestDataEnvironment,
+  isProductionDeployment,
+} from "@/lib/test-data/environment";
+import { isValidTestDataModuleId } from "@/lib/test-data/modules";
+import { testSeedService } from "@/services/test-seed.service";
 
-export const dynamic = "force-dynamic";
+/** Adds or removes sample data. Refused outside development and isolated test databases. */
+export const POST = unitAdminRoute(async ({ request, ctx, unit }) => {
+  if (isProductionDeployment()) throw new HttpError(404, "Not found");
+  assertSafeTestDataEnvironment();
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleAdminTestDataGet(request, unitSlug);
-}
+  const body = await readJson(request);
+  const moduleId = text(body.module);
+  if (!isValidTestDataModuleId(moduleId)) {
+    throw new HttpError(400, "Unknown or missing test-data module.");
+  }
+  if (body.action !== "seed" && body.action !== "cleanup") {
+    throw new HttpError(400, 'Unsupported action. Expected "seed" or "cleanup".');
+  }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleAdminTestDataPost(request, unitSlug);
-}
+  const result =
+    body.action === "seed"
+      ? await testSeedService.seedModuleAsAdmin(moduleId, ctx.user, unit)
+      : await testSeedService.cleanupModuleAsAdmin(moduleId, ctx.user, unit);
+  return json({ result, status: await testSeedService.getModuleStatus(moduleId, ctx.user, unit) });
+});

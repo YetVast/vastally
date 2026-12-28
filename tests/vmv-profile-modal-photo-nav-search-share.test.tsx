@@ -12,27 +12,8 @@ import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
 import { ShareProfileModal } from "@/components/seeker/ShareProfileModal";
 import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
-import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
@@ -42,8 +23,9 @@ import {
   invokeNativeProfileShare,
 } from "@/lib/seeker/share";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import { buildSharedProfilePageMetadata, renderSharedProfilePage } from "@/lib/vmv/unit-pages";
+import { buildSharedProfilePageMetadata, renderSharedProfilePage } from "@/lib/vmv/shared-profile-page";
 import { allianceService } from "@/services/alliance.service";
+import { listMatches } from "@/services/matches.service";
 import { seekerService } from "@/services/seeker.service";
 import {
   getSharedProfileForViewer,
@@ -52,6 +34,7 @@ import {
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
+import { registerMember } from "./helpers/app";
 
 vi.stubGlobal("React", React);
 
@@ -103,25 +86,14 @@ const unitAlpha: UnitRecord = {
   theme: {},
   features: {
     publicFeedEnabled: true,
-    seekerOnboardingEnabled: true,
     addProfileEnabled: true,
-    documentSubmissionsEnabled: true,
-    githubStorageEnabled: true,
   },
   dataStoreConfig: {
-    mode: "unit_scoped_firestore",
-    githubRepoName: "YVSApps_Data_VastMatchesVerse",
-    provisioningStatus: "READY",
-  },
-  storageConfig: {
-    mode: "unit_scoped_firestore",
-    githubRepoName: "YVSApps_Data_VastMatchesVerse",
     provisioningStatus: "READY",
   },
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
   createdByYvUserId: "yv_root",
-  createdByUserId: "yv_root",
 };
 
 const unitBeta: UnitRecord = {
@@ -288,7 +260,7 @@ const SAMPLE_NO_PHOTOS: CandidateProfileCardDto = {
 };
 
 describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing & Private Notes", () => {
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
+  let vmvSeekerStore: VmvSeekerStore;
 
   beforeEach(async () => {
     resetAllStoresForTesting();
@@ -298,34 +270,15 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     process.env.SESSION_SECRET = "test-secret-profile-modal-photo-nav-search-share-2026";
     process.env.YETVAST_VMV_ADMIN_USER_ID = "yv_root_vmv_admin";
 
-    const cp = new InMemoryVmvControlPlaneStore();
+    const cp = getVmvControlPlaneStore();
     await cp.createUnitAtomic(unitAlpha);
     await cp.createUnitAtomic(unitBeta);
-    setVmvControlPlaneStoreForTesting(cp);
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
+    vmvSeekerStore = getVmvSeekerStore();
   });
 
   async function registerSeeker(user: VastSessionUser, unit: UnitRecord = unitAlpha) {
-    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: user.yvUserId,
-      unitId: unit.unitId,
-      unitSlug: unit.slug,
-      email: user.email,
-      emailNormalized: user.email!.toLowerCase(),
-      emailVerified: true,
-      displayName: user.displayName,
-      now: new Date("2026-12-25T00:00:00.000Z"),
-    });
-    if (!res.ok) throw new Error(res.message);
-    return res.seeker;
+    const res = await registerMember(user, unit, new Date("2026-12-25T00:00:00.000Z"));
+    return res;
   }
 
   it("uses fixed 85dvh modal dimensions with/without photos, ~10% empty photo area, and auto-expands All Details when no photos", () => {
@@ -451,12 +404,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
         React.createElement(MatchesClient, {
           unitSlug: "alpha",
           unitDisplayName: "Alpha Unit",
-          apiBasePath: "/api/units/alpha",
-          matchesBasePath: "/alpha/matches",
-          myProfileHref: "/alpha/profile",
-          addProfileHref: "/alpha/addprofile",
-          actionCsrfToken: "tok",
-          commentCsrfToken: "tok",
           initialData: {
             tab,
             primaryProfile: SAMPLE_WITH_PHOTOS,
@@ -464,6 +411,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
             defaultFilter: { mode: "all" },
             appliedFilter: { mode: "all" },
             items: [],
+            totalItems: 0,
             counts: { open: 1, received: 1, contacted: 1, sent: 1, saved: 1, hidden: 1 },
           },
         })
@@ -483,7 +431,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
 
     const adminHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
-        currentUser: alphaAdmin,
+        unitId: "unit_alpha",
         unitSlug: "alpha",
         unitDisplayName: "Alpha Unit",
         initialStats: {
@@ -491,8 +439,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
           pendingProfiles: 1,
           verifiedProfiles: 0,
           ignoredProfiles: 0,
-          addedByAdmin: 0,
-          addedBySeeker: 1,
         },
       })
     );
@@ -538,14 +484,9 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       React.createElement(MyProfilesClient, {
         unitSlug: "alpha",
         unitDisplayName: "Alpha Unit",
-        apiBasePath: "/api/units/alpha",
-        addProfileHref: "/alpha/addprofile",
-        editBioDataPrefix: "/alpha/editBioData",
-        matchesHref: "/alpha/matches?tab=open",
         initialProfiles: [SAMPLE_WITH_PHOTOS],
         initialPrimaryProfileId: SAMPLE_WITH_PHOTOS.profileId,
         initialDefaultFilter: { mode: "all" },
-        primaryCsrfToken: "tok",
       })
     );
     expect(myProfilesHtml).toContain('data-testid="profile-option-share-btn"');
@@ -736,21 +677,18 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       reason: "ACCESS_DENIED",
     });
 
-    // Non-private metadata uses simplified exact two-line format (full DOB with day, no Bride/Groom, no labels, no marketing text!)
-    const publicNextMeta = await buildSharedProfilePageMetadata({
-      unitSlug: "alpha",
-      profileId: publicBride.seekerUniqueId,
-    });
-    expect(publicNextMeta.title).toBe("Ananya Public (Alpha Unit)");
-    expect(publicNextMeta.description).toBe("1997-Mar-14");
-    expect(publicNextMeta.openGraph?.title).toBe("Ananya Public (Alpha Unit)");
-    expect(publicNextMeta.openGraph?.description).toBe("1997-Mar-14");
-    expect(publicNextMeta.openGraph?.siteName).toBeUndefined();
-    expect(JSON.stringify(publicNextMeta)).not.toContain("Bride");
-    expect(JSON.stringify(publicNextMeta)).not.toContain("DOB:");
-    expect(JSON.stringify(publicNextMeta)).not.toContain("Unit:");
-    expect(JSON.stringify(publicNextMeta)).not.toContain("Vivaha Maha Vedika");
-    expect(JSON.stringify(publicNextMeta)).not.toContain("Yet Vast Auth");
+    // Knowing the address of a profile must not reveal whose it is, not even in the page title.
+    const metadataOf = (profileId: string) =>
+      buildSharedProfilePageMetadata({ unitSlug: "alpha", profileId });
+    const publicMeta = JSON.stringify(await metadataOf(publicBride.seekerUniqueId));
+    expect(publicMeta).not.toMatch(/Ananya|1997/);
+    expect(publicMeta).toBe(JSON.stringify(await metadataOf(privateProfile.seekerUniqueId)));
+    expect(publicMeta).toBe(JSON.stringify(await metadataOf("DOES_NOT_EXIST")));
+
+    // Somebody who may open the page does see the name in the title.
+    const memberMeta = await getSharedProfileMetadata(groomCtx, unitAlpha, publicBride.seekerUniqueId);
+    expect(memberMeta.title).toBe("Ananya Public (Alpha Unit)");
+    expect(memberMeta.allowOpenGraphProfile).toBe(false);
 
     // Private metadata NEVER leaks personal details unauthenticated or to UnitAdmin
     const privMetaUnauth = await getSharedProfileMetadata(null, unitAlpha, privateProfile.seekerUniqueId);
@@ -831,11 +769,8 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
         canEdit: false,
         editHref: null,
         actorProfileId: "VIKRAM1993Feb010800A",
-        apiBasePath: "/api/units/alpha",
         returnHref: "/alpha/matches?tab=open",
         shareUnit: { unitSlug: "alpha", unitDisplayName: "Alpha Unit" },
-        actionCsrfToken: "tok",
-        commentCsrfToken: "tok",
       })
     );
     expect(sharedHtml).toContain('data-testid="profile-modal-static-footer"');
@@ -850,7 +785,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       publicBride.seekerUniqueId,
       "Groom 1 strictly private note"
     );
-    expect(note1.autoSaved).toBe(true);
     expect(note1.alliance.mySaved).toBe(true);
     expect(note1.comments.map((c) => c.message)).toContain("Groom 1 strictly private note");
 
@@ -861,9 +795,8 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       publicBride.seekerUniqueId,
       "Second follow-up note"
     );
-    expect(note2.autoSaved).toBe(false);
     expect(note2.alliance.allianceId).toBe(note1.alliance.allianceId);
-    const savedListGroom1 = await allianceService.listMatches(groom1Ctx, unitAlpha, {
+    const savedListGroom1 = await listMatches(groom1Ctx, unitAlpha, {
       tab: "saved",
       filter: { mode: "all" },
     });
@@ -884,7 +817,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       publicBride.seekerUniqueId,
       "Groom 2 independent private note"
     );
-    expect(noteGroom2.autoSaved).toBe(true);
+    expect(noteGroom2.alliance.mySaved).toBe(true);
     expect(
       noteGroom2.comments
         .filter((c) => c.eventType === "PRIVATE_COMMENT")

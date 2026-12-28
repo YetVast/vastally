@@ -1,5 +1,4 @@
 import fs from "fs";
-import os from "os";
 import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,9 +19,10 @@ import {
   parseModerationStatusParam,
 } from "@/lib/seeker/status";
 import {
-  migrateLocalTestDbFile,
+  migrateStatuses,
   shouldMigrateStatusValue,
 } from "@/scripts/migrate-profile-status-not-verified-cli";
+import { MemoryDocumentDatabase } from "@/lib/db/document-db";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import type { VastSessionUser } from "@/types/user";
 
@@ -187,14 +187,12 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
         forceNotesOpen: true,
         expandedFooter: React.createElement(AllianceActivityPanel, {
           alliance: SAMPLE_ALLIANCE,
-          apiBasePath: "/api/units/alpha",
-          commentCsrfToken: "tok",
+          unitSlug: "alpha",
           hideComposer: true,
         }),
         notesFooter: React.createElement(AllianceNoteComposer, {
           allianceId: SAMPLE_ALLIANCE.allianceId,
-          apiBasePath: "/api/units/alpha",
-          commentCsrfToken: "tok",
+          unitSlug: "alpha",
           currentPrivateEntries: SAMPLE_ALLIANCE.myPrivateEntries,
           variant: "sticky-footer",
         }),
@@ -288,12 +286,7 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
       const html = renderToStaticMarkup(
         React.createElement(MatchesClient, {
           unitDisplayName: "Alpha",
-          apiBasePath: "/api/units/alpha",
-          matchesBasePath: "/alpha/matches",
-          myProfileHref: "/alpha/profile",
-          addProfileHref: "/alpha/addprofile",
-          actionCsrfToken: "tok",
-          commentCsrfToken: "tok",
+          unitSlug: "alpha",
           initialData: {
             tab,
             primaryProfile: SAMPLE_PROFILE,
@@ -301,6 +294,7 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
             defaultFilter: { mode: "all" },
             appliedFilter: { mode: "all" },
             items: [],
+            totalItems: 0,
             counts: { open: 1, received: 2, contacted: 3, sent: 4, saved: 5, hidden: 6 },
           },
         })
@@ -311,7 +305,7 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
 
     const adminHtml = renderToStaticMarkup(
       React.createElement(AdminDashboard, {
-        currentUser: ADMIN_USER,
+        unitId: "unit_alpha",
         unitSlug: "alpha",
         unitDisplayName: "Alpha",
         initialStats: {
@@ -319,8 +313,6 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
           pendingProfiles: 1,
           verifiedProfiles: 2,
           ignoredProfiles: 1,
-          addedByAdmin: 2,
-          addedBySeeker: 2,
         },
       })
     );
@@ -356,84 +348,52 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(shouldMigrateStatusValue("PRIVATE")).toBe(false);
   });
 
-  it("executes dry-run, apply, read-back verify, and idempotent re-run on migration helper without altering PRIVATE or metadata", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vmv-migrate-test-"));
-    const dbPath = path.join(tmpDir, "db.json");
-    try {
-      const fixture = {
-        profiles: {
-          p_legacy_pending: {
-            profileId: "p_legacy_pending",
-            status: "PENDING",
-            ownerUserId: "u1",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            moderationHistory: [{ fromStatus: "PENDING", toStatus: "PENDING" }],
-          },
-          p_legacy_review: {
-            profileId: "p_legacy_review",
-            status: "PENDING_REVIEW",
-            ownerUserId: "u2",
-            createdAt: "2026-01-02T00:00:00.000Z",
-          },
-          p_verified: { profileId: "p_verified", status: "VERIFIED" },
-        },
-        seekers: {
-          s_unverified: { seekerUniqueId: "s_unverified", status: "UNVERIFIED", visibility: "PUBLIC" },
-          s_private: {
-            seekerUniqueId: "s_private",
-            status: "PRIVATE",
-            visibility: "PRIVATE",
-            creationSource: "PRIVATE_PROFILE_BY_USER",
-          },
-        },
-        document_submissions: {
-          ds_1: { submissionId: "ds_1", status: "PENDING_REVIEW" },
-        },
-        seeker_submissions: {
-          ss_1: { submissionId: "ss_1", profileStatus: "PENDING" },
-        },
-      };
-      fs.writeFileSync(dbPath, JSON.stringify(fixture, null, 2), "utf-8");
+  it("renames old statuses in every bureau once, and leaves everything else alone", async () => {
+    const pending = {
+      status: "PENDING",
+      ownerUserId: "u1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      moderationHistory: [{ fromStatus: "PENDING", toStatus: "PENDING" }],
+    };
+    const privateSeeker = {
+      status: "PRIVATE",
+      visibility: "PRIVATE",
+      creationSource: "PRIVATE_PROFILE_BY_USER",
+    };
+    const db = new MemoryDocumentDatabase({
+      vmv_units: { u_alpha: { unitId: "u_alpha", slug: "alpha" } },
+      profiles: {
+        pending,
+        review: { status: "PENDING_REVIEW" },
+        verified: { status: "VERIFIED" },
+      },
+      seekers: { unverified: { status: "UNVERIFIED" }, private: privateSeeker },
+      "units/u_alpha/seekers": { other: { status: "PENDING" }, odd: { status: "WHATEVER" } },
+    });
+    const statusOf = async (collection: string, id: string) =>
+      ((await db.get(collection, id)) as { status?: string } | null)?.status;
 
-      // 1. Dry-run makes zero writes
-      const dryRun = migrateLocalTestDbFile(dbPath, "dry-run");
-      expect(dryRun.totals.changed).toBe(5);
-      expect(JSON.parse(fs.readFileSync(dbPath, "utf-8")).profiles.p_legacy_pending.status).toBe("PENDING");
+    expect(await migrateStatuses(db, "dry-run")).toMatchObject({ changed: 4, remaining: 4 });
+    expect(await statusOf("profiles", "pending")).toBe("PENDING");
+    expect(await migrateStatuses(db, "verify-only")).toMatchObject({ changed: 0, remaining: 4 });
 
-      // 2. Apply updates 5 docs, verifies read-back, preserves PRIVATE / VERIFIED / ownership / timestamps / history
-      const applied = migrateLocalTestDbFile(dbPath, "apply");
-      expect(applied.totals.changed).toBe(5);
-      expect(applied.totals.verifiedReadBack).toBe(5);
-      expect(applied.totals.remainingLegacy).toBe(0);
-      expect(applied.totals.failed).toBe(0);
-      expect(applied.readBackVerified).toBe(true);
+    // One bureau only, then the rest.
+    expect(await migrateStatuses(db, "apply", "alpha")).toMatchObject({ changed: 1, remaining: 0 });
+    const applied = await migrateStatuses(db, "apply");
+    expect(applied).toMatchObject({ changed: 3, remaining: 0 });
+    expect(applied.collections.flatMap(({ anomalies }) => anomalies)).toEqual([
+      expect.stringContaining('odd: status "WHATEVER"'),
+    ]);
 
-      const after = JSON.parse(fs.readFileSync(dbPath, "utf-8"));
-      expect(after.profiles.p_legacy_pending.status).toBe("NOT_VERIFIED");
-      expect(after.profiles.p_legacy_pending.ownerUserId).toBe("u1");
-      expect(after.profiles.p_legacy_pending.createdAt).toBe("2026-01-01T00:00:00.000Z");
-      expect(after.profiles.p_legacy_pending.moderationHistory).toEqual([
-        { fromStatus: "PENDING", toStatus: "PENDING" },
-      ]);
-      expect(after.profiles.p_legacy_review.status).toBe("NOT_VERIFIED");
-      expect(after.profiles.p_verified.status).toBe("VERIFIED");
-      expect(after.seekers.s_unverified.status).toBe("NOT_VERIFIED");
-      expect(after.seekers.s_private.status).toBe("PRIVATE");
-      expect(after.document_submissions.ds_1.status).toBe("NOT_VERIFIED");
-      expect(after.seeker_submissions.ss_1.profileStatus).toBe("NOT_VERIFIED");
+    expect(await db.get("profiles", "pending")).toEqual({ ...pending, status: "NOT_VERIFIED" });
+    expect(await statusOf("profiles", "review")).toBe("NOT_VERIFIED");
+    expect(await statusOf("profiles", "verified")).toBe("VERIFIED");
+    expect(await statusOf("seekers", "unverified")).toBe("NOT_VERIFIED");
+    expect(await statusOf("units/u_alpha/seekers", "other")).toBe("NOT_VERIFIED");
+    expect(await db.get("seekers", "private")).toEqual(privateSeeker);
 
-      // 3. Re-running is strictly idempotent (changed=0)
-      const secondRun = migrateLocalTestDbFile(dbPath, "apply");
-      expect(secondRun.totals.changed).toBe(0);
-      expect(secondRun.totals.remainingLegacy).toBe(0);
-      expect(secondRun.readBackVerified).toBe(true);
-
-      // 4. Verify-only passes
-      const verified = migrateLocalTestDbFile(dbPath, "verify-only");
-      expect(verified.readBackVerified).toBe(true);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    expect(await migrateStatuses(db, "apply")).toMatchObject({ changed: 0, remaining: 0 });
+    await expect(migrateStatuses(db, "apply", "missing")).rejects.toThrow(/not found/);
   });
 
   it("renders SeekerProfileView status badge with Not Verified and Private accurately", () => {

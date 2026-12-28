@@ -15,6 +15,8 @@ import {
   TEST_DATA_MODULES,
   TestDataModuleId,
 } from "@/lib/test-data/modules";
+import { apiJson } from "@/lib/client/api";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   ModuleSeedResult,
   ModuleTestStatusSnapshot,
@@ -24,22 +26,19 @@ import styles from "./ModuleTestDataWorkbench.module.css";
 interface ModuleTestDataWorkbenchProps {
   moduleId: TestDataModuleId;
   initialStatus: ModuleTestStatusSnapshot;
-  csrfToken: string;
   showDashboardModuleTabs?: boolean;
   unitId?: string;
-  unitSlug?: string;
+  unitSlug: string;
   unitDisplayName?: string;
-  apiBasePath?: string;
 }
 
 export function ModuleTestDataWorkbench({
   moduleId,
   initialStatus,
-  csrfToken,
   showDashboardModuleTabs = false,
   unitId,
+  unitSlug,
   unitDisplayName,
-  apiBasePath = "/api",
 }: ModuleTestDataWorkbenchProps) {
   const descriptor = TEST_DATA_MODULES[moduleId];
   const resolveModuleHref = (route: string) => {
@@ -64,23 +63,13 @@ export function ModuleTestDataWorkbench({
     setErrorMessage("");
 
     try {
-      const response = await fetch(`${apiBasePath}/admin/test-data`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify({
-          module: moduleId,
-          action,
-          csrfToken,
-        }),
+      const payload = await apiJson<{
+        result: ModuleSeedResult;
+        status: ModuleTestStatusSnapshot;
+      }>(`${unitPaths(unitSlug).api}/admin/test-data`, {
+        body: { module: moduleId, action },
+        errorMessage: "Test-data action failed.",
       });
-
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload.error || "Test-data action failed.");
-      }
 
       setLastResult(payload.result);
       setStatus(payload.status);

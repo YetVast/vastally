@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getSessionSecret } from "@/lib/auth/session";
+import { getSessionSecret } from "@/lib/auth/signed-token";
 import type { ProfileShareScope } from "@/types/profile-share";
 
 export const SHARE_TOKEN_VERSION = "ps1" as const;

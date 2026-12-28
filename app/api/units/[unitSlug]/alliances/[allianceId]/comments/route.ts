@@ -1,21 +1,13 @@
-import { NextRequest } from "next/server";
-import {
-  handleAllianceCommentsGet,
-  handleAllianceCommentsPost,
-} from "@/lib/api/seeker-experience-handlers";
+import { json } from "@/lib/api/responses";
+import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
+import { allianceService } from "@/services/alliance.service";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; allianceId: string }> }
-) {
-  const { unitSlug, allianceId } = await params;
-  return handleAllianceCommentsGet(unitSlug, allianceId);
+interface Params {
+  unitSlug: string;
+  allianceId: string;
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; allianceId: string }> }
-) {
-  const { unitSlug, allianceId } = await params;
-  return handleAllianceCommentsPost(request, unitSlug, allianceId);
-}
+export const POST = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const message = text((await readMemberJson(request)).message) ?? "";
+  return json(await allianceService.addPrivateComment(ctx, unit, params.allianceId, message), 201);
+});

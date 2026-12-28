@@ -1,30 +1,38 @@
-import { NextRequest } from "next/server";
-import {
-  handleShareLinksDeleteAll,
-  handleShareLinksGet,
-  handleShareLinksPost,
-} from "@/lib/api/profile-share-handlers";
+import { json } from "@/lib/api/responses";
+import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
+import { profileShareService } from "@/services/profile-share.service";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleShareLinksGet(unitSlug, profileId);
+interface Params {
+  unitSlug: string;
+  profileId: string;
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleShareLinksPost(request, unitSlug, profileId);
-}
+/** The caller's own active links for a profile. Never returns tokens or token hashes. */
+export const GET = unitMemberRoute<Params>(async ({ params, ctx, unit }) => {
+  const [activeLinks, shareProfilePreferences] = await Promise.all([
+    profileShareService.listActiveShareLinks(ctx, unit, params.profileId),
+    profileShareService.getSavedSharePreferences(ctx, unit),
+  ]);
+  return json({ activeLinks, activeCount: activeLinks.length, shareProfilePreferences });
+});
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleShareLinksDeleteAll(request, unitSlug, profileId);
-}
+export const POST = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const body = await readMemberJson(request);
+  if (body.mode === "record_share") {
+    return json(await profileShareService.recordAuthorProfileShare(ctx, unit, params.profileId));
+  }
+  return json(
+    await profileShareService.createPublicNoteShareLink(ctx, unit, params.profileId, {
+      allowPublicNotes: body.allowPublicNotes !== false,
+      selectedItems: body.selectedItems ?? undefined,
+      replaceShareId: text(body.replaceShareId) ?? null,
+      savePreferences: body.savePreferences === true,
+    }),
+    201
+  );
+});
+
+/** Revokes every active link the caller made for this profile. */
+export const DELETE = unitMemberRoute<Params>(async ({ params, ctx, unit }) =>
+  json(await profileShareService.revokeAllShareLinks(ctx, unit, params.profileId))
+);

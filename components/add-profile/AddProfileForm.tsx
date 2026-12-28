@@ -18,15 +18,14 @@ import {
 } from "@/lib/seeker/default-profile-images";
 import {
   AddProfileValidationErrors,
-  DEFAULT_SEEKER_DOB,
-  DEFAULT_SEEKER_TOB,
   getBirthDateBounds,
-  parse24HourTo12HourParts,
   to24HourFrom12HourParts,
   validateAddProfileInput,
 } from "@/lib/seeker/profile";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
+import { apiFetch } from "@/lib/client/api";
 import { generateUUID } from "@/lib/utils/uuid";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import { SeekerDuplicateConflict, SeekerProfileType } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
@@ -42,9 +41,7 @@ interface AddProfileFormProps {
   referenceYear?: number;
   initialProfileType?: SeekerProfileType | null;
   initialTypePickerOpen?: boolean;
-  unitSlug?: string;
-  apiBasePath?: string;
-  unitBasePath?: string;
+  unitSlug: string;
   isPrivateMode?: boolean;
 }
 
@@ -64,8 +61,6 @@ export function AddProfileForm({
   initialProfileType = null,
   initialTypePickerOpen,
   unitSlug,
-  apiBasePath,
-  unitBasePath,
   isPrivateMode = false,
 }: AddProfileFormProps) {
   const router = useRouter();
@@ -75,39 +70,31 @@ export function AddProfileForm({
     : isAdmin
       ? "Add Profile as UnitAdmin"
       : "Add Profile";
-  const resolvedApiBase =
-    apiBasePath ?? (unitSlug ? `/api/units/${encodeURIComponent(unitSlug)}` : "/api");
-  const resolvedUnitBase = unitBasePath ?? (unitSlug ? `/${unitSlug}` : "");
-
-  const bounds = useMemo(() => {
-    const refDate =
-      typeof referenceYear === "number"
-        ? new Date(referenceYear, 0, 1)
-        : new Date();
-    return getBirthDateBounds(refDate);
-  }, [referenceYear]);
+  const paths = unitPaths(unitSlug);
 
   // Profile type choice (never pre-selected); collapses into compact row after selection
   const [profileType, setProfileType] = useState<SeekerProfileType | null>(
     initialProfileType
   );
+  const bounds = useMemo(() => {
+    const refDate =
+      typeof referenceYear === "number"
+        ? new Date(referenceYear, 0, 1)
+        : new Date();
+    return getBirthDateBounds(refDate, profileType);
+  }, [referenceYear, profileType]);
+
   const [isTypePickerOpen, setIsTypePickerOpen] = useState(
     initialTypePickerOpen ?? !initialProfileType
   );
 
-  // Required initial details (defaults: January 1, 1991 at 7:47 AM)
-  const initialTimeParts = useMemo(
-    () => parse24HourTo12HourParts(DEFAULT_SEEKER_TOB),
-    []
-  );
+  // Nothing is filled in beforehand: a default date would end up saved as somebody's birthday.
   const [firstName, setFirstName] = useState("");
   const [surname, setSurname] = useState("");
-  const [dateOfBirth, setDateOfBirth] = useState(DEFAULT_SEEKER_DOB);
-  const [birthHour12, setBirthHour12] = useState(initialTimeParts.hour12);
-  const [birthMinute, setBirthMinute] = useState(initialTimeParts.minute);
-  const [birthMeridiem, setBirthMeridiem] = useState<"AM" | "PM">(
-    initialTimeParts.meridiem
-  );
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [birthHour12, setBirthHour12] = useState("");
+  const [birthMinute, setBirthMinute] = useState("");
+  const [birthMeridiem, setBirthMeridiem] = useState<"AM" | "PM">("AM");
   const [ownerEmailInput, setOwnerEmailInput] = useState("");
 
   const timeOfBirth = useMemo(
@@ -202,7 +189,7 @@ export function AddProfileForm({
         payload.seekerEmail = validation.data.seekerEmail;
       }
 
-      const res = await fetch(`${resolvedApiBase}/seekers`, {
+      const res = await apiFetch(`${paths.api}/seekers`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -239,10 +226,7 @@ export function AddProfileForm({
       }
 
       resetIdempotencyKey();
-      const targetUrl = isPrivateMode
-        ? `${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}?from=saved`
-        : `${resolvedUnitBase}/editBioData/${encodeURIComponent(seekerUniqueId)}`;
-      router.push(targetUrl);
+      router.push(`${paths.editBioData(seekerUniqueId)}${isPrivateMode ? "?from=saved" : ""}`);
     } catch {
       setSubmitError("Network error while saving profile. Please try again.");
     } finally {
@@ -363,7 +347,7 @@ export function AddProfileForm({
                   : "Groom’s Initial Details"}
               </h2>
               <p className={styles.sectionHint}>
-                All fields below are required to generate a unique profile ID and prevent duplicates.
+                Name and date of birth are required, and help us notice duplicates.
               </p>
             </div>
           </div>
@@ -393,7 +377,7 @@ export function AddProfileForm({
 
               {isAdmin && duplicateConflict.existingSeekerId ? (
                 <Link
-                  href={`${resolvedUnitBase}/editBioData/${encodeURIComponent(duplicateConflict.existingSeekerId)}`}
+                  href={paths.editBioData(duplicateConflict.existingSeekerId)}
                   className={styles.duplicateActionLink}
                 >
                   Edit Existing {personLabel} Profile ({duplicateConflict.existingSeekerId})
@@ -530,7 +514,7 @@ export function AddProfileForm({
                 }
               >
                 <legend className={styles.dateTimeLegend}>
-                  Date &amp; time of birth <span className={styles.requiredMark}>*</span>
+                  Date <span className={styles.requiredMark}>*</span> &amp; time of birth
                 </legend>
 
                 <div className={styles.dateTimeControlsRow}>
@@ -567,7 +551,7 @@ export function AddProfileForm({
                       className={styles.subControlLabel}
                       htmlFor="add-profile-tob-hour"
                     >
-                      Time (AM / PM)
+                      Time, if known (AM / PM)
                     </label>
                     <div className={styles.timePickerRow}>
                       <select
@@ -585,6 +569,7 @@ export function AddProfileForm({
                           clearDateTimeErrors();
                         }}
                       >
+                        <option value="">Hour</option>
                         {HOURS_12.map((h) => (
                           <option key={h} value={h}>
                             {parseInt(h, 10)}
@@ -611,6 +596,7 @@ export function AddProfileForm({
                           clearDateTimeErrors();
                         }}
                       >
+                        <option value="">Min</option>
                         {MINUTES_60.map((m) => (
                           <option key={m} value={m}>
                             {m}
@@ -651,7 +637,7 @@ export function AddProfileForm({
                 <span id="add-profile-datetime-hint" className={styles.fieldHint}>
                   {dateOfBirth === bounds.minDate
                     ? "On August 15, 1947, time of birth must be 10:43 PM or later."
-                    : `Allowed dates: August 15, 1947 through January 1, ${bounds.maxYear}. Default: January 1, 1991 at 7:47 AM.`}
+                    : `Allowed dates: August 15, 1947 through January 1, ${bounds.maxYear}. Leave the time empty if you do not know it.`}
                 </span>
 
                 {hasDateTimeError && (

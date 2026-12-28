@@ -1,8 +1,7 @@
-import crypto from "crypto";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
 import { isDisallowedDocumentTitleOrHeading } from "@/lib/document-processing/validation/nameValidator";
 import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
-import { formatUnitIdTimestampUtc } from "@/lib/vmv/unit-id";
+import { isSeekerOwner } from "@/lib/seeker/ownership";
 import { generateUUID } from "@/lib/utils/uuid";
 import { StructuredBiodata } from "@/types/biodata";
 import { ProfileDetailItem } from "@/types/profile";
@@ -14,54 +13,81 @@ import {
 } from "@/types/seeker";
 import { VastSessionUser } from "@/types/user";
 
-const TITLE_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
+const MIN_BIRTH_DATE = "1947-08-15";
+const MIN_TIME_ON_MIN_BIRTH_DATE = "22:43"; // 10:43 PM
 
-export const DEFAULT_SEEKER_DOB = "1991-01-01";
-export const DEFAULT_SEEKER_TOB = "07:47";
-export const MIN_SEEKER_DOB = "1947-08-15";
-export const MIN_TIME_ON_MIN_DOB = "22:43"; // 10:43 PM
+/** Legal minimum age for marriage in India. */
+const MINIMUM_AGE = { BRIDE: 18, GROOM: 21 } as const;
 
 export interface BirthDateBounds {
-  minDate: string; // "1947-08-15"
-  maxDate: string; // "${currentYear - 18}-01-01"
-  minTimeOnMinDate: string; // "22:43"
+  minDate: string;
+  /** 1 January of the latest birth year that is old enough, whatever today's date. */
+  maxDate: string;
+  minTimeOnMinDate: string;
   maxYear: number;
 }
 
-/**
- * Computes dynamic birth-date bounds without hard-coding a maximum year:
- * - Minimum: August 15, 1947 (with minimum time 10:43 PM on that exact date)
- * - Maximum: January 1 of the year 18 years prior to the current calendar year, inclusive
- */
-export function getBirthDateBounds(referenceDate: Date = new Date()): BirthDateBounds {
-  const currentYear = referenceDate.getFullYear();
-  const maxYear = currentYear - 18;
+/** Without a profile type, the bounds allow everybody who could be either. */
+export function getBirthDateBounds(
+  referenceDate: Date = new Date(),
+  profileType?: SeekerProfileType | null
+): BirthDateBounds {
+  const maxYear = referenceDate.getFullYear() - MINIMUM_AGE[profileType ?? "BRIDE"];
   return {
-    minDate: MIN_SEEKER_DOB,
+    minDate: MIN_BIRTH_DATE,
     maxDate: `${maxYear}-01-01`,
-    minTimeOnMinDate: MIN_TIME_ON_MIN_DOB,
+    minTimeOnMinDate: MIN_TIME_ON_MIN_BIRTH_DATE,
     maxYear,
   };
 }
 
-export function normalizeNameSegment(value: string): string {
+/**
+ * Checks a date (`YYYY-MM-DD`) and time (`HH:MM`) of birth. The time may be left empty: many
+ * families do not know it, and a made-up one is worse than none.
+ */
+export function validateBirthDateTime(
+  dateOfBirth: string,
+  timeOfBirth: string,
+  options: { referenceDate?: Date; profileType?: SeekerProfileType | null } = {}
+): { dateOfBirth?: string; timeOfBirth?: string } {
+  const bounds = getBirthDateBounds(options.referenceDate, options.profileType);
+  const errors: { dateOfBirth?: string; timeOfBirth?: string } = {};
+  const parts = dateOfBirth.match(/^(\d{4})-(\d{2})-(\d{2})$/)?.slice(1).map(Number);
+
+  if (!dateOfBirth) {
+    errors.dateOfBirth = "Date of birth is required.";
+  } else if (!parts) {
+    errors.dateOfBirth = "Please enter a valid date of birth (YYYY-MM-DD).";
+  } else if (!isValidCalendarDateParts(parts[0]!, parts[1]!, parts[2]!)) {
+    errors.dateOfBirth = "Please enter a valid calendar date of birth.";
+  } else if (dateOfBirth < bounds.minDate) {
+    errors.dateOfBirth = "Date of birth cannot be earlier than August 15, 1947.";
+  } else if (dateOfBirth > bounds.maxDate) {
+    errors.dateOfBirth =
+      options.profileType === "GROOM"
+        ? `Date of birth cannot be later than January 1, ${bounds.maxYear}. A groom must be at least ${MINIMUM_AGE.GROOM}.`
+        : `Date of birth cannot be later than January 1, ${bounds.maxYear}.`;
+  }
+
+  if (timeOfBirth && !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeOfBirth)) {
+    errors.timeOfBirth =
+      "Please choose both the hour and the minute of birth, or leave both empty.";
+  } else if (
+    timeOfBirth &&
+    dateOfBirth === bounds.minDate &&
+    timeOfBirth < bounds.minTimeOnMinDate
+  ) {
+    errors.timeOfBirth =
+      "On August 15, 1947, time of birth cannot be earlier than 10:43 PM.";
+  }
+  return errors;
+}
+
+function normalizeNameSegment(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-export function normalizeEmail(value: string): string {
+function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
@@ -72,7 +98,6 @@ export interface NormalizedSeekerNameKey {
   normalizedFirstName: string;
   normalizedSurname: string;
   normalizedFullName: string;
-  nameKeyHash: string;
 }
 
 export function buildNormalizedSeekerNameKey(
@@ -85,10 +110,6 @@ export function buildNormalizedSeekerNameKey(
   const normalizedFirstName = cleanFirst.toLowerCase();
   const normalizedSurname = cleanSurname.toLowerCase();
   const normalizedFullName = `${normalizedFirstName} ${normalizedSurname}`.trim();
-  const nameKeyHash = crypto
-    .createHash("sha256")
-    .update(`${normalizedFirstName}\0${normalizedSurname}`)
-    .digest("hex");
 
   return {
     firstName: cleanFirst,
@@ -97,7 +118,6 @@ export function buildNormalizedSeekerNameKey(
     normalizedFirstName,
     normalizedSurname,
     normalizedFullName,
-    nameKeyHash,
   };
 }
 
@@ -203,40 +223,15 @@ export function validateAddProfileInput(
   const surnameRes = validateNamePart(rawInput.surname, "Surname", 1);
   if (surnameRes.error) errors.surname = surnameRes.error;
 
-  const bounds = getBirthDateBounds(options.referenceDate);
   const rawDob = typeof rawInput.dateOfBirth === "string" ? rawInput.dateOfBirth.trim() : "";
-  const dobMatch = rawDob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  let dobValid = false;
-
-  if (!rawDob) {
-    errors.dateOfBirth = "Date of birth is required.";
-  } else if (!dobMatch) {
-    errors.dateOfBirth = "Please enter a valid date of birth (YYYY-MM-DD).";
-  } else {
-    const year = parseInt(dobMatch[1], 10);
-    const month = parseInt(dobMatch[2], 10);
-    const day = parseInt(dobMatch[3], 10);
-    if (!isValidCalendarDateParts(year, month, day)) {
-      errors.dateOfBirth = "Please enter a valid calendar date.";
-    } else if (rawDob < bounds.minDate) {
-      errors.dateOfBirth = "Date of birth cannot be earlier than August 15, 1947.";
-    } else if (rawDob > bounds.maxDate) {
-      errors.dateOfBirth = `Date of birth cannot be later than January 1, ${bounds.maxYear}.`;
-    } else {
-      dobValid = true;
-    }
-  }
-
   const rawTob = typeof rawInput.timeOfBirth === "string" ? rawInput.timeOfBirth.trim() : "";
-  const tobMatch = rawTob.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-  if (!rawTob) {
-    errors.timeOfBirth = "Time of birth is required.";
-  } else if (!tobMatch) {
-    errors.timeOfBirth = "Please enter a valid time of birth (HH:MM).";
-  } else if (dobValid && rawDob === bounds.minDate && rawTob < bounds.minTimeOnMinDate) {
-    errors.timeOfBirth =
-      "On August 15, 1947, time of birth cannot be earlier than 10:43 PM.";
-  }
+  Object.assign(
+    errors,
+    validateBirthDateTime(rawDob, rawTob, {
+      referenceDate: options.referenceDate,
+      profileType: profileType === "GROOM" ? "GROOM" : "BRIDE",
+    })
+  );
 
   let normalizedEmail: string | undefined;
   if (options.requireSeekerEmail) {
@@ -271,29 +266,13 @@ export function validateAddProfileInput(
   };
 }
 
-/**
- * Normalizes the seeker full name into up to 7 uppercase letters with spaces removed,
- * matching the project's existing uppercase name-prefix convention (lib/profile-id/generator.ts).
- */
-export function extractSeekerNamePrefix(firstName: string, surname: string): string {
-  const combinedNoSpaces = `${firstName}${surname}`.replace(/\s+/g, "");
-  const asciiLetters = combinedNoSpaces
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z]/g, "")
-    .toUpperCase();
-
-  if (asciiLetters.length === 0) {
-    return "VAST";
-  }
-  return asciiLetters.slice(0, 7);
-}
-
+/** Empty when neither hour nor minute was chosen; not a valid time when only one was. */
 export function to24HourFrom12HourParts(
   hour12: string,
   minute: string,
   meridiem: "AM" | "PM"
 ): string {
+  if (!hour12 || !minute) return hour12 || minute ? `${hour12 || "?"}:${minute || "?"}` : "";
   const h = parseInt(hour12, 10);
   let h24: number;
   if (meridiem === "AM") {
@@ -310,9 +289,7 @@ export function parse24HourTo12HourParts(time24: string): {
   meridiem: "AM" | "PM";
 } {
   const match = time24.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-  if (!match) {
-    return { hour12: "07", minute: "47", meridiem: "AM" };
-  }
+  if (!match) return { hour12: "", minute: "", meridiem: "AM" };
   const h24 = parseInt(match[1], 10);
   const minute = match[2];
   const meridiem: "AM" | "PM" = h24 >= 12 ? "PM" : "AM";
@@ -324,69 +301,16 @@ export function parse24HourTo12HourParts(time24: string): {
   };
 }
 
-/**
- * Formats YYYY-MM-DD and 24-hour HH:MM directly into YYYYmmmDDHHMMA/P
- * (e.g. 1991-01-01 + 07:47 -> "1991Jan010747A") without any UTC conversion.
- */
-export function formatSeekerBirthTimestamp(dateOfBirth: string, timeOfBirth: string): string {
-  const dobMatch = dateOfBirth.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const tobMatch = timeOfBirth.trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-  if (!dobMatch || !tobMatch) {
-    throw new Error("Invalid birth date or time for seeker ID formatting.");
-  }
-
-  const year = dobMatch[1];
-  const monthIdx = parseInt(dobMatch[2], 10) - 1;
-  const day = dobMatch[3];
-  const monthAbbr = TITLE_MONTHS[monthIdx];
-  if (!monthAbbr) {
-    throw new Error("Invalid birth month for seeker ID formatting.");
-  }
-
-  const hour24 = parseInt(tobMatch[1], 10);
-  const minute = tobMatch[2];
-  const meridiem = hour24 >= 12 ? "P" : "A";
-  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-
-  return `${year}${monthAbbr}${day}${String(hour12).padStart(2, "0")}${minute}${meridiem}`;
-}
+const PROFILE_ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /**
- * Generates the base seekerUniqueId: {NAME7}{YYYYmmmDDHHMMA/P}.
+ * A new, random profile ID such as `VM7K2QF9T4XB0D`. IDs appear in addresses and links that get
+ * passed around, so they must not reveal a name or date of birth. Letters that look like digits
+ * are left out, because people read IDs aloud.
  */
-export function generateSeekerBaseId(
-  firstName: string,
-  surname: string,
-  dateOfBirth: string,
-  timeOfBirth: string
-): string {
-  const prefix = extractSeekerNamePrefix(firstName, surname);
-  const stamp = formatSeekerBirthTimestamp(dateOfBirth, timeOfBirth);
-  return `${prefix}${stamp}`;
-}
-
-export type TemporaryProfileIdPrefix = "bride" | "groom" | "biodata";
-
-/**
- * Generates a temporary unique profile ID when candidate name and/or DOB cannot
- * both be extracted during single-profile or bulk ingestion:
- *   `<bride|groom|biodata>_<YYYYmmmDDHHmmss>P`
- * Example:
- *   `bride_2026Dec25091645P`
- *   `biodata_2026Dec25091645P`
- *
- * Uses UTC 24-hour timestamp with seconds precision from `lib/vmv/unit-id.ts`.
- * Server-side collision protection inside `createSeekerAtomic` prevents overwriting
- * existing records when multiple profiles are generated within the same second.
- */
-export function generateTemporaryProfileId(
-  prefix: TemporaryProfileIdPrefix,
-  date: Date = new Date()
-): string {
-  const safePrefix: TemporaryProfileIdPrefix =
-    prefix === "bride" || prefix === "groom" ? prefix : "biodata";
-  const timestamp = formatUnitIdTimestampUtc(date);
-  return `${safePrefix}_${timestamp}P`;
+export function newProfileId(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  return `VM${Array.from(bytes, (byte) => PROFILE_ID_ALPHABET[byte % 32]).join("")}`;
 }
 
 /**
@@ -422,7 +346,6 @@ export function buildInitialSeekerBiodata(params: {
   timeOfBirth: string;
 }): StructuredBiodata {
   const meta = resolveProfileTypeMetadata(params.profileType);
-  const birthTime12h = format24HourTo12Hour(params.timeOfBirth);
 
   return {
     fullName: params.fullName,
@@ -449,15 +372,19 @@ export function buildInitialSeekerBiodata(params: {
         fieldKind: "date",
         dateValue: params.dateOfBirth,
       },
-      {
-        id: generateUUID(),
-        label: "Birth Time",
-        value: birthTime12h,
-        sourceOrder: 3,
-        sortOrder: 3,
-        fieldKind: "time",
-        timeValue: params.timeOfBirth,
-      },
+      ...(params.timeOfBirth
+        ? [
+            {
+              id: generateUUID(),
+              label: "Birth Time",
+              value: format24HourTo12Hour(params.timeOfBirth),
+              sourceOrder: 3,
+              sortOrder: 3,
+              fieldKind: "time" as const,
+              timeValue: params.timeOfBirth,
+            },
+          ]
+        : []),
     ],
     employment: [],
     education: [],
@@ -479,13 +406,9 @@ export function buildInitialSeekerBiodata(params: {
 }
 
 export function projectDetailsFromBiodata(biodata: StructuredBiodata): ProfileDetailItem[] {
-  const mapped = mapBiodataToProfileInput(biodata);
-  return (mapped.details || []).map((d, idx) => ({
+  return mapBiodataToProfileInput(biodata).details.map((detail) => ({
     id: generateUUID(),
-    label: d.label,
-    value: d.value,
-    ...(d.section ? { section: d.section } : {}),
-    sortOrder: d.sortOrder ?? idx + 1,
+    ...detail,
   }));
 }
 
@@ -531,9 +454,8 @@ export function isDraftSeekerProfile(
  *   - UnitAdmin-created Drafts are accessible to unit-scoped admins or the creator.
  * - For non-private, non-draft records, authenticated ADMIN/UNIT_ADMIN/VMV_ADMIN users may access
  *   active records inside their unit scope.
- * - Match Seekers may access only records linked to their current authenticated UID
- *   (`ownerUserId === user.yvUserId`), or (when not yet bound to another UID) matching
- *   their verified session email (`ownerEmail === user.email.toLowerCase()`).
+ * - Members may open only records linked to their account, or not linked yet but carrying
+ *   their verified email.
  */
 export function canUserAccessSeeker(
   user: VastSessionUser | null | undefined,
@@ -566,13 +488,5 @@ export function canUserAccessSeeker(
     return true;
   }
 
-  if (seeker.ownerUserId) {
-    return seeker.ownerUserId === user.yvUserId;
-  }
-
-  if (seeker.ownerEmail && user.email) {
-    return seeker.ownerEmail.trim().toLowerCase() === user.email.trim().toLowerCase();
-  }
-
-  return false;
+  return isSeekerOwner(seeker, user);
 }

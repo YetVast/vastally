@@ -1,26 +1,8 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
+import { getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
+import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import VmvAdminUnitsPage from "@/app/vmv-admin/page";
 import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
@@ -28,10 +10,12 @@ import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { NextRequest, signRequestsAs } from "./helpers/app";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -57,13 +41,14 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
   const savedEnv = { ...process.env };
   const APP_ORIGIN = "http://localhost:3000";
   const SECRET = "unit-lifecycle-secret-32chars-01";
-  let vmvStore: InMemoryVmvControlPlaneStore;
+  let vmvStore: VmvControlPlaneStore;
 
   const vmvAdmin: VastSessionUser = {
     yvUserId: "yv_lifecycle_admin",
     role: "VMV_ADMIN",
     displayName: "Lifecycle Admin",
     email: "admin@example.test",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-12-21T12:00:00Z",
     sessionId: "sess_lifecycle_admin",
@@ -82,15 +67,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     };
 
     resetAllStoresForTesting();
-    vmvStore = new InMemoryVmvControlPlaneStore();
-    setVmvControlPlaneStoreForTesting(vmvStore);
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
+    vmvStore = getVmvControlPlaneStore();
 
     mockSessionHolder.user = vmvAdmin;
   });
@@ -147,7 +124,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     }
 
     // Listing API returns every created unit
-    const listRes = await unitsGet();
+    const listRes = await unitsGet(new NextRequest(`${APP_ORIGIN}/api/vmv-admin/units`));
     expect(listRes.status).toBe(200);
     const listJson = await listRes.json();
     expect(listJson.units).toHaveLength(fixtures.length);
@@ -295,20 +272,14 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       theme: {},
       features: {
         publicFeedEnabled: true,
-        seekerOnboardingEnabled: true,
         addProfileEnabled: true,
-        documentSubmissionsEnabled: true,
-        githubStorageEnabled: true,
       },
       dataStoreConfig: {
-        mode: "unit_scoped_firestore",
-        githubRepoName: DATA_REPO_NAME,
         provisioningStatus: "PROVISIONING_PENDING",
       },
       createdAt: "2026-12-22T10:00:00.000Z",
       updatedAt: "2026-12-22T10:00:00.000Z",
       createdByYvUserId: "yv_lifecycle_admin",
-      createdByUserId: "yv_lifecycle_admin",
     });
     expect(firstUnit.created).toBe(true);
 
@@ -323,20 +294,14 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       theme: {},
       features: {
         publicFeedEnabled: true,
-        seekerOnboardingEnabled: true,
         addProfileEnabled: true,
-        documentSubmissionsEnabled: true,
-        githubStorageEnabled: true,
       },
       dataStoreConfig: {
-        mode: "unit_scoped_firestore",
-        githubRepoName: DATA_REPO_NAME,
         provisioningStatus: "PROVISIONING_PENDING",
       },
       createdAt: "2026-12-22T10:00:01.000Z",
       updatedAt: "2026-12-22T10:00:01.000Z",
       createdByYvUserId: "yv_lifecycle_admin",
-      createdByUserId: "yv_lifecycle_admin",
     });
     expect(dupSlug.created).toBe(false);
     expect(dupSlug.reason).toBe("SLUG_TAKEN");
@@ -353,20 +318,14 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       theme: {},
       features: {
         publicFeedEnabled: true,
-        seekerOnboardingEnabled: true,
         addProfileEnabled: true,
-        documentSubmissionsEnabled: true,
-        githubStorageEnabled: true,
       },
       dataStoreConfig: {
-        mode: "unit_scoped_firestore",
-        githubRepoName: DATA_REPO_NAME,
         provisioningStatus: "PROVISIONING_PENDING",
       },
       createdAt: "2026-12-22T10:00:00.000Z",
       updatedAt: "2026-12-22T10:00:00.000Z",
       createdByYvUserId: "yv_lifecycle_admin",
-      createdByUserId: "yv_lifecycle_admin",
     });
     expect(dupId.created).toBe(false);
     expect(dupId.reason).toBe("UNIT_EXISTS");
@@ -439,12 +398,8 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
         initialUnitsError: "Production Firestore persistence is not configured.",
         initialGitHubStatus: {
           connected: true,
-          storageMode: "yetvast_owned",
           centralStatusLabel: "Central Storage: Connected",
           repoName: DATA_REPO_NAME,
-          repoExists: true,
-          repoPrivate: true,
-          repoOwnerMatch: true,
           connectionStatus: "READY",
         },
       })
@@ -469,7 +424,7 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
     (process.env as Record<string, string | undefined>).NODE_ENV = "production";
     try {
       expect(() => getVmvControlPlaneStore()).toThrow(
-        /Production VMV Firestore persistence is not configured/i
+        /database is temporarily unavailable/i
       );
     } finally {
       (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;

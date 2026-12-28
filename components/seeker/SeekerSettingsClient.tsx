@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeftRight, Save } from "lucide-react";
+import { apiJson } from "@/lib/client/api";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { VmvSeekerSelfDto } from "@/types/vmv-seeker";
 import styles from "./SeekerSettingsClient.module.css";
 
@@ -16,8 +18,6 @@ interface SeekerSettingsClientProps {
   unitDisplayName: string;
   unitSlug: string;
   seeker: VmvSeekerSelfDto;
-  profileCsrfToken: string;
-  switchCsrfToken: string;
   otherActiveUnits: AvailableUnitOption[];
 }
 
@@ -25,8 +25,6 @@ export function SeekerSettingsClient({
   unitDisplayName,
   unitSlug,
   seeker: initialSeeker,
-  profileCsrfToken,
-  switchCsrfToken,
   otherActiveUnits,
 }: SeekerSettingsClientProps) {
   const [seeker, setSeeker] = useState(initialSeeker);
@@ -41,32 +39,28 @@ export function SeekerSettingsClient({
   const [clearingPrefs, setClearingPrefs] = useState(false);
   const [prefsNotice, setPrefsNotice] = useState("");
 
+  const saveRegistration = async (
+    changes: { displayName: string | null } | { shareProfilePreferences: null },
+    errorMessage: string
+  ) => {
+    const data = await apiJson<{ seeker: VmvSeekerSelfDto }>(
+      `${unitPaths(unitSlug).api}/seeker/me`,
+      { method: "PATCH", body: changes, errorMessage }
+    );
+    setSeeker(data.seeker);
+    return data.seeker;
+  };
+
   const handleClearSharePrefs = async () => {
     setClearingPrefs(true);
     setPrefsNotice("");
     setSaveError("");
     try {
-      const res = await fetch(`/api/units/${encodeURIComponent(unitSlug)}/seeker/me`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": profileCsrfToken,
-        },
-        body: JSON.stringify({
-          shareProfilePreferences: null,
-          csrfToken: profileCsrfToken,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        seeker?: VmvSeekerSelfDto;
-      };
-      if (!res.ok || !data.seeker) {
-        setSaveError(data.error || "Unable to clear default share preferences.");
-      } else {
-        setSeeker(data.seeker);
-        setPrefsNotice("Default share preferences cleared.");
-      }
+      await saveRegistration(
+        { shareProfilePreferences: null },
+        "Unable to clear default share preferences."
+      );
+      setPrefsNotice("Default share preferences cleared.");
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Network error.");
     } finally {
@@ -80,28 +74,12 @@ export function SeekerSettingsClient({
     setSaveMessage("");
     setSaveError("");
     try {
-      const res = await fetch(`/api/units/${encodeURIComponent(unitSlug)}/seeker/me`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": profileCsrfToken,
-        },
-        body: JSON.stringify({
-          displayName: displayName.trim() || null,
-          csrfToken: profileCsrfToken,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        seeker?: VmvSeekerSelfDto;
-      };
-      if (!res.ok || !data.seeker) {
-        setSaveError(data.error || "Unable to update profile.");
-      } else {
-        setSeeker(data.seeker);
-        setDisplayName(data.seeker.displayName || "");
-        setSaveMessage("Settings updated.");
-      }
+      const updated = await saveRegistration(
+        { displayName: displayName.trim() || null },
+        "Unable to update profile."
+      );
+      setDisplayName(updated.displayName || "");
+      setSaveMessage("Settings updated.");
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Network error.");
     } finally {
@@ -114,26 +92,10 @@ export function SeekerSettingsClient({
     setSwitching(true);
     setSwitchError("");
     try {
-      const res = await fetch("/api/seeker/switch-unit", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-csrf-token": switchCsrfToken,
-        },
-        body: JSON.stringify({
-          targetUnitSlug: targetSlug,
-          csrfToken: switchCsrfToken,
-        }),
+      const data = await apiJson<{ redirectTo?: string }>("/api/seeker/switch-unit", {
+        body: { targetUnitSlug: targetSlug },
+        errorMessage: "Unable to switch unit.",
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        redirectTo?: string;
-      };
-      if (!res.ok) {
-        setSwitchError(data.error || "Unable to switch unit.");
-        setSwitching(false);
-        return;
-      }
       window.location.href = data.redirectTo || `/${encodeURIComponent(targetSlug)}`;
     } catch (err) {
       setSwitchError(err instanceof Error ? err.message : "Network error.");

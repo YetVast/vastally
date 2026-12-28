@@ -1,4 +1,5 @@
 import path from "path";
+import { HttpError } from "@/lib/errors";
 
 export type TestDatabaseKind =
   | "local-test-db"
@@ -16,13 +17,10 @@ export interface TestDataEnvironmentStatus {
   reason?: string;
 }
 
-export class TestDataEnvironmentError extends Error {
-  public readonly status: number;
-
+export class TestDataEnvironmentError extends HttpError {
   constructor(message: string, status = 403) {
-    super(message);
+    super(status, message);
     this.name = "TestDataEnvironmentError";
-    this.status = status;
   }
 }
 
@@ -69,189 +67,134 @@ function isProductionAppOrigin(rawOrigin: string | undefined): boolean {
   }
 }
 
-/**
- * Inspects runtime environment and database configuration to determine whether
- * test routes and fixture seeding/cleanup may safely execute.
- * Fails closed whenever the environment or configured database looks like production.
- */
-export function inspectTestDataEnvironment(): TestDataEnvironmentStatus {
-  const nodeEnv = process.env.NODE_ENV || "development";
-  const vercelEnv = process.env.VERCEL_ENV?.trim().toLowerCase();
-  const appEnv = (
-    process.env.APP_ENV ||
-    process.env.VASTALLY_ENV ||
-    process.env.NEXT_PUBLIC_APP_ENV ||
-    ""
-  )
-    .trim()
-    .toLowerCase();
+export function isProductionDeployment(): boolean {
+  return [
+    process.env.NODE_ENV,
+    process.env.VERCEL_ENV,
+    process.env.APP_ENV,
+    process.env.VASTALLY_ENV,
+  ].some((value) => value?.trim().toLowerCase() === "production");
+}
 
-  if (nodeEnv === "production" || vercelEnv === "production" || appEnv === "production") {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: "Production Environment (Blocked)",
-      testDbPath: null,
-      reason:
-        "Test routes and fixture actions are unavailable outside development and test environments.",
-    };
-  }
+function blocked(databaseLabel: string, reason: string): TestDataEnvironmentStatus {
+  return {
+    allowed: false,
+    nodeEnv: process.env.NODE_ENV || "development",
+    dbKind: "production-blocked",
+    databaseLabel,
+    testDbPath: null,
+    reason,
+  };
+}
 
-  if (nodeEnv !== "development" && nodeEnv !== "test") {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: `Unsupported Environment (${nodeEnv})`,
-      testDbPath: null,
-      reason: `Test routes and fixture actions are disabled in NODE_ENV="${nodeEnv}".`,
-    };
-  }
-
-  const appOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN;
-  if (isProductionAppOrigin(appOrigin)) {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: "Production Origin Detected (Blocked)",
-      testDbPath: null,
-      reason:
-        "Refusing test-data operation: configured application origin appears to target production.",
-    };
-  }
-
-  const firebaseProjectId = (
-    process.env.VMV_FIREBASE_PROJECT_ID ||
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.GOOGLE_CLOUD_PROJECT ||
-    process.env.GCLOUD_PROJECT ||
-    ""
-  ).trim();
-  const firebaseClientEmail = (
-    process.env.VMV_FIREBASE_CLIENT_EMAIL ||
-    process.env.FIREBASE_CLIENT_EMAIL ||
-    ""
-  ).trim();
-  const firebasePrivateKey = (
-    process.env.VMV_FIREBASE_PRIVATE_KEY ||
-    process.env.FIREBASE_PRIVATE_KEY ||
-    ""
-  ).trim();
-  const googleAppCreds = (process.env.GOOGLE_APPLICATION_CREDENTIALS || "").trim();
-  const firebaseStorageBucket = (process.env.FIREBASE_STORAGE_BUCKET || "").trim();
-  const emulatorHost = (process.env.FIRESTORE_EMULATOR_HOST || "").trim();
-  const allowCloudTestDb = process.env.VASTALLY_ALLOW_FIRESTORE_TEST_DB === "true";
-  const requestedMode = (process.env.VASTALLY_DB_MODE || "auto").trim().toLowerCase();
-
-  if (firebaseProjectId && PROD_IDENTIFIER_REGEX.test(firebaseProjectId)) {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: `Production Firebase Project (${firebaseProjectId})`,
-      testDbPath: null,
-      reason:
-        "Refusing test-data operation: configured FIREBASE_PROJECT_ID appears to be a production project.",
-    };
-  }
-
-  if (firebaseClientEmail && PROD_IDENTIFIER_REGEX.test(firebaseClientEmail)) {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: "Production Firebase Service Account (Blocked)",
-      testDbPath: null,
-      reason:
-        "Refusing test-data operation: configured FIREBASE_CLIENT_EMAIL appears to belong to production.",
-    };
-  }
-
-  if (
-    firebaseStorageBucket &&
-    PROD_IDENTIFIER_REGEX.test(firebaseStorageBucket) &&
-    !TEST_OR_DEV_INDICATOR_REGEX.test(firebaseStorageBucket)
-  ) {
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: `Production Storage Bucket (${firebaseStorageBucket})`,
-      testDbPath: null,
-      reason:
-        "Refusing test-data operation: configured FIREBASE_STORAGE_BUCKET appears to be production.",
-    };
-  }
-
-  const hasCloudFirebaseCredentials = Boolean(
-    firebaseProjectId || firebaseClientEmail || firebasePrivateKey || googleAppCreds
-  );
-
-  if (emulatorHost) {
-    const project = firebaseProjectId || "demo-vastalliance-test";
-    return {
-      allowed: true,
-      nodeEnv,
-      dbKind: "firestore-emulator",
-      databaseLabel: `Firestore Emulator (${emulatorHost} · ${project})`,
-      testDbPath: null,
-    };
-  }
-
-  if (hasCloudFirebaseCredentials) {
-    if (
-      allowCloudTestDb &&
-      firebaseProjectId &&
-      TEST_OR_DEV_INDICATOR_REGEX.test(firebaseProjectId) &&
-      (requestedMode === "firestore" || requestedMode === "auto")
-    ) {
-      return {
-        allowed: true,
-        nodeEnv,
-        dbKind: "firestore-test-project",
-        databaseLabel: `Isolated Test Firestore Project (${firebaseProjectId})`,
-        testDbPath: null,
-      };
-    }
-
-    return {
-      allowed: false,
-      nodeEnv,
-      dbKind: "production-blocked",
-      databaseLabel: firebaseProjectId
-        ? `Cloud Firestore (${firebaseProjectId})`
-        : "Cloud Firestore Credentials Configured",
-      testDbPath: null,
-      reason:
-        "Refusing test-data operation: Cloud Firestore credentials are configured without FIRESTORE_EMULATOR_HOST or explicit non-production test project opt-in.",
-    };
-  }
-
-  if (
-    requestedMode === "memory" ||
-    (nodeEnv === "test" &&
-      requestedMode !== "local-test-db" &&
-      !process.env.VASTALLY_TEST_DB_PATH?.trim())
-  ) {
-    return {
-      allowed: true,
-      nodeEnv,
-      dbKind: "memory",
-      databaseLabel: "In-Memory Isolated Test Store",
-      testDbPath: null,
-    };
-  }
-
-  const absDbPath = resolveConfiguredTestDbPath();
+function allowed(
+  dbKind: TestDatabaseKind,
+  databaseLabel: string,
+  testDbPath: string | null = null
+): TestDataEnvironmentStatus {
   return {
     allowed: true,
-    nodeEnv,
-    dbKind: "local-test-db",
-    databaseLabel: `Local Isolated Test DB (${getDisplayTestDbPath(absDbPath)})`,
-    testDbPath: absDbPath,
+    nodeEnv: process.env.NODE_ENV || "development",
+    dbKind,
+    databaseLabel,
+    testDbPath,
   };
+}
+
+/**
+ * Decides from the settings whether sample data may be added or removed here. Refuses whenever
+ * the environment or the configured database looks like the real one.
+ */
+export function inspectTestDataEnvironment(): TestDataEnvironmentStatus {
+  /** The first of these settings that has a value. */
+  const setting = (...names: string[]) =>
+    names.map((name) => process.env[name]?.trim()).find(Boolean) ?? "";
+  const nodeEnv = process.env.NODE_ENV || "development";
+
+  if (isProductionDeployment() || setting("NEXT_PUBLIC_APP_ENV").toLowerCase() === "production") {
+    return blocked(
+      "Production Environment (Blocked)",
+      "Test routes and fixture actions are unavailable outside development and test environments."
+    );
+  }
+  if (nodeEnv !== "development" && nodeEnv !== "test") {
+    return blocked(
+      `Unsupported Environment (${nodeEnv})`,
+      `Test routes and fixture actions are disabled in NODE_ENV="${nodeEnv}".`
+    );
+  }
+  if (isProductionAppOrigin(setting("NEXT_PUBLIC_APP_ORIGIN", "APP_ORIGIN"))) {
+    return blocked(
+      "Production Origin Detected (Blocked)",
+      "Refusing test-data operation: configured application origin appears to target production."
+    );
+  }
+
+  const projectId = setting(
+    "VMV_FIREBASE_PROJECT_ID",
+    "FIREBASE_PROJECT_ID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GCLOUD_PROJECT"
+  );
+  const clientEmail = setting("VMV_FIREBASE_CLIENT_EMAIL", "FIREBASE_CLIENT_EMAIL");
+  const bucket = setting("VMV_FIREBASE_STORAGE_BUCKET", "FIREBASE_STORAGE_BUCKET");
+  if (PROD_IDENTIFIER_REGEX.test(projectId)) {
+    return blocked(
+      `Production Firebase Project (${projectId})`,
+      "Refusing test-data operation: configured FIREBASE_PROJECT_ID appears to be a production project."
+    );
+  }
+  if (PROD_IDENTIFIER_REGEX.test(clientEmail)) {
+    return blocked(
+      "Production Firebase Service Account (Blocked)",
+      "Refusing test-data operation: configured FIREBASE_CLIENT_EMAIL appears to belong to production."
+    );
+  }
+  if (PROD_IDENTIFIER_REGEX.test(bucket) && !TEST_OR_DEV_INDICATOR_REGEX.test(bucket)) {
+    return blocked(
+      `Production Storage Bucket (${bucket})`,
+      "Refusing test-data operation: configured FIREBASE_STORAGE_BUCKET appears to be production."
+    );
+  }
+
+  const emulatorHost = setting("FIRESTORE_EMULATOR_HOST");
+  if (emulatorHost) {
+    return allowed(
+      "firestore-emulator",
+      `Firestore Emulator (${emulatorHost} · ${projectId || "demo-vastalliance-test"})`
+    );
+  }
+
+  const mode = (setting("VASTALLY_DB_MODE") || "auto").toLowerCase();
+  const credentials = setting(
+    "VMV_FIREBASE_PRIVATE_KEY",
+    "FIREBASE_PRIVATE_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS"
+  );
+  if (projectId || clientEmail || credentials) {
+    const isChosenTestProject =
+      process.env.VASTALLY_ALLOW_FIRESTORE_TEST_DB === "true" &&
+      TEST_OR_DEV_INDICATOR_REGEX.test(projectId) &&
+      (mode === "firestore" || mode === "auto");
+    return isChosenTestProject
+      ? allowed("firestore-test-project", `Isolated Test Firestore Project (${projectId})`)
+      : blocked(
+          projectId ? `Cloud Firestore (${projectId})` : "Cloud Firestore Credentials Configured",
+          "Refusing test-data operation: Cloud Firestore credentials are configured without FIRESTORE_EMULATOR_HOST or explicit non-production test project opt-in."
+        );
+  }
+
+  const isPlainTestRun =
+    nodeEnv === "test" && mode !== "local-test-db" && !setting("VASTALLY_TEST_DB_PATH");
+  if (mode === "memory" || isPlainTestRun) {
+    return allowed("memory", "In-Memory Isolated Test Store");
+  }
+  const testDbPath = resolveConfiguredTestDbPath();
+  return allowed(
+    "local-test-db",
+    `Local Isolated Test DB (${getDisplayTestDbPath(testDbPath)})`,
+    testDbPath
+  );
 }
 
 export function isTestDataEnvironmentAllowed(): boolean {

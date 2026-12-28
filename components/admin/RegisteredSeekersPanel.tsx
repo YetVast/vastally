@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+import { apiJson } from "@/lib/client/api";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   VmvSeekerAdminDto,
   VmvSeekerRegistrationSource,
@@ -17,7 +19,7 @@ import type {
 import styles from "./RegisteredSeekersPanel.module.css";
 
 interface RegisteredSeekersPanelProps {
-  apiBasePath: string;
+  unitSlug: string;
   unitDisplayName: string;
   onCountChange?: (count: number) => void;
 }
@@ -33,7 +35,7 @@ function formatSourceLabel(source: VmvSeekerRegistrationSource): string {
 }
 
 export function RegisteredSeekersPanel({
-  apiBasePath,
+  unitSlug,
   unitDisplayName,
   onCountChange,
 }: RegisteredSeekersPanelProps) {
@@ -63,7 +65,7 @@ export function RegisteredSeekersPanel({
   const [statusError, setStatusError] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const endpointBase = `${apiBasePath}/admin/seeker-registrations`;
+  const endpointBase = `${unitPaths(unitSlug).api}/admin/seeker-registrations`;
 
   const fetchSeekers = useCallback(async () => {
     setLoading(true);
@@ -74,14 +76,10 @@ export function RegisteredSeekersPanel({
       if (statusFilter) params.set("status", statusFilter);
       if (sourceFilter) params.set("source", sourceFilter);
       const qs = params.toString();
-      const res = await fetch(qs ? `${endpointBase}?${qs}` : endpointBase);
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        seekers?: VmvSeekerAdminDto[];
-      };
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to load registered Seekers.");
-      }
+      const data = await apiJson<{ seekers?: VmvSeekerAdminDto[] }>(
+        qs ? `${endpointBase}?${qs}` : endpointBase,
+        { errorMessage: "Failed to load registered Seekers." }
+      );
       const list = data.seekers || [];
       setSeekers(list);
       if (!searchQuery.trim() && !statusFilter && !sourceFilter && onCountChange) {
@@ -103,22 +101,13 @@ export function RegisteredSeekersPanel({
     setCreating(true);
     setCreateError("");
     try {
-      const res = await fetch(endpointBase, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await apiJson(endpointBase, {
+        body: {
           email: createEmail.trim(),
           ...(createDisplayName.trim() ? { displayName: createDisplayName.trim() } : {}),
-        }),
+        },
+        errorMessage: "Failed to create Seeker registration.",
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        seeker?: VmvSeekerAdminDto;
-      };
-      if (!res.ok) {
-        setCreateError(data.error || "Failed to create Seeker registration.");
-        return;
-      }
       setShowCreateModal(false);
       setCreateEmail("");
       setCreateDisplayName("");
@@ -138,27 +127,19 @@ export function RegisteredSeekersPanel({
     setUpdatingStatus(true);
     setStatusError("");
     try {
-      const res = await fetch(
+      const { seeker: updated } = await apiJson<{ seeker: VmvSeekerAdminDto }>(
         `${endpointBase}/${encodeURIComponent(statusActionTarget.seeker.seekerId)}`,
         {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: {
             action: statusActionTarget.action,
             ...(statusReason.trim() ? { reason: statusReason.trim() } : {}),
-          }),
+          },
+          errorMessage: "Failed to update Seeker status.",
         }
       );
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        seeker?: VmvSeekerAdminDto;
-      };
-      if (!res.ok) {
-        setStatusError(data.error || "Failed to update Seeker status.");
-        return;
-      }
-      if (viewingSeeker && data.seeker && viewingSeeker.seekerId === data.seeker.seekerId) {
-        setViewingSeeker(data.seeker);
+      if (viewingSeeker?.seekerId === updated.seekerId) {
+        setViewingSeeker(updated);
       }
       setStatusActionTarget(null);
       setStatusReason("");

@@ -1,10 +1,13 @@
-import { NextRequest } from "next/server";
-import { handleSharedProfileNotePost } from "@/lib/api/seeker-experience-handlers";
+import { json } from "@/lib/api/responses";
+import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
+import { allianceService } from "@/services/alliance.service";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; profileId: string }> }
-) {
-  const { unitSlug, profileId } = await params;
-  return handleSharedProfileNotePost(request, unitSlug, profileId);
-}
+export const POST = unitMemberRoute<{ unitSlug: string; profileId: string }>(
+  async ({ request, params, ctx, unit }) => {
+    const message = text((await readMemberJson(request)).message) ?? "";
+    return json(
+      await allianceService.addPrivateNoteForProfile(ctx, unit, params.profileId, message),
+      201
+    );
+  }
+);

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { Loader2, Sparkles } from "lucide-react";
+import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 
 interface SharedProfileAuthRedirectProps {
   signInHref: string;
@@ -10,11 +11,8 @@ interface SharedProfileAuthRedirectProps {
 }
 
 /**
- * Lightweight client redirect rendered on unauthenticated shared-profile requests.
- * Allows social link-preview crawlers (WhatsApp, Telegram, SMS) to read Vivaha Maha Vedika
- * Open Graph metadata from this route instead of following a 307 redirect to Yet Vast Auth,
- * while immediately redirecting real unauthenticated browsers to the unit login flow
- * preserving the original shared profile URL as the return destination.
+ * Client-side redirect to sign-in for shared-profile links. A client redirect (instead of a
+ * 307) lets link-preview crawlers read this page's own metadata rather than the auth server's.
  */
 export function SharedProfileAuthRedirect({
   signInHref,
@@ -22,52 +20,23 @@ export function SharedProfileAuthRedirect({
   authError,
 }: SharedProfileAuthRedirectProps) {
   useEffect(() => {
-    if (authError) return;
-    if (typeof window !== "undefined") {
+    if (!authError) {
       window.location.replace(signInHref);
     }
   }, [signInHref, authError]);
 
   return (
-    <div
-      style={{
-        maxWidth: "520px",
-        margin: "4rem auto",
-        backgroundColor: "var(--card)",
-        border: "1px solid var(--border)",
-        borderRadius: "var(--radius-xl)",
-        padding: "2.5rem 2rem",
-        textAlign: "center",
-        boxShadow: "var(--shadow-sm)",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: "0.85rem",
-      }}
-      data-testid="shared-profile-auth-redirect"
+    <NoticeCard
+      title={`Vivaha Maha Vedika — ${unitDisplayName}`}
+      icon={<Sparkles size={24} aria-hidden="true" />}
+      testId="shared-profile-auth-redirect"
+      actions={
+        <NoticeLink href={signInHref} fullPageLoad testId="shared-profile-signin-link">
+          Sign in to View Profile
+        </NoticeLink>
+      }
     >
-      <div
-        style={{
-          width: "52px",
-          height: "52px",
-          borderRadius: "50%",
-          backgroundColor: "var(--secondary)",
-          color: "var(--primary)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Sparkles size={24} aria-hidden="true" />
-      </div>
-      <h1 style={{ margin: 0, fontSize: "1.3rem", fontWeight: 700, color: "var(--foreground)" }}>
-        Vivaha Maha Vedika — {unitDisplayName}
-      </h1>
-      <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--muted-foreground)", lineHeight: 1.55 }}>
-        {authError
-          ? authError
-          : "Redirecting to sign in so you can view this profile securely..."}
-      </p>
+      <p>{authError || "Redirecting to sign in so you can view this profile securely..."}</p>
       {!authError && (
         <Loader2
           size={20}
@@ -75,25 +44,6 @@ export function SharedProfileAuthRedirect({
           style={{ color: "var(--primary)", animation: "spin 1s linear infinite" }}
         />
       )}
-      <a
-        href={signInHref}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "0.68rem 1.35rem",
-          borderRadius: "var(--radius-md)",
-          backgroundColor: "var(--primary)",
-          color: "var(--primary-foreground)",
-          fontSize: "0.9rem",
-          fontWeight: 600,
-          textDecoration: "none",
-          marginTop: "0.35rem",
-        }}
-        data-testid="shared-profile-signin-link"
-      >
-        Sign in to View Profile
-      </a>
-    </div>
+    </NoticeCard>
   );
 }

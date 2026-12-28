@@ -1,8 +1,6 @@
 export type TestDataModuleId =
   | "profiles"
   | "seekers"
-  | "submissions"
-  | "seeker-submissions"
   | "settings";
 
 export interface TestDataModuleDescriptor {
@@ -39,48 +37,15 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     title: "Seeker Profiles",
     shortLabel: "Seeker Profiles",
     description:
-      "Populates the seekers and seeker_name_index collections via atomic creation for Bride & Groom records across sparse initial biodata and populated 5-section biodata ready for /editBioData.",
+      "Populates the seekers collection with Bride & Groom records across sparse initial biodata and populated 5-section biodata ready for /editBioData.",
     moduleRoute: "/unitadmin?tab=seekers",
     testRoute: "/unitadmin/test?module=seekers",
-    collections: ["seekers", "seeker_name_index"],
+    collections: ["seekers"],
     scenarios: [
       "VERIFIED admin-created Bride profile with populated 5-section biodata and unlinked ownerEmail",
       "NOT_VERIFIED seeker-owned Groom profile with populated 5-section biodata",
       "NOT_VERIFIED seeker-owned Bride profile with sparse initial biodata",
       "IGNORED admin-created Groom profile with sparse biodata and moderation audit entry",
-    ],
-  },
-  submissions: {
-    id: "submissions",
-    title: "Document Submissions",
-    shortLabel: "Document Submissions",
-    description:
-      "Populates document_submissions across all valid statuses (NOT_VERIFIED, APPROVED, REJECTED, DRAFT) along with linked admin notifications, user notifications, synthetic private PDF stub, and approved profile.",
-    moduleRoute: "/unitadmin?tab=submissions",
-    testRoute: "/unitadmin/test?module=submissions",
-    collections: ["document_submissions", "profiles", "admin_notifications", "user_notifications"],
-    scenarios: [
-      "NOT_VERIFIED populated submission with private local PDF stub and unread admin notification",
-      "APPROVED submission linked to a published VERIFIED profile and user approval notification",
-      "REJECTED sparse submission with reviewer remarks and user rejection notification",
-      "DRAFT sparse pre-upload submission",
-    ],
-  },
-  "seeker-submissions": {
-    id: "seeker-submissions",
-    title: "Seeker Biodata",
-    shortLabel: "Seeker Biodata",
-    description:
-      "Populates seeker_submissions for both Looking for Bride and Looking for Groom across NOT_VERIFIED, APPROVED, REJECTED, and DRAFT statuses with linked notifications and approved profile.",
-    moduleRoute: "/unitadmin?tab=seeker-submissions",
-    testRoute: "/unitadmin/test?module=seeker-submissions",
-    collections: ["seeker_submissions", "profiles", "admin_notifications", "user_notifications"],
-    scenarios: [
-      "NOT_VERIFIED Looking for Bride submission (2 documents) with unread admin notification",
-      "NOT_VERIFIED Looking for Groom submission (1 document) with unread admin notification",
-      "APPROVED Looking for Bride submission linked to a VERIFIED profile and user notification",
-      "REJECTED Looking for Groom submission with review remarks and user notification",
-      "DRAFT sparse pre-upload submission (0 documents)",
     ],
   },
   settings: {
@@ -103,16 +68,12 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
 export const TEST_DATA_MODULE_ORDER: TestDataModuleId[] = [
   "profiles",
   "seekers",
-  "submissions",
-  "seeker-submissions",
   "settings",
 ];
 
 export const DASHBOARD_TEST_DATA_MODULES: TestDataModuleId[] = [
   "profiles",
   "seekers",
-  "submissions",
-  "seeker-submissions",
 ];
 
 export function isValidTestDataModuleId(value: string | null | undefined): value is TestDataModuleId {

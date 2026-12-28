@@ -1,70 +1,45 @@
 import { isAuthError } from "@yetvast/auth";
 import { createConnectionCentreDiagnosticsHandler } from "@yetvast/auth/server";
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { json } from "@/lib/api/responses";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { createVmvAuthClient } from "@/lib/auth/oauth";
 
 export const dynamic = "force-dynamic";
 
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store",
-  "X-Content-Type-Options": "nosniff",
-} as const;
-
+/** Connection health shown by the Yet Vast Auth Connection Centre. */
 async function handleDiagnostics(request: NextRequest): Promise<Response> {
-  const resolved = await resolveServerAuthContext();
-  if (!resolved.context || !resolved.context.userId) {
-    return NextResponse.json(
+  const { context } = await resolveServerAuthContext({ resolveUnitRoles: false });
+  if (!context?.userId) {
+    return json(
       {
         error: "UNAUTHORIZED",
         message: "Authentication is required to access connection diagnostics.",
       },
-      { status: 401, headers: NO_STORE_HEADERS },
+      401
     );
   }
 
   const requestOrigin = request.nextUrl.origin;
-  const expectedOrigin =
-    process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() ||
-    process.env.APP_ORIGIN?.trim() ||
-    requestOrigin;
-
-  let authClient;
   try {
-    ({ authClient } = createVmvAuthClient({ requestOrigin }));
-  } catch (err) {
-    const status =
-      isAuthError(err) && err.httpStatus >= 400 && err.httpStatus < 600
-        ? err.httpStatus
-        : 500;
-    const code = isAuthError(err) ? err.code : "CONFIGURATION_INVALID";
-    const message = isAuthError(err)
-      ? err.safeMessage
-      : "Application authentication configuration is invalid.";
-
-    return NextResponse.json(
-      { error: code, message },
-      { status, headers: NO_STORE_HEADERS },
+    const { authClient } = createVmvAuthClient({ requestOrigin });
+    const handler = createConnectionCentreDiagnosticsHandler({
+      authClient,
+      expectedOrigin:
+        process.env.NEXT_PUBLIC_APP_ORIGIN?.trim() ||
+        process.env.APP_ORIGIN?.trim() ||
+        requestOrigin,
+      resolveUserContext: () => ({ yvUserId: context.userId, scope: "end_user" }),
+    });
+    return await handler(request);
+  } catch (error) {
+    if (!isAuthError(error)) throw error;
+    const { code, safeMessage, httpStatus } = error;
+    return json(
+      { error: code, message: safeMessage },
+      httpStatus >= 400 && httpStatus < 600 ? httpStatus : 500
     );
   }
-
-  const canonicalYvUserId = resolved.context.userId;
-  const handler = createConnectionCentreDiagnosticsHandler({
-    authClient,
-    expectedOrigin,
-    resolveUserContext: () => ({
-      yvUserId: canonicalYvUserId,
-      scope: "end_user",
-    }),
-  });
-
-  return handler(request);
 }
 
-export async function GET(request: NextRequest): Promise<Response> {
-  return handleDiagnostics(request);
-}
-
-export async function POST(request: NextRequest): Promise<Response> {
-  return handleDiagnostics(request);
-}
+export { handleDiagnostics as GET, handleDiagnostics as POST };

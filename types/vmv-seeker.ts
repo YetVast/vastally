@@ -1,8 +1,17 @@
-export type VmvSeekerStatus = "PENDING_IDENTITY" | "ACTIVE" | "SUSPENDED";
+/**
+ * - `PENDING_IDENTITY`: invited by the bureau, has not signed in yet.
+ * - `PENDING_APPROVAL`: signed in and asked to join, waits for the bureau's approval.
+ */
+export const VMV_SEEKER_STATUSES = [
+  "PENDING_IDENTITY",
+  "PENDING_APPROVAL",
+  "ACTIVE",
+  "SUSPENDED",
+] as const;
+export type VmvSeekerStatus = (typeof VMV_SEEKER_STATUSES)[number];
 
-export type VmvSeekerRegistrationSource =
-  | "SELF_REGISTERED"
-  | "UNIT_ADMIN_CREATED";
+export const VMV_SEEKER_REGISTRATION_SOURCES = ["SELF_REGISTERED", "UNIT_ADMIN_CREATED"] as const;
+export type VmvSeekerRegistrationSource = (typeof VMV_SEEKER_REGISTRATION_SOURCES)[number];
 
 /**
  * Authoritative VMV Seeker registration record persisted in the dedicated
@@ -42,6 +51,8 @@ export interface VmvSeekerRecord {
   email: string;
   /** Normalized lowercase email used for uniqueness and verified identity linking */
   emailNormalized: string;
+  /** Whether the sign-in service has verified the email; `null` when that is not known */
+  emailVerified: boolean | null;
   /** Always "SEEKER" */
   role: "SEEKER";
   /** Lifecycle status */
@@ -58,20 +69,21 @@ export interface VmvSeekerRecord {
   createdByYvUserId: string;
   /** ISO 8601 UTC timestamp when identity was verified and linked; null while pending */
   linkedAt: string | null;
-  /** Optional audit fields for suspension/reactivation */
-  suspendedAt?: string | null;
-  suspendedByYvUserId?: string | null;
-  suspensionReason?: string | null;
-  reactivatedAt?: string | null;
-  reactivatedByYvUserId?: string | null;
+  approvedAt: string | null;
+  approvedByYvUserId: string | null;
+  suspendedAt: string | null;
+  suspendedByYvUserId: string | null;
+  suspensionReason: string | null;
+  reactivatedAt: string | null;
+  reactivatedByYvUserId: string | null;
   /** Previous pending document ID preserved solely for audit traceability after ID promotion */
-  previousPendingSeekerId?: string | null;
+  previousPendingSeekerId: string | null;
   /** Server-authoritative primary candidate profile ID (`seekerUniqueId`) for default matching context */
-  primaryProfileId?: string | null;
+  primaryProfileId: string | null;
   /** ISO 8601 UTC timestamp when `primaryProfileId` was last updated */
-  primaryProfileUpdatedAt?: string | null;
+  primaryProfileUpdatedAt: string | null;
   /** Default Share Profile selection preferences scoped to this authenticated account */
-  shareProfilePreferences?: ShareProfilePreferences | null;
+  shareProfilePreferences: ShareProfilePreferences | null;
 }
 
 /**
@@ -89,29 +101,14 @@ export interface VmvSeekerUnitContext {
 /**
  * UnitAdmin-facing Seeker registration DTO. Never exposes secrets or raw Auth tokens.
  */
-export interface VmvSeekerAdminDto {
-  seekerId: string;
-  yvUserId: string | null;
-  unitId: string;
-  unitSlug: string;
-  displayName: string | null;
-  email: string;
-  emailNormalized: string;
-  role: "SEEKER";
-  status: VmvSeekerStatus;
-  registrationSource: VmvSeekerRegistrationSource;
-  identityLinked: boolean;
-  createdAt: string;
-  updatedAt: string;
-  lastLoginAt: string | null;
-  createdByYvUserId: string;
-  linkedAt: string | null;
-  suspendedAt: string | null;
-  suspendedByYvUserId: string | null;
-  suspensionReason: string | null;
-  reactivatedAt: string | null;
-  reactivatedByYvUserId: string | null;
-}
+export type VmvSeekerAdminDto = Omit<
+  VmvSeekerRecord,
+  | "yvUserIdNormalized"
+  | "previousPendingSeekerId"
+  | "primaryProfileId"
+  | "primaryProfileUpdatedAt"
+  | "shareProfilePreferences"
+> & { identityLinked: boolean };
 
 /**
  * Seeker-facing registration DTO.
@@ -159,6 +156,7 @@ export type VmvSeekerErrorCode =
   | "SEEKER_NOT_FOUND"
   | "SEEKER_SUSPENDED"
   | "SEEKER_NOT_ACTIVE"
+  | "SEEKER_PENDING_APPROVAL"
   | "SEEKER_REGISTRATION_REQUIRED"
   | "CROSS_UNIT_ACCESS_DENIED"
   | "INVALID_SEEKER_CONTEXT"

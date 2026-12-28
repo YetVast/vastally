@@ -1,10 +1,26 @@
-import { NextRequest } from "next/server";
-import { handleBulkImportItemPost } from "@/lib/api/profile-ingestion-handlers";
+import { json } from "@/lib/api/responses";
+import { readForm, text, toUpload, unitMemberRoute } from "@/lib/api/route";
+import { HttpError } from "@/lib/errors";
+import { assertAddProfileAllowed } from "@/lib/vmv/unit-features";
+import { profileIngestionService } from "@/services/profile-ingestion.service";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string }> }
-) {
-  const { unitSlug } = await params;
-  return handleBulkImportItemPost(request, unitSlug);
-}
+/** Imports one file of a bulk import, so one bad file never stops the rest. */
+export const POST = unitMemberRoute(async ({ request, ctx, unit, isAdmin }) => {
+  assertAddProfileAllowed(unit, isAdmin);
+  const form = await readForm(request);
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    throw new HttpError(400, "Missing file field in bulk import item request.");
+  }
+  return json(
+    await profileIngestionService.processBulkImportFile(
+      ctx.user,
+      {
+        file: await toUpload(file),
+        batchId: text(form.get("batchId"))?.trim().slice(0, 80) || undefined,
+        clientScannedPdfText: text(form.get("scannedPdfOcrText")),
+      },
+      { unit }
+    )
+  );
+});

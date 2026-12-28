@@ -19,7 +19,8 @@ import {
 import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
-import { RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
+import { signInHref as buildSignInHref, unitPaths } from "@/lib/vmv/unit-paths";
+import { DEFAULT_LEGACY_UNIT_SLUG, RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
 import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Navbar.module.css";
@@ -35,6 +36,8 @@ interface NavbarProps {
   platformRole?: CanonicalVastRole | null;
   assignedUnits?: NavbarUnitSummary[];
   activeUnits?: NavbarUnitSummary[];
+  /** Unit that member links point at on pages outside any unit, such as the landing page. */
+  memberUnitSlug?: string;
 }
 
 function readTabFromLocationSearch(): string | null {
@@ -175,6 +178,7 @@ export function Navbar({
   platformRole = null,
   assignedUnits = [],
   activeUnits = [],
+  memberUnitSlug = DEFAULT_LEGACY_UNIT_SLUG,
 }: NavbarProps) {
   const pathname = usePathname() || "/";
   const { beginNavigationLoading, endNavigationLoading } = useLoadingOverlay();
@@ -231,7 +235,7 @@ export function Navbar({
   const isSharedProfileRoute =
     segments.length === 3 &&
     segments[1]?.toLowerCase() === "profile" &&
-    (!isReservedPlatformPath || firstSegment === "vastalliance");
+    !isReservedPlatformPath;
 
   if (isSharedProfileRoute) {
     return null;
@@ -339,55 +343,16 @@ export function Navbar({
     showAdminStyle = isUnitAdminRole(effectivePlatformRole);
   }
 
-  const signInHref =
-    pathname && pathname !== "/"
-      ? `/api/auth/signin?returnTo=${encodeURIComponent(pathname)}`
-      : "/api/auth/signin";
+  const signInHref = pathname !== "/" ? buildSignInHref(pathname) : "/api/auth/signin";
 
-  const unitAdminDashboardHref = activeUnitAdminTarget
-    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
-    : "/unitadmin";
-  const unitAdminSettingsHref = activeUnitAdminTarget
-    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}/settings`
-    : "/unitadmin";
-  const unitAdminAddProfileHref = activeUnitAdminTarget
-    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}/addprofile`
-    : "/addprofile";
+  const adminPaths = activeUnitAdminTarget ? unitPaths(activeUnitAdminTarget.slug) : null;
+  const isUnitAdminDashboardActive =
+    pathname === "/unitadmin" || pathname === adminPaths?.home;
+  const isUnitAdminSettingsActive =
+    pathname.startsWith("/editunit") || pathname === adminPaths?.settings;
+  const isUnitAdminAddProfileActive = pathname === adminPaths?.addProfile;
 
-  const isUnitAdminDashboardActive = activeUnitAdminTarget
-    ? pathname === `/${activeUnitAdminTarget.slug}` || pathname === "/unitadmin"
-    : pathname === "/unitadmin";
-  const isUnitAdminSettingsActive = activeUnitAdminTarget
-    ? pathname === `/${activeUnitAdminTarget.slug}/settings` ||
-      pathname.startsWith("/editunit")
-    : pathname.startsWith("/editunit");
-  const isUnitAdminAddProfileActive = activeUnitAdminTarget
-    ? pathname === `/${activeUnitAdminTarget.slug}/addprofile` ||
-      pathname === "/addprofile"
-    : pathname === "/addprofile";
-
-  // Seeker URLs scoped cleanly to current unit when inside /{unitSlug}, otherwise root routes
-  const seekerBase = isUnitScopedRoute ? `/${encodeURIComponent(firstSegment)}` : "";
-  const seekerMyProfileHref = `${seekerBase}/profile`;
-  const seekerAddProfileHref = `${seekerBase}/addprofile`;
-  const seekerSettingsHref = `${seekerBase}/settings`;
-  const seekerMatchesBaseHref = `${seekerBase}/matches`;
-
-  const modalUnitBasePath =
-    isStrictUnitAdmin && activeUnitAdminTarget
-      ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
-      : isUnitScopedRoute
-        ? `/${encodeURIComponent(firstSegment)}`
-        : "";
-  const modalApiBasePath =
-    isStrictUnitAdmin && activeUnitAdminTarget
-      ? `/api/units/${encodeURIComponent(activeUnitAdminTarget.slug)}`
-      : isUnitScopedRoute
-        ? `/api/units/${encodeURIComponent(firstSegment)}`
-        : "/api";
-  const modalAddProfileHref = isStrictUnitAdmin
-    ? unitAdminAddProfileHref
-    : seekerAddProfileHref;
+  const memberPaths = unitPaths(isUnitScopedRoute ? firstSegment : memberUnitSlug);
 
   const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
 
@@ -409,24 +374,24 @@ export function Navbar({
         </Link>
 
         <nav className={styles.navLinks} aria-label="Primary navigation">
-          {isStrictUnitAdmin && activeUnitAdminTarget ? (
+          {adminPaths ? (
             <>
               <Link
-                href={unitAdminDashboardHref}
+                href={adminPaths.home}
                 className={`${styles.navLink} ${isUnitAdminDashboardActive ? styles.activeNavLink : ""}`}
-                onClick={() => handleRouteLinkClick(unitAdminDashboardHref, "Loading Unit Dashboard...")}
+                onClick={() => handleRouteLinkClick(adminPaths.home, "Loading Unit Dashboard...")}
               >
                 Unit Dashboard
               </Link>
               <Link
-                href={unitAdminSettingsHref}
+                href={adminPaths.settings}
                 className={`${styles.navLink} ${isUnitAdminSettingsActive ? styles.activeNavLink : ""}`}
-                onClick={() => handleRouteLinkClick(unitAdminSettingsHref, "Loading Unit Settings...")}
+                onClick={() => handleRouteLinkClick(adminPaths.settings, "Loading Unit Settings...")}
               >
                 Unit Settings
               </Link>
               <Link
-                href={unitAdminAddProfileHref}
+                href={adminPaths.addProfile}
                 className={`${styles.navLink} ${isUnitAdminAddProfileActive ? styles.activeNavLink : ""}`}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -441,7 +406,7 @@ export function Navbar({
           ) : isSeekerUser ? (
             <SeekerPrimaryNavLinks
               pathname={pathname}
-              seekerMatchesBaseHref={seekerMatchesBaseHref}
+              seekerMatchesBaseHref={memberPaths.matches}
             />
           ) : isHomeRoute ? (
             user ? (
@@ -540,8 +505,8 @@ export function Navbar({
                 My Profile
               </Link>
               <Link
-                href="/feed"
-                className={`${styles.navLink} ${pathname === "/feed" ? styles.activeNavLink : ""}`}
+                href={memberPaths.feed}
+                className={styles.navLink}
               >
                 Public Feed
               </Link>
@@ -602,11 +567,11 @@ export function Navbar({
                 {isSeekerUser && (
                   <>
                     <Link
-                      href={seekerMyProfileHref}
+                      href={memberPaths.myProfile}
                       role="menuitem"
-                      aria-current={pathname === seekerMyProfileHref ? "page" : undefined}
+                      aria-current={pathname === memberPaths.myProfile ? "page" : undefined}
                       className={`${styles.profileMenuItem} ${
-                        pathname === seekerMyProfileHref ? styles.profileMenuItemActive : ""
+                        pathname === memberPaths.myProfile ? styles.profileMenuItemActive : ""
                       }`}
                       onClick={closeAllMenus}
                     >
@@ -614,11 +579,11 @@ export function Navbar({
                       <span>My Profile</span>
                     </Link>
                     <Link
-                      href={seekerAddProfileHref}
+                      href={memberPaths.addProfile}
                       role="menuitem"
-                      aria-current={pathname === seekerAddProfileHref ? "page" : undefined}
+                      aria-current={pathname === memberPaths.addProfile ? "page" : undefined}
                       className={`${styles.profileMenuItem} ${
-                        pathname === seekerAddProfileHref ? styles.profileMenuItemActive : ""
+                        pathname === memberPaths.addProfile ? styles.profileMenuItemActive : ""
                       }`}
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -631,11 +596,11 @@ export function Navbar({
                       <span>Add Profile</span>
                     </Link>
                     <Link
-                      href={seekerSettingsHref}
+                      href={memberPaths.settings}
                       role="menuitem"
-                      aria-current={pathname === seekerSettingsHref ? "page" : undefined}
+                      aria-current={pathname === memberPaths.settings ? "page" : undefined}
                       className={`${styles.profileMenuItem} ${
-                        pathname === seekerSettingsHref ? styles.profileMenuItemActive : ""
+                        pathname === memberPaths.settings ? styles.profileMenuItemActive : ""
                       }`}
                       onClick={closeAllMenus}
                     >
@@ -680,9 +645,7 @@ export function Navbar({
         <AddProfileModal
           open={addProfileModalOpen}
           onClose={() => setAddProfileModalOpen(false)}
-          apiBasePath={modalApiBasePath}
-          unitBasePath={modalUnitBasePath}
-          addProfileHref={modalAddProfileHref}
+          unitSlug={activeUnitAdminTarget?.slug ?? (isUnitScopedRoute ? firstSegment : memberUnitSlug)}
         />
       )}
     </header>

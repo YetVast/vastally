@@ -1,18 +1,22 @@
-import { NextRequest } from "next/server";
-import { handleSeekerFilesGet, handleSeekerFilesPost } from "@/lib/api/unit-handlers";
+import { json } from "@/lib/api/responses";
+import { readForm, toUpload, unitMemberRoute } from "@/lib/api/route";
+import { seekerFileService } from "@/services/seeker-file.service";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; seekerUniqueId: string }> }
-) {
-  const { unitSlug, seekerUniqueId } = await params;
-  return handleSeekerFilesGet(request, unitSlug, seekerUniqueId);
+interface Params {
+  unitSlug: string;
+  seekerUniqueId: string;
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ unitSlug: string; seekerUniqueId: string }> }
-) {
-  const { unitSlug, seekerUniqueId } = await params;
-  return handleSeekerFilesPost(request, unitSlug, seekerUniqueId);
-}
+export const GET = unitMemberRoute<Params>(async ({ params, ctx, unit }) =>
+  json(await seekerFileService.listFiles(params.seekerUniqueId, ctx, unit))
+);
+
+/** Adds photos or biodata files. Where they are stored is decided by the server, never the form. */
+export const POST = unitMemberRoute<Params>(async ({ request, params, ctx, unit }) => {
+  const form = await readForm(request);
+  const files = [...form.getAll("files[]"), ...form.getAll("file")].filter(
+    (value) => value instanceof File
+  );
+  const uploads = await Promise.all(files.map(toUpload));
+  return json(await seekerFileService.uploadFiles(params.seekerUniqueId, uploads, ctx, unit), 201);
+});

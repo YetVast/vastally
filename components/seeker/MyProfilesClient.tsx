@@ -15,7 +15,9 @@ import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { SeekerProfileView } from "./SeekerProfileView";
 import { ProfileViewModal } from "./ProfileViewModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { apiJson } from "@/lib/client/api";
 import { describeBirthFilter } from "@/lib/seeker/match-filters";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   BirthYearMonthFilter,
   CandidateProfileCardDto,
@@ -23,29 +25,21 @@ import type {
 import styles from "./MyProfilesClient.module.css";
 
 interface MyProfilesClientProps {
-  unitSlug?: string;
+  unitSlug: string;
   unitDisplayName: string;
-  apiBasePath: string;
-  addProfileHref: string;
-  editBioDataPrefix: string;
-  matchesHref: string;
   initialProfiles: CandidateProfileCardDto[];
   initialPrimaryProfileId: string | null;
   initialDefaultFilter: BirthYearMonthFilter | null;
-  primaryCsrfToken: string;
 }
 
 export function MyProfilesClient({
   unitSlug,
   unitDisplayName,
-  apiBasePath,
-  addProfileHref,
-  editBioDataPrefix,
   initialProfiles,
   initialPrimaryProfileId,
   initialDefaultFilter,
-  primaryCsrfToken,
 }: MyProfilesClientProps) {
+  const paths = unitPaths(unitSlug);
   const { runWithLoading } = useLoadingOverlay();
   const [profiles, setProfiles] = useState<CandidateProfileCardDto[]>(initialProfiles);
   const [primaryProfileId, setPrimaryProfileId] = useState<string | null>(
@@ -69,23 +63,16 @@ export function MyProfilesClient({
       await runWithLoading(
         "Updating primary profile...",
         async () => {
-          const res = await fetch(`${apiBasePath}/seeker/primary-profile`, {
+          const data = await apiJson<{
+            primaryProfileId: string;
+            defaultFilter?: BirthYearMonthFilter | null;
+          }>(`${paths.api}/seeker/primary-profile`, {
             method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              "x-csrf-token": primaryCsrfToken,
-            },
-            body: JSON.stringify({
-              profileId,
-              csrfToken: primaryCsrfToken,
-            }),
+            body: { profileId },
+            errorMessage: "Unable to update primary profile.",
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(data?.error || "Unable to update primary profile.");
-          }
 
-          const nextPrimaryId = data.primaryProfileId as string;
+          const nextPrimaryId = data.primaryProfileId;
           setPrimaryProfileId(nextPrimaryId);
           setDefaultFilter(data.defaultFilter ?? null);
           setProfiles((prev) =>
@@ -114,13 +101,7 @@ export function MyProfilesClient({
   };
 
   const activePrimary = profiles.find((p) => p.profileId === primaryProfileId) ?? null;
-  const resolvedUnitSlug =
-    unitSlug?.trim().toLowerCase() ||
-    (() => {
-      const m = apiBasePath.match(/\/api\/units\/([^/]+)/i);
-      return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : "vastalliance";
-    })();
-  const shareUnit = { unitSlug: resolvedUnitSlug, unitDisplayName };
+  const shareUnit = { unitSlug, unitDisplayName };
 
   return (
     <div className={styles.container}>
@@ -155,7 +136,7 @@ export function MyProfilesClient({
             {unitDisplayName}.
           </p>
           <Link
-            href={addProfileHref}
+            href={paths.addProfile}
             className={styles.primaryLink}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -185,7 +166,7 @@ export function MyProfilesClient({
                 actions={
                   <>
                     <Link
-                      href={`${editBioDataPrefix}/${encodeURIComponent(profile.profileId)}`}
+                      href={unitPaths(unitSlug).editBioData(profile.profileId)}
                       className={styles.actionBtnPrimary}
                     >
                       <Pencil size={14} aria-hidden="true" />
@@ -240,7 +221,7 @@ export function MyProfilesClient({
         actions={
           selectedProfile ? (
             <Link
-              href={`${editBioDataPrefix}/${encodeURIComponent(selectedProfile.profileId)}`}
+              href={paths.editBioData(selectedProfile.profileId)}
               className={styles.actionBtnPrimary}
             >
               <Pencil size={14} aria-hidden="true" />
@@ -253,9 +234,7 @@ export function MyProfilesClient({
       <AddProfileModal
         open={addProfileModalOpen}
         onClose={() => setAddProfileModalOpen(false)}
-        apiBasePath={apiBasePath}
-        unitBasePath={unitSlug ? `/${encodeURIComponent(unitSlug)}` : ""}
-        addProfileHref={addProfileHref}
+        unitSlug={unitSlug}
       />
     </div>
   );

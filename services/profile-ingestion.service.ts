@@ -2,14 +2,13 @@ import crypto from "crypto";
 import { assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import {
-  MAX_BULK_IMPORT_FILES,
-  MAX_BULK_TOTAL_BYTES,
   validateIngestionFileMetadata,
   validateIngestionFileSignature,
 } from "@/lib/document-processing/extraction/bulkFileValidation";
 import { extractUploadedFileServerSide } from "@/lib/document-processing/extraction/serverIngestionExtractor";
 import { parseBiodata } from "@/lib/document-processing/parsing/biodataParser";
 import { splitMultipleBiodatas } from "@/lib/document-processing/parsing/multiBiodataSplitter";
+import { HttpError } from "@/lib/errors";
 import {
   assessExtractionCompleteness,
   detectProfileTypeFromBiodata,
@@ -17,33 +16,30 @@ import {
   extractNamePartsFromFullName,
   prepareImportedStructuredBiodata,
 } from "@/lib/seeker/import-helpers";
+import { buildNewSeekerRecord, cleanIdempotencyKey } from "@/lib/seeker/new-record";
+import { verifiedEmail } from "@/lib/seeker/ownership";
 import {
   buildNormalizedSeekerNameKey,
   canUserAccessSeeker,
-  generateSeekerBaseId,
-  generateTemporaryProfileId,
   isDraftSeekerProfile,
   isPrivateSeekerProfile,
-  projectDetailsFromBiodata,
-  resolveProfileTypeMetadata,
-  type TemporaryProfileIdPrefix,
 } from "@/lib/seeker/profile";
 import { normalizeProfileTypeValue } from "@/lib/seeker/terminology";
 import { getDocumentStorage } from "@/lib/storage";
-import { generateUUID } from "@/lib/utils/uuid";
+import { isInUnit } from "@/services/own-profiles.service";
+import { seekerService } from "@/services/seeker.service";
 import type {
   BulkImportCandidateOutcome,
   BulkImportDraftRowDto,
   BulkImportFileOutcome,
   ImportSourceKind,
-  SeekerImportMetadata,
-  SeekerProfileStatus,
   SeekerProfileType,
   SeekerRecord,
 } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
 
-const MAX_PASTE_TEXT_BYTES = 100 * 1024; // 100 KB
+const MAX_TEXT_BYTES = 100 * 1024;
+const MAX_CANDIDATES_PER_FILE = 500;
 
 export interface IngestionFileInput {
   name: string;
@@ -56,355 +52,148 @@ export interface SingleImportResult {
   seeker: SeekerRecord;
   deduplicated?: boolean;
   extractionStatus: "SUCCESS" | "PARTIAL";
-  hasTemporaryId: boolean;
   missingFields: string[];
   warnings: string[];
 }
 
+interface ImportOptions {
+  unit: UnitDataScope;
+  referenceDate?: Date;
+}
+
+/** Removes the internal address of the original document. */
 export function sanitizeSeekerForClient(seeker: SeekerRecord): SeekerRecord {
-  if (!seeker.importMetadata || !seeker.importMetadata.sourceStoragePath) {
-    return seeker;
-  }
-  const { sourceStoragePath: _omitted, ...safeImportMetadata } = seeker.importMetadata;
-  void _omitted;
-  return {
-    ...seeker,
-    importMetadata: safeImportMetadata,
-  };
+  if (!seeker.importMetadata?.sourceStoragePath) return seeker;
+  const { sourceStoragePath: _internal, ...importMetadata } = seeker.importMetadata;
+  return { ...seeker, importMetadata };
 }
 
-function createHttpError(message: string, status: number, code?: string): Error {
-  const err = new Error(message) as Error & { status?: number; code?: string };
-  err.status = status;
-  if (code) err.code = code;
-  return err;
-}
+const profileTypeLabel = (seeker: SeekerRecord) =>
+  seeker.profileTypeUnknown ? "Unknown" : seeker.candidateIdentity;
 
-function normalizeIdempotencyKey(raw?: string | null): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  const cleaned = raw.trim();
-  if (!cleaned || !/^[a-zA-Z0-9_:\-]{8,128}$/.test(cleaned)) return undefined;
-  return cleaned.replace(/:/g, "_");
-}
-
-function buildDeterministicContentIdemKey(params: {
-  unitId: string;
-  userId: string;
-  sourceHash: string;
-  recordIndex: number;
-  kind: string;
-}): string {
-  const digest = crypto
-    .createHash("sha256")
-    .update(`${params.kind}|${params.unitId}|${params.userId}|${params.sourceHash}|${params.recordIndex}`)
-    .digest("hex")
-    .slice(0, 32);
-  return `${params.kind}_${digest}`;
-}
-
-export function toBulkImportDraftRowDto(seeker: SeekerRecord): BulkImportDraftRowDto {
+function toBulkImportDraftRowDto(seeker: SeekerRecord): BulkImportDraftRowDto {
   const meta = seeker.importMetadata;
-  const hasActualName = Boolean(seeker.fullName && seeker.fullName.trim());
-  const profileTypeLabel: "Bride" | "Groom" | "Unknown" = seeker.profileTypeUnknown
-    ? "Unknown"
-    : seeker.candidateIdentity || (seeker.profileType === "GROOM" ? "Groom" : "Bride");
-
+  const hasActualName = Boolean(seeker.fullName?.trim());
   return {
     profileId: seeker.seekerUniqueId,
     profileName: hasActualName ? seeker.fullName : seeker.seekerUniqueId,
     hasActualName,
-    profileTypeLabel,
+    profileTypeLabel: profileTypeLabel(seeker),
     dateOfBirth: seeker.dateOfBirth || "Not Available",
-    sourceFileName: meta?.originalFileName || (meta?.sourceKind === "PASTE_TEXT" ? "Pasted Text" : "Manual"),
-    sourceKind: meta?.sourceKind || "BULK_IMPORT",
-    extractionStatus: meta?.extractionStatus || (hasActualName && seeker.dateOfBirth ? "SUCCESS" : "PARTIAL"),
+    sourceFileName:
+      meta?.originalFileName || (meta?.sourceKind === "PASTE_TEXT" ? "Pasted Text" : "Manual"),
+    sourceKind: meta?.sourceKind ?? "BULK_IMPORT",
+    extractionStatus: meta?.extractionStatus ?? "PARTIAL",
     status: seeker.status,
-    hasTemporaryId: Boolean(meta?.hasTemporaryId),
-    missingFields: meta?.missingFields || [],
-    warnings: meta?.warnings || [],
+    missingFields: meta?.missingFields ?? [],
+    warnings: meta?.warnings ?? [],
     createdAt: seeker.createdAt,
     updatedAt: seeker.updatedAt,
   };
 }
 
-/**
- * Unified server-side ingestion service integrating Paste Text, Single File,
- * and sequential Bulk Import directly into the existing VMV `seekers` store,
- * `parseBiodata` pipeline, and private `IDocumentStorage` adapter.
- *
- * Security invariants:
- * - Owner, creator, role, unit, and initial lifecycle status (`DRAFT` / `PRIVATE`)
- *   are always derived strictly from the server-verified session and unit scope.
- * - Client-supplied ownership, role, unitId, or status overrides are ignored.
- * - Private uploaded documents are stored strictly via `IDocumentStorage` and
- *   internal storage paths are stripped from all client DTOs.
- */
-export class ProfileIngestionService {
-  private getStore(unit?: UnitDataScope | null) {
-    return getUnitDataPlane(unit).seekers;
+function requireProfileType(value: unknown): SeekerProfileType {
+  const profileType = normalizeProfileTypeValue(value);
+  if (!profileType) {
+    throw new HttpError(
+      400,
+      "Please select either Bride or Groom before continuing.",
+      "INVALID_PROFILE_TYPE"
+    );
   }
+  return profileType;
+}
 
-  private async persistPrivateSourceDocument(params: {
-    unit?: UnitDataScope | null;
-    userId: string;
-    file: IngestionFileInput;
-    sanitizedFileName: string;
-    mimeType: string;
-  }): Promise<string | undefined> {
-    try {
-      const storage = getDocumentStorage(params.unit);
-      const storagePath = await storage.saveDocument(
-        params.file.buffer,
-        params.sanitizedFileName,
-        params.mimeType,
-        params.userId
-      );
-      return storagePath;
-    } catch {
-      // Do not crash profile creation if optional local/cloud private doc backup fails
-      // in an environment without configured storage bucket; extraction still proceeds.
-      return undefined;
-    }
+function assertTextFits(text: string): void {
+  if (Buffer.byteLength(text, "utf8") > MAX_TEXT_BYTES) {
+    throw new HttpError(400, "Biodata text exceeds the 100 KB limit.", "TEXT_TOO_LARGE");
   }
+}
 
-  private async persistCandidateRecord(params: {
-    user: VastSessionUser;
-    unit?: (UnitDataScope & { slug?: string }) | null;
-    rawText: string;
-    sourceKind: Exclude<ImportSourceKind, "MANUAL">;
-    forcedProfileType: SeekerProfileType | null;
-    visibility: "PUBLIC" | "PRIVATE";
-    originalFileName?: string;
-    mimeType?: string;
-    extractionMethod?: string;
-    sourceStoragePath?: string;
-    batchId?: string;
-    recordIndex?: number;
-    extraWarnings?: string[];
-    idempotencyKey?: string;
-    referenceDate?: Date;
-  }): Promise<SingleImportResult> {
-    const store = this.getStore(params.unit);
-    const nowDate = params.referenceDate ?? new Date();
-    const nowIso = nowDate.toISOString();
-    const isAdmin = isUnitAdminRole(params.user.role);
-    const isPrivateProfile = params.visibility === "PRIVATE";
+/** Checks a file's type, size and real content, then reads its text. */
+async function readUploadedFile(
+  file: IngestionFileInput,
+  mode: "single" | "bulk",
+  clientScannedPdfText?: string
+) {
+  const { name, mimeType: type, buffer } = file;
+  const check = validateIngestionFileMetadata({ name, type, size: buffer.byteLength }, mode);
+  if (!check.valid || !check.extension || !check.sanitizedFileName || !check.normalizedMimeType) {
+    throw new HttpError(400, check.error || "Invalid uploaded file.", "INVALID_FILE");
+  }
+  const fileName = check.sanitizedFileName;
+  const signature = validateIngestionFileSignature(
+    new Uint8Array(buffer),
+    check.extension,
+    fileName
+  );
+  if (!signature.valid) {
+    throw new HttpError(
+      400,
+      signature.error || "File content does not match its declared format.",
+      "INVALID_FILE_SIGNATURE"
+    );
+  }
+  if (clientScannedPdfText) assertTextFits(clientScannedPdfText);
+  const extraction = await extractUploadedFileServerSide({
+    buffer,
+    fileName,
+    fileKind: signature.fileKind,
+    clientScannedPdfText,
+  });
+  if (extraction.needsClientOcr) {
+    throw new HttpError(
+      422,
+      extraction.errors[0] || "PDF appears to be scanned and requires browser OCR.",
+      "NEEDS_CLIENT_OCR",
+      { needsClientOcr: true }
+    );
+  }
+  if (!extraction.success || !extraction.extractedText.trim()) {
+    throw new HttpError(
+      422,
+      extraction.errors[0] || `Could not extract readable text from "${fileName}".`,
+      "EXTRACTION_FAILED",
+      { skippedEmptyRows: extraction.skippedEmptyRows }
+    );
+  }
+  return { fileName, mimeType: check.normalizedMimeType, extraction };
+}
 
-    const parsed = parseBiodata(params.rawText);
-    const nameParts = extractNamePartsFromFullName(parsed.fullName);
-    const birthInfo = extractBirthDateAndTimeFromBiodata(parsed, nowDate);
-    const detectedType = params.forcedProfileType
-      ? { profileType: params.forcedProfileType, detected: true, basis: "user_selected" }
-      : detectProfileTypeFromBiodata(parsed, params.rawText);
+type ReadFile = Awaited<ReturnType<typeof readUploadedFile>>;
 
-    const profileTypeUnknown = !detectedType.detected || !detectedType.profileType;
-    const effectiveProfileType: SeekerProfileType = detectedType.profileType ?? "BRIDE";
-    const profileMeta = resolveProfileTypeMetadata(effectiveProfileType);
-
-    const hasName = nameParts.valid && Boolean(nameParts.fullName);
-    const hasDob = Boolean(birthInfo.dateOfBirth);
-    const hasTemporaryId = !(hasName && hasDob);
-
-    let baseId: string;
-    if (hasName && hasDob) {
-      baseId = generateSeekerBaseId(
-        nameParts.firstName || nameParts.fullName,
-        nameParts.surname,
-        birthInfo.dateOfBirth,
-        birthInfo.timeOfBirth || "00:00"
-      );
-    } else {
-      const tempPrefix: TemporaryProfileIdPrefix =
-        params.sourceKind === "BULK_IMPORT"
-          ? "biodata"
-          : params.forcedProfileType === "BRIDE"
-            ? "bride"
-            : params.forcedProfileType === "GROOM"
-              ? "groom"
-              : "biodata";
-      baseId = generateTemporaryProfileId(tempPrefix, nowDate);
-    }
-
-    const preparedBiodata = prepareImportedStructuredBiodata({
-      parsed,
-      profileType: profileTypeUnknown ? null : effectiveProfileType,
-      fullName: hasName ? nameParts.fullName : "",
-      dateOfBirth: birthInfo.dateOfBirth,
-      timeOfBirth: birthInfo.timeOfBirth,
-      sourceKind: params.sourceKind,
-    });
-
-    const details = projectDetailsFromBiodata(preparedBiodata);
-    const { extractionStatus, missingFields } = assessExtractionCompleteness({
-      hasName,
-      hasDob,
-      profileTypeDetected: !profileTypeUnknown,
-      biodata: preparedBiodata,
-    });
-
-    const warnings = [
-      ...birthInfo.warnings,
-      ...(params.extraWarnings || []),
-      ...(hasTemporaryId
-        ? [
-            `Temporary ID generated (${baseId}) because ${
-              !hasName && !hasDob
-                ? "candidate name and date of birth"
-                : !hasName
-                  ? "candidate name"
-                  : "date of birth"
-            } could not be extracted.`,
-          ]
-        : []),
-    ];
-
-    const nameKey = hasName
-      ? buildNormalizedSeekerNameKey(nameParts.firstName, nameParts.surname)
-      : {
-          firstName: "",
-          surname: "",
-          fullName: "",
-          normalizedFirstName: "",
-          normalizedSurname: "",
-          normalizedFullName: "",
-          nameKeyHash: `incomplete_${generateUUID()}`,
-        };
-
-    // Flag potential duplicate against existing active non-Draft, non-Private profiles
-    if (hasName) {
-      try {
-        const existingAll = await store.listSeekers();
-        const dup = existingAll.find(
-          (rec) =>
-            !rec.isDeleted &&
-            !isPrivateSeekerProfile(rec) &&
-            !isDraftSeekerProfile(rec) &&
-            (!params.unit?.unitId || !rec.unitId || rec.unitId === params.unit.unitId) &&
-            rec.normalizedFirstName === nameKey.normalizedFirstName &&
-            rec.normalizedSurname === nameKey.normalizedSurname
-        );
-        if (dup) {
-          warnings.push(
-            `Possible duplicate: an existing profile ("${dup.fullName}") already exists in this unit. Please review before saving.`
-          );
-        }
-      } catch {
-        // Non-blocking advisory check
-      }
-    }
-
-    const ownerUserId = isPrivateProfile
-      ? params.user.yvUserId
-      : isAdmin
-        ? null
-        : params.user.yvUserId;
-    const ownerEmail = isPrivateProfile
-      ? params.user.email
-        ? params.user.email.trim().toLowerCase()
-        : null
-      : isAdmin
-        ? null
-        : params.user.email
-          ? params.user.email.trim().toLowerCase()
-          : null;
-
-    const creationSource = isPrivateProfile
-      ? "PRIVATE_PROFILE_BY_USER"
-      : isAdmin
-        ? "ADMIN"
-        : "MATCH_SEEKER";
-    const status: SeekerProfileStatus = isPrivateProfile ? "PRIVATE" : "DRAFT";
-    const tags = isPrivateProfile ? [] : isAdmin ? ["Added by Admin"] : [];
-    const createdBy = params.user.displayName || params.user.email || params.user.yvUserId;
-    const createdByEmail = params.user.email ? params.user.email.trim().toLowerCase() : null;
-
-    const importMetadata: SeekerImportMetadata = {
-      sourceKind: params.sourceKind,
-      ...(params.originalFileName ? { originalFileName: params.originalFileName } : {}),
-      ...(params.mimeType ? { mimeType: params.mimeType } : {}),
-      ...(params.extractionMethod ? { extractionMethod: params.extractionMethod } : {}),
-      extractionStatus,
-      extractedAt: nowIso,
-      ...(params.batchId ? { batchId: params.batchId } : {}),
-      ...(params.recordIndex !== undefined ? { recordIndex: params.recordIndex } : {}),
-      profileTypeDetected: !profileTypeUnknown,
-      hasTemporaryId,
-      missingFields,
-      ...(warnings.length > 0 ? { warnings } : {}),
-      ...(params.sourceStoragePath ? { sourceStoragePath: params.sourceStoragePath } : {}),
-    };
-
-    const result = await store.createSeekerAtomic({
-      baseId,
-      nameKeyHash: nameKey.nameKeyHash,
-      normalizedFirstName: nameKey.normalizedFirstName,
-      normalizedSurname: nameKey.normalizedSurname,
-      ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
-      // Always skip global name uniqueness index while unreviewed (DRAFT) or incomplete
-      // so empty/typo names never falsely collide or overwrite existing profiles.
-      skipGlobalNameIndex: true,
-      buildRecord: (seekerUniqueId: string): SeekerRecord => ({
-        seekerUniqueId,
-        profileId: seekerUniqueId,
-        profileType: effectiveProfileType,
-        ...(profileTypeUnknown ? { profileTypeUnknown: true } : {}),
-        candidateIdentity: profileMeta.candidateIdentity,
-        candidateGender: profileMeta.candidateGender,
-        firstName: nameKey.firstName,
-        surname: nameKey.surname,
-        fullName: nameKey.fullName,
-        name: nameKey.fullName,
-        normalizedFirstName: nameKey.normalizedFirstName,
-        normalizedSurname: nameKey.normalizedSurname,
-        normalizedFullName: nameKey.normalizedFullName,
-        dateOfBirth: birthInfo.dateOfBirth,
-        timeOfBirth: birthInfo.timeOfBirth,
-        birthTime12h: birthInfo.birthTime12h,
-        ownerUserId,
-        ownerEmail,
-        ...(params.unit?.unitId ? { unitId: params.unit.unitId } : {}),
-        ...(params.unit?.slug ? { unitSlug: params.unit.slug } : {}),
-        ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
-        createdBy,
-        createdByUserId: params.user.yvUserId,
-        createdByEmail,
-        createdByRole: params.user.role,
-        creationSource,
-        visibility: isPrivateProfile ? "PRIVATE" : "PUBLIC",
-        importMetadata,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        status,
-        tags,
-        moderationHistory: [],
-        details,
-        biodata: preparedBiodata,
-        isDeleted: false,
-      }),
-    });
-
-    if (!result.created) {
-      throw createHttpError(
-        "Unable to create imported profile due to a conflicting record.",
-        409,
-        "IMPORT_CONFLICT"
-      );
-    }
-
-    const resolvedStatus = result.seeker.importMetadata?.extractionStatus ?? extractionStatus;
+/** The separate candidates in one file: rows of a workbook, or biodatas after one another. */
+function listCandidatesInFile({ extraction }: ReadFile): {
+  candidates: Array<{ text: string; warnings: string[] }>;
+  fileWarnings: string[];
+} {
+  if (extraction.excelRecords?.length) {
     return {
-      seeker: sanitizeSeekerForClient(result.seeker),
-      ...(result.deduplicated ? { deduplicated: true } : {}),
-      extractionStatus: resolvedStatus === "SUCCESS" ? "SUCCESS" : "PARTIAL",
-      hasTemporaryId: result.seeker.importMetadata?.hasTemporaryId ?? hasTemporaryId,
-      missingFields: result.seeker.importMetadata?.missingFields ?? missingFields,
-      warnings: result.seeker.importMetadata?.warnings ?? warnings,
+      candidates: extraction.excelRecords.map((record) => ({
+        text: record.formattedText,
+        warnings: record.warnings,
+      })),
+      fileWarnings: extraction.warnings,
     };
   }
+  if (extraction.fileKind === "image") {
+    return {
+      candidates: [{ text: extraction.extractedText, warnings: extraction.warnings }],
+      fileWarnings: extraction.warnings,
+    };
+  }
+  const split = splitMultipleBiodatas(extraction.extractedText);
+  return {
+    candidates: split.segments.map((segment) => ({
+      text: segment.text,
+      warnings: split.ambiguous ? split.warnings : [],
+    })),
+    fileWarnings: [...extraction.warnings, ...split.warnings],
+  };
+}
 
-  /**
-   * Single Profile — Paste Text workflow.
-   */
+/** Reads biodatas from pasted text and files, and stores them as drafts to be reviewed. */
+export class ProfileIngestionService {
   async createProfileFromPasteText(
     user: VastSessionUser,
     input: {
@@ -413,53 +202,27 @@ export class ProfileIngestionService {
       visibility?: "PUBLIC" | "PRIVATE";
       idempotencyKey?: string;
     },
-    options?: { unit?: (UnitDataScope & { slug?: string }) | null; referenceDate?: Date }
+    options: ImportOptions
   ): Promise<SingleImportResult> {
     assertAuthenticated(user);
-
-    const profileType = normalizeProfileTypeValue(input.profileType);
-    if (!profileType) {
-      throw createHttpError(
-        "Please select either Bride or Groom before continuing.",
-        400,
-        "INVALID_PROFILE_TYPE"
-      );
+    const profileType = requireProfileType(input.profileType);
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    if (!text) {
+      throw new HttpError(400, "Please paste biodata text before continuing.", "EMPTY_BIODATA_TEXT");
     }
-
-    const rawText = typeof input.text === "string" ? input.text.trim() : "";
-    if (!rawText) {
-      throw createHttpError(
-        "Please paste biodata text before continuing.",
-        400,
-        "EMPTY_BIODATA_TEXT"
-      );
-    }
-    if (Buffer.byteLength(rawText, "utf8") > MAX_PASTE_TEXT_BYTES) {
-      throw createHttpError(
-        "Pasted biodata text exceeds the 100 KB limit.",
-        400,
-        "TEXT_TOO_LARGE"
-      );
-    }
-
-    const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey);
-
-    return this.persistCandidateRecord({
-      user,
-      unit: options?.unit,
-      rawText,
+    assertTextFits(text);
+    return this.createCandidate(user, options, {
+      text,
+      profileType,
+      isPrivate: input.visibility === "PRIVATE",
       sourceKind: "PASTE_TEXT",
-      forcedProfileType: profileType,
-      visibility: input.visibility === "PRIVATE" ? "PRIVATE" : "PUBLIC",
-      extractionMethod: "paste_text",
-      idempotencyKey,
-      referenceDate: options?.referenceDate,
+      source: { extractionMethod: "paste_text" },
+      warnings: [],
+      idempotencyKey: cleanIdempotencyKey(input.idempotencyKey),
+      existing: await this.listExisting(options.unit),
     });
   }
 
-  /**
-   * Single Profile — Add by Image / PDF / Word Document workflow.
-   */
   async createProfileFromSingleFile(
     user: VastSessionUser,
     input: {
@@ -469,467 +232,311 @@ export class ProfileIngestionService {
       clientScannedPdfText?: string;
       idempotencyKey?: string;
     },
-    options?: { unit?: (UnitDataScope & { slug?: string }) | null; referenceDate?: Date }
-  ): Promise<SingleImportResult & { needsClientOcr?: false }> {
+    options: ImportOptions
+  ): Promise<SingleImportResult> {
     assertAuthenticated(user);
-
-    const profileType = normalizeProfileTypeValue(input.profileType);
-    if (!profileType) {
-      throw createHttpError(
-        "Please select either Bride or Groom before uploading.",
-        400,
-        "INVALID_PROFILE_TYPE"
-      );
-    }
-
-    const metaCheck = validateIngestionFileMetadata(
-      {
-        name: input.file.name,
-        type: input.file.mimeType,
-        size: input.file.size,
-      },
-      "single"
-    );
-    if (!metaCheck.valid || !metaCheck.extension || !metaCheck.sanitizedFileName || !metaCheck.normalizedMimeType) {
-      throw createHttpError(metaCheck.error || "Invalid uploaded file.", 400, "INVALID_FILE");
-    }
-
-    const sigCheck = validateIngestionFileSignature(
-      new Uint8Array(input.file.buffer),
-      metaCheck.extension,
-      metaCheck.sanitizedFileName
-    );
-    if (!sigCheck.valid) {
-      throw createHttpError(
-        sigCheck.error || "File content does not match its declared format.",
-        400,
-        "INVALID_FILE_SIGNATURE"
-      );
-    }
-
-    const extraction = await extractUploadedFileServerSide({
-      buffer: input.file.buffer,
-      fileName: metaCheck.sanitizedFileName,
-      fileKind: sigCheck.fileKind,
-      clientScannedPdfText: input.clientScannedPdfText,
-    });
-
-    if (extraction.needsClientOcr) {
-      const err = createHttpError(
-        extraction.errors[0] || "PDF appears to be scanned and requires browser OCR.",
-        422,
-        "NEEDS_CLIENT_OCR"
-      ) as Error & { needsClientOcr?: boolean };
-      err.needsClientOcr = true;
-      throw err;
-    }
-
-    if (!extraction.success || !extraction.extractedText.trim()) {
-      throw createHttpError(
-        extraction.errors[0] || "Could not extract readable text from the uploaded document.",
-        422,
-        "EXTRACTION_FAILED"
-      );
-    }
-
-    const sourceStoragePath = await this.persistPrivateSourceDocument({
-      unit: options?.unit,
-      userId: user.yvUserId,
-      file: input.file,
-      sanitizedFileName: metaCheck.sanitizedFileName,
-      mimeType: metaCheck.normalizedMimeType,
-    });
-
-    const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey);
-
-    const created = await this.persistCandidateRecord({
-      user,
-      unit: options?.unit,
-      rawText: extraction.extractedText,
+    const profileType = requireProfileType(input.profileType);
+    const read = await readUploadedFile(input.file, "single", input.clientScannedPdfText);
+    const original = await this.keepOriginal(user, options.unit, input.file, read);
+    const result = await this.createCandidate(user, options, {
+      text: read.extraction.extractedText,
+      profileType,
+      isPrivate: input.visibility === "PRIVATE",
       sourceKind: "SINGLE_FILE",
-      forcedProfileType: profileType,
-      visibility: input.visibility === "PRIVATE" ? "PRIVATE" : "PUBLIC",
-      originalFileName: metaCheck.sanitizedFileName,
-      mimeType: metaCheck.normalizedMimeType,
-      extractionMethod: extraction.extractionMethod,
-      sourceStoragePath,
-      extraWarnings: extraction.warnings,
-      idempotencyKey,
-      referenceDate: options?.referenceDate,
+      source: original.source,
+      warnings: [...read.extraction.warnings, ...original.warnings],
+      idempotencyKey: cleanIdempotencyKey(input.idempotencyKey),
+      existing: await this.listExisting(options.unit),
     });
-
-    return { ...created, needsClientOcr: false };
+    if (result.deduplicated) await original.discard();
+    return result;
   }
 
-  /**
-   * Bulk Import — sequentially processes a single uploaded file (which may produce
-   * 1 candidate profile from an image/single-profile PDF/DOCX, OR multiple independent
-   * `DRAFT` profiles from a multi-row Excel workbook or multi-profile PDF/Word document).
-   *
-   * Never wraps multiple candidates inside one transaction: partial success is mandatory.
-   */
+  /** Imports one file of a bulk import. What fails is reported and never stops the rest. */
   async processBulkImportFile(
     user: VastSessionUser,
-    input: {
-      file: IngestionFileInput;
-      batchId?: string;
-      clientScannedPdfText?: string;
-    },
-    options?: { unit?: (UnitDataScope & { slug?: string }) | null; referenceDate?: Date }
+    input: { file: IngestionFileInput; batchId?: string; clientScannedPdfText?: string },
+    options: ImportOptions
   ): Promise<BulkImportFileOutcome> {
     assertAuthenticated(user);
-
-    const unitId = options?.unit?.unitId || "vastalliance";
-    const metaCheck = validateIngestionFileMetadata(
-      {
-        name: input.file.name,
-        type: input.file.mimeType,
-        size: input.file.size,
-      },
-      "bulk"
-    );
-
-    if (!metaCheck.valid || !metaCheck.extension || !metaCheck.sanitizedFileName || !metaCheck.normalizedMimeType) {
-      return {
-        fileName: input.file.name,
-        mimeType: input.file.mimeType,
-        fileSize: input.file.size,
-        processingState: "FAILED",
-        candidates: [
-          {
-            recordIndex: 0,
-            processingState: "FAILED",
-            extractionStatus: "FAILED",
-            sourceFileName: input.file.name,
-            profileTypeLabel: "Unknown",
-            error: metaCheck.error || "Unsupported or invalid file.",
-          },
-        ],
-        createdCount: 0,
-        failedCount: 1,
-        error: metaCheck.error || "Unsupported or invalid file.",
-      };
-    }
-
-    const sigCheck = validateIngestionFileSignature(
-      new Uint8Array(input.file.buffer),
-      metaCheck.extension,
-      metaCheck.sanitizedFileName
-    );
-    if (!sigCheck.valid) {
-      const errMsg = sigCheck.error || "File signature does not match extension.";
-      return {
-        fileName: metaCheck.sanitizedFileName,
-        mimeType: metaCheck.normalizedMimeType,
-        fileSize: input.file.size,
-        processingState: "FAILED",
-        candidates: [
-          {
-            recordIndex: 0,
-            processingState: "FAILED",
-            extractionStatus: "FAILED",
-            sourceFileName: metaCheck.sanitizedFileName,
-            profileTypeLabel: "Unknown",
-            error: errMsg,
-          },
-        ],
-        createdCount: 0,
-        failedCount: 1,
-        error: errMsg,
-      };
-    }
-
-    const extraction = await extractUploadedFileServerSide({
-      buffer: input.file.buffer,
-      fileName: metaCheck.sanitizedFileName,
-      fileKind: sigCheck.fileKind,
-      clientScannedPdfText: input.clientScannedPdfText,
+    const { file } = input;
+    const describe = (read?: ReadFile) => ({
+      fileName: read?.fileName ?? file.name,
+      mimeType: read?.mimeType ?? file.mimeType,
+      fileSize: file.size,
+      ...(read ? { extractionMethod: read.extraction.extractionMethod } : {}),
+    });
+    const failedCandidate = (recordIndex: number, error: string): BulkImportCandidateOutcome => ({
+      recordIndex,
+      processingState: "FAILED",
+      extractionStatus: "FAILED",
+      sourceFileName: file.name,
+      profileTypeLabel: "Unknown",
+      error,
+    });
+    const failedFile = (error: string, more: Partial<BulkImportFileOutcome> = {}) => ({
+      ...describe(),
+      processingState: "FAILED" as const,
+      candidates: [failedCandidate(0, error)],
+      createdCount: 0,
+      failedCount: 1,
+      error,
+      ...more,
     });
 
-    if (extraction.needsClientOcr) {
-      const msg = extraction.errors[0] || "PDF appears scanned and needs OCR.";
-      return {
-        fileName: metaCheck.sanitizedFileName,
-        mimeType: metaCheck.normalizedMimeType,
-        fileSize: input.file.size,
-        processingState: "FAILED",
-        needsClientOcr: true,
-        extractionMethod: extraction.extractionMethod,
-        candidates: [],
-        createdCount: 0,
-        failedCount: 1,
-        error: msg,
-      };
-    }
-
-    if (!extraction.success) {
-      const msg =
-        extraction.errors[0] || `Failed to extract content from "${metaCheck.sanitizedFileName}".`;
-      return {
-        fileName: metaCheck.sanitizedFileName,
-        mimeType: metaCheck.normalizedMimeType,
-        fileSize: input.file.size,
-        processingState: "FAILED",
-        extractionMethod: extraction.extractionMethod,
-        candidates: [
-          {
-            recordIndex: 0,
-            processingState: "FAILED",
-            extractionStatus: "FAILED",
-            sourceFileName: metaCheck.sanitizedFileName,
-            profileTypeLabel: "Unknown",
-            error: msg,
-          },
-        ],
-        createdCount: 0,
-        failedCount: 1,
-        skippedEmptyRows: extraction.skippedEmptyRows,
-        warnings: extraction.warnings,
-        error: msg,
-      };
-    }
-
-    const sourceStoragePath = await this.persistPrivateSourceDocument({
-      unit: options?.unit,
-      userId: user.yvUserId,
-      file: input.file,
-      sanitizedFileName: metaCheck.sanitizedFileName,
-      mimeType: metaCheck.normalizedMimeType,
-    });
-
-    const fileSha256 = crypto
-      .createHash("sha256")
-      .update(input.file.buffer)
-      .digest("hex");
-
-    // Determine independent candidate chunks to persist sequentially
-    const candidateInputs: Array<{
-      recordIndex: number;
-      text: string;
-      warnings: string[];
-    }> = [];
-    const fileWarnings = [...extraction.warnings];
-
-    if (extraction.excelRecords && extraction.excelRecords.length > 0) {
-      extraction.excelRecords.forEach((rec, idx) => {
-        candidateInputs.push({
-          recordIndex: idx,
-          text: rec.formattedText,
-          warnings: rec.warnings,
-        });
-      });
-    } else if (sigCheck.fileKind === "image") {
-      // Treat each independently uploaded biodata image as its own candidate source document
-      candidateInputs.push({
-        recordIndex: 0,
-        text: extraction.extractedText,
-        warnings: [],
-      });
-    } else {
-      const split = splitMultipleBiodatas(extraction.extractedText);
-      fileWarnings.push(...split.warnings);
-      split.segments.forEach((seg, idx) => {
-        candidateInputs.push({
-          recordIndex: idx,
-          text: seg.text,
-          warnings: split.ambiguous ? split.warnings : [],
-        });
+    let read: ReadFile;
+    try {
+      read = await readUploadedFile(file, "bulk", input.clientScannedPdfText);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      return failedFile(error.message, {
+        ...(error.code === "NEEDS_CLIENT_OCR" ? { needsClientOcr: true, candidates: [] } : {}),
+        ...(typeof error.details?.skippedEmptyRows === "number"
+          ? { skippedEmptyRows: error.details.skippedEmptyRows }
+          : {}),
       });
     }
-
-    if (candidateInputs.length === 0) {
-      const msg = `No identifiable candidate biodata records were found in "${metaCheck.sanitizedFileName}".`;
-      return {
-        fileName: metaCheck.sanitizedFileName,
-        mimeType: metaCheck.normalizedMimeType,
-        fileSize: input.file.size,
-        processingState: "FAILED",
-        extractionMethod: extraction.extractionMethod,
-        candidates: [
-          {
-            recordIndex: 0,
-            processingState: "FAILED",
-            extractionStatus: "FAILED",
-            sourceFileName: metaCheck.sanitizedFileName,
-            profileTypeLabel: "Unknown",
-            error: msg,
-          },
-        ],
-        createdCount: 0,
-        failedCount: 1,
-        warnings: fileWarnings,
-        error: msg,
-      };
+    const { candidates, fileWarnings } = listCandidatesInFile(read);
+    if (candidates.length === 0) {
+      return failedFile(
+        `No identifiable candidate biodata records were found in "${read.fileName}".`
+      );
+    }
+    if (candidates.length > MAX_CANDIDATES_PER_FILE) {
+      return failedFile(
+        `"${read.fileName}" holds ${candidates.length} candidates. Please split it into files of at most ${MAX_CANDIDATES_PER_FILE}.`
+      );
     }
 
-    // Sequential creation — partial success guaranteed!
+    const original = await this.keepOriginal(user, options.unit, file, read);
+    const existing = await this.listExisting(options.unit);
+    const fileHash = crypto.createHash("sha256").update(file.buffer).digest("hex");
     const outcomes: BulkImportCandidateOutcome[] = [];
-    let createdCount = 0;
-    let failedCount = 0;
-
-    for (const item of candidateInputs) {
-      const idemKey = buildDeterministicContentIdemKey({
-        unitId,
-        userId: user.yvUserId,
-        sourceHash: fileSha256,
-        recordIndex: item.recordIndex,
-        kind: "bulk",
-      });
-
+    for (const [recordIndex, candidate] of candidates.entries()) {
       try {
-        const res = await this.persistCandidateRecord({
-          user,
-          unit: options?.unit,
-          rawText: item.text,
+        const { seeker, ...result } = await this.createCandidate(user, options, {
+          text: candidate.text,
+          profileType: null,
+          isPrivate: false,
           sourceKind: "BULK_IMPORT",
-          forcedProfileType: null, // Bulk import identifies Bride/Groom automatically or leaves Unknown
-          visibility: "PUBLIC",
-          originalFileName: metaCheck.sanitizedFileName,
-          mimeType: metaCheck.normalizedMimeType,
-          extractionMethod: extraction.extractionMethod,
-          sourceStoragePath,
-          batchId: input.batchId,
-          recordIndex: item.recordIndex,
-          extraWarnings: item.warnings,
-          idempotencyKey: idemKey,
-          referenceDate: options?.referenceDate,
+          source: {
+            ...original.source,
+            recordIndex,
+            ...(input.batchId ? { batchId: input.batchId } : {}),
+          },
+          warnings: [...candidate.warnings, ...original.warnings],
+          // Importing the same file again finds the drafts it already made.
+          idempotencyKey: `bulk_${crypto
+            .createHash("sha256")
+            .update(`bulk|${options.unit.unitId}|${user.yvUserId}|${fileHash}|${recordIndex}`)
+            .digest("hex")
+            .slice(0, 32)}`,
+          existing,
         });
-
-        const s = res.seeker;
-        const typeLabel: "Bride" | "Groom" | "Unknown" = s.profileTypeUnknown
-          ? "Unknown"
-          : s.candidateIdentity;
-        createdCount++;
         outcomes.push({
-          recordIndex: item.recordIndex,
+          recordIndex,
           processingState: "DRAFT_CREATED",
-          extractionStatus: res.extractionStatus,
-          sourceFileName: metaCheck.sanitizedFileName,
-          profileId: s.seekerUniqueId,
-          profileName: s.fullName || s.seekerUniqueId,
-          profileTypeLabel: typeLabel,
-          dateOfBirth: s.dateOfBirth || "Not Available",
+          extractionStatus: result.extractionStatus,
+          sourceFileName: read.fileName,
+          profileId: seeker.seekerUniqueId,
+          profileName: seeker.fullName || seeker.seekerUniqueId,
+          profileTypeLabel: profileTypeLabel(seeker),
+          dateOfBirth: seeker.dateOfBirth || "Not Available",
           status: "DRAFT",
-          hasTemporaryId: res.hasTemporaryId,
-          deduplicated: Boolean(res.deduplicated),
-          missingFields: res.missingFields,
-          warnings: res.warnings,
+          deduplicated: Boolean(result.deduplicated),
+          missingFields: result.missingFields,
+          warnings: result.warnings,
         });
-      } catch (err) {
-        failedCount++;
-        outcomes.push({
-          recordIndex: item.recordIndex,
-          processingState: "FAILED",
-          extractionStatus: "FAILED",
-          sourceFileName: metaCheck.sanitizedFileName,
-          profileTypeLabel: "Unknown",
-          error: (err as Error).message || "Failed to persist Draft profile record.",
-        });
+      } catch (error) {
+        console.error("Could not store an imported candidate:", error);
+        outcomes.push(
+          failedCandidate(
+            recordIndex,
+            error instanceof HttpError ? error.message : "This profile could not be saved."
+          )
+        );
       }
     }
 
+    const created = outcomes.filter((outcome) => outcome.processingState === "DRAFT_CREATED");
+    if (created.every((outcome) => outcome.deduplicated)) await original.discard();
+    const { skippedEmptyRows } = read.extraction;
     return {
-      fileName: metaCheck.sanitizedFileName,
-      mimeType: metaCheck.normalizedMimeType,
-      fileSize: input.file.size,
-      processingState: createdCount > 0 ? "DRAFT_CREATED" : "FAILED",
-      extractionMethod: extraction.extractionMethod,
+      ...describe(read),
+      processingState: created.length > 0 ? "DRAFT_CREATED" : "FAILED",
       candidates: outcomes,
-      createdCount,
-      failedCount,
-      ...(extraction.skippedEmptyRows !== undefined
-        ? { skippedEmptyRows: extraction.skippedEmptyRows }
-        : {}),
+      createdCount: created.length,
+      failedCount: outcomes.length - created.length,
+      ...(skippedEmptyRows !== undefined ? { skippedEmptyRows } : {}),
       ...(fileWarnings.length > 0 ? { warnings: fileWarnings } : {}),
-      ...(createdCount === 0 && outcomes[0]?.error ? { error: outcomes[0].error } : {}),
+      ...(created.length === 0 ? { error: outcomes[0]?.error } : {}),
     };
   }
 
-  /**
-   * Processes an entire batch of uploaded files sequentially with partial success.
-   */
-  async processBulkImportBatch(
-    user: VastSessionUser,
-    files: IngestionFileInput[],
-    options?: {
-      unit?: (UnitDataScope & { slug?: string }) | null;
-      batchId?: string;
-      referenceDate?: Date;
-    }
-  ): Promise<{
-    batchId: string;
-    files: BulkImportFileOutcome[];
-    totalCreated: number;
-    totalFailed: number;
-  }> {
-    assertAuthenticated(user);
-
-    if (!files || files.length === 0) {
-      throw createHttpError("Please upload at least one file.", 400, "NO_FILES");
-    }
-    if (files.length > MAX_BULK_IMPORT_FILES) {
-      throw createHttpError(
-        `Maximum of ${MAX_BULK_IMPORT_FILES} files allowed per bulk import session.`,
-        400,
-        "TOO_MANY_FILES"
-      );
-    }
-    const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
-    if (totalBytes > MAX_BULK_TOTAL_BYTES) {
-      throw createHttpError(
-        "Aggregate upload size exceeds the 50 MB batch limit.",
-        400,
-        "BATCH_SIZE_EXCEEDED"
-      );
-    }
-
-    const batchId = options?.batchId || `batch_${generateUUID()}`;
-    const fileOutcomes: BulkImportFileOutcome[] = [];
-    let totalCreated = 0;
-    let totalFailed = 0;
-
-    for (const file of files) {
-      const outcome = await this.processBulkImportFile(
-        user,
-        { file, batchId },
-        { unit: options?.unit, referenceDate: options?.referenceDate }
-      );
-      fileOutcomes.push(outcome);
-      totalCreated += outcome.createdCount;
-      totalFailed += outcome.failedCount;
-    }
-
-    return {
-      batchId,
-      files: fileOutcomes,
-      totalCreated,
-      totalFailed,
-    };
-  }
-
-  /**
-   * Lists persisted `DRAFT` profiles accessible to the current user inside the unit
-   * so closing/reopening the Bulk Import interface never loses created Drafts.
-   */
+  /** Imported drafts that the caller may still review. */
   async listAccessibleDraftProfiles(
     user: VastSessionUser,
-    unit?: UnitDataScope | null
+    unit: UnitDataScope
   ): Promise<BulkImportDraftRowDto[]> {
     assertAuthenticated(user);
-    const store = this.getStore(unit);
-    const all = isUnitAdminRole(user.role)
-      ? await store.listSeekers()
-      : await store.listSeekersByOwner(user.yvUserId, user.email);
-
-    return all
-      .filter((rec) => {
-        if (rec.isDeleted) return false;
-        if (unit?.unitId && rec.unitId && rec.unitId !== unit.unitId) return false;
-        if (!isDraftSeekerProfile(rec)) return false;
-        return canUserAccessSeeker(user, rec);
-      })
-      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    const { seekers } = getUnitDataPlane(unit);
+    const candidates = isUnitAdminRole(user.role)
+      ? await seekers.listSeekers()
+      : await seekers.listSeekersByOwner(user.yvUserId, verifiedEmail(user));
+    return candidates
+      .filter(
+        (seeker) =>
+          isInUnit(seeker, unit) &&
+          isDraftSeekerProfile(seeker) &&
+          canUserAccessSeeker(user, seeker)
+      )
       .map(toBulkImportDraftRowDto);
+  }
+
+  /** Reviewed candidates of the bureau, to point out possible duplicates. */
+  private async listExisting(unit: UnitDataScope): Promise<SeekerRecord[]> {
+    const seekers = await getUnitDataPlane(unit).seekers.listSeekers();
+    return seekers.filter(
+      (seeker) =>
+        isInUnit(seeker, unit) && !isPrivateSeekerProfile(seeker) && !isDraftSeekerProfile(seeker)
+    );
+  }
+
+  /**
+   * Keeps the uploaded document. An import still goes on when that fails, but whoever uploaded
+   * it is told to keep their own copy.
+   */
+  private async keepOriginal(
+    user: VastSessionUser,
+    unit: UnitDataScope,
+    file: IngestionFileInput,
+    { fileName, mimeType, extraction }: ReadFile
+  ) {
+    const source = {
+      originalFileName: fileName,
+      mimeType,
+      extractionMethod: extraction.extractionMethod,
+    };
+    try {
+      const storage = getDocumentStorage(unit);
+      const sourceStoragePath = await storage.saveDocument(
+        file.buffer,
+        fileName,
+        mimeType,
+        user.yvUserId
+      );
+      return {
+        source: { ...source, sourceStoragePath },
+        warnings: [],
+        /** For a repeated upload, whose first copy is already kept. */
+        discard: () =>
+          storage
+            .deleteDocument(sourceStoragePath)
+            .catch((error: unknown) => console.error("Could not remove a second copy:", error)),
+      };
+    } catch (error) {
+      console.error("Could not keep an uploaded document:", error);
+      return {
+        source,
+        warnings: [`The original file "${fileName}" could not be stored. Please keep your own copy.`],
+        discard: async () => {},
+      };
+    }
+  }
+
+  private async createCandidate(
+    user: VastSessionUser,
+    { unit, referenceDate }: ImportOptions,
+    input: {
+      text: string;
+      /** `null`: work it out from the biodata. */
+      profileType: SeekerProfileType | null;
+      isPrivate: boolean;
+      sourceKind: Exclude<ImportSourceKind, "MANUAL">;
+      source: Partial<SeekerRecord["importMetadata"]>;
+      warnings: string[];
+      idempotencyKey?: string;
+      existing: SeekerRecord[];
+    }
+  ): Promise<SingleImportResult> {
+    const now = referenceDate ?? new Date();
+    const nowIso = now.toISOString();
+    const parsed = parseBiodata(input.text);
+    const nameParts = extractNamePartsFromFullName(parsed.fullName);
+    const birth = extractBirthDateAndTimeFromBiodata(parsed, now);
+    const profileType =
+      input.profileType ?? detectProfileTypeFromBiodata(parsed, input.text).profileType;
+    const name = buildNormalizedSeekerNameKey(nameParts.firstName, nameParts.surname);
+    const biodata = prepareImportedStructuredBiodata({
+      parsed,
+      profileType,
+      fullName: name.fullName,
+      dateOfBirth: birth.dateOfBirth,
+      timeOfBirth: birth.timeOfBirth,
+      sourceKind: input.sourceKind,
+    });
+    const { extractionStatus, missingFields } = assessExtractionCompleteness({
+      hasName: Boolean(name.fullName),
+      hasDob: Boolean(birth.dateOfBirth),
+      profileTypeDetected: profileType !== null,
+      biodata,
+    });
+
+    const duplicate =
+      name.fullName &&
+      input.existing.find(
+        (seeker) =>
+          seeker.normalizedFirstName === name.normalizedFirstName &&
+          seeker.normalizedSurname === name.normalizedSurname &&
+          (!birth.dateOfBirth || seeker.dateOfBirth === birth.dateOfBirth)
+      );
+    const warnings = [
+      ...birth.warnings,
+      ...input.warnings,
+      ...(duplicate
+        ? [
+            `Possible duplicate: an existing profile ("${duplicate.fullName}") already exists in this unit. Please review before saving.`,
+          ]
+        : []),
+    ];
+
+    const result = await getUnitDataPlane(unit).seekers.createSeeker(
+      buildNewSeekerRecord({
+        user,
+        unit,
+        isPrivate: input.isPrivate,
+        isDraft: true,
+        profileType,
+        name,
+        dateOfBirth: birth.dateOfBirth,
+        timeOfBirth: birth.timeOfBirth,
+        biodata,
+        importMetadata: {
+          ...input.source,
+          sourceKind: input.sourceKind,
+          extractionStatus,
+          extractedAt: nowIso,
+          profileTypeDetected: profileType !== null,
+          missingFields,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        },
+        idempotencyKey: input.idempotencyKey,
+        nowIso,
+      })
+    );
+    // Cannot happen without `refuseDuplicate`; the check is here for the compiler.
+    if (!result.created) throw new HttpError(409, "This profile already exists.");
+    if (input.isPrivate) {
+      await seekerService.savePrivateProfile(result.seeker, user.yvUserId, unit);
+    }
+    const stored = result.seeker.importMetadata;
+    return {
+      seeker: sanitizeSeekerForClient(result.seeker),
+      ...(result.deduplicated ? { deduplicated: true } : {}),
+      extractionStatus: stored?.extractionStatus === "SUCCESS" ? "SUCCESS" : "PARTIAL",
+      missingFields: stored?.missingFields ?? [],
+      warnings: stored?.warnings ?? [],
+    };
   }
 }
 

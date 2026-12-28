@@ -7,7 +7,7 @@ export default function YetVastAuthLoading() {
       className="yvConnectionCentreScope"
       aria-label="Loading Yet Vast Auth Connection Centre"
     >
-      <ConnectionCentreView isLoading applicationName="VastAlliance" />
+      <ConnectionCentreView isLoading applicationName="VastMatchesVerse" />
     </section>
   );
 }

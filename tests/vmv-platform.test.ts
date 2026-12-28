@@ -2,30 +2,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import fs from "fs/promises";
 import path from "path";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
-import {
-  resetAllStoresForTesting,
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-  setSubmissionStoreForTesting,
-  setVmvControlPlaneStoreForTesting,
-  setVmvSeekerStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemorySeekerStore } from "@/lib/db/in-memory-seeker-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySubmissionStore } from "@/lib/db/in-memory-submission-store";
-import { InMemoryVmvControlPlaneStore } from "@/lib/db/in-memory-vmv-store";
-import { InMemoryVmvSeekerStore } from "@/lib/db/in-memory-vmv-seeker-store";
+import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
+import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
+import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import {
   SEEKER_CONTEXT_COOKIE_NAME,
   signSeekerContextToken,
@@ -50,16 +31,7 @@ import type { UnitRecord } from "@/types/vmv";
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
-const mockCookiesHolder: { values: Record<string, string> } = { values: {} };
-
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({
-    get: (name: string) =>
-      mockCookiesHolder.values[name]
-        ? { name, value: mockCookiesHolder.values[name] }
-        : undefined,
-  })),
-}));
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -86,6 +58,8 @@ const VALID_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
+import { NextRequest, memberCookie, registerMember, signRequestsAs } from "./helpers/app";
+import { requestCookies } from "./helpers/cookies";
 
 function installMockCentralGitHub(options?: { failOnPathSubstring?: string }) {
   const mock = createMockYetVastCentralStorage({
@@ -100,28 +74,16 @@ function installMockCentralGitHub(options?: { failOnPathSubstring?: string }) {
 describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security Boundaries", () => {
   const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
-  let vmvStore: InMemoryVmvControlPlaneStore;
-  let vmvSeekerStore: InMemoryVmvSeekerStore;
-  let ghConnectionStore: InMemoryGitHubConnectionStore;
+  let vmvStore: VmvControlPlaneStore;
+  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeekerToUnit(
     user: VastSessionUser,
     unit: { unitId: string; slug: string }
   ) {
     mockSessionHolder.user = user;
-    const res = await vmvSeekerStore.resolveOrLinkOrCreateAtomic({
-      yvUserId: user.yvUserId,
-      unitId: unit.unitId,
-      unitSlug: unit.slug,
-      email: user.email,
-      emailNormalized: user.email ? user.email.trim().toLowerCase() : null,
-      emailVerified: true,
-      displayName: user.displayName,
-      now: new Date(),
-    });
-    if (!res.ok) throw new Error(res.message);
-    const signed = signSeekerContextToken({ seeker: res.seeker, sessionUser: user });
-    mockCookiesHolder.values[SEEKER_CONTEXT_COOKIE_NAME] = signed.token;
+    const res = await registerMember(user, unit);
+    requestCookies.set(SEEKER_CONTEXT_COOKIE_NAME, memberCookie(res, user));
   }
 
   const vmvAdminUser: VastSessionUser = {
@@ -129,6 +91,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     role: "VMV_ADMIN",
     displayName: "Platform Admin",
     email: "vmv@yetvast.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: new Date().toISOString(),
     sessionId: "sess_vmv_01",
@@ -139,6 +102,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     role: "SEEKER",
     displayName: "Bhagaswami Admin",
     email: "bhagaswami@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: new Date().toISOString(),
     sessionId: "sess_bhag_01",
@@ -149,6 +113,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     role: "SEEKER",
     displayName: "Royal Admin",
     email: "royal@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: new Date().toISOString(),
     sessionId: "sess_royal_01",
@@ -159,6 +124,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     role: "SEEKER",
     displayName: "Plain Seeker",
     email: "seeker99@example.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: new Date().toISOString(),
     sessionId: "sess_seeker_99",
@@ -177,35 +143,10 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     };
     clearApplicationDiscoveryCache();
 
-    vmvStore = new InMemoryVmvControlPlaneStore();
-    vmvSeekerStore = new InMemoryVmvSeekerStore();
-    ghConnectionStore = new InMemoryGitHubConnectionStore();
-    setVmvControlPlaneStoreForTesting(vmvStore);
-    setVmvSeekerStoreForTesting(vmvSeekerStore);
-    mockCookiesHolder.values = {};
-    setGitHubConnectionStoreForTesting(ghConnectionStore);
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerStoreForTesting(new InMemorySeekerStore());
-    setSubmissionStoreForTesting(new InMemorySubmissionStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-
-    await ghConnectionStore.saveConnection({
-      id: "github_storage",
-      grantId: "ghgrant_vmv_1",
-      githubLogin: "yvs-admin-gh",
-      githubUserId: "999",
-      repoName: DATA_REPO_NAME,
-      repoId: 9001,
-      repoFullName: `yvs-admin-gh/${DATA_REPO_NAME}`,
-      isPrivate: true,
-      defaultBranch: "main",
-      connectedByYvUserId: "vmv_boss_01",
-      connectedAt: "2026-12-01T08:00:00Z",
-      updatedAt: "2026-12-01T08:00:00Z",
-      status: "CONNECTED",
-    });
+    resetAllStoresForTesting();
+    vmvStore = getVmvControlPlaneStore();
+    vmvSeekerStore = getVmvSeekerStore();
+    requestCookies.clear();
 
     mockSessionHolder.user = null;
   });
@@ -312,12 +253,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
         initialUnits: [],
         initialGitHubStatus: {
           connected: true,
-          storageMode: "yetvast_owned",
           centralStatusLabel: "Central Storage: Connected",
           repoName: DATA_REPO_NAME,
-          repoExists: true,
-          repoPrivate: true,
-          repoOwnerMatch: true,
           connectionStatus: "READY",
         },
       })
@@ -339,8 +276,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
         platformRole: null,
       })
     );
-    expect(unauthNavHtml).toContain("VMV – Vast Matches Verse");
-    expect(unauthNavHtml).toContain("Vivaha Maha Vedhika");
+    expect(unauthNavHtml).toContain("VastMatchesVerse");
+    expect(unauthNavHtml).toContain("Vivaha Maha Vedika");
     expect(unauthNavHtml).toContain("Sign in with YetVastAuth");
     expect(unauthNavHtml).toContain('href="/api/auth/signin"');
     expect(unauthNavHtml).not.toContain("VMV-Admin-Portal");
@@ -381,9 +318,9 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(seekerNavHtml).toContain("My");
     expect(seekerNavHtml).toContain("Profile");
-    expect(seekerNavHtml).toContain('href="/profile"');
+    expect(seekerNavHtml).toContain('href="/vastalliance/profile"');
     expect(seekerNavHtml).toContain("Matches");
-    expect(seekerNavHtml).toContain('href="/matches?tab=open"');
+    expect(seekerNavHtml).toContain('href="/vastalliance/matches?tab=open"');
     expect(seekerNavHtml).toContain("Plain Seeker");
     expect(seekerNavHtml).not.toContain("VMV-Admin-Portal");
     expect(seekerNavHtml).not.toContain("Unit-Admin-Portal");
@@ -395,7 +332,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(homeHtml).toContain("Verse");
     expect(homeHtml).toContain("Vivaha");
     expect(homeHtml).toContain("Maha");
-    expect(homeHtml).toContain("Vedhika");
+    expect(homeHtml).toContain("Vedika");
     expect(homeHtml).toContain("community-based matrimonial coordination");
     expect(homeHtml).toContain("unit administrators");
     expect(homeHtml).not.toContain("<nav");
@@ -422,7 +359,6 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(createdUnitRes.status).toBe(201);
     const createdUnit = (await createdUnitRes.json()).unit as UnitRecord;
-    expect(createdUnit.dataStoreConfig.githubRepoName).toBe("YVSApps_Data_VastMatchesVerse");
 
     // 1. Missing YETVAST_VMV_ADMIN_USER_ID + legacy YETVAST_APP_ADMIN_USER_IDS / ADMIN role MUST fail closed!
     delete process.env.YETVAST_VMV_ADMIN_USER_ID;
@@ -430,13 +366,13 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     process.env.YETVAST_VMV_ADMIN_USER_IDS = "vmv_boss_01";
 
     mockSessionHolder.user = { ...vmvAdminUser, role: "ADMIN" };
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
     mockSessionHolder.user = vmvAdminUser;
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
 
     // 2. Comma-separated / invalid YETVAST_VMV_ADMIN_USER_ID MUST also fail closed!
     process.env.YETVAST_VMV_ADMIN_USER_ID = "vmv_boss_01,other_admin";
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
 
     // 3. Even with YETVAST_VMV_ADMIN_USER_ID missing, assigned UnitAdmin still works independently!
     delete process.env.YETVAST_VMV_ADMIN_USER_ID;
@@ -455,8 +391,11 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     const { PATCH: unitAdminPatch } = await import("@/app/api/unitadmin/units/[unitId]/route");
     const { GET: validateSlugGet } = await import("@/app/api/units/validate-slug/route");
-    const { GET: ghConnectGet } = await import("@/app/api/github/connect/route");
-    const { GET: vmvGhConnectGet } = await import("@/app/api/vmv-admin/github/connect/route");
+    const { POST: createRepositoryPost } = await import("@/app/api/github/repository/create/route");
+    const createRepository = () =>
+      createRepositoryPost(
+        new NextRequest("http://localhost:3000/api/github/repository/create", { method: "POST" })
+      );
 
     // 1. Unauthenticated user accessing /vmv-admin, /vmv-admin/editunit, and APIs
     mockSessionHolder.user = null;
@@ -464,11 +403,11 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     await expect(VmvAdminCreateUnitPage()).rejects.toThrow(
       "NEXT_REDIRECT:/api/auth/signin?returnTo=/vmv-admin/editunit"
     );
-    expect((await unitsGet()).status).toBe(401);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(401);
 
     // 2. Seeker accessing VMVAdmin APIs -> 403
     mockSessionHolder.user = plainSeeker;
-    expect((await unitsGet()).status).toBe(403);
+    expect((await unitsGet(new NextRequest("http://localhost:3000/api/vmv-admin/units"))).status).toBe(403);
     expect(
       (
         await unitsPost(
@@ -484,10 +423,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
         )
       ).status
     ).toBe(403);
-    expect(
-      (await vmvGhConnectGet(new NextRequest("http://localhost:3000/api/vmv-admin/github/connect")))
-        .status
-    ).toBe(403);
+    expect((await createRepository()).status).toBe(403);
 
     // 3. VMVAdmin creates two units with multiple UnitAdmin emails, phone, and selection images
     mockSessionHolder.user = vmvAdminUser;
@@ -658,7 +594,12 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(selfUpdateRes.status).toBe(200);
     // Removed email ("extra@example.com") should no longer be ACTIVE in embedded unitAdmins
-    const claimedExtra = await resolvePlatformRoleAndUnits("yv_extra", "extra@example.com");
+    const claimedExtra = await resolvePlatformRoleAndUnits({
+      yvUserId: "yv_extra",
+      email: "extra@example.com",
+      emailVerified: true,
+      displayName: null,
+    });
     expect(claimedExtra.platformRole).toBe("SEEKER");
 
     // 7. UnitAdmin attempting to remove last remaining email address -> 400
@@ -746,7 +687,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       ).toBe(403);
     }
 
-    // 10. UnitAdmin attempting to access VMVAdmin routes, APIs, and central GitHub connect -> 403
+    // 10. UnitAdmin attempting to access VMVAdmin routes, APIs, and storage set-up -> 403
     const unitAdminAtVmvHtml = renderToStaticMarkup(await VmvAdminUnitsPage());
     expect(unitAdminAtVmvHtml).toContain("403");
     expect(
@@ -756,9 +697,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
         })
       ).status
     ).toBe(403);
-    expect(
-      (await ghConnectGet(new NextRequest("http://localhost:3000/api/github/connect"))).status
-    ).toBe(403);
+    expect((await createRepository()).status).toBe(403);
 
     // 9. Seeker attempting UnitAdmin routes & APIs -> 403
     mockSessionHolder.user = plainSeeker;
@@ -894,6 +833,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       role: "UNIT_ADMIN",
       displayName: "KTB Admin",
       email: "ktb-admin@example.com",
+      emailVerified: true,
       provider: "google",
       authenticatedAt: issuedPast,
       sessionId: "sess_ktb_old",

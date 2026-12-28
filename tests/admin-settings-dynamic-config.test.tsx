@@ -1,6 +1,5 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asApplicationId, asProviderSubjectId, asYvUserId } from "@yetvast/auth";
 import { NonProductionInMemoryAuthStore } from "@yetvast/auth/persistence";
@@ -18,24 +17,14 @@ import {
   initiateYetVastGoogleLogin,
 } from "@/lib/auth/oauth";
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
-import {
-  setConfigStoreForTesting,
-  setGitHubConnectionStoreForTesting,
-  setNotificationStoreForTesting,
-  setProfileStoreForTesting,
-  setSeekerSubmissionStoreForTesting,
-} from "@/lib/db";
-import { InMemoryConfigStore } from "@/lib/db/in-memory-config-store";
-import { InMemoryGitHubConnectionStore } from "@/lib/db/in-memory-github-connection-store";
-import { InMemoryNotificationStore } from "@/lib/db/in-memory-notification-store";
-import { InMemoryProfileStore } from "@/lib/db/in-memory-store";
-import { InMemorySeekerSubmissionStore } from "@/lib/db/in-memory-seeker-submission-store";
-import { initiateCentralGitHubStorageConnect } from "@/lib/github/github-storage-auth";
+import { verifyOAuthFlow } from "@/lib/auth/oauth-flow";
 import { VastSessionUser } from "@/types/user";
+import { NextRequest, signRequestsAs } from "./helpers/app";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
 const mockSessionHolder: { user: VastSessionUser | null } = { user: null };
+signRequestsAs(mockSessionHolder);
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/session")>();
@@ -62,6 +51,7 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     role: "ADMIN",
     displayName: "Admin User",
     email: "admin@yetvast.com",
+    emailVerified: true,
     provider: "google",
     authenticatedAt: "2026-11-29T10:00:00Z",
   };
@@ -224,11 +214,6 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
   }
 
   beforeEach(() => {
-    setProfileStoreForTesting(new InMemoryProfileStore());
-    setSeekerSubmissionStoreForTesting(new InMemorySeekerSubmissionStore());
-    setNotificationStoreForTesting(new InMemoryNotificationStore());
-    setConfigStoreForTesting(new InMemoryConfigStore());
-    setGitHubConnectionStoreForTesting(new InMemoryGitHubConnectionStore());
 
     delete process.env.NEXT_PUBLIC_APP_ORIGIN;
     delete process.env.APP_ORIGIN;
@@ -309,13 +294,6 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     expect(html).not.toContain("Connect Central GitHub");
     expect(html).not.toContain("GitHub Connection Required");
     expect(html).not.toContain("Application origin is not configured");
-
-    // Interactive OAuth connect intent MUST be blocked in Yet Vast-Owned central PAT mode
-    await expect(
-      initiateCentralGitHubStorageConnect({
-        adminYvUserId: "yvnowyv",
-      }),
-    ).rejects.toThrow(/Yet Vast-Owned central storage/i);
   });
 
   it("enforces Public Client (PKCE Only) identity OAuth even when YETVAST_AUTH_CLIENT_SECRET is set and rejects untrusted origins", async () => {
@@ -434,7 +412,10 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
     expect(verified?.yvUserId).toBe("yvnowyv");
     expect(verified?.role).toBe("VMV_ADMIN");
 
-    const flowParsed = JSON.parse(flowCookieRaw) as { codeVerifier: string };
+    // The browser cannot read or change what the cookie says about its sign-in attempt.
+    const flowParsed = verifyOAuthFlow(flowCookieRaw)!;
+    expect(flowParsed.appOrigin).toBe(trustedOrigin);
+    expect(verifyOAuthFlow(`${flowCookieRaw}x`)).toBeNull();
     const { rawCode: rawCode2 } = await sessions.issueAuthorizationCode({
       applicationId: app1.applicationId,
       redirectUri: `${trustedOrigin}/api/auth/callback`,
@@ -455,6 +436,5 @@ describe("VastAlliance Server Component & OAuth Dynamic Configuration Without NE
       appOrigin: trustedOrigin,
     });
     expect(directExchange.applicationId).toBe(app1.applicationId);
-    expect(directExchange.appOrigin).toBe(trustedOrigin);
   });
 });
