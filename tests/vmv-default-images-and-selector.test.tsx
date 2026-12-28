@@ -281,7 +281,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
       React.createElement(AddProfileForm, {
         currentUser: SEEKER_USER,
         unitSlug: "alpha",
-        referenceYear: 2026,
       })
     );
     expect(manualHtml).toContain(`src="${DEFAULT_BRIDE_IMAGE_PATH}"`);

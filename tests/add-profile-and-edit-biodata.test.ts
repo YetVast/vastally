@@ -277,7 +277,6 @@ describe("Adding a profile and editing its biodata", () => {
         React.createElement(AddProfileForm, {
           currentUser: user,
           unitSlug: unit.slug,
-          referenceYear: 2026,
           ...props,
         })
       );

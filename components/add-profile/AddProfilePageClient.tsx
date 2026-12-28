@@ -10,7 +10,6 @@ interface AddProfilePageClientProps {
   initialBrideImageUrl?: string | null;
   initialGroomImageUrl?: string | null;
   initialAdminContactPhone?: string | null;
-  referenceYear?: number;
   unitSlug: string;
   isPrivateMode?: boolean;
   initialMethod?: string | null;
@@ -30,7 +29,6 @@ export function AddProfilePageClient({
   initialBrideImageUrl = null,
   initialGroomImageUrl = null,
   initialAdminContactPhone = null,
-  referenceYear,
   unitSlug,
   isPrivateMode = false,
   initialMethod = null,
@@ -64,7 +62,6 @@ export function AddProfilePageClient({
           initialBrideImageUrl={initialBrideImageUrl}
           initialGroomImageUrl={initialGroomImageUrl}
           initialAdminContactPhone={initialAdminContactPhone}
-          referenceYear={referenceYear}
           unitSlug={unitSlug}
           isPrivateMode={isPrivateMode}
         />

@@ -1,5 +1,6 @@
 import { json } from "@/lib/api/responses";
 import { readMemberJson, text, unitMemberRoute } from "@/lib/api/route";
+import { readExpiry } from "@/lib/seeker/share";
 import { profileShareService } from "@/services/profile-share.service";
 
 interface Params {
@@ -27,6 +28,7 @@ export const POST = unitMemberRoute<Params>(async ({ request, params, ctx, unit 
       selectedItems: body.selectedItems ?? undefined,
       replaceShareId: text(body.replaceShareId) ?? null,
       savePreferences: body.savePreferences === true,
+      expiresInDays: readExpiry(body.expiresInDays),
     }),
     201
   );

@@ -1,7 +1,18 @@
+import { HttpError } from "@/lib/errors";
 import { formatBirthYearMonth, formatFullBirthDate } from "@/lib/seeker/match-filters";
 import { formatSelectedDetailsLines } from "@/lib/seeker/share-items";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedDetailItem } from "@/types/profile-share";
+
+/** How long a link can work, for people who do not want it to work until they revoke it. */
+export const SHARE_LINK_DAYS = [7, 30, 90];
+
+/** Nothing sent means no change; `null` means that the link works until it is revoked. */
+export function readExpiry(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (SHARE_LINK_DAYS.includes(value as number)) return value as number;
+  throw new HttpError(400, `A link can work for ${SHARE_LINK_DAYS.join(", ")} days.`);
+}
 
 export interface ShareUnitContext {
   unitSlug: string;
@@ -148,13 +159,9 @@ export function buildProfileShareMessage(
 }
 
 /**
- * Attempts to copy text to the clipboard using Clipboard API with textarea fallback.
- * Never throws or triggers browser alerts.
+ * Copies text to the clipboard, also in browsers without the Clipboard API. Never throws.
  */
-export async function copyShareTextToClipboard(
-  text: string,
-  inputEl?: HTMLInputElement | HTMLTextAreaElement | null
-): Promise<boolean> {
+export async function copyShareTextToClipboard(text: string): Promise<boolean> {
   try {
     if (
       typeof navigator !== "undefined" &&
@@ -170,12 +177,6 @@ export async function copyShareTextToClipboard(
 
   if (typeof document === "undefined") return false;
   try {
-    if (inputEl) {
-      inputEl.focus();
-      inputEl.select();
-      inputEl.setSelectionRange(0, text.length);
-      return document.execCommand("copy");
-    }
     const temp = document.createElement("textarea");
     temp.value = text;
     temp.setAttribute("readonly", "");

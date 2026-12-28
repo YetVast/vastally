@@ -254,12 +254,3 @@ export interface CreateSeekerRecordInput {
   visibility?: SeekerVisibility;
 }
 
-export interface SeekerDuplicateConflict {
-  code: "DUPLICATE_SEEKER_NAME";
-  error: string;
-  /** For UnitAdmins only */
-  existingSeekerId?: string;
-  /** For members: whom to ask */
-  adminContactPhone?: string | null;
-}
-

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import { useRef, useState, type FormEvent, type HTMLInputTypeAttribute, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -9,28 +9,26 @@ import {
   ArrowRight,
   ChevronDown,
   Loader2,
-  Phone,
   ShieldCheck,
   User,
 } from "lucide-react";
-import {
-  PROFILE_TYPE_SELECTION_LABELS,
-} from "@/lib/seeker/default-profile-images";
-import {
-  AddProfileValidationErrors,
-  getBirthDateBounds,
-  to24HourFrom12HourParts,
-  validateAddProfileInput,
-} from "@/lib/seeker/profile";
-import { isUnitAdminRole } from "@/lib/auth/role-utils";
-import { apiFetch } from "@/lib/client/api";
-import { generateUUID } from "@/lib/utils/uuid";
-import { unitPaths } from "@/lib/vmv/unit-paths";
-import { SeekerDuplicateConflict, SeekerProfileType } from "@/types/seeker";
-import { VastSessionUser } from "@/types/user";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
+import { isUnitAdminRole } from "@/lib/auth/role-utils";
+import { ApiError, apiJson } from "@/lib/client/api";
+import { errorMessage } from "@/lib/errors";
+import { PROFILE_TYPE_SELECTION_LABELS } from "@/lib/seeker/default-profile-images";
+import {
+  getBirthDateBounds,
+  to24HourFrom12HourParts,
+  validateAddProfileInput,
+  type AddProfileValidationErrors,
+} from "@/lib/seeker/profile";
+import { generateUUID } from "@/lib/utils/uuid";
+import { unitPaths } from "@/lib/vmv/unit-paths";
+import type { SeekerProfileType } from "@/types/seeker";
+import type { VastSessionUser } from "@/types/user";
 import styles from "./AddProfileForm.module.css";
 
 interface AddProfileFormProps {
@@ -38,262 +36,263 @@ interface AddProfileFormProps {
   initialBrideImageUrl?: string | null;
   initialGroomImageUrl?: string | null;
   initialAdminContactPhone?: string | null;
-  referenceYear?: number;
   initialProfileType?: SeekerProfileType | null;
   initialTypePickerOpen?: boolean;
   unitSlug: string;
   isPrivateMode?: boolean;
 }
 
-const HOURS_12 = Array.from({ length: 12 }, (_, idx) =>
-  String(idx + 1).padStart(2, "0")
-);
-const MINUTES_60 = Array.from({ length: 60 }, (_, idx) =>
-  String(idx).padStart(2, "0")
-);
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+const HOURS = Array.from({ length: 12 }, (_, index) => twoDigits(index + 1));
+const MINUTES = Array.from({ length: 60 }, (_, index) => twoDigits(index));
 
+const INTRODUCTION = {
+  private: {
+    title: "Add Private Profile",
+    badge: "Private Profile — Visible Only to You",
+    text: "This manually entered profile is strictly private to your account inside Saved Profiles. Neither other Seekers nor UnitAdmins can see it.",
+  },
+  admin: {
+    title: "Add Profile as UnitAdmin",
+    badge: "UnitAdmin Session",
+    text: "Choose whether you are adding a Bride or Groom profile, enter their initial details and email address, then continue to bio-data editing.",
+  },
+  member: {
+    title: "Add Profile",
+    badge: "Personal Account",
+    text: "Choose whether you are adding a Bride or Groom profile, enter the initial details below, and continue to bio-data editing.",
+  },
+};
+
+/** Nothing is filled in beforehand: a default date would end up saved as somebody's birthday. */
+const EMPTY = {
+  firstName: "",
+  surname: "",
+  dateOfBirth: "",
+  hour: "",
+  minute: "",
+  meridiem: "AM" as "AM" | "PM",
+  seekerEmail: "",
+};
+
+const Required = () => <span className={styles.requiredMark}>*</span>;
+
+function TextField(props: {
+  id: string;
+  name: string;
+  label: string;
+  type?: HTMLInputTypeAttribute;
+  autoComplete: string;
+  placeholder: string;
+  hint?: ReactNode;
+  error?: string;
+  disabled: boolean;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { id, name, label, type = "text", hint, error, value, onChange, ...input } = props;
+  return (
+    <div className={`${styles.fieldGroup} ${hint ? styles.fullWidth : ""}`}>
+      <label className={styles.fieldLabel} htmlFor={id}>
+        {label} <Required />
+      </label>
+      <input
+        {...input}
+        id={id}
+        name={name}
+        type={type}
+        required
+        className={`${styles.input} ${error ? styles.inputErrorBorder : ""}`}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {hint && (
+        <span id={`${id}-hint`} className={styles.fieldHint}>
+          {hint}
+        </span>
+      )}
+      {error && (
+        <span id={`${id}-error`} className={styles.fieldError} role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Creates a profile from a name and a date of birth. The rest follows in the biodata editor. */
 export function AddProfileForm({
   currentUser,
   initialBrideImageUrl = null,
   initialGroomImageUrl = null,
   initialAdminContactPhone = null,
-  referenceYear,
   initialProfileType = null,
   initialTypePickerOpen,
   unitSlug,
   isPrivateMode = false,
 }: AddProfileFormProps) {
   const router = useRouter();
-  const isAdmin = isUnitAdminRole(currentUser.role) && !isPrivateMode;
-  const pageTitle = isPrivateMode
-    ? "Add Private Profile"
-    : isAdmin
-      ? "Add Profile as UnitAdmin"
-      : "Add Profile";
   const paths = unitPaths(unitSlug);
+  const isAdmin = isUnitAdminRole(currentUser.role) && !isPrivateMode;
+  const introduction = INTRODUCTION[isPrivateMode ? "private" : isAdmin ? "admin" : "member"];
 
-  // Profile type choice (never pre-selected); collapses into compact row after selection
-  const [profileType, setProfileType] = useState<SeekerProfileType | null>(
-    initialProfileType
-  );
-  const bounds = useMemo(() => {
-    const refDate =
-      typeof referenceYear === "number"
-        ? new Date(referenceYear, 0, 1)
-        : new Date();
-    return getBirthDateBounds(refDate, profileType);
-  }, [referenceYear, profileType]);
-
+  const [profileType, setProfileType] = useState(initialProfileType);
   const [isTypePickerOpen, setIsTypePickerOpen] = useState(
     initialTypePickerOpen ?? !initialProfileType
   );
-
-  // Nothing is filled in beforehand: a default date would end up saved as somebody's birthday.
-  const [firstName, setFirstName] = useState("");
-  const [surname, setSurname] = useState("");
-  const [dateOfBirth, setDateOfBirth] = useState("");
-  const [birthHour12, setBirthHour12] = useState("");
-  const [birthMinute, setBirthMinute] = useState("");
-  const [birthMeridiem, setBirthMeridiem] = useState<"AM" | "PM">("AM");
-  const [ownerEmailInput, setOwnerEmailInput] = useState("");
-
-  const timeOfBirth = useMemo(
-    () => to24HourFrom12HourParts(birthHour12, birthMinute, birthMeridiem),
-    [birthHour12, birthMinute, birthMeridiem]
-  );
-
-  const [fieldErrors, setFieldErrors] = useState<AddProfileValidationErrors>({});
+  const [fields, setFields] = useState(EMPTY);
+  const [errors, setErrors] = useState<AddProfileValidationErrors>({});
   const [submitError, setSubmitError] = useState("");
-  const [duplicateConflict, setDuplicateConflict] =
-    useState<SeekerDuplicateConflict | null>(null);
+  const [duplicate, setDuplicate] = useState<{ profileId?: string; adminPhone: string | null }>();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const idempotencyKeyRef = useRef<string | null>(null);
+  /** Sent again with an unchanged form, so that a retry does not make a second profile. */
+  const idempotencyKey = useRef("");
 
-  const resetIdempotencyKey = () => {
-    idempotencyKeyRef.current = null;
+  const person = profileType === "BRIDE" ? "Bride" : "Groom";
+  const bounds = getBirthDateBounds(new Date(), profileType);
+  const birthError = [errors.dateOfBirth, errors.timeOfBirth].filter(Boolean).join(" ");
+
+  const change = (changed: Partial<typeof EMPTY>) => {
+    setFields((current) => ({ ...current, ...changed }));
+    const isBirth = !("firstName" in changed || "surname" in changed || "seekerEmail" in changed);
+    setErrors((current) => ({
+      ...current,
+      ...Object.fromEntries(Object.keys(changed).map((key) => [key, undefined])),
+      ...(isBirth ? { dateOfBirth: undefined, timeOfBirth: undefined } : {}),
+    }));
+    setDuplicate(undefined);
+    idempotencyKey.current = "";
   };
 
-  const personLabel =
-    profileType === "BRIDE"
-      ? "Bride"
-      : profileType === "GROOM"
-        ? "Groom"
-        : "Bride or Groom";
-
-  const selectedCard = profileType
-    ? {
-        type: profileType,
-        title: PROFILE_TYPE_SELECTION_LABELS[profileType],
-        imageUrl:
-          profileType === "BRIDE" ? initialBrideImageUrl : initialGroomImageUrl,
-      }
-    : null;
-
-  const clearDateTimeErrors = () => {
-    if (fieldErrors.dateOfBirth || fieldErrors.timeOfBirth) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        dateOfBirth: undefined,
-        timeOfBirth: undefined,
-      }));
-    }
+  const chooseType = (type: SeekerProfileType) => {
+    setProfileType(type);
+    setIsTypePickerOpen(false);
+    setErrors((current) => ({ ...current, profileType: undefined }));
+    idempotencyKey.current = "";
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
     if (isSubmitting) return;
-
     setSubmitError("");
-    setDuplicateConflict(null);
+    setDuplicate(undefined);
 
-    const validation = validateAddProfileInput(
+    const { firstName, surname, dateOfBirth, hour, minute, meridiem, seekerEmail } = fields;
+    const { data, errors: found } = validateAddProfileInput(
       {
         profileType: profileType ?? undefined,
         firstName,
         surname,
         dateOfBirth,
-        timeOfBirth,
-        seekerEmail: isAdmin ? ownerEmailInput : undefined,
+        timeOfBirth: to24HourFrom12HourParts(hour, minute, meridiem),
+        seekerEmail: isAdmin ? seekerEmail : undefined,
       },
-      {
-        requireSeekerEmail: isAdmin,
-        referenceDate:
-          typeof referenceYear === "number"
-            ? new Date(referenceYear, 0, 1)
-            : new Date(),
-      }
+      { requireSeekerEmail: isAdmin }
     );
+    setErrors(found);
+    if (!data) return;
 
-    if (!validation.isValid || !validation.data) {
-      setFieldErrors(validation.errors);
-      return;
-    }
-
-    setFieldErrors({});
     setIsSubmitting(true);
-
+    idempotencyKey.current ||= generateUUID();
+    const fallback = `Unable to create ${person.toLowerCase()} profile. Please try again.`;
     try {
-      if (!idempotencyKeyRef.current) {
-        idempotencyKeyRef.current = generateUUID();
-      }
-      const payload: Record<string, string> = {
-        profileType: validation.data.profileType,
-        firstName: validation.data.firstName,
-        surname: validation.data.surname,
-        dateOfBirth: validation.data.dateOfBirth,
-        timeOfBirth: validation.data.timeOfBirth,
-        idempotencyKey: idempotencyKeyRef.current,
-        ...(isPrivateMode ? { visibility: "PRIVATE" } : {}),
-      };
-      if (isAdmin && validation.data.seekerEmail) {
-        payload.seekerEmail = validation.data.seekerEmail;
-      }
-
-      const res = await apiFetch(`${paths.api}/seekers`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (res.status === 409 && data?.code === "DUPLICATE_SEEKER_NAME") {
-        setDuplicateConflict({
-          code: "DUPLICATE_SEEKER_NAME",
-          error: `A ${personLabel.toLowerCase()} profile with this name already exists.`,
-          existingSeekerId: data.existingSeekerId,
-          adminContactPhone:
-            data.adminContactPhone ?? initialAdminContactPhone ?? null,
+      const { seeker } = await apiJson<{ seeker: { seekerUniqueId: string } }>(
+        `${paths.api}/seekers`,
+        {
+          body: {
+            ...data,
+            idempotencyKey: idempotencyKey.current,
+            visibility: isPrivateMode ? "PRIVATE" : undefined,
+          },
+          errorMessage: fallback,
+        }
+      );
+      idempotencyKey.current = "";
+      router.push(
+        `${paths.editBioData(seeker.seekerUniqueId)}${isPrivateMode ? "?from=saved" : ""}`
+      );
+    } catch (error) {
+      const answer = error instanceof ApiError ? error : null;
+      if (answer?.code === "DUPLICATE_SEEKER_NAME") {
+        const { existingSeekerId, adminContactPhone } = answer.data as Record<string, string>;
+        setDuplicate({
+          profileId: existingSeekerId,
+          adminPhone: adminContactPhone ?? initialAdminContactPhone,
         });
         return;
       }
-
-      if (!res.ok) {
-        if (data?.fieldErrors) {
-          setFieldErrors(data.fieldErrors);
-        }
-        setSubmitError(
-          data?.error ||
-            `Unable to create ${personLabel.toLowerCase()} profile. Please try again.`
-        );
-        return;
-      }
-
-      const seekerUniqueId = data?.seeker?.seekerUniqueId;
-      if (!seekerUniqueId) {
-        setSubmitError("Server response did not include a profile ID.");
-        return;
-      }
-
-      resetIdempotencyKey();
-      router.push(`${paths.editBioData(seekerUniqueId)}${isPrivateMode ? "?from=saved" : ""}`);
-    } catch {
-      setSubmitError("Network error while saving profile. Please try again.");
+      setErrors((answer?.data.fieldErrors as AddProfileValidationErrors | undefined) ?? {});
+      setSubmitError(
+        answer
+          ? errorMessage(answer, fallback)
+          : "Network error while saving profile. Please try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const effectiveAdminPhone =
-    duplicateConflict?.adminContactPhone ?? initialAdminContactPhone ?? null;
-  const hasDateTimeError = Boolean(
-    fieldErrors.dateOfBirth || fieldErrors.timeOfBirth
+  const timePart = (key: "hour" | "minute", label: string, options: string[]) => (
+    <select
+      id={`add-profile-tob-${key}`}
+      aria-label={`Birth ${key}`}
+      disabled={isSubmitting}
+      className={`${styles.timeSelect} ${errors.timeOfBirth ? styles.inputErrorBorder : ""}`}
+      value={fields[key]}
+      onChange={(event) => change({ [key]: event.target.value })}
+    >
+      <option value="">{label}</option>
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {key === "hour" ? Number(option) : option}
+        </option>
+      ))}
+    </select>
   );
 
   return (
     <div className={styles.pageContainer}>
-      {/* Page Title Card (No Close button; navbar handles navigation) */}
       <div className={styles.headerCard}>
         <span className={styles.rolePill}>
           {isAdmin ? <ShieldCheck size={14} /> : <User size={14} />}
-          {isPrivateMode
-            ? "Private Profile — Visible Only to You"
-            : isAdmin
-              ? "UnitAdmin Session"
-              : "Personal Account"}
+          {introduction.badge}
         </span>
-        <h1 className={styles.pageTitle}>{pageTitle}</h1>
-        <p className={styles.pageSubtitle}>
-          {isPrivateMode
-            ? "This manually entered profile is strictly private to your account inside Saved Profiles. Neither other Seekers nor UnitAdmins can see it."
-            : isAdmin
-              ? "Choose whether you are adding a Bride or Groom profile, enter their initial details and email address, then continue to bio-data editing."
-              : "Choose whether you are adding a Bride or Groom profile, enter the initial details below, and continue to bio-data editing."}
-        </p>
+        <h1 className={styles.pageTitle}>{introduction.title}</h1>
+        <p className={styles.pageSubtitle}>{introduction.text}</p>
       </div>
 
-      {/* Step 1: Choose Profile Type (cards collapse into compact row after selection) */}
       <section className={styles.sectionCard} aria-labelledby="profile-type-heading">
-        <div className={styles.sectionHeadingRow}>
-          <div>
-            <h2 id="profile-type-heading" className={styles.sectionHeading}>
-              Choose Profile Type <span className={styles.requiredMark}>*</span>
-            </h2>
-            {(!profileType || isTypePickerOpen) && (
-              <p className={styles.sectionHint}>
-                Select whether this profile is for a Bride or a Groom before entering details.
-              </p>
-            )}
-          </div>
+        <div>
+          <h2 id="profile-type-heading" className={styles.sectionHeading}>
+            Choose Profile Type <Required />
+          </h2>
+          {(!profileType || isTypePickerOpen) && (
+            <p className={styles.sectionHint}>
+              Select whether this profile is for a Bride or a Groom before entering details.
+            </p>
+          )}
         </div>
 
-        {selectedCard && !isTypePickerOpen ? (
+        {profileType && !isTypePickerOpen ? (
           <div className={styles.compactSelectionRow} data-testid="selected-profile-type-bar">
             <div className={styles.compactSelectionInfo}>
               <DefaultProfileImage
-                profileType={selectedCard.type}
-                src={selectedCard.imageUrl}
-                alt={selectedCard.title}
+                profileType={profileType}
+                src={profileType === "BRIDE" ? initialBrideImageUrl : initialGroomImageUrl}
+                alt={PROFILE_TYPE_SELECTION_LABELS[profileType]}
                 className={styles.compactThumb}
                 imgClassName={styles.customImage}
-                fallbackLabel={selectedCard.title}
+                fallbackLabel={PROFILE_TYPE_SELECTION_LABELS[profileType]}
               />
               <div className={styles.compactText}>
                 <span className={styles.compactSubLabel}>Selected Profile Type</span>
-                <span className={styles.compactLabel}>{selectedCard.title}</span>
+                <span className={styles.compactLabel}>
+                  {PROFILE_TYPE_SELECTION_LABELS[profileType]}
+                </span>
               </div>
             </div>
-
             <button
               type="button"
               className={styles.switchTypeBtn}
@@ -312,47 +311,25 @@ export function AddProfileForm({
             groomImageUrl={initialGroomImageUrl}
             ariaLabel="Profile type selection"
             testIdPrefix="manual-direction"
-            onSelect={(nextType) => {
-              setProfileType(nextType);
-              setIsTypePickerOpen(false);
-              resetIdempotencyKey();
-              setFieldErrors((prev) => ({
-                ...prev,
-                profileType: undefined,
-              }));
-            }}
+            onSelect={chooseType}
           />
         )}
-
-        {fieldErrors.profileType && (
+        {errors.profileType && (
           <div className={styles.fieldError} role="alert">
-            {fieldErrors.profileType}
+            {errors.profileType}
           </div>
         )}
       </section>
 
-      {/* Step 2: Required Initial Details (shown after Bride or Groom is selected) */}
       {profileType && (
-        <form
-          onSubmit={handleSubmit}
-          noValidate
-          className={styles.sectionCard}
-          aria-busy={isSubmitting}
-        >
-          <div className={styles.sectionHeadingRow}>
-            <div>
-              <h2 className={styles.sectionHeading}>
-                {profileType === "BRIDE"
-                  ? "Bride’s Initial Details"
-                  : "Groom’s Initial Details"}
-              </h2>
-              <p className={styles.sectionHint}>
-                Name and date of birth are required, and help us notice duplicates.
-              </p>
-            </div>
+        <form onSubmit={submit} noValidate className={styles.sectionCard} aria-busy={isSubmitting}>
+          <div>
+            <h2 className={styles.sectionHeading}>{person}’s Initial Details</h2>
+            <p className={styles.sectionHint}>
+              Name and date of birth are required, and help us notice duplicates.
+            </p>
           </div>
 
-          {/* Ownership Context (non-admin) */}
           {!isAdmin && (
             <div className={styles.ownershipSummaryBox}>
               <strong>Profile Owner (Signed-in Account):</strong>
@@ -364,45 +341,36 @@ export function AddProfileForm({
             </div>
           )}
 
-          {/* Duplicate Profile Conflict Alert */}
-          {duplicateConflict && (
+          {duplicate && (
             <div className={styles.duplicateBox} role="alert">
               <div className={styles.duplicateHeading}>
                 <AlertTriangle size={18} />
-                <span>{personLabel} profile already exists</span>
+                <span>{person} profile already exists</span>
               </div>
-              <p style={{ margin: 0, fontSize: "0.9rem" }}>
-                A {personLabel.toLowerCase()} profile with this name already exists. A duplicate record was not created.
+              <p>
+                A {person.toLowerCase()} profile with this name and date of birth already exists. A
+                duplicate record was not created.
               </p>
-
-              {isAdmin && duplicateConflict.existingSeekerId ? (
+              {isAdmin && duplicate.profileId ? (
                 <Link
-                  href={paths.editBioData(duplicateConflict.existingSeekerId)}
+                  href={paths.editBioData(duplicate.profileId)}
                   className={styles.duplicateActionLink}
                 >
-                  Edit Existing {personLabel} Profile ({duplicateConflict.existingSeekerId})
+                  Edit Existing {person} Profile ({duplicate.profileId})
                   <ArrowRight size={15} />
                 </Link>
               ) : (
                 <div className={styles.duplicateContactRow}>
                   <strong>Contact UnitAdmin:</strong>
-                  {effectiveAdminPhone ? (
+                  {duplicate.adminPhone ? (
                     <>
-                      <a
-                        href={`tel:${effectiveAdminPhone.replace(/[^\d+]/g, "")}`}
-                        className={styles.phonePillLink}
-                      >
-                        <Phone size={14} />
-                        {effectiveAdminPhone}
-                      </a>
-                      <ContactActionLinks
-                        value={effectiveAdminPhone}
-                        label="UnitAdmin Contact"
-                      />
+                      <span>{duplicate.adminPhone}</span>
+                      <ContactActionLinks value={duplicate.adminPhone} label="UnitAdmin Contact" />
                     </>
                   ) : (
-                    <span style={{ color: "var(--muted-foreground)" }}>
-                      Please contact the UnitAdmin (no UnitAdmin contact phone number has been configured yet).
+                    <span>
+                      Please contact the UnitAdmin (no UnitAdmin contact phone number has been
+                      configured yet).
                     </span>
                   )}
                 </div>
@@ -410,307 +378,127 @@ export function AddProfileForm({
             </div>
           )}
 
-          {/* Recoverable General Error Alert */}
           {submitError && (
             <div className={styles.alertError} role="alert">
-              <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+              <AlertCircle size={18} />
               <span>{submitError}</span>
             </div>
           )}
 
           <div className={styles.formGrid}>
-            {/* First Name */}
-            <div className={styles.fieldGroup}>
-              <label className={styles.fieldLabel} htmlFor="add-profile-first-name">
-                First name <span className={styles.requiredMark}>*</span>
-              </label>
-              <input
-                id="add-profile-first-name"
-                name="firstName"
-                type="text"
-                autoComplete="given-name"
-                required
-                disabled={isSubmitting}
-                placeholder={profileType === "BRIDE" ? "e.g. Riya" : "e.g. Aarav"}
-                className={`${styles.input} ${
-                  fieldErrors.firstName ? styles.inputErrorBorder : ""
-                }`}
-                aria-invalid={Boolean(fieldErrors.firstName)}
-                aria-describedby={
-                  fieldErrors.firstName ? "add-profile-first-name-error" : undefined
-                }
-                value={firstName}
-                onChange={(e) => {
-                  setFirstName(e.target.value);
-                  resetIdempotencyKey();
-                  if (fieldErrors.firstName) {
-                    setFieldErrors((prev) => ({ ...prev, firstName: undefined }));
-                  }
-                  if (duplicateConflict) setDuplicateConflict(null);
-                }}
-              />
-              {fieldErrors.firstName && (
-                <span
-                  id="add-profile-first-name-error"
-                  className={styles.fieldError}
-                  role="alert"
-                >
-                  {fieldErrors.firstName}
-                </span>
-              )}
-            </div>
+            <TextField
+              id="add-profile-first-name"
+              name="firstName"
+              label="First name"
+              autoComplete="given-name"
+              placeholder={profileType === "BRIDE" ? "e.g. Riya" : "e.g. Aarav"}
+              error={errors.firstName}
+              disabled={isSubmitting}
+              value={fields.firstName}
+              onChange={(firstName) => change({ firstName })}
+            />
+            <TextField
+              id="add-profile-surname"
+              name="surname"
+              label="Surname"
+              autoComplete="family-name"
+              placeholder={profileType === "BRIDE" ? "e.g. Patel" : "e.g. Mehta"}
+              error={errors.surname}
+              disabled={isSubmitting}
+              value={fields.surname}
+              onChange={(surname) => change({ surname })}
+            />
 
-            {/* Surname */}
-            <div className={styles.fieldGroup}>
-              <label className={styles.fieldLabel} htmlFor="add-profile-surname">
-                Surname <span className={styles.requiredMark}>*</span>
-              </label>
-              <input
-                id="add-profile-surname"
-                name="surname"
-                type="text"
-                autoComplete="family-name"
-                required
-                disabled={isSubmitting}
-                placeholder={profileType === "BRIDE" ? "e.g. Patel" : "e.g. Mehta"}
-                className={`${styles.input} ${
-                  fieldErrors.surname ? styles.inputErrorBorder : ""
-                }`}
-                aria-invalid={Boolean(fieldErrors.surname)}
-                aria-describedby={
-                  fieldErrors.surname ? "add-profile-surname-error" : undefined
-                }
-                value={surname}
-                onChange={(e) => {
-                  setSurname(e.target.value);
-                  resetIdempotencyKey();
-                  if (fieldErrors.surname) {
-                    setFieldErrors((prev) => ({ ...prev, surname: undefined }));
-                  }
-                  if (duplicateConflict) setDuplicateConflict(null);
-                }}
-              />
-              {fieldErrors.surname && (
-                <span
-                  id="add-profile-surname-error"
-                  className={styles.fieldError}
-                  role="alert"
-                >
-                  {fieldErrors.surname}
-                </span>
-              )}
-            </div>
-
-            {/* Combined Date & time of birth component with explicit AM/PM */}
-            <div className={styles.fullWidth}>
-              <fieldset
-                className={`${styles.dateTimeFieldset} ${
-                  hasDateTimeError ? styles.dateTimeFieldsetError : ""
-                }`}
-                aria-describedby={
-                  hasDateTimeError
-                    ? "add-profile-datetime-error"
-                    : "add-profile-datetime-hint"
-                }
-              >
-                <legend className={styles.dateTimeLegend}>
-                  Date <span className={styles.requiredMark}>*</span> &amp; time of birth
-                </legend>
-
-                <div className={styles.dateTimeControlsRow}>
-                  <div className={styles.subControlGroup}>
-                    <label
-                      className={styles.subControlLabel}
-                      htmlFor="add-profile-dob"
-                    >
-                      Date
-                    </label>
-                    <input
-                      id="add-profile-dob"
-                      name="dateOfBirth"
-                      type="date"
-                      required
-                      disabled={isSubmitting}
-                      min={bounds.minDate}
-                      max={bounds.maxDate}
-                      className={`${styles.input} ${
-                        fieldErrors.dateOfBirth ? styles.inputErrorBorder : ""
-                      }`}
-                      aria-invalid={Boolean(fieldErrors.dateOfBirth)}
-                      value={dateOfBirth}
-                      onChange={(e) => {
-                        setDateOfBirth(e.target.value);
-                        resetIdempotencyKey();
-                        clearDateTimeErrors();
-                      }}
-                    />
-                  </div>
-
-                  <div className={styles.subControlGroup}>
-                    <label
-                      className={styles.subControlLabel}
-                      htmlFor="add-profile-tob-hour"
-                    >
-                      Time, if known (AM / PM)
-                    </label>
-                    <div className={styles.timePickerRow}>
-                      <select
-                        id="add-profile-tob-hour"
-                        name="birthHour"
-                        aria-label="Birth hour"
-                        disabled={isSubmitting}
-                        className={`${styles.timeSelect} ${
-                          fieldErrors.timeOfBirth ? styles.inputErrorBorder : ""
-                        }`}
-                        value={birthHour12}
-                        onChange={(e) => {
-                          setBirthHour12(e.target.value);
-                          resetIdempotencyKey();
-                          clearDateTimeErrors();
-                        }}
-                      >
-                        <option value="">Hour</option>
-                        {HOURS_12.map((h) => (
-                          <option key={h} value={h}>
-                            {parseInt(h, 10)}
-                          </option>
-                        ))}
-                      </select>
-
-                      <span className={styles.timeColon} aria-hidden="true">
-                        :
-                      </span>
-
-                      <select
-                        id="add-profile-tob-minute"
-                        name="birthMinute"
-                        aria-label="Birth minute"
-                        disabled={isSubmitting}
-                        className={`${styles.timeSelect} ${
-                          fieldErrors.timeOfBirth ? styles.inputErrorBorder : ""
-                        }`}
-                        value={birthMinute}
-                        onChange={(e) => {
-                          setBirthMinute(e.target.value);
-                          resetIdempotencyKey();
-                          clearDateTimeErrors();
-                        }}
-                      >
-                        <option value="">Min</option>
-                        {MINUTES_60.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-
-                      <div
-                        className={styles.meridiemGroup}
-                        role="group"
-                        aria-label="Select AM or PM"
-                      >
-                        {(["AM", "PM"] as const).map((period) => (
-                          <button
-                            key={period}
-                            type="button"
-                            disabled={isSubmitting}
-                            aria-pressed={birthMeridiem === period}
-                            className={`${styles.meridiemBtn} ${
-                              birthMeridiem === period
-                                ? styles.meridiemBtnActive
-                                : ""
-                            }`}
-                            onClick={() => {
-                              setBirthMeridiem(period);
-                              resetIdempotencyKey();
-                              clearDateTimeErrors();
-                            }}
-                          >
-                            {period}
-                          </button>
-                        ))}
-                      </div>
+            <fieldset
+              className={`${styles.fullWidth} ${styles.dateTimeFieldset} ${
+                birthError ? styles.dateTimeFieldsetError : ""
+              }`}
+              aria-describedby={`add-profile-datetime-${birthError ? "error" : "hint"}`}
+            >
+              <legend className={styles.dateTimeLegend}>
+                Date <Required /> &amp; time of birth
+              </legend>
+              <div className={styles.dateTimeControlsRow}>
+                <div className={styles.subControlGroup}>
+                  <label className={styles.subControlLabel} htmlFor="add-profile-dob">
+                    Date
+                  </label>
+                  <input
+                    id="add-profile-dob"
+                    name="dateOfBirth"
+                    type="date"
+                    required
+                    disabled={isSubmitting}
+                    min={bounds.minDate}
+                    max={bounds.maxDate}
+                    className={`${styles.input} ${
+                      errors.dateOfBirth ? styles.inputErrorBorder : ""
+                    }`}
+                    aria-invalid={Boolean(errors.dateOfBirth)}
+                    value={fields.dateOfBirth}
+                    onChange={(event) => change({ dateOfBirth: event.target.value })}
+                  />
+                </div>
+                <div className={styles.subControlGroup}>
+                  <label className={styles.subControlLabel} htmlFor="add-profile-tob-hour">
+                    Time, if known (AM / PM)
+                  </label>
+                  <div className={styles.timePickerRow}>
+                    {timePart("hour", "Hour", HOURS)}
+                    <span className={styles.timeColon} aria-hidden="true">
+                      :
+                    </span>
+                    {timePart("minute", "Min", MINUTES)}
+                    <div className={styles.meridiemGroup} role="group" aria-label="Select AM or PM">
+                      {(["AM", "PM"] as const).map((meridiem) => (
+                        <button
+                          key={meridiem}
+                          type="button"
+                          disabled={isSubmitting}
+                          aria-pressed={fields.meridiem === meridiem}
+                          className={`${styles.meridiemBtn} ${
+                            fields.meridiem === meridiem ? styles.meridiemBtnActive : ""
+                          }`}
+                          onClick={() => change({ meridiem })}
+                        >
+                          {meridiem}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
-
-                <span id="add-profile-datetime-hint" className={styles.fieldHint}>
-                  {dateOfBirth === bounds.minDate
-                    ? "On August 15, 1947, time of birth must be 10:43 PM or later."
-                    : `Allowed dates: August 15, 1947 through January 1, ${bounds.maxYear}. Leave the time empty if you do not know it.`}
-                </span>
-
-                {hasDateTimeError && (
-                  <div
-                    id="add-profile-datetime-error"
-                    className={styles.fieldError}
-                    role="alert"
-                  >
-                    {[fieldErrors.dateOfBirth, fieldErrors.timeOfBirth]
-                      .filter(Boolean)
-                      .join(" ")}
-                  </div>
-                )}
-              </fieldset>
-            </div>
-
-            {/* Email Address (Admin Only) */}
-            {isAdmin && (
-              <div className={`${styles.fieldGroup} ${styles.fullWidth}`}>
-                <label className={styles.fieldLabel} htmlFor="add-profile-email">
-                  Email address <span className={styles.requiredMark}>*</span>
-                </label>
-                <input
-                  id="add-profile-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  disabled={isSubmitting}
-                  placeholder="name@example.com"
-                  className={`${styles.input} ${
-                    fieldErrors.seekerEmail ? styles.inputErrorBorder : ""
-                  }`}
-                  aria-invalid={Boolean(fieldErrors.seekerEmail)}
-                  aria-describedby={
-                    fieldErrors.seekerEmail
-                      ? "add-profile-email-error"
-                      : "add-profile-email-hint"
-                  }
-                  value={ownerEmailInput}
-                  onChange={(e) => {
-                    setOwnerEmailInput(e.target.value);
-                    resetIdempotencyKey();
-                    if (fieldErrors.seekerEmail) {
-                      setFieldErrors((prev) => ({
-                        ...prev,
-                        seekerEmail: undefined,
-                      }));
-                    }
-                  }}
-                />
-                <span id="add-profile-email-hint" className={styles.fieldHint}>
-                  Identifies the {personLabel.toLowerCase()}’s account owner separately from your admin creator account ({currentUser.yvUserId}).
-                </span>
-                {fieldErrors.seekerEmail && (
-                  <span
-                    id="add-profile-email-error"
-                    className={styles.fieldError}
-                    role="alert"
-                  >
-                    {fieldErrors.seekerEmail}
-                  </span>
-                )}
               </div>
+              <span id="add-profile-datetime-hint" className={styles.fieldHint}>
+                {fields.dateOfBirth === bounds.minDate
+                  ? "On August 15, 1947, time of birth must be 10:43 PM or later."
+                  : `Allowed dates: August 15, 1947 through January 1, ${bounds.maxYear}. Leave the time empty if you do not know it.`}
+              </span>
+              {birthError && (
+                <div id="add-profile-datetime-error" className={styles.fieldError} role="alert">
+                  {birthError}
+                </div>
+              )}
+            </fieldset>
+
+            {isAdmin && (
+              <TextField
+                id="add-profile-email"
+                name="email"
+                label="Email address"
+                type="email"
+                autoComplete="email"
+                placeholder="name@example.com"
+                hint={`Identifies the ${person.toLowerCase()}’s account owner separately from your admin creator account (${currentUser.yvUserId}).`}
+                error={errors.seekerEmail}
+                disabled={isSubmitting}
+                value={fields.seekerEmail}
+                onChange={(seekerEmail) => change({ seekerEmail })}
+              />
             )}
           </div>
 
           <div className={styles.footerRow}>
-            <button
-              type="submit"
-              className={styles.submitBtn}
-              disabled={isSubmitting}
-            >
+            <button type="submit" className={styles.submitBtn} disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
                   <Loader2 size={17} className={styles.spinner} />

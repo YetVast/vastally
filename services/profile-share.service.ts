@@ -53,6 +53,9 @@ const isRevoked = (link: ProfileShareTokenRecord) =>
 const isExpired = (link: ProfileShareTokenRecord, nowMs: number) =>
   Boolean(link.expiresAt) && Date.parse(link.expiresAt!) <= nowMs;
 
+const expiryAfter = (days: number | null | undefined, now: Date) =>
+  days ? new Date(now.getTime() + days * DAY_MS).toISOString() : null;
+
 const linkNotFound = () => new HttpError(404, "Share link not found.", "SHARE_LINK_NOT_FOUND");
 
 function toSummaryDto(link: ProfileShareTokenRecord): ProfileShareLinkSummaryDto {
@@ -228,9 +231,7 @@ export class ProfileShareService {
 
     const now = options.now ?? new Date();
     const nowIso = now.toISOString();
-    const expiresAt = options.expiresInDays
-      ? new Date(now.getTime() + options.expiresInDays * DAY_MS).toISOString()
-      : null;
+    const expiresAt = expiryAfter(options.expiresInDays, now);
     const { rawToken, tokenHash, shareId } = generateSignedProfileShareToken({
       unitId: unit.unitId,
       profileId,
@@ -293,13 +294,20 @@ export class ProfileShareService {
     };
   }
 
-  /** Changes what a link shows. Its address, kind and expiry stay the same. */
+  /** Changes what a link shows, or how long it works. Its address and kind stay the same. */
   async updateShareLinkContent(
     ctx: ServerAuthorizationContext,
     unit: UnitRecord,
     profileId: string,
     shareId: string,
-    options: { selectedItems: unknown; savePreferences?: boolean; now?: Date }
+    options: {
+      /** Nothing: no change. `null`: only the name and birth date are shown. */
+      selectedItems?: unknown;
+      savePreferences?: boolean;
+      /** Counted from now. Nothing: no change. `null`: the link works until it is revoked. */
+      expiresInDays?: number | null;
+      now?: Date;
+    }
   ) {
     const access = await this.requireSharingAccess(ctx, unit, profileId);
     const link = await this.findOwnLink(ctx, unit, profileId, shareId);
@@ -316,11 +324,16 @@ export class ProfileShareService {
         if (isExpired(existing, now.getTime())) {
           throw new HttpError(409, "This share link has expired.", "SHARE_LINK_EXPIRED");
         }
-        const { selectedItems: _previous, ...unchanged } = existing;
+        const { selectedItems, ...unchanged } = existing;
+        const shown = options.selectedItems === undefined ? selectedItems : selection;
         return {
           record: {
             ...unchanged,
-            ...(selection ? { selectedItems: selection } : {}),
+            ...(shown ? { selectedItems: shown } : {}),
+            expiresAt:
+              options.expiresInDays === undefined
+                ? existing.expiresAt
+                : expiryAfter(options.expiresInDays, now),
             updatedAt: nowIso,
           },
         };
@@ -335,9 +348,10 @@ export class ProfileShareService {
     return {
       shareId: link.shareId,
       scope: updated.record.scope,
-      selectedDetails: selection?.details ?? [],
-      selectedPhotoFileIds: selection?.photoFileIds ?? [],
+      selectedDetails: updated.record.selectedItems?.details ?? [],
+      selectedPhotoFileIds: updated.record.selectedItems?.photoFileIds ?? [],
       ...(savedPreferences !== undefined ? { savedPreferences } : {}),
+      expiresAt: updated.record.expiresAt,
       updatedAt: nowIso,
     };
   }

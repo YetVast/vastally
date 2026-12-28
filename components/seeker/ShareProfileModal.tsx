@@ -1,17 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Check,
-  Copy,
-  ListChecks,
-  Loader2,
-  Lock,
-  Share2,
-  ShieldOff,
-  X,
-} from "lucide-react";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy, ListChecks, Loader2, Lock, Share2, ShieldOff, X } from "lucide-react";
 import { useNotification } from "@/components/ui/NotificationToast";
 import {
   buildProfileShareMessage,
@@ -21,6 +11,7 @@ import {
   formatSharePreviewTitle,
   formatShareSecondaryLine,
   invokeNativeProfileShare,
+  SHARE_LINK_DAYS,
   type ShareUnitContext,
 } from "@/lib/seeker/share";
 import {
@@ -28,18 +19,14 @@ import {
   mergeShareSelections,
   subtractShareSelectionKeys,
 } from "@/lib/seeker/share-items";
-import { apiJson } from "@/lib/client/api";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto } from "@/types/alliance";
-import type {
-  ProfileShareLinkSummaryDto,
-  ProfileShareScope,
-  ShareSelectedItems,
-} from "@/types/profile-share";
-import type { ShareProfilePreferences } from "@/types/vmv-seeker";
+import type { ShareSelectedItems } from "@/types/profile-share";
+import { ManageShareLinksModal } from "./ManageShareLinksModal";
 import { SelectShareItemsModal } from "./SelectShareItemsModal";
+import { useShareLinks } from "./useShareLinks";
 import styles from "./ShareProfileModal.module.css";
 
 interface ShareProfileModalProps {
@@ -47,598 +34,208 @@ interface ShareProfileModalProps {
   profile: CandidateProfileCardDto | null;
   unit: ShareUnitContext | null;
   onClose: () => void;
-  /** When false (e.g. unauthenticated public feed), hides public-notes / selective-share controls. */
+  /** Visitors who are not signed in can only share the plain address of a profile. */
   allowPublicNotesOption?: boolean;
   testId?: string;
 }
 
-interface GeneratedShareLink {
-  shareId: string;
-  shareToken: string;
-  sharePath: string;
-  scope: ProfileShareScope;
-  allowsNotes: boolean;
+/** Starts afresh each time that it is opened. */
+export function ShareProfileModal({ open, profile, unit, ...props }: ShareProfileModalProps) {
+  if (!open || !profile || !unit) return null;
+  return <ShareProfileWindow key={profile.profileId} profile={profile} unit={unit} {...props} />;
 }
 
-type RevokeTarget =
-  | { kind: "single"; shareId: string; scopeLabel: string }
-  | { kind: "all" };
-
-interface ShareLinksSummary {
-  activeLinks?: ProfileShareLinkSummaryDto[];
-  activeCount?: number;
-  shareProfilePreferences?: ShareProfilePreferences | null;
+interface ShareProfileWindowProps extends Omit<ShareProfileModalProps, "open"> {
+  profile: CandidateProfileCardDto;
+  unit: ShareUnitContext;
 }
 
-interface ShareLinkSaved {
-  shareId: string;
-  shareToken: string;
-  sharePath: string;
-  scope?: ProfileShareScope;
-  savedPreferences?: ShareProfilePreferences | null;
-}
-
-function notifySavedProfilesChanged(profileId: string) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent("vmv:saved-profiles-changed", { detail: { profileId } })
-  );
-}
-
-function formatShareScopeLabel(scope: ProfileShareScope): string {
-  switch (scope) {
-    case "VIEW_PROFILE_AND_ADD_NOTES":
-    case "VIEW_SELECTED_PROFILE_AND_ADD_NOTES":
-      return "Anonymous + Notes";
-    case "VIEW_SELECTED_PROFILE":
-      return "Authenticated + Selected Items";
-    default:
-      return "Special Share Link";
-  }
-}
-
-function formatTimestampShort(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  try {
-    return new Intl.DateTimeFormat("en-GB", {
-      year: "numeric",
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ms));
-  } catch {
-    return iso;
-  }
-}
+const isEmpty = (selection: ShareSelectedItems | null) =>
+  !selection || selection.details.length + selection.photoFileIds.length === 0;
 
 /**
- * Shared application modal for sharing a profile with strictly decoupled:
- * 1. Content configuration (`selectedItems` + photos — updated IN-PLACE via PATCH so
- *    the share URL NEVER changes when adding, removing, clearing, or applying preferred items)
- * 2. Access configuration (`Anyone Can Add Notes` — ONLY toggling this changes the
- *    access mode and regenerates the sharing URL)
- *
- * Controls layout:
- * - First row: `[ ☐ Anyone Can Add Notes ] [ Revoke Link/s ]`
- * - Preview card: bold `Full Name (unit)` on Line 1, regular `DOB * Field1: Val1 * Field2: Val2`
- *   on Line 2 (zero truncation)
- * - Controls below preview: `[ ☐ Add My Preferred Info ] [ Add More (N) ] [ Clear ]`
- *   (`Always Add These Items If Available` lives exclusively inside Add Info Items footer.)
+ * Shares either the plain address of a profile, which only people who may see the profile can
+ * open, or a link that shows a chosen part of it. What a link shows and how long it works can be
+ * changed later without a new address. Only letting anyone add notes makes a new one.
  */
-export function ShareProfileModal({
-  open,
+function ShareProfileWindow({
   profile,
   unit,
   onClose,
   allowPublicNotesOption = true,
   testId = "share-profile-modal",
-}: ShareProfileModalProps) {
-  useBodyScrollLock(open);
-
+}: ShareProfileWindowProps) {
   const { notify } = useNotification();
-  const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState("");
   const [allowPublicNotes, setAllowPublicNotes] = useState(false);
-  const [selectedItems, setSelectedItems] = useState<ShareSelectedItems | null>(null);
-  const [savedPreferences, setSavedPreferences] = useState<ShareProfilePreferences | null>(
-    null
+  const [selection, setSelection] = useState<ShareSelectedItems | null>(null);
+  /** What "Add My Preferred Info" has added, and will take away again. */
+  const [preferredAdded, setPreferredAdded] = useState<{ details: string[]; photos: string[] }>({
+    details: [],
+    photos: [],
+  });
+  const [expiresInDays, setExpiresInDays] = useState<number | null>(null);
+  const [isCopied, setIsCopied] = useState(false);
+  const [openWindow, setOpenWindow] = useState<"items" | "links" | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const shareLinks = useShareLinks(
+    profile.profileId,
+    unitPaths(unit.unitSlug).api,
+    allowPublicNotesOption
   );
-  const [selectItemsOpen, setSelectItemsOpen] = useState(false);
-  const [manageLinksOpen, setManageLinksOpen] = useState(false);
-  const [generatedLink, setGeneratedLink] = useState<GeneratedShareLink | null>(null);
-  const [activeLinks, setActiveLinks] = useState<ProfileShareLinkSummaryDto[]>([]);
-  const [toggleBusy, setToggleBusy] = useState(false);
-  const [shareLinkError, setShareLinkError] = useState("");
-  const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null);
-  const [revokeBusy, setRevokeBusy] = useState(false);
-  const [revokeError, setRevokeError] = useState("");
+  const { newLink, isBusy } = shareLinks;
 
-  // Tracks ONLY the keys/photos added automatically by "Add My Preferred Info",
-  // so unchecking removes strictly those while preserving manually chosen items.
-  const preferredAddedDetailsRef = useRef<Set<string>>(new Set());
-  const preferredAddedPhotosRef = useRef<Set<string>>(new Set());
-
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const messageRef = useRef<HTMLTextAreaElement | null>(null);
-  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  useBodyScrollLock(true);
+  useEscapeKey(true, onClose);
   useEffect(() => {
-    if (typeof window !== "undefined" && window.location?.origin) {
-      setOrigin(window.location.origin);
-    }
+    setOrigin(window.location.origin);
+    return () => clearTimeout(copiedTimer.current);
   }, []);
 
-  // Reset ephemeral toggle/token/selection state whenever opening for a profile.
-  useEffect(() => {
-    preferredAddedDetailsRef.current = new Set();
-    preferredAddedPhotosRef.current = new Set();
-    setCopied(false);
-    setAllowPublicNotes(false);
-    setSelectedItems(null);
-    setSavedPreferences(null);
-    setSelectItemsOpen(false);
-    setManageLinksOpen(false);
-    setGeneratedLink(null);
-    setActiveLinks([]);
-    setToggleBusy(false);
-    setShareLinkError("");
-    setRevokeTarget(null);
-    setRevokeBusy(false);
-    setRevokeError("");
-    return () => {
-      if (resetTimerRef.current) {
-        clearTimeout(resetTimerRef.current);
-        resetTimerRef.current = null;
-      }
-    };
-  }, [open, profile?.profileId]);
+  const details = selection?.details ?? [];
+  const photoCount = selection?.photoFileIds.length ?? 0;
+  const selectedCount = details.length + photoCount;
+  const needsLink = allowPublicNotes || selectedCount > 0;
+  const metadata = buildProfileShareMetadata(profile, unit, newLink?.shareToken);
+  const urlWith = (token?: string) =>
+    buildShareProfileUrl(unit.unitSlug, profile.profileId, origin, token);
+  const shareUrl = urlWith(newLink?.shareToken);
+  const shareMessage = buildProfileShareMessage(metadata, shareUrl, details);
+  const messageRows = Math.max(4, Math.min(20, shareMessage.split("\n").length + 1));
 
-  const shareLinksUrl =
-    profile && unit
-      ? `${unitPaths(unit.unitSlug).api}/profiles/${encodeURIComponent(profile.profileId)}/share-links`
-      : "";
-
-  const fetchShareLinksSummary = useCallback(async (): Promise<ShareLinksSummary | null> => {
-    if (!shareLinksUrl || !allowPublicNotesOption) return null;
-    try {
-      const data = await apiJson<ShareLinksSummary>(shareLinksUrl);
-      setActiveLinks(data.activeLinks ?? []);
-      setSavedPreferences(data.shareProfilePreferences ?? null);
-      return data;
-    } catch {
-      // Non-fatal: the actions below surface their own errors.
-      return null;
-    }
-  }, [shareLinksUrl, allowPublicNotesOption]);
-
-  useEffect(() => {
-    if (open) void fetchShareLinksSummary();
-  }, [open, fetchShareLinksSummary]);
-
-  useEscapeKey(open, onClose);
-  useEscapeKey(open && manageLinksOpen, () => setManageLinksOpen(false));
-
-  const selectedDetailItems = useMemo(
-    () => selectedItems?.details ?? [],
-    [selectedItems]
-  );
-
-  const selectedPhotoCount = selectedItems?.photoFileIds.length ?? 0;
-  const selectedTotalCount = selectedDetailItems.length + selectedPhotoCount;
-  const hasSelectedItems = selectedTotalCount > 0;
-
-  const availablePreferred = useMemo(() => {
-    if (!profile || !savedPreferences) return null;
-    return applySharePreferencesToProfile(profile, savedPreferences);
-  }, [profile, savedPreferences]);
-
-  // Checkbox accurately reflects whether all available saved preferred items are currently applied.
-  const isPreferredApplied = useMemo(() => {
-    if (!availablePreferred) return false;
-    const currentDetailKeys = new Set(selectedDetailItems.map((d) => d.key));
-    const currentPhotoIds = new Set(selectedItems?.photoFileIds ?? []);
-    const allDetailsPresent = availablePreferred.details.every((d) =>
-      currentDetailKeys.has(d.key)
+  const preferred = applySharePreferencesToProfile(profile, shareLinks.preferences);
+  const isPreferredApplied =
+    !isEmpty(preferred) &&
+    isEmpty(
+      subtractShareSelectionKeys(
+        preferred,
+        details.map((item) => item.key),
+        selection?.photoFileIds ?? []
+      )
     );
-    const allPhotosPresent = availablePreferred.photoFileIds.every((id) =>
-      currentPhotoIds.has(id)
-    );
-    return (
-      (availablePreferred.details.length > 0 ||
-        availablePreferred.photoFileIds.length > 0) &&
-      allDetailsPresent &&
-      allPhotosPresent
-    );
-  }, [availablePreferred, selectedDetailItems, selectedItems]);
 
-  const activeShareToken = generatedLink ? generatedLink.shareToken : null;
-
-  const meta = useMemo(() => {
-    if (!profile || !unit) return null;
-    return buildProfileShareMetadata(profile, unit, activeShareToken);
-  }, [profile, unit, activeShareToken]);
-
-  const shareUrl = useMemo(() => {
-    if (!profile || !unit) return "";
-    return buildShareProfileUrl(unit.unitSlug, profile.profileId, origin, activeShareToken);
-  }, [profile, unit, origin, activeShareToken]);
-
-  const shareMessage = useMemo(() => {
-    if (!meta || !shareUrl) return "";
-    return buildProfileShareMessage(meta, shareUrl, selectedDetailItems);
-  }, [meta, shareUrl, selectedDetailItems]);
-
-  // Grow generously so selected Father/Mother/Family/Employment lines remain readable without truncation.
-  const messageRows = useMemo(() => {
-    const lineCount = shareMessage ? shareMessage.split("\n").length : 3;
-    return Math.max(4, Math.min(20, lineCount + 1));
-  }, [shareMessage]);
-
-  const managedLinks = useMemo(() => {
-    const map = new Map<string, ProfileShareLinkSummaryDto>();
-    for (const link of activeLinks) {
-      map.set(link.shareId, link);
-    }
-    if (generatedLink && !map.has(generatedLink.shareId)) {
-      map.set(generatedLink.shareId, {
-        shareId: generatedLink.shareId,
-        scope: generatedLink.scope,
-        status: "ACTIVE",
-        selectedItemCount: selectedTotalCount,
-        expiresAt: null,
-        submissionCount: 0,
-        lastUsedAt: null,
-        createdAt: new Date().toISOString(),
-      });
-    }
-    return Array.from(map.values());
-  }, [activeLinks, generatedLink, selectedTotalCount]);
-
-  if (!open || !profile || !unit || !meta) return null;
-
-  const isPrivateProfile = Boolean(
-    profile.isPrivateProfile || profile.status === "PRIVATE" || profile.visibility === "PRIVATE"
-  );
-
-  const canNativeShare =
-    typeof navigator !== "undefined" && typeof navigator.share === "function";
-
-  const recordNormalShareAutoSave = async () => {
-    if (!allowPublicNotesOption) return;
-    try {
-      await apiJson(shareLinksUrl, { body: { mode: "record_share" } });
-      notifySavedProfilesChanged(profile.profileId);
-    } catch {
-      // Non-fatal fallback; copy/share action still completes
-    }
-  };
-
-  const serializeSelection = (items: ShareSelectedItems | null) =>
-    items && (items.details.length > 0 || items.photoFileIds.length > 0)
-      ? {
-          detailKeys: items.details.map((d) => d.key),
-          photoFileIds: items.photoFileIds,
-        }
-      : null;
-
-  /**
-   * Updates content (`selectedItems`) IN-PLACE on the existing active share token via PATCH.
-   * NEVER changes the share token, URL, or access permission mode!
-   */
-  const patchExistingLinkContent = async (
-    targetShareId: string,
-    nextSelection: ShareSelectedItems | null,
-    opts?: { savePreferences?: boolean; silent?: boolean }
-  ): Promise<boolean> => {
-    setToggleBusy(true);
-    setShareLinkError("");
-    try {
-      const data = await apiJson<Partial<ShareLinkSaved>>(
-        `${shareLinksUrl}/${encodeURIComponent(targetShareId)}`,
-        {
-          method: "PATCH",
-          body: {
-            selectedItems: serializeSelection(nextSelection),
-            ...(opts?.savePreferences ? { savePreferences: true } : {}),
+  const knownLinks =
+    newLink && !shareLinks.links.some((link) => link.shareId === newLink.shareId)
+      ? [
+          ...shareLinks.links,
+          {
+            ...newLink,
+            status: "ACTIVE" as const,
+            selectedItemCount: selectedCount,
+            submissionCount: 0,
+            lastUsedAt: null,
           },
-          errorMessage: "Unable to update shared info items.",
-        }
+        ]
+      : shareLinks.links;
+
+  const changePublicNotes = async (isAllowed: boolean) => {
+    setIsCopied(false);
+    if (!newLink && !isAllowed && selectedCount === 0) return setAllowPublicNotes(false);
+    const created = await shareLinks.create(isAllowed, { selection, expiresInDays });
+    if (!created) return;
+    setAllowPublicNotes(isAllowed);
+    notify({
+      type: "success",
+      message: isAllowed
+        ? "Anonymous sharing enabled — anyone with this link can view selected info and add notes."
+        : "Authentication required — visitors must sign in before viewing this link.",
+    });
+  };
+
+  /** A link that exists already shows the new selection at once. */
+  const changeSelection = async (next: ShareSelectedItems | null) => {
+    setIsCopied(false);
+    setSelection(next);
+    if (newLink) await shareLinks.update(newLink.shareId, { selection: next });
+  };
+
+  const applyItems = async (next: ShareSelectedItems | null, savePreferences: boolean) => {
+    setOpenWindow(null);
+    setIsCopied(false);
+    setSelection(next);
+    if (!newLink && !next) return;
+    const options = { selection: next, savePreferences };
+    const isDone = newLink
+      ? await shareLinks.update(newLink.shareId, options)
+      : await shareLinks.create(allowPublicNotes, { ...options, expiresInDays });
+    if (!isDone) return;
+    const applied = newLink
+      ? "Updated shared items (same link unchanged)."
+      : "Selected info items applied to this share link.";
+    notify({
+      type: "success",
+      message: savePreferences
+        ? "Selected items applied and saved as your default preferences."
+        : applied,
+    });
+  };
+
+  const changePreferred = async (isWanted: boolean) => {
+    if (!isWanted) {
+      setPreferredAdded({ details: [], photos: [] });
+      return changeSelection(
+        subtractShareSelectionKeys(selection, preferredAdded.details, preferredAdded.photos)
       );
-      if (data.savedPreferences !== undefined) setSavedPreferences(data.savedPreferences);
-      void fetchShareLinksSummary();
-
-      if (!opts?.silent) {
-        notify({
-          type: "success",
-          message: opts?.savePreferences
-            ? "Updated shared items and saved your preferences (link unchanged)."
-            : "Updated shared items (same link unchanged).",
-        });
-      }
-      return true;
-    } catch (err) {
-      const msg = (err as Error).message || "Unable to update shared info items.";
-      setShareLinkError(msg);
-      notify({ type: "error", message: msg });
-      return false;
-    } finally {
-      setToggleBusy(false);
     }
-  };
-
-  /**
-   * Mints a new token ONLY when:
-   * - Changing access mode (`Anyone Can Add Notes` toggled ON/OFF), OR
-   * - Creating the initial scoped share link for the current session.
-   */
-  const mintScopedShareLink = async (
-    nextAllowNotes: boolean,
-    nextSelection: ShareSelectedItems | null,
-    opts?: { savePreferences?: boolean; silent?: boolean }
-  ): Promise<GeneratedShareLink | null> => {
-    const previousShareId = generatedLink?.shareId ?? null;
-    setToggleBusy(true);
-    setShareLinkError("");
-    try {
-      const serialized = serializeSelection(nextSelection);
-      const data = await apiJson<ShareLinkSaved>(shareLinksUrl, {
-        body: {
-          allowPublicNotes: nextAllowNotes,
-          ...(serialized ? { selectedItems: serialized } : {}),
-          ...(previousShareId ? { replaceShareId: previousShareId } : {}),
-          ...(opts?.savePreferences ? { savePreferences: true } : {}),
-        },
-        errorMessage: "Unable to generate share link.",
-      });
-
-      const nextLink: GeneratedShareLink = {
-        shareId: data.shareId,
-        shareToken: data.shareToken,
-        sharePath: data.sharePath,
-        scope:
-          data.scope ??
-          (nextAllowNotes ? "VIEW_SELECTED_PROFILE_AND_ADD_NOTES" : "VIEW_SELECTED_PROFILE"),
-        allowsNotes: nextAllowNotes,
-      };
-      setGeneratedLink(nextLink);
-      setAllowPublicNotes(nextAllowNotes);
-      if (data.savedPreferences !== undefined) setSavedPreferences(data.savedPreferences);
-      notifySavedProfilesChanged(profile.profileId);
-      void fetchShareLinksSummary();
-
-      if (!opts?.silent) {
-        notify({
-          type: "success",
-          message: nextAllowNotes
-            ? "Anonymous sharing enabled — anyone with this link can view selected info and add notes."
-            : "Authentication required — visitors must sign in before viewing this link.",
-        });
-      }
-      return nextLink;
-    } catch (err) {
-      const msg = (err as Error).message || "Unable to generate share link.";
-      setShareLinkError(msg);
-      notify({ type: "error", message: msg });
-      return null;
-    } finally {
-      setToggleBusy(false);
-    }
-  };
-
-  /**
-   * Access configuration toggle — ONLY action that changes access mode and regenerates URL.
-   */
-  const handleTogglePublicNotes = async (checked: boolean) => {
-    setCopied(false);
-    if (!checked && !generatedLink && !hasSelectedItems) {
-      setAllowPublicNotes(false);
-      setShareLinkError("");
-      return;
-    }
-    const created = await mintScopedShareLink(checked, selectedItems);
-    if (!created) {
-      setAllowPublicNotes(!checked);
-    }
-  };
-
-  /**
-   * Content configuration apply — NEVER regenerates an existing sharing URL!
-   */
-  const handleApplySelectedItems = async (
-    nextSelection: ShareSelectedItems | null,
-    opts?: { savePreferences: boolean }
-  ) => {
-    setSelectItemsOpen(false);
-    setCopied(false);
-    // Preserve tracking for any preferred items that remain selected after Add More -> Apply
-    const nextDetailKeySet = new Set((nextSelection?.details || []).map((d) => d.key));
-    const nextPhotoIdSet = new Set(nextSelection?.photoFileIds || []);
-    preferredAddedDetailsRef.current = new Set(
-      Array.from(preferredAddedDetailsRef.current).filter((k) => nextDetailKeySet.has(k))
-    );
-    preferredAddedPhotosRef.current = new Set(
-      Array.from(preferredAddedPhotosRef.current).filter((id) => nextPhotoIdSet.has(id))
-    );
-    setSelectedItems(nextSelection);
-
-    if (generatedLink) {
-      await patchExistingLinkContent(generatedLink.shareId, nextSelection, {
-        savePreferences: opts?.savePreferences,
-      });
-      return;
-    }
-
-    if (nextSelection) {
-      await mintScopedShareLink(allowPublicNotes, nextSelection, {
-        savePreferences: opts?.savePreferences,
-        silent: true,
-      });
-      notify({
-        type: "success",
-        message: opts?.savePreferences
-          ? "Selected items applied and saved as your default preferences."
-          : "Selected info items applied to this share link.",
-      });
-    }
-  };
-
-  /**
-   * Toggles "Add My Preferred Info" inside the preview area:
-   * - Checking merges saved preferred items (deduped) without discarding manual items.
-   * - Unchecking removes ONLY the auto-added preferred items, preserving manual items.
-   * - NEVER changes the sharing URL or Anyone Can Add Notes permission.
-   */
-  const handleToggleAddPreferred = async (checked: boolean) => {
-    setCopied(false);
-    if (!checked) {
-      const next = subtractShareSelectionKeys(
-        selectedItems,
-        preferredAddedDetailsRef.current,
-        preferredAddedPhotosRef.current
-      );
-      preferredAddedDetailsRef.current = new Set();
-      preferredAddedPhotosRef.current = new Set();
-      setSelectedItems(next);
-      if (generatedLink) {
-        await patchExistingLinkContent(generatedLink.shareId, next, { silent: true });
-      }
-      return;
-    }
-
-    let prefs = savedPreferences;
-    if (!prefs) {
-      const summary = await fetchShareLinksSummary();
-      prefs = summary?.shareProfilePreferences ?? null;
-    }
-    const preferredForProfile = applySharePreferencesToProfile(profile, prefs);
-    if (!preferredForProfile) {
-      notify({
+    const available =
+      preferred ?? applySharePreferencesToProfile(profile, await shareLinks.reload());
+    if (!available) {
+      return notify({
         type: "info",
         message: "No saved preferred info items are available for this profile.",
       });
-      return;
     }
-
-    const { merged, addedDetailKeys, addedPhotoIds } = mergeShareSelections(
-      selectedItems,
-      preferredForProfile
-    );
-    for (const key of addedDetailKeys) preferredAddedDetailsRef.current.add(key);
-    for (const id of addedPhotoIds) preferredAddedPhotosRef.current.add(id);
-    setSelectedItems(merged);
-
-    if (generatedLink) {
-      await patchExistingLinkContent(generatedLink.shareId, merged, { silent: true });
-    }
+    const { merged, addedDetailKeys, addedPhotoIds } = mergeShareSelections(selection, available);
+    setPreferredAdded(({ details: keys, photos }) => ({
+      details: [...keys, ...addedDetailKeys],
+      photos: [...photos, ...addedPhotoIds],
+    }));
+    return changeSelection(merged);
   };
 
-  /**
-   * Clear removes current preview selections and auto-added preferred items,
-   * while strictly preserving saved account preferences, the sharing URL, and access mode.
-   */
-  const handleClearSelectedItems = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setCopied(false);
-    preferredAddedDetailsRef.current = new Set();
-    preferredAddedPhotosRef.current = new Set();
-    setSelectedItems(null);
-    if (generatedLink) {
-      await patchExistingLinkContent(generatedLink.shareId, null, { silent: true });
-    }
+  const clearSelection = () => {
+    setPreferredAdded({ details: [], photos: [] });
+    void changeSelection(null);
   };
 
-  const markCopiedAndNotify = (text: string) => {
-    setCopied(true);
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
-    resetTimerRef.current = setTimeout(() => setCopied(false), 3000);
-    notify({ type: "success", message: text });
+  const changeExpiry = async (days: number | null) => {
+    const previous = expiresInDays;
+    setExpiresInDays(days);
+    if (!newLink) return;
+    const isDone = await shareLinks.update(newLink.shareId, { expiresInDays: days });
+    if (!isDone) return setExpiresInDays(previous);
+    notify({
+      type: "success",
+      message: days
+        ? `This link stops working in ${days} days.`
+        : "This link works until you revoke it.",
+    });
   };
 
-  const handleConfirmRevoke = async () => {
-    if (!revokeTarget || revokeBusy) return;
-    setRevokeBusy(true);
-    setRevokeError("");
-    try {
-      if (revokeTarget.kind === "single") {
-        await apiJson(`${shareLinksUrl}/${encodeURIComponent(revokeTarget.shareId)}`, {
-          method: "DELETE",
-          errorMessage: "Unable to revoke share link.",
-        });
-        if (generatedLink?.shareId === revokeTarget.shareId) {
-          setGeneratedLink(null);
-          setAllowPublicNotes(false);
-        }
-        setActiveLinks((prev) => prev.filter((l) => l.shareId !== revokeTarget.shareId));
-        setRevokeTarget(null);
-        await fetchShareLinksSummary();
-        notify({ type: "success", message: "Share link revoked." });
-      } else {
-        await apiJson(shareLinksUrl, {
-          method: "DELETE",
-          errorMessage: "Unable to revoke active share links.",
-        });
-        setGeneratedLink(null);
-        setAllowPublicNotes(false);
-        setActiveLinks([]);
-        setRevokeTarget(null);
-        setManageLinksOpen(false);
-        notify({
-          type: "success",
-          message: "All active share links have been revoked.",
-        });
-      }
-    } catch (err) {
-      const msg = (err as Error).message || "Unable to revoke share link.";
-      setRevokeError(msg);
-      notify({ type: "error", message: msg });
-    } finally {
-      setRevokeBusy(false);
+  /** The address to share. A chosen selection needs a link, which is made now if there is none. */
+  const prepareUrl = async (): Promise<string | null> => {
+    if (newLink) return shareUrl;
+    if (needsLink) {
+      const link = await shareLinks.create(allowPublicNotes, { selection, expiresInDays });
+      return link && urlWith(link.shareToken);
     }
+    void shareLinks.recordPlainShare();
+    return shareUrl;
   };
 
-  /**
-   * Ensures a scoped share token exists before copying or sharing whenever
-   * selected items (e.g. from "Add My Preferred Info") or public notes are enabled.
-   */
-  const resolveSharePayloadForAction = async (): Promise<{
-    url: string;
-    message: string;
-    token: string | null;
-  }> => {
-    if ((allowPublicNotes || hasSelectedItems) && !generatedLink) {
-      const minted = await mintScopedShareLink(allowPublicNotes, selectedItems, {
-        silent: true,
-      });
-      if (minted) {
-        const nextUrl = buildShareProfileUrl(
-          unit.unitSlug,
-          profile.profileId,
-          origin,
-          minted.shareToken
-        );
-        const nextMessage = buildProfileShareMessage(meta, nextUrl, selectedDetailItems);
-        return { url: nextUrl, message: nextMessage, token: minted.shareToken };
-      }
-    }
-    return { url: shareUrl, message: shareMessage, token: activeShareToken };
+  const showCopied = (message: string) => {
+    setIsCopied(true);
+    clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setIsCopied(false), 3000);
+    notify({ type: "success", message });
   };
 
-  const handleCopy = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const payload = await resolveSharePayloadForAction();
-    const ok = await copyShareTextToClipboard(
-      payload.message,
-      messageRef.current || inputRef.current
-    );
-    if (!payload.token) {
-      void recordNormalShareAutoSave();
-    }
-    if (ok) {
-      markCopiedAndNotify(
-        `Profile share message and link copied for ${meta.profileName}.`
-      );
+  const copy = async () => {
+    const url = await prepareUrl();
+    if (!url) return;
+    if (await copyShareTextToClipboard(buildProfileShareMessage(metadata, url, details))) {
+      showCopied(`Profile share message and link copied for ${metadata.profileName}.`);
     } else {
       messageRef.current?.select();
       notify({
@@ -648,37 +245,21 @@ export function ShareProfileModal({
     }
   };
 
-  const handleNativeShare = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const payload = await resolveSharePayloadForAction();
-    const copyPromise = copyShareTextToClipboard(payload.message);
-    if (!payload.token) {
-      void recordNormalShareAutoSave();
-    }
-    const outcome = await invokeNativeProfileShare(
-      meta,
-      payload.url,
-      selectedDetailItems
-    );
-    const copiedOk = await copyPromise;
-
+  const shareNatively = async () => {
+    const url = await prepareUrl();
+    if (!url) return;
+    const copying = copyShareTextToClipboard(buildProfileShareMessage(metadata, url, details));
+    const outcome = await invokeNativeProfileShare(metadata, url, details);
+    const wasCopied = await copying;
+    if (outcome === "cancelled") return;
     if (outcome === "shared") {
       notify({
         type: "success",
-        message: copiedOk
-          ? `Shared ${meta.profileName} and copied link to clipboard.`
-          : `Shared ${meta.profileName}.`,
+        message: `Shared ${metadata.profileName}${wasCopied ? " and copied link to clipboard" : ""}.`,
       });
-      return;
-    }
-
-    if (outcome === "cancelled") {
-      return;
-    }
-
-    if (copiedOk) {
-      markCopiedAndNotify(
-        `Native sharing is unavailable on this device. Share message and link copied for ${meta.profileName}.`
+    } else if (wasCopied) {
+      showCopied(
+        `Native sharing is unavailable on this device. Share message and link copied for ${metadata.profileName}.`
       );
     } else {
       notify({
@@ -688,7 +269,8 @@ export function ShareProfileModal({
     }
   };
 
-  const hasExistingLinks = managedLinks.length > 0;
+  const isPrivateProfile =
+    profile.isPrivateProfile || profile.status === "PRIVATE" || profile.visibility === "PRIVATE";
 
   return (
     <>
@@ -698,13 +280,12 @@ export function ShareProfileModal({
         aria-modal="true"
         aria-labelledby={`${testId}-title`}
         data-testid={testId}
-        onClick={(e) => {
-          e.stopPropagation();
+        onClick={(event) => {
+          event.stopPropagation();
           onClose();
         }}
       >
-        <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-          {/* Fixed Header */}
+        <div className={styles.dialog} onClick={(event) => event.stopPropagation()}>
           <div className={styles.header}>
             <div className={styles.titleGroup}>
               <Share2 size={18} aria-hidden="true" />
@@ -715,10 +296,7 @@ export function ShareProfileModal({
             <button
               type="button"
               className={styles.closeIconBtn}
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
+              onClick={onClose}
               aria-label="Close share dialog"
               data-testid={`${testId}-close-icon`}
             >
@@ -726,15 +304,10 @@ export function ShareProfileModal({
             </button>
           </div>
 
-          {/* Scrollable Body (scrollbar visually hidden) */}
           <div className={styles.scrollBody} data-testid={`${testId}-scroll-body`}>
-            {/* First row: [ Anyone Can Add Notes ] [ Revoke Link/s ] */}
             {allowPublicNotesOption && (
               <div className={styles.controlsSection}>
-                <div
-                  className={styles.actionRow}
-                  data-testid={`${testId}-action-row`}
-                >
+                <div className={styles.actionRow} data-testid={`${testId}-action-row`}>
                   <div
                     className={styles.accessControlGroup}
                     data-testid={`${testId}-access-control-group`}
@@ -747,29 +320,22 @@ export function ShareProfileModal({
                         type="checkbox"
                         className={styles.checkboxInput}
                         checked={allowPublicNotes}
-                        disabled={toggleBusy}
-                        onChange={(e) => {
-                          e.stopPropagation();
-                          void handleTogglePublicNotes(e.target.checked);
-                        }}
+                        disabled={isBusy}
+                        onChange={(event) => void changePublicNotes(event.target.checked)}
                         data-testid={`${testId}-public-notes-checkbox`}
                       />
                       <span className={styles.checkboxText}>Anyone Can Add Notes</span>
-                      {toggleBusy && (
-                        <Loader2 size={13} className={styles.spin} aria-hidden="true" />
-                      )}
+                      {isBusy && <Loader2 size={13} className={styles.spin} aria-hidden="true" />}
                     </label>
 
-                    {hasExistingLinks && (
+                    {knownLinks.length > 0 && (
                       <button
                         type="button"
                         className={styles.revokeControlBtn}
-                        disabled={toggleBusy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRevokeError("");
-                          void fetchShareLinksSummary().catch(() => {});
-                          setManageLinksOpen(true);
+                        disabled={isBusy}
+                        onClick={() => {
+                          void shareLinks.reload();
+                          setOpenWindow("links");
                         }}
                         data-testid={`${testId}-revoke-links-btn`}
                       >
@@ -778,45 +344,56 @@ export function ShareProfileModal({
                       </button>
                     )}
                   </div>
+
+                  {needsLink && (
+                    <label className={styles.expiryControl}>
+                      <span>Link works for</span>
+                      <select
+                        className={styles.expirySelect}
+                        value={expiresInDays ?? ""}
+                        disabled={isBusy}
+                        onChange={(event) => void changeExpiry(Number(event.target.value) || null)}
+                        data-testid={`${testId}-expiry-select`}
+                      >
+                        <option value="">Until I revoke it</option>
+                        {SHARE_LINK_DAYS.map((days) => (
+                          <option key={days} value={days}>
+                            {days} days
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
 
-                {shareLinkError && (
+                {shareLinks.error && (
                   <p
                     className={styles.errorText}
                     role="alert"
                     data-testid={`${testId}-share-link-error`}
                   >
-                    {shareLinkError}
+                    {shareLinks.error}
                   </p>
                 )}
               </div>
             )}
 
-            {/* Preview section: Line 1 bold Name (Unit); Line 2 regular DOB * selected details */}
             <div className={styles.previewCard} data-testid={`${testId}-metadata`}>
-              <div
-                className={styles.previewLinePrimary}
-                data-testid={`${testId}-title-line`}
-              >
-                {formatSharePreviewTitle(meta)}
+              <div className={styles.previewLinePrimary} data-testid={`${testId}-title-line`}>
+                {formatSharePreviewTitle(metadata)}
               </div>
-              <div
-                className={styles.previewLineSecondary}
-                data-testid={`${testId}-dob`}
-              >
-                {formatShareSecondaryLine(meta, selectedDetailItems)}
+              <div className={styles.previewLineSecondary} data-testid={`${testId}-dob`}>
+                {formatShareSecondaryLine(metadata, details)}
               </div>
-
-              {selectedPhotoCount > 0 && (
+              {photoCount > 0 && (
                 <div
                   className={styles.selectedPhotoNote}
                   data-testid={`${testId}-selected-photo-count`}
                 >
-                  {selectedPhotoCount} photo{selectedPhotoCount === 1 ? "" : "s"} selected
+                  {photoCount} photo{photoCount === 1 ? "" : "s"} selected
                 </div>
               )}
 
-              {/* Controls below preview: [ Add My Preferred Info ] [ Add More ] [ Clear ] */}
               {allowPublicNotesOption && (
                 <div
                   className={styles.previewControlsRow}
@@ -830,40 +407,28 @@ export function ShareProfileModal({
                       type="checkbox"
                       className={styles.checkboxInput}
                       checked={isPreferredApplied}
-                      disabled={toggleBusy}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        void handleToggleAddPreferred(e.target.checked);
-                      }}
+                      disabled={isBusy}
+                      onChange={(event) => void changePreferred(event.target.checked)}
                       data-testid={`${testId}-add-preferred-checkbox`}
                     />
                     <span>Add My Preferred Info</span>
                   </label>
-
                   <div className={styles.previewControlsRight}>
                     <button
                       type="button"
                       className={styles.addMoreBtn}
-                      disabled={toggleBusy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectItemsOpen(true);
-                      }}
+                      disabled={isBusy}
+                      onClick={() => setOpenWindow("items")}
                       data-testid={`${testId}-add-more-btn`}
                     >
                       <ListChecks size={13} aria-hidden="true" />
-                      <span>
-                        {selectedTotalCount > 0
-                          ? `Add More (${selectedTotalCount})`
-                          : "Add More"}
-                      </span>
+                      <span>Add More{selectedCount > 0 && ` (${selectedCount})`}</span>
                     </button>
-
                     <button
                       type="button"
                       className={styles.inlineClearBtn}
-                      disabled={toggleBusy || !hasSelectedItems}
-                      onClick={handleClearSelectedItems}
+                      disabled={isBusy || selectedCount === 0}
+                      onClick={clearSelection}
                       data-testid={`${testId}-clear-selected-btn`}
                     >
                       Clear
@@ -873,19 +438,12 @@ export function ShareProfileModal({
               )}
             </div>
 
-            {isPrivateProfile && !allowPublicNotes && !hasSelectedItems && (
-              <div
-                className={styles.privateNotice}
-                data-testid={`${testId}-private-notice`}
-              >
-                <Lock
-                  size={15}
-                  style={{ flexShrink: 0, marginTop: "2px" }}
-                  aria-hidden="true"
-                />
+            {isPrivateProfile && !needsLink && (
+              <div className={styles.privateNotice} data-testid={`${testId}-private-notice`}>
+                <Lock size={15} aria-hidden="true" />
                 <span>
-                  Private profile: Only you can view this profile after signing in with
-                  your account. Sharing this normal link does not change its visibility.
+                  Private profile: Only you can view this profile after signing in with your
+                  account. Sharing this normal link does not change its visibility.
                 </span>
               </div>
             )}
@@ -901,66 +459,51 @@ export function ShareProfileModal({
                 rows={messageRows}
                 className={styles.messagePreview}
                 value={shareMessage}
-                onFocus={(e) => e.currentTarget.select()}
+                onFocus={(event) => event.currentTarget.select()}
                 data-testid={`${testId}-message-input`}
               />
             </div>
-
             <div className={styles.urlFieldGroup}>
               <label htmlFor={`${testId}-url-input`} className={styles.urlLabel}>
                 Shareable Profile URL
               </label>
               <input
-                ref={inputRef}
                 id={`${testId}-url-input`}
                 type="text"
                 readOnly
                 className={styles.urlInput}
                 value={shareUrl}
-                onFocus={(e) => e.currentTarget.select()}
+                onFocus={(event) => event.currentTarget.select()}
                 data-testid={`${testId}-url-input`}
               />
             </div>
           </div>
 
-          {/* Fixed Footer */}
           <div className={styles.actions}>
             <button
               type="button"
               className={styles.closeBtn}
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
+              onClick={onClose}
               data-testid={`${testId}-close-btn`}
             >
               Close
             </button>
             <button
               type="button"
-              className={`${styles.copyBtn} ${copied ? styles.copyBtnCopied : ""}`}
-              onClick={handleCopy}
-              disabled={toggleBusy}
+              className={`${styles.copyBtn} ${isCopied ? styles.copyBtnCopied : ""}`}
+              onClick={() => void copy()}
+              disabled={isBusy}
               data-testid={`${testId}-copy-btn`}
             >
-              {copied ? (
-                <>
-                  <Check size={15} aria-hidden="true" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={15} aria-hidden="true" />
-                  <span>Copy Link</span>
-                </>
-              )}
+              {isCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+              <span>{isCopied ? "Copied" : "Copy Link"}</span>
             </button>
-            {canNativeShare && (
+            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
               <button
                 type="button"
                 className={styles.nativeShareBtn}
-                onClick={handleNativeShare}
-                disabled={toggleBusy}
+                onClick={() => void shareNatively()}
+                disabled={isBusy}
                 data-testid={`${testId}-native-share-btn`}
               >
                 <Share2 size={15} aria-hidden="true" />
@@ -971,156 +514,27 @@ export function ShareProfileModal({
         </div>
       </div>
 
-      {/* Sibling modals (never nested inside ShareProfileModal.backdrop) */}
-      <SelectShareItemsModal
-        open={selectItemsOpen}
-        profile={profile}
-        initialSelection={selectedItems}
-        savedPreferences={savedPreferences}
-        onCancel={() => setSelectItemsOpen(false)}
-        onApply={(next, opts) => void handleApplySelectedItems(next, opts)}
-      />
-
-      {manageLinksOpen && (
-        <div
-          className={styles.manageBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`${testId}-manage-title`}
-          data-testid={`${testId}-manage-links-modal`}
-          onClick={(e) => {
-            e.stopPropagation();
-            setManageLinksOpen(false);
-          }}
-        >
-          <div
-            className={styles.manageDialog}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={styles.header}>
-              <div className={styles.titleGroup}>
-                <ShieldOff size={17} aria-hidden="true" />
-                <h3 id={`${testId}-manage-title`} className={styles.title}>
-                  Manage Share Links
-                </h3>
-              </div>
-              <button
-                type="button"
-                className={styles.closeIconBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setManageLinksOpen(false);
-                }}
-                aria-label="Close manage share links dialog"
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className={styles.manageBody}>
-              {managedLinks.length === 0 ? (
-                <p className={styles.manageEmpty}>No active special share links.</p>
-              ) : (
-                managedLinks.map((link) => {
-                  const scopeLabel = formatShareScopeLabel(link.scope);
-                  return (
-                    <div
-                      key={link.shareId}
-                      className={styles.manageLinkCard}
-                      data-testid={`${testId}-link-row-${link.shareId}`}
-                    >
-                      <div className={styles.manageLinkMeta}>
-                        <div className={styles.manageLinkTop}>
-                          <span className={styles.manageScopeBadge}>{scopeLabel}</span>
-                          <span className={styles.manageStatusBadge}>{link.status}</span>
-                        </div>
-                        <div className={styles.manageLinkSub}>
-                          <span>Created: {formatTimestampShort(link.createdAt)}</span>
-                          <span>
-                            Items: {link.selectedItemCount} · Notes: {link.submissionCount}
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.revokeBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRevokeError("");
-                          setRevokeTarget({
-                            kind: "single",
-                            shareId: link.shareId,
-                            scopeLabel,
-                          });
-                        }}
-                        data-testid={`${testId}-revoke-single-${link.shareId}`}
-                      >
-                        <ShieldOff size={12} aria-hidden="true" />
-                        <span>Revoke</span>
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className={styles.manageFooter}>
-              <button
-                type="button"
-                className={styles.closeBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setManageLinksOpen(false);
-                }}
-              >
-                Close
-              </button>
-              {managedLinks.length > 0 && (
-                <button
-                  type="button"
-                  className={styles.revokeAllBtn}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRevokeError("");
-                    setRevokeTarget({ kind: "all" });
-                  }}
-                  data-testid={`${testId}-revoke-all-btn`}
-                >
-                  <ShieldOff size={13} aria-hidden="true" />
-                  <span>Revoke All</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      {openWindow === "items" && (
+        <SelectShareItemsModal
+          profile={profile}
+          initialSelection={selection}
+          savedPreferences={shareLinks.preferences}
+          onCancel={() => setOpenWindow(null)}
+          onApply={(next, savePreferences) => void applyItems(next, savePreferences)}
+        />
       )}
-
-      <ConfirmModal
-        open={Boolean(revokeTarget)}
-        title={
-          revokeTarget?.kind === "all"
-            ? "Revoke All Special Share Links?"
-            : "Revoke Share Link?"
-        }
-        message={
-          revokeTarget?.kind === "all"
-            ? "All active special share links you created for this profile will immediately stop working. Existing notes already submitted will remain in your Private Notes."
-            : `This ${revokeTarget?.scopeLabel ?? "special"} link will immediately stop working for anyone who tries to open it or submit notes. Existing notes already submitted will remain in your Private Notes.`
-        }
-        confirmLabel="Revoke"
-        cancelLabel="Cancel"
-        variant="danger"
-        busy={revokeBusy}
-        errorMessage={revokeError}
-        onConfirm={() => void handleConfirmRevoke()}
-        onCancel={() => {
-          if (!revokeBusy) {
-            setRevokeTarget(null);
-            setRevokeError("");
-          }
-        }}
-        testId={`${testId}-revoke-confirm`}
-      />
+      {openWindow === "links" && (
+        <ManageShareLinksModal
+          links={knownLinks}
+          onRevoke={shareLinks.revoke}
+          onRevoked={(shareId) => {
+            if (!shareId || shareId === newLink?.shareId) setAllowPublicNotes(false);
+            if (!shareId) setOpenWindow(null);
+          }}
+          onClose={() => setOpenWindow(null)}
+          testId={testId}
+        />
+      )}
     </>
   );
 }

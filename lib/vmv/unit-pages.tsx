@@ -201,7 +201,6 @@ export async function renderUnitAddProfilePage(options: {
       initialBrideImageUrl={config.brideSelectionImageUrl}
       initialGroomImageUrl={config.groomSelectionImageUrl}
       initialAdminContactPhone={config.adminContactPhone}
-      referenceYear={new Date().getFullYear()}
       unitSlug={unit.slug}
       isPrivateMode={options.mode?.trim().toLowerCase() === "private"}
       initialMethod={options.method ?? null}

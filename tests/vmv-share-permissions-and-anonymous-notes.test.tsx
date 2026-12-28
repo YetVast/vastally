@@ -3,6 +3,8 @@ import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as linksRoute from "@/app/api/units/[unitSlug]/profiles/[profileId]/share-links/route";
+import * as linkRoute from "@/app/api/units/[unitSlug]/profiles/[profileId]/share-links/[shareId]/route";
 import * as notesRoute from "@/app/api/units/[unitSlug]/profiles/[profileId]/share-notes/route";
 import * as photoRoute from "@/app/api/units/[unitSlug]/profiles/[profileId]/share-photo/[fileId]/route";
 import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
@@ -500,7 +502,6 @@ describe("Sharing a profile", () => {
     expect(catalog.photos.map((photo) => photo.fileId)).toEqual(["photo_sel", "photo_unsel"]);
     const picker = renderToStaticMarkup(
       React.createElement(SelectShareItemsModal, {
-        open: true,
         profile: own.profile,
         initialSelection: null,
         onCancel: () => {},
@@ -572,6 +573,44 @@ describe("Sharing a profile", () => {
       expect((await photo(fileId)).status).toBe(404);
     }
     await expect(note(profileId, link.shareToken, "Not allowed")).rejects.toThrow(/view-only/i);
+  });
+
+  it("lets a link stop working by itself, and changes that without a new address", async () => {
+    const profile = await save(makePrivate("Harshita", "Gowda", "1998-07-23", "BRIDE"));
+    const profileId = profile.seekerUniqueId;
+    await signInAs(author, unit);
+    const url = `/api/units/vmv1test/profiles/${profileId}/share-links`;
+    const params = { unitSlug: unit.slug, profileId };
+    const create = (body: object) => callRoute(linksRoute.POST, url, params, { method: "POST", body });
+    const change = (shareId: string, body: object) =>
+      callRoute(linkRoute.PATCH, `${url}/${shareId}`, { ...params, shareId }, { method: "PATCH", body });
+    const daysFromNow = (iso: string) => Math.round((Date.parse(iso) - Date.now()) / 86_400_000);
+
+    expect((await create({})).body.expiresAt).toBeNull();
+    expect((await create({ expiresInDays: 3650 })).status).toBe(400);
+    const { body: link } = await create({
+      expiresInDays: 7,
+      selectedItems: { detailKeys: [], photoFileIds: [] },
+    });
+    expect(daysFromNow(link.expiresAt)).toBe(7);
+
+    const longer = await change(link.shareId, { expiresInDays: 30 });
+    expect(daysFromNow(longer.body.expiresAt)).toBe(30);
+    // Changing something else leaves the end as it is.
+    expect((await change(link.shareId, { selectedItems: null })).body.expiresAt).toBe(
+      longer.body.expiresAt
+    );
+
+    const open = () => getSharedProfileForAnonymousToken(unit, profileId, link.shareToken);
+    expect((await open()).ok).toBe(true);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 31 * 86_400_000 });
+    try {
+      expect(await open()).toEqual({ ok: false, reason: "EXPIRED" });
+      await signInAs(author, unit);
+      expect((await change(link.shareId, { expiresInDays: null })).status).toBe(409);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("delivers chosen photos in the chosen order, and replaces older links", async () => {
@@ -693,7 +732,6 @@ describe("Sharing a profile", () => {
     const own = await viewAsAuthor(ctx, profileId);
     const picker = renderToStaticMarkup(
       React.createElement(SelectShareItemsModal, {
-        open: true,
         profile: own.profile,
         initialSelection: null,
         onCancel: () => {},

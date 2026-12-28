@@ -186,7 +186,6 @@ describe("Members' screens, private profiles and the bureau's dashboard", () => 
       React.createElement(AddProfileForm, {
         currentUser: author,
         isPrivateMode: true,
-        referenceYear: 2026,
         unitSlug: "alpha",
       })
     );
