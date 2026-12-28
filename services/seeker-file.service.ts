@@ -11,11 +11,11 @@ import {
 } from "@/lib/github/github-storage";
 import {
   buildStoredFileName,
-  hasValidSeekerUploadMagicBytes,
+  checkUpload,
+  checkUploadContent,
   isImageUpload,
   MAX_SEEKER_TOTAL_BYTES,
   MAX_SEEKER_UPLOAD_FILES,
-  validateSeekerUploadFileMetadata,
 } from "@/lib/seeker/file-validation";
 import {
   canUserAccessSeeker,
@@ -136,21 +136,11 @@ function validateUploads(files: IncomingUploadFile[]) {
   }
   const hashes = new Set<string>();
   const validated = files.map(({ name, mimeType, buffer }) => {
-    const check = validateSeekerUploadFileMetadata({
-      name,
-      type: mimeType,
-      size: buffer.byteLength,
-    });
-    if (!check.valid || !check.normalizedMimeType || !check.sanitizedFileName) {
-      throw new HttpError(400, check.error || "Invalid upload file.");
-    }
-    const originalFileName = check.sanitizedFileName;
-    if (!hasValidSeekerUploadMagicBytes(buffer, check.normalizedMimeType)) {
-      throw new HttpError(
-        400,
-        `File "${originalFileName}" contents do not match declared format (${check.normalizedMimeType}).`
-      );
-    }
+    const check = checkUpload({ name, type: mimeType, size: buffer.byteLength }, "attachment");
+    if (!check.valid) throw new HttpError(400, check.error);
+    const originalFileName = check.fileName;
+    const problem = checkUploadContent(buffer, originalFileName);
+    if (problem) throw new HttpError(400, problem);
     const contentSha256 = crypto.createHash("sha256").update(buffer).digest("hex");
     if (hashes.has(contentSha256)) {
       throw new HttpError(
@@ -162,7 +152,7 @@ function validateUploads(files: IncomingUploadFile[]) {
     hashes.add(contentSha256);
     return {
       originalFileName,
-      mimeType: check.normalizedMimeType,
+      mimeType: check.mimeType,
       fileSize: buffer.byteLength,
       contentSha256,
       buffer,

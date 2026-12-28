@@ -45,7 +45,6 @@ import { requestCookies } from "./helpers/cookies";
 import { createFakeFirestore } from "./helpers/fake-firestore";
 import { assignedAdmin, makeUnit, makeUser } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -124,7 +123,6 @@ describe("Joining a bureau, and staying inside it", () => {
     signOut();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-    vi.stubGlobal("React", React);
   });
 
   it("gives registrations readable IDs that hide the email address", () => {

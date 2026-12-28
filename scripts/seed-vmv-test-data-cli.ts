@@ -141,7 +141,7 @@ function buildRecord(
     dateOfBirth: fixture.dateOfBirth,
     timeOfBirth: fixture.timeOfBirth,
     familyEmail: owner.ownerEmail,
-    biodata: buildSyntheticBiodata(fixture, id),
+    biodata: buildSyntheticBiodata(fixture),
     idempotencyKey: fixture.idempotencyKey,
     nowIso,
   });

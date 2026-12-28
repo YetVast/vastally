@@ -1,351 +1,155 @@
-import { EmploymentEntry } from "@/types/biodata";
+import type { EmploymentEntry } from "@/types/biodata";
 import { generateUUID } from "@/lib/utils/uuid";
-import { ParsedDocumentStructure, parseSectionBlocks } from "./sectionParser";
+import type { DocumentItem } from "./sectionParser";
 
-const COMPANY_INDICATOR_REGEX =
+const COMPANY_HINT =
   /\b(?:private\s+limited|pvt\.?\s*ltd\.?|limited|ltd\.?|inc\.?|incorporated|corp\.?|corporation|llc|llp|gmbh|plc|technologies|technology|solutions|services|consulting|consultancy|systems|software|infotech|labs|studio|studios|enterprises|industries|group|bank|hospital|clinic|university|college|institute|school|foundation|associates|partners|ventures|india|global|international|networks|media|analytics|digital)\b/i;
 
-const LEGAL_SUFFIX_ONLY_REGEX =
+const LEGAL_SUFFIX =
   /^(?:private\s+limited|pvt\.?\s*ltd\.?|limited|ltd\.?|inc\.?|incorporated|corp\.?|corporation|llc|llp|gmbh|plc|co\.?)$/i;
 
-const DEPARTMENT_OR_FUNCTION_REGEX =
+/** "Vice President, Engineering, Acme": the middle part is not the company. */
+const DEPARTMENT =
   /^(?:engineering|sales(?:\s*(?:&|and)\s*marketing)?|marketing|operations|finance|human\s*resources|hr|product(?:\s*management)?|design|analytics|technology|it|support|research|administration|admin|consulting)$/i;
 
-const EXPERIENCE_DURATION_REGEX =
-  /\b(\d+(?:\.\d+)?\+?\s*(?:years?|yrs?|months?)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)?\.?\s*(?:19|20)\d{2}\s*[-–to]+\s*(?:present|current|till\s*date|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)?\.?\s*(?:19|20)\d{2}))\b/i;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)?\\.?\\s*(?:19|20)\\d{2}";
+const DURATION = new RegExp(
+  `\\b(\\d+(?:\\.\\d+)?\\+?\\s*(?:years?|yrs?|months?)|${MONTH}\\s*[-–to]+\\s*(?:present|current|till\\s*date|${MONTH}))\\b`,
+  "i"
+);
 
-const PRIMARY_EMPLOYMENT_LABELS = new Set([
-  "occupation",
-  "designation",
-  "job title",
-  "role",
-  "current role",
-  "position",
-  "profession",
-  "work",
-  "job",
-  "previous role",
-  "past role",
-  "employment",
-  "work experience",
-]);
+const ROLE_LABEL =
+  /^(?:occupation|designation|job title|role|current role|position|profession|work|job|previous role|past role|employment|work experience)$/;
+const EMPLOYER_LABEL =
+  /^(?:(?:(?:current|previous) )?(?:company|employer)|organi[sz]ation|firm|workplace)$/;
+const WORK_LOCATION_LABEL = /^(?:work|office|job|posting) location$/;
+const DURATION_LABEL = /^(?:(?:total )?experience|duration|tenure)$/;
 
-const EMPLOYER_LABELS = new Set([
-  "company",
-  "employer",
-  "organization",
-  "organisation",
-  "current company",
-  "current employer",
-  "previous company",
-  "previous employer",
-  "firm",
-  "workplace",
-]);
+const COMPANY_WORDS =
+  /\b(?:private|limited|pvt|ltd|inc|corp|llc|llp|technologies|solutions|services)\b/g;
 
-const WORK_LOCATION_LABELS = new Set([
-  "work location",
-  "office location",
-  "job location",
-  "posting location",
-]);
-
-const DURATION_LABELS = new Set([
-  "experience",
-  "work experience",
-  "total experience",
-  "duration",
-  "tenure",
-]);
-
-function normalizeCompanyCasing(company: string): string {
-  return company
-    .replace(/\bprivate\b/g, "Private")
-    .replace(/\blimited\b/g, "Limited")
-    .replace(/\bpvt\b/g, "Pvt")
-    .replace(/\bltd\b/g, "Ltd")
-    .replace(/\binc\b/g, "Inc")
-    .replace(/\bcorp\b/g, "Corp")
-    .replace(/\bllc\b/g, "LLC")
-    .replace(/\bllp\b/g, "LLP")
-    .replace(/\btechnologies\b/g, "Technologies")
-    .replace(/\bsolutions\b/g, "Solutions")
-    .replace(/\bservices\b/g, "Services")
+function tidyCompany(name: string): string {
+  return name
+    .replace(COMPANY_WORDS, (word) =>
+      word.startsWith("ll") ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)
+    )
     .trim();
 }
 
-function stripDurationFromText(input: string): { cleaned: string; duration?: string } {
-  // Check parenthetical duration first e.g. "(2022 - Present)" or "(4 years)"
-  const parenDurMatch = input.match(/\(([^)]+)\)\s*$/);
-  if (parenDurMatch && EXPERIENCE_DURATION_REGEX.test(parenDurMatch[1])) {
-    return {
-      cleaned: input.slice(0, parenDurMatch.index).replace(/[,\s]+$/g, "").trim(),
-      duration: parenDurMatch[1].trim(),
-    };
-  }
-
-  const durMatch = input.match(EXPERIENCE_DURATION_REGEX);
-  if (durMatch && durMatch[1]) {
-    const cleaned = input
-      .replace(durMatch[0], "")
-      .replace(/\(\s*\)/g, "")
-      .replace(/[,\s]+$/g, "")
-      .trim();
-    return {
-      cleaned,
-      duration: durMatch[1].trim(),
-    };
-  }
-
-  return { cleaned: input.trim() };
-}
-
-function splitCompanyAndLocation(companyAndRest: string): { employer?: string; location?: string } {
-  const parts = companyAndRest
-    .split(/\s*,\s*/)
-    .map((p) => p.trim())
+const splitAtCommas = (text: string): string[] =>
+  text
+    .split(",")
+    .map((part) => part.trim())
     .filter(Boolean);
 
+function splitDuration(text: string): { rest: string; duration?: string } {
+  const atEnd = text.match(/\(([^)]+)\)\s*$/);
+  const brackets = atEnd && DURATION.test(atEnd[1]) ? atEnd : null;
+  const match = brackets ?? text.match(DURATION);
+  if (!match) return { rest: text };
+  const rest = brackets
+    ? text.slice(0, brackets.index)
+    : text.replace(match[0], "").replace(/\(\s*\)/g, "");
+  return { rest: rest.replace(/[,\s]+$/, "").trim() || text, duration: match[1].trim() };
+}
+
+function splitCompanyAndLocation(parts: string[]): Pick<EmploymentEntry, "employer" | "location"> {
   if (parts.length === 0) return {};
-  if (parts.length === 1) {
-    return { employer: normalizeCompanyCasing(parts[0]) };
-  }
-
-  // Combine legal suffix split across a comma (e.g., "Acme Corp, Inc., New York")
-  let companyParts = [parts[0]];
-  let locationStartIndex = 1;
-
-  if (parts[1] && LEGAL_SUFFIX_ONLY_REGEX.test(parts[1])) {
-    companyParts.push(parts[1]);
-    locationStartIndex = 2;
-  }
-
-  const employer = normalizeCompanyCasing(companyParts.join(", "));
-  const remaining = parts.slice(locationStartIndex);
-  const location = remaining.length > 0 ? remaining.join(", ") : undefined;
-
-  return { employer, location };
-}
-
-/**
- * Parses a single employment string (which may contain designation, employer, location, duration)
- * without truncating job titles or misinterpreting commas.
- */
-export function parseSingleEmploymentSegment(
-  rawSegment: string,
-  sourceOrder?: number
-): EmploymentEntry | null {
-  const trimmed = rawSegment.trim();
-  if (!trimmed) return null;
-
-  const { cleaned: withoutDuration, duration } = stripDurationFromText(trimmed);
-  const text = withoutDuration || trimmed;
-
-  // 1. Explicit inline sub-labels: "Designation: X, Company: Y, Location: Z"
-  const inlineDes = text.match(/(?:designation|role|title)\s*[:\-]\s*([^,;\n]+)/i);
-  const inlineComp = text.match(/(?:company|employer|organization|organisation)\s*[:\-]\s*([^,;\n]+)/i);
-  const inlineLoc = text.match(/(?:location|city)\s*[:\-]\s*([^\n;]+)/i);
-  if (inlineDes || inlineComp) {
-    return {
-      id: generateUUID(),
-      designation: inlineDes ? inlineDes[1].trim() : "Professional",
-      employer: inlineComp ? normalizeCompanyCasing(inlineComp[1].trim()) : undefined,
-      location: inlineLoc ? inlineLoc[1].trim() : undefined,
-      duration,
-      sourceOrder,
-    };
-  }
-
-  // 2. Explicit connector: "<Full Designation> at/with/for <Company[, Location]>"
-  const connectorMatch = text.match(/^(.+?)\s+(?:at|with|for)\s+(.+)$/i);
-  if (connectorMatch && connectorMatch[1] && connectorMatch[2]) {
-    const designation = connectorMatch[1].replace(/[,\s]+$/g, "").trim();
-    const { employer, location } = splitCompanyAndLocation(connectorMatch[2].trim());
-    return {
-      id: generateUUID(),
-      designation,
-      employer,
-      location,
-      duration,
-      sourceOrder,
-    };
-  }
-
-  // 3. Comma-separated structure
-  const parts = text
-    .split(/\s*,\s*/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (parts.length === 1) {
-    return {
-      id: generateUUID(),
-      designation: parts[0],
-      duration,
-      sourceOrder,
-    };
-  }
-
-  if (parts.length === 2) {
-    const second = parts[1];
-    const inLocationMatch = second.match(/^in\s+(.+)$/i);
-    if (inLocationMatch) {
-      return {
-        id: generateUUID(),
-        designation: parts[0],
-        location: inLocationMatch[1].trim(),
-        duration,
-        sourceOrder,
-      };
-    }
-    return {
-      id: generateUUID(),
-      designation: parts[0],
-      employer: normalizeCompanyCasing(second),
-      duration,
-      sourceOrder,
-    };
-  }
-
-  let companyIndex = 1;
-  if (
-    parts.length >= 3 &&
-    DEPARTMENT_OR_FUNCTION_REGEX.test(parts[1]) &&
-    !COMPANY_INDICATOR_REGEX.test(parts[1])
-  ) {
-    companyIndex = 2;
-  } else {
-    const explicitCompanyIdx = parts.findIndex(
-      (p, idx) => idx >= 1 && COMPANY_INDICATOR_REGEX.test(p)
-    );
-    if (explicitCompanyIdx > 1 && !COMPANY_INDICATOR_REGEX.test(parts[1])) {
-      if (parts[1].split(/\s+/).length <= 3) {
-        companyIndex = explicitCompanyIdx;
-      }
-    }
-  }
-
-  const designation = parts.slice(0, companyIndex).join(", ");
-  const { employer, location } = splitCompanyAndLocation(parts.slice(companyIndex).join(", "));
-
+  // The comma in "Acme Corp, Inc., New York" does not separate the place yet.
+  const companyParts = parts[1] && LEGAL_SUFFIX.test(parts[1]) ? 2 : 1;
   return {
-    id: generateUUID(),
-    designation,
-    employer,
-    location,
-    duration,
-    sourceOrder,
+    employer: tidyCompany(parts.slice(0, companyParts).join(", ")),
+    location: parts.slice(companyParts).join(", ") || undefined,
   };
 }
 
-/**
- * Extracts structured employment / work experience entries from parsed document sections.
- */
-export function parseEmploymentFromStructure(
-  text: string,
-  structure?: ParsedDocumentStructure
-): EmploymentEntry[] {
-  const docStructure = structure || parseSectionBlocks(text);
-  const entries: EmploymentEntry[] = [];
+/** Reads a text such as "Senior Engineer, Acme Technologies, Pune (2019 - Present)". */
+function parseJob(raw: string): EmploymentEntry | null {
+  if (!raw) return null;
+  const { rest: text, duration } = splitDuration(raw);
+  const entry = (job: Omit<EmploymentEntry, "id" | "duration">): EmploymentEntry => ({
+    id: generateUUID(),
+    ...job,
+    duration,
+  });
 
-  for (const item of docStructure.items) {
-    if (item.kind === "label_value") {
-      if (PRIMARY_EMPLOYMENT_LABELS.has(item.normalizedLabel)) {
-        const segments = item.value
-          .split(/\s*[;|]\s*/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+  const role = text.match(/(?:designation|role|title)\s*[:-]\s*([^,;]+)/i)?.[1];
+  const company = text.match(/(?:company|employer|organi[sz]ation)\s*[:-]\s*([^,;]+)/i)?.[1];
+  if (role || company) {
+    return entry({
+      designation: role?.trim() ?? "Professional",
+      employer: company && tidyCompany(company),
+      location: text.match(/(?:location|city)\s*[:-]\s*([^;]+)/i)?.[1].trim(),
+    });
+  }
 
-        let parsedAny = false;
-        for (const seg of segments) {
-          const entry = parseSingleEmploymentSegment(seg, item.sourceOrder);
-          if (entry) {
-            entries.push(entry);
-            parsedAny = true;
-          }
-        }
-        if (parsedAny) {
-          item.consumed = true;
-        }
-        continue;
+  const connected = text.match(/^(.+?)\s+(?:at|with|for)\s+(.+)$/i);
+  if (connected) {
+    return entry({
+      designation: connected[1].replace(/[,\s]+$/, ""),
+      ...splitCompanyAndLocation(splitAtCommas(connected[2])),
+    });
+  }
+
+  const parts = splitAtCommas(text);
+  if (parts.length === 0) return null;
+  if (parts.length <= 2) {
+    const location = parts[1]?.match(/^in\s+(.+)$/i)?.[1];
+    return entry({
+      designation: parts[0],
+      ...(location ? { location } : { employer: parts[1] && tidyCompany(parts[1]) }),
+    });
+  }
+
+  let companyIndex = 1;
+  if (!COMPANY_HINT.test(parts[1])) {
+    const hinted = parts.findIndex((part, index) => index > 1 && COMPANY_HINT.test(part));
+    if (DEPARTMENT.test(parts[1])) companyIndex = 2;
+    else if (hinted > 1 && parts[1].split(/\s+/).length <= 3) companyIndex = hinted;
+  }
+  return entry({
+    designation: parts.slice(0, companyIndex).join(", "),
+    ...splitCompanyAndLocation(parts.slice(companyIndex)),
+  });
+}
+
+/** Collects the jobs in a document, and marks the statements that it has used. */
+export function parseEmployment(items: DocumentItem[]): EmploymentEntry[] {
+  const jobs: EmploymentEntry[] = [];
+  for (const item of items) {
+    const { key, text, section } = item;
+    const last = jobs.at(-1);
+    if (ROLE_LABEL.test(key) || (!item.label && section === "employment")) {
+      const found = text.split(/[;|]/).flatMap((part) => parseJob(part.trim()) ?? []);
+      jobs.push(...found);
+      if (found.length > 0) item.isUsed = true;
+    } else if (EMPLOYER_LABEL.test(key)) {
+      const { employer, location } = splitCompanyAndLocation(splitAtCommas(text));
+      if (last && !last.employer) {
+        last.employer = employer;
+        last.location ||= location;
+      } else if (employer) {
+        jobs.push({ id: generateUUID(), designation: "Professional", employer, location });
       }
-
-      if (EMPLOYER_LABELS.has(item.normalizedLabel)) {
-        const { employer, location } = splitCompanyAndLocation(item.value);
-        const last = entries[entries.length - 1];
-        if (last && !last.employer) {
-          last.employer = employer;
-          if (location && !last.location) {
-            last.location = location;
-          }
-        } else if (employer) {
-          entries.push({
-            id: generateUUID(),
-            designation: "Professional",
-            employer,
-            location,
-            sourceOrder: item.sourceOrder,
-          });
-        }
-        item.consumed = true;
-        continue;
-      }
-
-      if (
-        WORK_LOCATION_LABELS.has(item.normalizedLabel) ||
-        (item.section === "employment" && item.normalizedLabel === "location")
-      ) {
-        const last = entries[entries.length - 1];
-        if (last && !last.location) {
-          last.location = item.value.trim();
-          item.consumed = true;
-          continue;
-        }
-      }
-
-      if (DURATION_LABELS.has(item.normalizedLabel)) {
-        const last = entries[entries.length - 1];
-        const val = item.value.trim();
-        if (last && !last.duration) {
-          last.duration = val;
-          item.consumed = true;
-          continue;
-        }
-        if (item.section === "employment" && val) {
-          const parsed = parseSingleEmploymentSegment(val, item.sourceOrder);
-          if (parsed && parsed.designation !== val) {
-            entries.push(parsed);
-            item.consumed = true;
-            continue;
-          }
-        }
-      }
-
-      continue;
-    }
-
-    if (item.kind === "text_line" && item.section === "employment") {
-      const segments = item.text
-        .split(/\s*[;|]\s*/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      for (const seg of segments) {
-        const entry = parseSingleEmploymentSegment(seg, item.sourceOrder);
-        if (entry) {
-          entries.push(entry);
-          item.consumed = true;
-        }
+      item.isUsed = true;
+    } else if (
+      WORK_LOCATION_LABEL.test(key) ||
+      (section === "employment" && key === "location")
+    ) {
+      if (!last || last.location) continue;
+      last.location = text;
+      item.isUsed = true;
+    } else if (DURATION_LABEL.test(key)) {
+      if (last && !last.duration) {
+        last.duration = text;
+        item.isUsed = true;
+      } else if (section === "employment") {
+        const job = parseJob(text);
+        if (!job || job.designation === text) continue;
+        jobs.push(job);
+        item.isUsed = true;
       }
     }
   }
-
-  return entries;
-}
-
-/**
- * Extracts structured employment / work experience entries from raw document text.
- */
-export function parseEmployment(text: string): EmploymentEntry[] {
-  return parseEmploymentFromStructure(text);
+  return jobs;
 }

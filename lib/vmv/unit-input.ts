@@ -1,11 +1,14 @@
 import { buildPhoneActionLinks } from "@/lib/document-processing/normalization/phoneNormalizer";
 import { HttpError } from "@/lib/errors";
 import type { SelectionImageUpload } from "@/lib/github/github-storage";
-import { hasValidSeekerUploadMagicBytes, normalizeUploadMimeType } from "@/lib/seeker/file-validation";
+import {
+  detectFileContent,
+  isImageUpload,
+  normalizeUploadMimeType,
+} from "@/lib/seeker/file-validation";
 import type { SaveUnitInput } from "@/types/vmv";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_DESCRIPTION_LENGTH = 500;
 
@@ -97,12 +100,12 @@ export function parseUnitImageChange(input: SaveUnitInput, slot: UnitImageSlot):
     throw invalid(`${label} file data is missing.`);
   }
   const type = typeof mimeType === "string" ? normalizeUploadMimeType(mimeType) : "";
-  if (!IMAGE_TYPES.has(type)) throw invalid(`${label} must be a JPG, PNG, or WebP image.`);
+  if (!isImageUpload(type)) throw invalid(`${label} must be a JPG, PNG, or WebP image.`);
   const bytes = Buffer.from(base64Content, "base64");
   if (bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) {
     throw invalid(`${label} must be between 1 byte and 5MB.`);
   }
-  if (!hasValidSeekerUploadMagicBytes(bytes, type)) {
+  if (detectFileContent(bytes) !== type) {
     throw invalid(`${label} is not a valid picture file.`);
   }
   return { action: "UPLOAD", image: { base64Content, mimeType: type } };

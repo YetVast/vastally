@@ -57,8 +57,6 @@ export type ImportExtractionStatus = "SUCCESS" | "PARTIAL" | "FAILED";
 export type BulkProcessingState =
   | "QUEUED"
   | "EXTRACTING"
-  | "PARSING"
-  | "CREATING_PROFILE"
   | "DRAFT_CREATED"
   | "FAILED";
 
@@ -81,35 +79,20 @@ export interface SeekerImportMetadata {
   draftReviewedByUserId?: string;
 }
 
-/** Per-candidate result item returned from bulk-import endpoints */
+/** What became of one candidate in a file of a bulk import */
 export interface BulkImportCandidateOutcome {
-  recordIndex: number;
-  processingState: "DRAFT_CREATED" | "FAILED";
-  extractionStatus: ImportExtractionStatus;
-  sourceFileName: string;
+  /** Missing when the candidate could not be saved. */
   profileId?: string;
-  profileName?: string;
-  profileTypeLabel: "Bride" | "Groom" | "Unknown";
-  dateOfBirth?: string;
-  status?: "DRAFT";
+  /** The same file had been imported before. */
   deduplicated?: boolean;
-  missingFields?: string[];
-  warnings?: string[];
   error?: string;
 }
 
-/** Per-file response returned from bulk-import item processing */
+/** Answer to the import of one file */
 export interface BulkImportFileOutcome {
-  fileName: string;
-  mimeType: string;
-  fileSize: number;
-  processingState: "DRAFT_CREATED" | "FAILED";
-  needsClientOcr?: boolean;
-  extractionMethod?: string;
   candidates: BulkImportCandidateOutcome[];
   createdCount: number;
   failedCount: number;
-  skippedEmptyRows?: number;
   warnings?: string[];
   error?: string;
 }
@@ -254,7 +237,6 @@ export interface SeekerRecord {
   status: SeekerProfileStatus;
   tags: string[];
   moderationHistory: import("./profile").ModerationAuditEntry[];
-  details: import("./profile").ProfileDetailItem[];
   biodata: import("./biodata").StructuredBiodata;
   isDeleted: boolean;
   deletedAt?: string;

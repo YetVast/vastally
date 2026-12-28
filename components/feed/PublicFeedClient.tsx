@@ -7,57 +7,15 @@ import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
 import { apiJson } from "@/lib/client/api";
-import { groupProfileDetailsIntoFourSections } from "@/lib/document-processing/mapping/biodataOrdering";
-import { parseBirthYearMonth } from "@/lib/seeker/match-filters";
+import { mapLegacyProfileToCardDto } from "@/lib/seeker/profile-card";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
 import { unitPaths } from "@/lib/vmv/unit-paths";
-import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { PublicProfileItem, PublicProfileListResult } from "@/types/profile";
 import styles from "@/app/feed/feed.module.css";
 
 interface PublicFeedClientProps {
   unitSlug: string;
   unitDisplayName: string;
-}
-
-function mapPublicProfileToCardDto(item: PublicProfileItem): CandidateProfileCardDto {
-  const grouped = groupProfileDetailsIntoFourSections(item.name, item.details || []);
-  const inferredType = inferProfileTypeFromDetails(item.details);
-  const dobRow = (item.details || []).find((d) =>
-    /date\s*of\s*birth|birth\s*date/i.test(d.label)
-  );
-  const parsedYm = parseBirthYearMonth(dobRow?.value);
-
-  return {
-    profileId: item.profileId,
-    profileType: inferredType === "GROOM" ? "GROOM" : "BRIDE",
-    candidateIdentity: inferredType === "GROOM" ? "Groom" : "Bride",
-    fullName: item.name,
-    dateOfBirth: dobRow?.value || "",
-    birthYearMonthDisplay: parsedYm?.display || (dobRow?.value ? dobRow.value : ""),
-    birthYearMonthKey: parsedYm?.isoKey || "",
-    status: "VERIFIED",
-    visibility: "PUBLIC",
-    photos: [],
-    candidateDetails: grouped.candidateDetails.filter(
-      (d) =>
-        d.label.trim().toLowerCase() !== "profile type" &&
-        d.label.trim().toLowerCase() !== "gender"
-    ),
-    employment: grouped.employmentDetails.map((e) => ({
-      id: e.id,
-      designation: e.value ? `${e.label}: ${e.value}` : e.label,
-    })),
-    familyDetails: grouped.familyDetails,
-    education: grouped.educationDetails.map((e) => ({
-      id: e.id,
-      qualification: e.value ? `${e.label}: ${e.value}` : e.label,
-    })),
-    contactDetails: grouped.contactDetails,
-    contactDetailsVisible: grouped.contactDetails.length > 0,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-  };
 }
 
 export function PublicFeedClient({
@@ -107,7 +65,7 @@ export function PublicFeedClient({
   }, [fetchFeed]);
 
   const selectedCardDto = useMemo(
-    () => (selectedProfile ? mapPublicProfileToCardDto(selectedProfile) : null),
+    () => (selectedProfile ? mapLegacyProfileToCardDto(selectedProfile) : null),
     [selectedProfile]
   );
 

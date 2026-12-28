@@ -1,50 +1,91 @@
 /**
- * Shared validation constants and helpers for Bride/Groom profile photo and bio-data uploads.
- * Enforces extension, MIME type, binary magic bytes, per-file size (15 MB), total size (50 MB),
- * maximum file count (7 per Seeker registration), duplicate detection, and collision-safe naming.
+ * What may be uploaded. The browser uses these checks to answer straight away, and the server
+ * uses the same ones to decide.
  */
+const MB = 1024 * 1024;
 
 export const MAX_SEEKER_UPLOAD_FILES = 7;
-export const MAX_SEEKER_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
-export const MAX_SEEKER_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_SEEKER_FILE_BYTES = 15 * MB;
+export const MAX_SEEKER_TOTAL_BYTES = 50 * MB;
+export const MAX_BULK_IMPORT_FILES = 25;
+export const MAX_BULK_TOTAL_BYTES = 50 * MB;
 
-export const ALLOWED_UPLOAD_EXTENSIONS = [
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".webp",
-  ".pdf",
-] as const;
+export type UploadKind = "image" | "pdf" | "word" | "excel";
 
-export const ALLOWED_UPLOAD_MIME_TYPES = [
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-  "application/pdf",
-] as const;
-
-export const UPLOAD_ACCEPT_ATTRIBUTE =
-  ".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf";
-
-const ALLOWED_EXT_SET = new Set<string>(ALLOWED_UPLOAD_EXTENSIONS);
-const ALLOWED_MIME_SET = new Set<string>(ALLOWED_UPLOAD_MIME_TYPES);
-
-const EXT_TO_CANONICAL_MIME: Record<string, string> = {
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".pdf": "application/pdf",
+/** Extension, the MIME type that belongs to it, and what a file of that type starts with. */
+const FILE_TYPES: Record<string, { kind: UploadKind; mimeType: string; content: FileContent }> = {
+  ".jpg": { kind: "image", mimeType: "image/jpeg", content: "image/jpeg" },
+  ".jpeg": { kind: "image", mimeType: "image/jpeg", content: "image/jpeg" },
+  ".png": { kind: "image", mimeType: "image/png", content: "image/png" },
+  ".webp": { kind: "image", mimeType: "image/webp", content: "image/webp" },
+  ".pdf": { kind: "pdf", mimeType: "application/pdf", content: "application/pdf" },
+  ".docx": {
+    kind: "word",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    content: "zip",
+  },
+  ".doc": { kind: "word", mimeType: "application/msword", content: "zip" },
+  ".xlsx": {
+    kind: "excel",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    content: "zip",
+  },
+  ".xls": { kind: "excel", mimeType: "application/vnd.ms-excel", content: "zip" },
 };
 
-const MIME_TO_ALLOWED_EXTS: Record<string, ReadonlySet<string>> = {
-  "image/jpeg": new Set([".jpg", ".jpeg"]),
-  "image/jpg": new Set([".jpg", ".jpeg"]),
-  "image/png": new Set([".png"]),
-  "image/webp": new Set([".webp"]),
-  "application/pdf": new Set([".pdf"]),
+/** Which kinds each upload takes: files kept with a profile, one biodata, or many of them. */
+const ACCEPTED_KINDS = {
+  attachment: ["image", "pdf"],
+  single: ["image", "pdf", "word"],
+  bulk: ["image", "pdf", "word", "excel"],
+} satisfies Record<string, UploadKind[]>;
+
+export type UploadPurpose = keyof typeof ACCEPTED_KINDS;
+
+const acceptedExtensions = (purpose: UploadPurpose) => {
+  const kinds: UploadKind[] = ACCEPTED_KINDS[purpose];
+  return Object.keys(FILE_TYPES).filter((extension) => kinds.includes(FILE_TYPES[extension].kind));
 };
+
+/** Value for the `accept` attribute of a file input. */
+export function acceptAttribute(purpose: UploadPurpose): string {
+  const extensions = acceptedExtensions(purpose);
+  return [
+    ...new Set([...extensions, ...extensions.map((extension) => FILE_TYPES[extension].mimeType)]),
+  ].join(",");
+}
+
+/** What a file really is, whatever its name says. Word and Excel files are zip archives. */
+type FileContent =
+  | "image/jpeg"
+  | "image/png"
+  | "image/webp"
+  | "application/pdf"
+  | "zip"
+  | "old-office";
+
+const SIGNATURES: Array<{ content: FileContent; bytes: Array<number | null> }> = [
+  { content: "application/pdf", bytes: [0x25, 0x50, 0x44, 0x46] },
+  { content: "image/jpeg", bytes: [0xff, 0xd8, 0xff] },
+  { content: "image/png", bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  {
+    // "RIFF", four bytes with the size, "WEBP".
+    content: "image/webp",
+    bytes: [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x45, 0x42, 0x50],
+  },
+  { content: "zip", bytes: [0x50, 0x4b, 0x03, 0x04] },
+  { content: "old-office", bytes: [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] },
+];
+
+/** How much of the start of a file {@link detectFileContent} needs. */
+export const SIGNATURE_BYTES = 12;
+
+export function detectFileContent(bytes: Uint8Array): FileContent | null {
+  const match = SIGNATURES.find(({ bytes: signature }) =>
+    signature.every((expected, index) => expected === null || bytes[index] === expected)
+  );
+  return match?.content ?? null;
+}
 
 export function extractFileExtension(fileName: string): string {
   const base = fileName.split(/[\\/]/).pop() || "";
@@ -54,15 +95,11 @@ export function extractFileExtension(fileName: string): string {
 }
 
 export function normalizeUploadMimeType(mimeType: string): string {
-  const normalized = (mimeType || "").trim().toLowerCase().split(";")[0]?.trim() || "";
-  if (normalized === "image/jpg") return "image/jpeg";
-  return normalized;
+  const normalized = (mimeType || "").split(";")[0].trim().toLowerCase();
+  return normalized === "image/jpg" ? "image/jpeg" : normalized;
 }
 
-/**
- * Strips path separators and unsafe characters from user-supplied original filenames
- * for safe metadata display and Content-Disposition headers.
- */
+/** Removes folders and unsafe characters from the name a file had on somebody's device. */
 export function sanitizeOriginalFileName(rawName: string): string {
   const leaf = (rawName || "file").split(/[\\/]/).pop() || "file";
   const cleaned = leaf
@@ -71,17 +108,62 @@ export function sanitizeOriginalFileName(rawName: string): string {
     .trim();
   if (!cleaned || cleaned === "." || cleaned === "..") return "file";
   if (cleaned.length <= 180) return cleaned;
-  const ext = extractFileExtension(cleaned);
-  const stemLen = Math.max(1, 180 - ext.length);
-  return `${cleaned.slice(0, stemLen)}${ext}`;
+  const extension = extractFileExtension(cleaned);
+  return `${cleaned.slice(0, Math.max(1, 180 - extension.length))}${extension}`;
 }
 
-const STORED_EXTENSIONS: Record<string, string> = {
-  "image/jpeg": ".jpg",
-  "image/png": ".png",
-  "image/webp": ".webp",
-  "application/pdf": ".pdf",
-};
+export type UploadCheck =
+  | { valid: true; fileName: string; mimeType: string; kind: UploadKind }
+  | { valid: false; error: string };
+
+/** Types that browsers and phones send when they do not know a file. Its content decides then. */
+const UNKNOWN_MIME_TYPES = new Set(["", "application/octet-stream", "application/zip"]);
+
+/** Checks a file's name, type and size, without opening it. */
+export function checkUpload(
+  file: { name: string; type: string; size: number },
+  purpose: UploadPurpose
+): UploadCheck {
+  const fileName = sanitizeOriginalFileName(file.name);
+  const refuse = (reason: string): UploadCheck => ({
+    valid: false,
+    error: `File "${fileName}" ${reason}`,
+  });
+
+  const extension = extractFileExtension(fileName);
+  const accepted = acceptedExtensions(purpose);
+  if (!accepted.includes(extension)) {
+    const names = accepted.map((item) => item.slice(1).toUpperCase()).join(", ");
+    return refuse(
+      `has an unsupported format${extension ? ` (${extension})` : ""}. Supported formats: ${names}.`
+    );
+  }
+  const { kind, mimeType } = FILE_TYPES[extension];
+  const declared = normalizeUploadMimeType(file.type);
+  if (!UNKNOWN_MIME_TYPES.has(declared) && declared !== mimeType) {
+    return refuse(`has the extension ${extension}, which does not match its type (${declared}).`);
+  }
+  if (!Number.isFinite(file.size) || file.size <= 0) return refuse("is empty.");
+  if (file.size > MAX_SEEKER_FILE_BYTES) {
+    return refuse(`(${formatUploadFileSize(file.size)}) exceeds the 15 MB per-file limit.`);
+  }
+  return { valid: true, fileName, mimeType, kind };
+}
+
+/** Why a file's content cannot be what its name says, or `null` when it can. */
+export function checkUploadContent(bytes: Uint8Array, fileName: string): string | null {
+  const extension = extractFileExtension(fileName);
+  const type = FILE_TYPES[extension];
+  const content = detectFileContent(bytes);
+  if (content === "old-office" && (type?.kind === "word" || type?.kind === "excel")) {
+    const [program, better] = type.kind === "word" ? ["Word", ".docx or PDF"] : ["Excel", ".xlsx"];
+    return `File "${fileName}" is protected with a password or in the ${program} format from before 2007, which cannot be read. Please open it in ${program}, save it as ${better} without a password, and add that file instead.`;
+  }
+  if (!type || content !== type.content) {
+    return `File "${fileName}" is damaged, or is not really a ${extension || "supported"} file.`;
+  }
+  return null;
+}
 
 /**
  * The name a file gets in storage: `<profileId>_photo<number>.jpg` for photos and
@@ -94,150 +176,24 @@ export function buildStoredFileName(params: {
   mimeType: string;
 }): string {
   const profileId = params.profileId.replace(/[^a-zA-Z0-9_-]/g, "") || "profile";
-  const kind = isImageUpload(params.mimeType) ? "photo" : "file";
-  const extension = STORED_EXTENSIONS[normalizeUploadMimeType(params.mimeType)] ?? "";
+  const mimeType = normalizeUploadMimeType(params.mimeType);
+  const extension =
+    acceptedExtensions("attachment").find((item) => FILE_TYPES[item].mimeType === mimeType) ?? "";
+  const kind = isImageUpload(mimeType) ? "photo" : "file";
   return `${profileId}_${kind}${params.fileIndex}${extension}`;
-}
-
-/**
- * Inspects binary magic bytes to verify actual file signature matches the declared MIME type.
- */
-export function hasValidSeekerUploadMagicBytes(
-  bytes: Uint8Array,
-  declaredMimeType: string
-): boolean {
-  const mime = normalizeUploadMimeType(declaredMimeType);
-  if (mime === "application/pdf") {
-    return (
-      bytes.length >= 4 &&
-      bytes[0] === 0x25 && // %
-      bytes[1] === 0x50 && // P
-      bytes[2] === 0x44 && // D
-      bytes[3] === 0x46 // F
-    );
-  }
-  if (mime === "image/jpeg") {
-    return (
-      bytes.length >= 3 &&
-      bytes[0] === 0xff &&
-      bytes[1] === 0xd8 &&
-      bytes[2] === 0xff
-    );
-  }
-  if (mime === "image/png") {
-    return (
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47 &&
-      bytes[4] === 0x0d &&
-      bytes[5] === 0x0a &&
-      bytes[6] === 0x1a &&
-      bytes[7] === 0x0a
-    );
-  }
-  if (mime === "image/webp") {
-    return (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 && // R
-      bytes[1] === 0x49 && // I
-      bytes[2] === 0x46 && // F
-      bytes[3] === 0x46 && // F
-      bytes[8] === 0x57 && // W
-      bytes[9] === 0x45 && // E
-      bytes[10] === 0x42 && // B
-      bytes[11] === 0x50 // P
-    );
-  }
-  return false;
-}
-
-export interface FileMetadataValidationResult {
-  valid: boolean;
-  error?: string;
-  normalizedMimeType?: string;
-  extension?: string;
-  sanitizedFileName?: string;
-}
-
-/**
- * Validates file extension, MIME type, extension/MIME consistency, non-empty size,
- * and 15 MB per-file limit. Safe for both client and server use.
- */
-export function validateSeekerUploadFileMetadata(file: {
-  name: string;
-  type: string;
-  size: number;
-}): FileMetadataValidationResult {
-  const sanitizedFileName = sanitizeOriginalFileName(file.name);
-  const ext = extractFileExtension(sanitizedFileName);
-  const rawMime = (file.type || "").trim().toLowerCase().split(";")[0]?.trim() || "";
-
-  if (!ext || !ALLOWED_EXT_SET.has(ext)) {
-    return {
-      valid: false,
-      error: `File "${sanitizedFileName}" has an unsupported extension${ext ? ` (${ext})` : ""}. Allowed formats: JPG, JPEG, PNG, WEBP, and PDF.`,
-    };
-  }
-
-  // Some browsers omit file.type for certain drag-drop sources; infer only from allowlisted ext if empty.
-  const effectiveMime = rawMime || EXT_TO_CANONICAL_MIME[ext] || "";
-  if (!ALLOWED_MIME_SET.has(effectiveMime)) {
-    return {
-      valid: false,
-      error: `File "${sanitizedFileName}" has an unsupported MIME type (${effectiveMime || "unknown"}). Allowed formats: JPG, JPEG, PNG, WEBP, and PDF.`,
-    };
-  }
-
-  const normalizedMime = normalizeUploadMimeType(effectiveMime);
-  const allowedExtsForMime = MIME_TO_ALLOWED_EXTS[normalizedMime];
-  if (!allowedExtsForMime || !allowedExtsForMime.has(ext)) {
-    return {
-      valid: false,
-      error: `File "${sanitizedFileName}" extension (${ext}) does not match its MIME type (${normalizedMime}).`,
-    };
-  }
-
-  if (!Number.isFinite(file.size) || file.size <= 0) {
-    return {
-      valid: false,
-      error: `File "${sanitizedFileName}" is empty and cannot be uploaded.`,
-    };
-  }
-
-  if (file.size > MAX_SEEKER_FILE_BYTES) {
-    return {
-      valid: false,
-      error: `File "${sanitizedFileName}" (${formatUploadFileSize(file.size)}) exceeds the 15 MB per-file limit.`,
-    };
-  }
-
-  return {
-    valid: true,
-    normalizedMimeType: normalizedMime,
-    extension: ext,
-    sanitizedFileName,
-  };
 }
 
 export function formatUploadFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < MB) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / MB).toFixed(2)} MB`;
 }
 
-export function getUploadFileTypeLabel(mimeType: string, fileName?: string): string {
+export function getUploadFileTypeLabel(mimeType: string): string {
   const mime = normalizeUploadMimeType(mimeType);
   if (mime === "application/pdf") return "PDF Document";
-  if (mime === "image/png") return "PNG Image";
-  if (mime === "image/webp") return "WEBP Image";
-  if (mime === "image/jpeg") {
-    const ext = fileName ? extractFileExtension(fileName) : "";
-    return ext === ".jpeg" ? "JPEG Image" : "JPG Image";
-  }
-  return "File";
+  return isImageUpload(mime) ? `${mime.slice("image/".length).toUpperCase()} Image` : "File";
 }
 
 export function isPdfUpload(mimeType: string): boolean {
@@ -245,6 +201,5 @@ export function isPdfUpload(mimeType: string): boolean {
 }
 
 export function isImageUpload(mimeType: string): boolean {
-  const mime = normalizeUploadMimeType(mimeType);
-  return mime === "image/jpeg" || mime === "image/png" || mime === "image/webp";
+  return ["image/jpeg", "image/png", "image/webp"].includes(normalizeUploadMimeType(mimeType));
 }

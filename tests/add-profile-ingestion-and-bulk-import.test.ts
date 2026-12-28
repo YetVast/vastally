@@ -11,9 +11,6 @@ import { BulkImportPanel } from "@/components/add-profile/BulkImportPanel";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { getUnitDataPlane, resetAllStoresForTesting } from "@/lib/db";
-import { extractWordDocument } from "@/lib/document-processing/extraction/docxExtractor";
-import { extractExcelWorkbook } from "@/lib/document-processing/extraction/excelExtractor";
-import { splitMultipleBiodatas } from "@/lib/document-processing/parsing/multiBiodataSplitter";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import {
   LocalPrivateDocumentStorage,
@@ -36,12 +33,9 @@ import {
 } from "./helpers/documents";
 import { LEGACY_UNIT, makeUnit, makeUser } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 
 const readImage = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/document-processing/extraction/imageExtractor", () => ({
-  extractImageText: readImage,
-}));
+vi.mock("@/lib/document-processing/extraction/imageText", () => ({ readImageText: readImage }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -206,7 +200,6 @@ describe("Importing biodata from text and files", () => {
     // The browser is asked to read a scan, and sends the text along the second time.
     await expect(importOne("scan.pdf", buildScannedPdf())).rejects.toMatchObject({
       code: "NEEDS_CLIENT_OCR",
-      details: { needsClientOcr: true },
     });
     const scan = await importOne("scan.pdf", buildScannedPdf(), {
       clientScannedPdfText: "Candidate Name: Neha Kulkarni\nHeight: 5 ft 5 in",
@@ -228,7 +221,7 @@ describe("Importing biodata from text and files", () => {
     expect(word.seeker).toMatchObject({ fullName: "Meera Iyer", dateOfBirth: "1995-11-22" });
     expect(word.seeker.biodata.education.length).toBeGreaterThanOrEqual(1);
 
-    await expect(importOne("old.doc", OLE2)).rejects.toThrow(/legacy binary word/i);
+    await expect(importOne("old.doc", OLE2)).rejects.toThrow(/format from before 2007.*save it as \.docx/);
   });
 
   it("says so when the original document could not be kept", async () => {
@@ -240,57 +233,6 @@ describe("Importing biodata from text and files", () => {
     const { seeker, warnings } = await importOne("kavya.png", PNG);
     expect(seeker.fullName).toBe("Kavya Rao");
     expect(warnings).toContainEqual(expect.stringMatching(/"kavya\.png" could not be stored/));
-  });
-
-  it("reads one candidate per filled row of an Excel file, with real dates and unknown columns", () => {
-    const result = extractExcelWorkbook(
-      buildMinimalXlsx({
-        rows: [
-          ["Candidate Name", "Profile Type", "Date of Birth", "Occupation", "Custom Star Note"],
-          ["Aarav Joshi", "Groom", { serialDate: 34400 }, "Architect", "Rohini"],
-          ["", "", "", "", ""],
-          ["Divya Menon", "Bride", "1996-07-12", "Designer", "Ashwini"],
-        ],
-      }),
-      "candidates.xlsx"
-    );
-    expect(result).toMatchObject({ success: true, skippedEmptyRows: 1 });
-    expect(result.records).toHaveLength(2);
-    for (const line of ["Candidate Name: Aarav Joshi", "Date of Birth: 1994-03-07", "Custom Star Note: Rohini"]) {
-      expect(result.records[0].formattedText).toContain(line);
-    }
-    expect(result.records[1].formattedText).toContain("Candidate Name: Divya Menon");
-  });
-
-  it("separates several biodatas in one document, but not the pages of one", () => {
-    const several = splitMultipleBiodatas(
-      [
-        "Candidate Name: Rahul Verma",
-        "Gender: Male",
-        "Date of Birth: 1993-02-10",
-        "====",
-        "Candidate Name: Priya Verma",
-        "Gender: Female",
-        "Date of Birth: 1996-04-19",
-      ].join("\n")
-    );
-    expect(several.segments).toHaveLength(2);
-    expect(several.segments[0].text).toContain("Rahul Verma");
-    expect(several.segments[1].text).toContain("Priya Verma");
-
-    const onePerson = [
-      "--- Page 1 ---",
-      "Candidate Name: Priya Patel",
-      "Date of Birth: 1995-08-15",
-      "--- Page 2 ---",
-      "Education: B.Tech",
-      "Company: Infosys",
-    ].join("\n");
-    expect(splitMultipleBiodatas(onePerson).segments).toHaveLength(1);
-
-    const word = extractWordDocument(buildMinimalDocx(["Hello Biodata"]), "hello.docx");
-    expect(word.success).toBe(true);
-    expect(word.extractedText).toContain("Hello Biodata");
   });
 
   it("imports what it can from many files, and makes nothing twice when one is sent again", async () => {

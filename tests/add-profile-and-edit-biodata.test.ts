@@ -22,7 +22,6 @@ import type { CreateSeekerRecordInput } from "@/types/seeker";
 import { callRoute, signIn, signOut } from "./helpers/app";
 import { LEGACY_UNIT, makeUser } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -237,12 +236,13 @@ describe("Adding a profile and editing its biodata", () => {
 
     const biodata = {
       ...candidate.biodata,
-      contactDetails: [{ id: "c1", label: "WhatsApp", value: "9876543210", sortOrder: 1 }],
+      contactDetails: [{ id: "c1", label: "WhatsApp", value: "9876543210" }],
     };
     const saved = await api(biodata);
     expect(saved.status).toBe(200);
-    expect(saved.body.seeker.biodata.contactDetails).toHaveLength(1);
-    expect(saved.body.seeker.details).toContainEqual(expect.objectContaining({ label: "WhatsApp" }));
+    expect(saved.body.seeker.biodata.contactDetails).toEqual([
+      { id: "c1", label: "WhatsApp", value: "9876543210" },
+    ]);
 
     await signIn(admin);
     expect((await api(biodata)).status).toBe(200);

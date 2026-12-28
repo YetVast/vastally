@@ -1,24 +1,15 @@
-/**
- * Cleans and standardizes raw text, normalizing Unicode and whitespace.
- */
+/** Makes the characters, spaces and line breaks of a text uniform. */
 export function normalizeText(text: string): string {
-  if (!text) return "";
-
   return text
     .normalize("NFC")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "") // Remove zero-width spaces
-    .replace(/\u00A0/g, " ")               // Non-breaking space -> space
-    .replace(/[ \t]+/g, " ")               // Collapse horizontal whitespace
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")            // Collapse excessive blank lines
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[ \t\u00A0]+/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
-/**
- * Normalizes smart quotes and typographical dashes on an individual line for
- * deterministic matching while preserving meaningful punctuation.
- */
+/** Turns typographic quotes and dashes into plain ones, so that a line can be compared. */
 export function normalizeLinePunctuation(line: string): string {
   return line
     .replace(/[\u2018\u2019\u2032]/g, "'")
@@ -28,13 +19,12 @@ export function normalizeLinePunctuation(line: string): string {
     .trim();
 }
 
-/**
- * Strips punctuation and returns lowercase alphanumeric tokens.
- */
-export function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .split(/\s+/)
-    .filter(Boolean);
+/** Removes the bullet, dash or number in front of a line in a list. */
+export function stripLineDecorations(line: string): string {
+  return normalizeLinePunctuation(line)
+    .replace(/^[•●▪▫◦‣⁃*]+\s*/, "")
+    .replace(/^-\s+/, "")
+    .replace(/^#+\s*/, "")
+    .replace(/^\d+[.)]\s+(?=[A-Za-z])/, "")
+    .trim();
 }

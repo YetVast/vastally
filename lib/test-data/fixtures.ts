@@ -2,7 +2,6 @@ import { format24HourTo12Hour } from "@/lib/document-processing/normalization/da
 import {
   buildInitialSeekerBiodata,
   buildNormalizedSeekerNameKey,
-  projectDetailsFromBiodata,
   resolveProfileTypeMetadata,
 } from "@/lib/seeker/profile";
 import { syntheticProfileId } from "@/lib/test-data/profile-ids";
@@ -38,33 +37,24 @@ function buildPopulatedStructuredBiodata(params: {
     fullName: params.fullName,
     candidateNameLabel: "Candidate Name",
     candidateNames: [params.fullName],
-    personalInfo: {
-      fullName: params.fullName,
-    },
     candidateDetails: [
-      { id: "cd-1", label: "Profile Type", value: params.profileTypeLabel, sourceOrder: 1, sortOrder: 1, fieldKind: "text" },
-      { id: "cd-2", label: "Gender", value: params.gender, sourceOrder: 2, sortOrder: 2, fieldKind: "text" },
+      { id: "cd-1", label: "Profile Type", value: params.profileTypeLabel },
+      { id: "cd-2", label: "Gender", value: params.gender },
       {
         id: "cd-3",
         label: "Date of Birth",
         value: params.dateOfBirth,
-        sourceOrder: 3,
-        sortOrder: 3,
-        fieldKind: "date",
         dateValue: params.dateOfBirth,
       },
       {
         id: "cd-4",
         label: "Birth Time",
         value: birthTime12,
-        sourceOrder: 4,
-        sortOrder: 4,
-        fieldKind: "time",
         timeValue: params.timeOfBirth24,
       },
-      { id: "cd-5", label: "Birthplace", value: params.birthPlace, sourceOrder: 5, sortOrder: 5, fieldKind: "text" },
-      { id: "cd-6", label: "Height", value: params.height, sourceOrder: 6, sortOrder: 6, fieldKind: "text" },
-      { id: "cd-7", label: "Religion/Caste", value: params.religionCaste, sourceOrder: 7, sortOrder: 7, fieldKind: "text" },
+      { id: "cd-5", label: "Birthplace", value: params.birthPlace },
+      { id: "cd-6", label: "Height", value: params.height },
+      { id: "cd-7", label: "Religion/Caste", value: params.religionCaste },
     ],
     employment: [
       {
@@ -73,8 +63,6 @@ function buildPopulatedStructuredBiodata(params: {
         employer: params.employer,
         location: params.workLocation,
         duration: params.duration,
-        sourceOrder: 1,
-        sortOrder: 1,
       },
     ],
     education: [
@@ -84,28 +72,19 @@ function buildPopulatedStructuredBiodata(params: {
         specialization: params.specialization,
         institution: params.institution,
         graduationYear: params.graduationYear,
-        sourceOrder: 1,
-        sortOrder: 1,
       },
     ],
     familyDetails: [
-      { id: "fam-1", label: "Father's Name", value: params.fatherName, relation: "Father", sourceOrder: 1, sortOrder: 1 },
-      { id: "fam-2", label: "Mother's Name", value: params.motherName, relation: "Mother", sourceOrder: 2, sortOrder: 2 },
+      { id: "fam-1", label: "Father's Name", value: params.fatherName, relation: "Father" },
+      { id: "fam-2", label: "Mother's Name", value: params.motherName, relation: "Mother" },
     ],
     contactDetails: [
-      { id: "con-1", label: "Phone", value: params.phone, sourceOrder: 1, sortOrder: 1, fieldKind: "text" },
-      { id: "con-2", label: "Email", value: params.email, sourceOrder: 2, sortOrder: 2, fieldKind: "text" },
-      { id: "con-3", label: "Address", value: params.city, sourceOrder: 3, sortOrder: 3, fieldKind: "text" },
+      { id: "con-1", label: "Phone", value: params.phone },
+      { id: "con-2", label: "Email", value: params.email },
+      { id: "con-3", label: "Address", value: params.city },
     ],
-    provenance: {
-      fullName: {
-        field: "fullName",
-        sourceText: params.fullName,
-        sourceLabel: "Candidate Name",
-        status: "user_entered",
-        confidence: "high",
-      },
-    },
+    unclassifiedFields: [],
+    provenance: { fullName: { status: "user_entered" } },
     rawExtractedText: `${params.fullName}\n${params.designation}, ${params.employer}\n${params.qualification} (${params.institution})`,
   };
 }
@@ -419,7 +398,6 @@ function toSeekerRecord(item: SeekerFixture): SeekerRecord {
               toStatus: status,
             },
           ],
-    details: projectDetailsFromBiodata(biodata),
     biodata,
     isDeleted: false,
   };

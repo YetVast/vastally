@@ -16,7 +16,7 @@ import {
   getVmvSeekerStore,
   resetAllStoresForTesting,
 } from "@/lib/db";
-import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataOrdering";
+import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataSections";
 import * as githubStorage from "@/lib/github/github-storage";
 import {
   buildSanitizedDeviceMetadata,
@@ -73,7 +73,6 @@ import {
   makeUser,
 } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   usePathname: () => "/vmv1test/profile/some-profile",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -95,12 +94,7 @@ const otherUnit = makeUnit("otherunit");
 const shareUnit = { unitSlug: unit.slug, unitDisplayName: unit.displayName };
 
 type Biodata = Partial<SeekerRecord["biodata"]>;
-const row = (id: string, label: string, value: string, sortOrder = 1) => ({
-  id,
-  label,
-  value,
-  sortOrder,
-});
+const row = (id: string, label: string, value: string) => ({ id, label, value });
 const job = (id: string, designation: string, employer: string, location: string, duration = "") => ({
   id,
   designation,
@@ -486,7 +480,7 @@ describe("Sharing a profile", () => {
   it("shows exactly the items that were chosen, now and later", async () => {
     const details = [
       row("cd_height", "Height", "5ft 5in"),
-      row("cd_secret", "Income", "40 LPA Secret", 2),
+      row("cd_secret", "Income", "40 LPA Secret"),
     ];
     const profile = await save(makePrivate("Harshita", "Gowda", "1998-07-23", "BRIDE"), {
       biodata: {
@@ -527,7 +521,7 @@ describe("Sharing a profile", () => {
       ...profile,
       biodata: {
         ...profile.biodata,
-        candidateDetails: [...details, row("cd_new", "New Field", "Post-Share Secret", 3)],
+        candidateDetails: [...details, row("cd_new", "New Field", "Post-Share Secret")],
       },
     });
     const secrets = /40 LPA Secret|Post-Share Secret|9876500001|photo_unsel|pdf_secret/;
@@ -689,7 +683,7 @@ describe("Sharing a profile", () => {
         candidateDetails: [row("cd_comm", "Community", "Brahmin")],
         familyDetails: [
           { ...row("fam_father", "Father", "Harish Bhatt — Retired Army Officer"), relation: "Father" },
-          { ...row("fam_mother", "", "Shobha Bhatt — Educator", 2), relation: "Mother" },
+          { ...row("fam_mother", "", "Shobha Bhatt — Educator"), relation: "Mother" },
         ],
         employment: [job("emp_1", "Staff Security Engineer", "Shivalik", "Bengaluru")],
       },
@@ -799,7 +793,7 @@ describe("Sharing a profile", () => {
       ({ firstName, surname }) => firstName === "Aditya" && surname === "Gupta"
     )!;
     const candidate = makeCandidate(author, unit, { ...fixture, isPrivate: true } as object);
-    await save(candidate, { biodata: buildSyntheticBiodata(fixture, candidate.seekerUniqueId) });
+    await save(candidate, { biodata: buildSyntheticBiodata(fixture) });
     const ctx = await signInAs(author, unit);
     const { profile } = await viewAsAuthor(ctx, candidate.seekerUniqueId);
     const catalog = extractSelectableShareItems(profile);
@@ -846,48 +840,32 @@ describe("Sharing a profile", () => {
   });
 
   it("sorts family details out of older or untidy biodata, the same way every time", () => {
-    const base = {
-      fullName: "Edge Case",
-      candidateNames: ["Edge Case"],
-      employment: [],
-      education: [],
-      provenance: {},
-      rawExtractedText: "",
-    };
-    const untidy = normalizeBiodataSections({
-      ...base,
-      personalInfo: { fullName: "Edge Case" },
-      candidateDetails: [
-        row("cd_f", "Father", "Suresh Rao — Engineer"),
-        row("cd_h", "Height", "5 ft 10 in", 2),
-      ],
-      familyDetails: [
-        row("fam_sib", "Siblings", "1 Sister"),
-        {
-          ...row("fam_mom", "", "", 2),
-          relation: "Mother",
-          value: { name: "Latha Rao", occupation: "Professor" } as unknown as string,
-        },
-        row("fam_blank", "Grandfather", "   ", 3),
-      ],
-    });
-    expect(untidy.candidateDetails.map(({ label }) => label)).toEqual(["Height"]);
-    expect(untidy.familyDetails.map(({ label, value }) => [label, value])).toEqual([
+    const sort = () =>
+      normalizeBiodataSections({
+        candidateDetails: [
+          row("cd_f", "Father", "Suresh Rao — Engineer"),
+          row("cd_h", "Height", "5 ft 10 in"),
+        ],
+        familyDetails: [
+          row("fam_sib", "Siblings", "1 Sister"),
+          {
+            ...row("fam_mom", "", ""),
+            relation: "Mother",
+            value: { name: "Latha Rao", occupation: "Professor" } as unknown as string,
+          },
+          row("fam_blank", "Grandfather", "   "),
+        ],
+      });
+    const tidy = sort();
+    const pairs = (rows: Array<{ label: string; value: string }>) =>
+      rows.map(({ label, value }) => [label, value.trim()]);
+    expect(pairs(tidy.candidateDetails)).toEqual([["Height", "5 ft 10 in"]]);
+    expect(pairs(tidy.familyDetails)).toEqual([
       ["Siblings", "1 Sister"],
-      ["Father", "Suresh Rao — Engineer"],
       ["Mother", "Latha Rao — Professor"],
       ["Grandfather", ""],
+      ["Father", "Suresh Rao — Engineer"],
     ]);
-
-    const familyIds = () =>
-      normalizeBiodataSections({
-        ...base,
-        personalInfo: {
-          fullName: "Edge Case",
-          familyBackground: "Close-knit family",
-          customFields: [{ label: "Father's Name", value: "Mahesh Rao" }],
-        },
-      }).familyDetails.map(({ id }) => id);
-    expect(familyIds()).toEqual(familyIds());
+    expect(sort()).toEqual(tidy);
   });
 });

@@ -41,7 +41,6 @@ import {
   makeUser,
 } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/profile",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -71,7 +70,7 @@ async function add(
 ) {
   const candidate = makeCandidate(user, unit, { profileType, firstName, dateOfBirth, ...overrides });
   candidate.biodata.contactDetails = [
-    { id: "phone", label: "Phone", value: PHONE, sortOrder: 1 },
+    { id: "phone", label: "Phone", value: PHONE },
   ];
   await getUnitDataPlane(unit).seekers.createSeeker(candidate);
   return candidate;

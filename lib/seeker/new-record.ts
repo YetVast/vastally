@@ -1,11 +1,7 @@
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import type { UnitDataScope } from "@/lib/db";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
-import {
-  newProfileId,
-  projectDetailsFromBiodata,
-  resolveProfileTypeMetadata,
-} from "@/lib/seeker/profile";
+import { newProfileId, resolveProfileTypeMetadata } from "@/lib/seeker/profile";
 import type { StructuredBiodata } from "@/types/biodata";
 import type { SeekerImportMetadata, SeekerProfileType, SeekerRecord } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
@@ -94,7 +90,6 @@ export function buildNewSeekerRecord(input: NewSeekerInput): SeekerRecord {
     status: isPrivate ? "PRIVATE" : input.isDraft ? "DRAFT" : "NOT_VERIFIED",
     tags: isForOthers ? ["Added by Admin"] : [],
     moderationHistory: [],
-    details: projectDetailsFromBiodata(input.biodata),
     biodata: input.biodata,
     isDeleted: false,
   };

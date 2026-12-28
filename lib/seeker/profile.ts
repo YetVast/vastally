@@ -1,17 +1,15 @@
-import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
-import { isDisallowedDocumentTitleOrHeading } from "@/lib/document-processing/validation/nameValidator";
-import { mapBiodataToProfileInput } from "@/lib/document-processing/mapping/schemaMapper";
+import { isCalendarDate } from "@/lib/document-processing/normalization/dateNormalizer";
+import { isDocumentHeading } from "@/lib/document-processing/validation/nameValidator";
+import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
 import { isSeekerOwner } from "@/lib/seeker/ownership";
-import { generateUUID } from "@/lib/utils/uuid";
-import { StructuredBiodata } from "@/types/biodata";
-import { ProfileDetailItem } from "@/types/profile";
-import {
+import type { BiodataDetailEntry, StructuredBiodata } from "@/types/biodata";
+import type {
   CandidateGender,
   CreateSeekerRecordInput,
   SeekerProfileType,
   SeekerRecord,
 } from "@/types/seeker";
-import { VastSessionUser } from "@/types/user";
+import type { VastSessionUser } from "@/types/user";
 
 const MIN_BIRTH_DATE = "1947-08-15";
 const MIN_TIME_ON_MIN_BIRTH_DATE = "22:43"; // 10:43 PM
@@ -52,13 +50,12 @@ export function validateBirthDateTime(
 ): { dateOfBirth?: string; timeOfBirth?: string } {
   const bounds = getBirthDateBounds(options.referenceDate, options.profileType);
   const errors: { dateOfBirth?: string; timeOfBirth?: string } = {};
-  const parts = dateOfBirth.match(/^(\d{4})-(\d{2})-(\d{2})$/)?.slice(1).map(Number);
 
   if (!dateOfBirth) {
     errors.dateOfBirth = "Date of birth is required.";
-  } else if (!parts) {
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
     errors.dateOfBirth = "Please enter a valid date of birth (YYYY-MM-DD).";
-  } else if (!isValidCalendarDateParts(parts[0]!, parts[1]!, parts[2]!)) {
+  } else if (!isCalendarDate(dateOfBirth)) {
     errors.dateOfBirth = "Please enter a valid calendar date of birth.";
   } else if (dateOfBirth < bounds.minDate) {
     errors.dateOfBirth = "Date of birth cannot be earlier than August 15, 1947.";
@@ -121,18 +118,6 @@ export function buildNormalizedSeekerNameKey(
   };
 }
 
-function isValidCalendarDateParts(year: number, month: number, day: number): boolean {
-  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
-    return false;
-  }
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year &&
-    dt.getUTCMonth() === month - 1 &&
-    dt.getUTCDate() === day
-  );
-}
-
 export interface AddProfileValidationErrors {
   profileType?: string;
   firstName?: string;
@@ -189,7 +174,7 @@ function validateNamePart(
       error: `${label} must contain at least ${minLength} alphabetical ${minLength === 1 ? "letter" : "letters"}.`,
     };
   }
-  if (isDisallowedDocumentTitleOrHeading(cleaned)) {
+  if (isDocumentHeading(cleaned)) {
     return {
       value: cleaned,
       error: `"${cleaned}" is not a valid ${label.toLowerCase()}.`,
@@ -335,81 +320,47 @@ export function resolveProfileTypeMetadata(profileType: SeekerProfileType): {
   };
 }
 
-/**
- * Builds the initial StructuredBiodata compatible with BiodataReviewEditor,
- * BiodataPreview, and mapBiodataToProfileInput without inventing a new schema.
- */
+/** The first row of every saved biodata, which says the same as the profile's own type. */
+export function profileTypeRow(profileType: SeekerProfileType): BiodataDetailEntry {
+  return {
+    id: "profile-type",
+    label: "Profile Type",
+    value: resolveProfileTypeMetadata(profileType).candidateIdentity,
+  };
+}
+
+/** The row with the date (`YYYY-MM-DD`) and, if known, the time (`HH:MM`) of birth. */
+export function birthRow(dateOfBirth: string, timeOfBirth: string): BiodataDetailEntry {
+  return {
+    id: "birth",
+    label: "Date & Time of Birth",
+    value: formatBirthDateTimeDisplay(dateOfBirth, timeOfBirth),
+    dateValue: dateOfBirth,
+    ...(timeOfBirth ? { timeValue: timeOfBirth } : {}),
+  };
+}
+
+/** The biodata of a candidate whose first details were typed in. */
 export function buildInitialSeekerBiodata(params: {
   profileType: SeekerProfileType;
   fullName: string;
   dateOfBirth: string;
   timeOfBirth: string;
 }): StructuredBiodata {
-  const meta = resolveProfileTypeMetadata(params.profileType);
-
+  const { profileType, fullName, dateOfBirth, timeOfBirth } = params;
   return {
-    fullName: params.fullName,
-    candidateNameLabel: `${meta.candidateIdentity} Name`,
-    candidateNames: [params.fullName],
-    personalInfo: {
-      fullName: params.fullName,
-    },
-    candidateDetails: [
-      {
-        id: generateUUID(),
-        label: "Profile Type",
-        value: meta.candidateIdentity,
-        sourceOrder: 1,
-        sortOrder: 1,
-        fieldKind: "text",
-      },
-      {
-        id: generateUUID(),
-        label: "Date of Birth",
-        value: params.dateOfBirth,
-        sourceOrder: 2,
-        sortOrder: 2,
-        fieldKind: "date",
-        dateValue: params.dateOfBirth,
-      },
-      ...(params.timeOfBirth
-        ? [
-            {
-              id: generateUUID(),
-              label: "Birth Time",
-              value: format24HourTo12Hour(params.timeOfBirth),
-              sourceOrder: 3,
-              sortOrder: 3,
-              fieldKind: "time" as const,
-              timeValue: params.timeOfBirth,
-            },
-          ]
-        : []),
-    ],
+    fullName,
+    candidateNameLabel: `${resolveProfileTypeMetadata(profileType).candidateIdentity} Name`,
+    candidateNames: [fullName],
+    candidateDetails: [profileTypeRow(profileType), birthRow(dateOfBirth, timeOfBirth)],
     employment: [],
     education: [],
     familyDetails: [],
     contactDetails: [],
-    provenance: {
-      fullName: {
-        field: "fullName",
-        sourceText: params.fullName,
-        sourceLabel: `${meta.candidateIdentity} Name`,
-        status: "user_entered",
-        isAmbiguous: false,
-        confidence: "high",
-        confidenceBasis: "Entered during initial Add Profile creation",
-      },
-    },
+    unclassifiedFields: [],
+    provenance: { fullName: { status: "user_entered" } },
     rawExtractedText: "",
   };
-}
-
-export function projectDetailsFromBiodata(biodata: StructuredBiodata): ProfileDetailItem[] {
-  return mapBiodataToProfileInput(biodata).details.map((detail) => ({
-    id: generateUUID(),
-    ...detail,
-  }));
 }
 
 /**

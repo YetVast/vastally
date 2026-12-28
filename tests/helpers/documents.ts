@@ -134,36 +134,35 @@ export function buildMinimalXlsx(params: {
   ]);
 }
 
-export function buildMinimalPdf(text: string): Buffer {
-  const escaped = text
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)")
-    .replace(/[\r\n]+/g, ") Tj T* (");
-  const content = `BT /F1 12 Tf 16 TL 50 700 Td (${escaped}) Tj ET`;
-  const pdf = `%PDF-1.4
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
-4 0 obj << /Length ${content.length} >>
-stream
-${content}
-endstream
-endobj
-5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
-xref
-0 6
-0000000000 65535 f 
-0000000009 00000 n 
-0000000068 00000 n 
-0000000127 00000 n 
-0000000251 00000 n 
-0000000344 00000 n 
-trailer << /Size 6 /Root 1 0 R >>
-startxref
-425
-%%EOF`;
-  return Buffer.from(pdf, "utf8");
+/** A PDF with one page for each text. Line breaks are kept. */
+export function buildMinimalPdf(...pages: string[]): Buffer {
+  const pageId = (index: number) => 4 + index * 2;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${pages.map((_, index) => `${pageId(index)} 0 R`).join(" ")}] /Count ${pages.length} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...pages.flatMap((text, index) => {
+      const lines = text
+        .replace(/[\\()]/g, "\\$&")
+        .replace(/[\r\n]+/g, ") Tj T* (");
+      const content = `BT /F1 12 Tf 16 TL 50 700 Td (${lines}) Tj ET`;
+      return [
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${pageId(index) + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+      ];
+    }),
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj ${object} endobj\n`;
+    return offset;
+  });
+  const start = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  pdf += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
+  return Buffer.from(pdf, "latin1");
 }
 
 /** A PDF without readable text, as a scanner makes them. */

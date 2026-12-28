@@ -35,21 +35,6 @@
   box-sizing: border-box;
 }
 
-.editorHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 1rem;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 1.15rem;
-}
-
-.editorHeaderText {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-
 .editorTitle {
   font-size: 1.4rem;
   font-weight: 800;
@@ -64,14 +49,6 @@
   margin: 0;
   line-height: 1.45;
   overflow-wrap: anywhere;
-}
-
-.toolbarActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  flex-shrink: 0;
 }
 
 .editorForm {
@@ -101,23 +78,6 @@
   gap: 0.75rem;
   border-bottom: 1px solid var(--brand-border);
   padding-bottom: 0.55rem;
-}
-
-.sectionTitleText {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.identityFieldsGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(180px, 0.85fr);
-  gap: 1rem;
-  align-items: start;
-  width: 100%;
-  min-width: 0;
 }
 
 .formGrid {
@@ -159,15 +119,6 @@
   font-size: 0.85rem;
   margin: 0;
   line-height: 1.45;
-}
-
-.sectionBottomAction {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  padding-top: 0.15rem;
 }
 
 .quickSectionActionsRow {
@@ -361,34 +312,6 @@
   cursor: not-allowed;
 }
 
-.uploadTriggerButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  padding: 0.52rem 0.95rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  font-size: 0.825rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-  transition: opacity 0.15s ease;
-}
-
-.uploadTriggerButton:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.uploadTriggerButton:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 /* Candidate names prompt modal / banner */
 .candidateNamesBanner {
   background-color: var(--secondary);
@@ -404,6 +327,12 @@
   font-size: 0.9rem;
   font-weight: 700;
   color: var(--primary);
+}
+
+.candidateNamesBanner p {
+  margin: 0 0 0.5rem;
+  font-size: 0.825rem;
+  color: var(--foreground);
 }
 
 .candidatePills {
@@ -441,20 +370,6 @@
   color: var(--destructive);
   font-size: 0.88rem;
   font-weight: 600;
-}
-
-/* Ambiguous Date Warning */
-.ambiguousDateWarning {
-  background-color: rgba(161, 92, 0, 0.1);
-  border: 1px solid var(--warning);
-  border-radius: var(--radius-md);
-  padding: 0.55rem 0.8rem;
-  color: var(--warning);
-  font-size: 0.8rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
 }
 
 /* JSON Inspector Drawer */
@@ -565,35 +480,6 @@
   min-width: 0;
 }
 
-.dateTimeGroup {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: flex-end;
-  width: 100%;
-  min-width: 0;
-}
-
-.dateTimeControl {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  flex: 1 1 130px;
-  min-width: 0;
-}
-
-.dateTimeSubLabel {
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--muted-foreground);
-}
-
-.dateTimeDisplay {
-  font-size: 0.78rem;
-  color: var(--muted-foreground);
-  width: 100%;
-}
-
 /* Clean Matrimonial Biodata Document Preview */
 .previewDocument {
   background-color: var(--background);
@@ -631,6 +517,7 @@
 }
 
 .previewRows {
+  margin: 0;
   display: flex;
   flex-direction: column;
 }
@@ -655,6 +542,7 @@
 }
 
 .previewValue {
+  margin: 0;
   font-size: 0.92rem;
   color: var(--foreground);
   line-height: 1.5;
@@ -691,6 +579,8 @@
   display: flex;
   align-items: center;
   gap: 0.65rem;
+  font-size: 0.9rem;
+  font-weight: 600;
   cursor: grabbing;
 }
 
@@ -797,11 +687,6 @@
   min-width: 0;
 }
 
-.fieldValueCell {
-  min-width: 0;
-  width: 100%;
-}
-
 /* Contact Action Links (Phone & WhatsApp) */
 .contactValueWithActions {
   display: flex;
@@ -809,11 +694,6 @@
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  min-width: 0;
-}
-
-.contactValueInput {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -889,7 +769,35 @@
   gap: 0.2rem;
 }
 
-/* Simplified Seeker Editor — 3 fixed non-movable, non-deletable fields */
+.previewCardLine {
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+}
+
+.requiredMark {
+  color: var(--destructive);
+}
+
+.unreadLines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.unreadLines > strong {
+  font-size: 0.85rem;
+  color: var(--warning);
+}
+
+.unreadLineActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* The name, profile type and birth, which every biodata has */
 .fixedFieldsStack {
   display: flex;
   flex-direction: column;
@@ -943,10 +851,6 @@
     padding: 1.4rem;
     gap: 1.5rem;
   }
-
-  .identityFieldsGrid {
-    grid-template-columns: minmax(0, 1.25fr) minmax(160px, 0.9fr);
-  }
 }
 
 /* Mobile breakpoint */
@@ -955,19 +859,6 @@
     padding: 1.1rem;
     gap: 1.35rem;
   }
-
-  .editorHeader {
-    gap: 0.85rem;
-  }
-
-  .toolbarActions {
-    width: 100%;
-  }
-
-  .toolbarActions > button {
-    flex: 1 1 auto;
-  }
-.identityFieldsGrid,
 .formGrid,
 .fieldPairGrid,
 .fixedBirthControls {

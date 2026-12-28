@@ -1,3 +1,4 @@
+import { isContactDetail } from "@/lib/document-processing/mapping/detailLabels";
 import { normalizeModerationStatus } from "@/lib/seeker/status";
 import type {
   ProfileDetailItem,
@@ -11,8 +12,10 @@ import { Collection, equals, newestFirst, type DocumentDatabase } from "./docume
 const SENSITIVE_LABEL =
   /\b(phones?|mobiles?|contacts?|whatsapp|tel|telephone|e-?mail|address|document url|storage path)\b/i;
 
-function isSensitiveDetail(detail: Pick<ProfileDetailItem, "label" | "section">): boolean {
-  return detail.section === "contact" || SENSITIVE_LABEL.test(detail.label);
+function isSensitiveDetail(detail: ProfileDetailItem): boolean {
+  return (
+    detail.section === "contact" || SENSITIVE_LABEL.test(detail.label) || isContactDetail(detail)
+  );
 }
 
 function toPublicProfile(profile: ProfileRecord): PublicProfileItem {

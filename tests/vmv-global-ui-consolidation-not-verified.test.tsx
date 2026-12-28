@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
-import { BiodataProfileView } from "@/components/document/BiodataProfileView";
+import { BiodataPreview } from "@/components/document/BiodataPreview";
 import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
 import { AllianceNoteComposer } from "@/components/seeker/NoteComposer";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
@@ -27,7 +27,6 @@ import { MemoryDocumentDatabase } from "@/lib/db/document-db";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import type { VastSessionUser } from "@/types/user";
 
-vi.stubGlobal("React", React);
 
 const SAMPLE_PROFILE: CandidateProfileCardDto = {
   profileId: "ANANYAK1997Mar140642A",
@@ -135,17 +134,27 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(profileCss).toContain("minmax(0, 30%) minmax(0, 70%)");
   });
 
-  it("enforces Candidate -> Employment -> Family -> Education order in BiodataProfileView and schemaMapper", () => {
+  it("enforces Candidate -> Employment -> Family -> Education order in the preview and the profile window", () => {
     const html = renderToStaticMarkup(
-      React.createElement(BiodataProfileView, {
-        name: "Ananya Kapoor",
-        profileType: "BRIDE",
-        candidateDetails: [{ id: "c1", label: "Height", value: "5ft 5in" }],
-        employment: [{ id: "emp1", designation: "Engineer" }],
-        familyDetails: [{ id: "f1", label: "Father", value: "Ramesh" }],
-        education: [{ id: "edu1", qualification: "B.Tech" }],
-        contactDetails: [{ id: "ct1", label: "Phone", value: "+91 9876543210" }],
-      })
+      <BiodataPreview
+        biodata={{
+          fullName: "Ananya Kapoor",
+          candidateNames: [],
+          candidateDetails: [{ id: "c1", label: "Height", value: "5ft 5in" }],
+          employment: [{ id: "emp1", designation: "Engineer" }],
+          familyDetails: [{ id: "f1", label: "Father", value: "Ramesh" }],
+          education: [{ id: "edu1", qualification: "B.Tech" }],
+          contactDetails: [{ id: "ct1", label: "Phone", value: "+91 9876543210" }],
+          unclassifiedFields: [],
+          provenance: {},
+          rawExtractedText: "",
+        }}
+        profileType="BRIDE"
+        isSubmitting={false}
+        submitLabel="Save"
+        onBackToEdit={() => {}}
+        onSubmit={() => {}}
+      />
     );
     const candIdx = html.indexOf("Bride Details");
     const empIdx = html.indexOf("Employment Details");

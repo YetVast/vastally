@@ -1,8 +1,8 @@
-import { EducationEntry } from "@/types/biodata";
+import type { EducationEntry } from "@/types/biodata";
 import { generateUUID } from "@/lib/utils/uuid";
-import { ParsedDocumentStructure, parseSectionBlocks } from "./sectionParser";
+import type { DocumentItem } from "./sectionParser";
 
-const DEGREE_PATTERNS: RegExp[] = [
+const DEGREES: RegExp[] = [
   /\b(?:b\.?\s*tech|bachelor\s*of\s*technology)\b/i,
   /\b(?:m\.?\s*tech|master\s*of\s*technology)\b/i,
   /\b(?:b\.?\s*e\.?|bachelor\s*of\s*engineering)\b/i,
@@ -25,12 +25,13 @@ const DEGREE_PATTERNS: RegExp[] = [
   /\b(?:ph\.?\s*d\.?|doctorate)\b/i,
   /\b(?:l\.?\s*l\.?\s*b\.?|l\.?\s*l\.?\s*m\.?|pgdm|post\s*graduate\s*diploma)\b/i,
   /\b(?:bachelor\s+of\s+[a-zA-Z\s]+|master\s+of\s+[a-zA-Z\s]+)\b/i,
+  // In capitals only, because "ma" and "ba" are also other words.
   /\b(?:B\.?A\.?|M\.?A\.?|B\.?S\.?|M\.?S\.?|C\.?A\.?|M\.?D\.?)\b/,
   /\b(?:diploma(?:\s+in\s+[\w\s&]+)?)\b/i,
   /\b(?:high\s*school|higher\s*secondary|senior\s*secondary|secondary\s*school|10th|12th|hsc|ssc|intermediate)\b/i,
 ];
 
-const SPECIALIZATION_KEYWORDS = [
+const SUBJECTS = [
   "computer science and engineering",
   "computer science",
   "information technology",
@@ -53,224 +54,84 @@ const SPECIALIZATION_KEYWORDS = [
   "chemistry",
 ];
 
-const INSTITUTION_KEYWORD =
-  "(?:University|College|Institute(?:\\s+of\\s+[A-Za-z\\s&]+)?|School|Academy|IIT|NIT|BITS|IIM|IIIT|ISB|XLRI)";
+const INSTITUTION =
+  "((?:[A-Z0-9][A-Za-z0-9\\s&.'\\-]*?\\s+)?(?:University|College|Institute(?:\\s+of\\s+[A-Za-z\\s&]+)?|School|Academy|IIT|NIT|BITS|IIM|IIIT|ISB|XLRI)(?:\\s+[A-Za-z0-9.'\\-]+)*)(?=\\s*(?:,|;|\\(|\\b(?:19|20)\\d{2}\\b|$))";
+const INSTITUTION_AFTER_FROM = new RegExp(`\\b(?:from|at)\\s+${INSTITUTION}`, "i");
+const INSTITUTION_AFTER_COMMA = new RegExp(`(?:^|,)\\s*${INSTITUTION}`, "i");
 
-const INSTITUTION_FROM_AT_REGEX = new RegExp(
-  `\\b(?:from|at)\\s+((?:[A-Z0-9][A-Za-z0-9\\s&.'\\-]*?\\s+)?${INSTITUTION_KEYWORD}(?:\\s+[A-Za-z0-9.'\\-]+)*)(?=\\s*(?:,|;|\\(|\\b(?:19|20)\\d{2}\\b|$))`,
-  "i"
-);
+const YEAR = /\b(19[6-9]\d|20[0-3]\d)\b/;
 
-const INSTITUTION_GENERAL_REGEX = new RegExp(
-  `(?:^|,)\\s*((?:[A-Z0-9][A-Za-z0-9\\s&.'\\-]*?\\s+)?${INSTITUTION_KEYWORD}(?:\\s+[A-Za-z0-9.'\\-]+)*)(?=\\s*(?:,|;|\\(|\\b(?:19|20)\\d{2}\\b|$))`,
-  "i"
-);
+const EDUCATION_LABEL =
+  /^(?:education|educational qualifications?|(?:highest )?qualification|qualifications|degree|academic qualifications?)$/;
 
-function extractInstitution(segment: string): string | undefined {
-  const fromAtMatch = segment.match(INSTITUTION_FROM_AT_REGEX);
-  if (fromAtMatch && fromAtMatch[1]) {
-    return fromAtMatch[1].replace(/^[,\s]+|[,\s]+$/g, "").trim();
-  }
-  const generalMatch = segment.match(INSTITUTION_GENERAL_REGEX);
-  if (generalMatch && generalMatch[1]) {
-    return generalMatch[1].replace(/^[,\s]+|[,\s]+$/g, "").trim();
-  }
-  return undefined;
+/** Labels that add to the degree above them. */
+const DETAIL_LABELS: Array<["specialization" | "institution" | "graduationYear", RegExp]> = [
+  ["specialization", /^(?:specialization|major|stream|branch|field\s*of\s*study)$/],
+  ["institution", /^(?:institution|university|college|school|institute)$/],
+  ["graduationYear", /^(?:graduation\s*year|year\s*of\s*passing|passing\s*year|year)$/],
+];
+
+function findInstitution(text: string): string | undefined {
+  const match = text.match(INSTITUTION_AFTER_FROM) ?? text.match(INSTITUTION_AFTER_COMMA);
+  return match?.[1].replace(/^[,\s]+|[,\s]+$/g, "");
 }
 
-const YEAR_REGEX = /\b(19[6-9]\d|20[0-3]\d)\b/;
-
-const EDUCATION_LABELS = new Set([
-  "education",
-  "educational qualification",
-  "educational qualifications",
-  "qualification",
-  "qualifications",
-  "highest qualification",
-  "degree",
-  "academic qualification",
-  "academic qualifications",
-]);
-
-function extractSpecialization(targetText: string, qualification: string): string | undefined {
-  // 1. Parenthetical specialization, e.g. "BTech (Computer Science)" - exclude pure years/GPAs
-  const parenMatches = targetText.match(/\(([^()]{2,80})\)/g);
-  if (parenMatches) {
-    for (const rawParen of parenMatches) {
-      const inner = rawParen.slice(1, -1).trim();
-      if (
-        inner &&
-        !/^\d{4}(?:\s*[-–]\s*\d{2,4})?$/.test(inner) &&
-        !/^(?:cgpa|gpa|percentage|grade|honors|honours|distinction|first\s*class|\d+(?:\.\d+)?%?)/i.test(
-          inner
-        )
-      ) {
-        return inner;
-      }
-    }
+function findSpecialization(text: string, qualification: string): string | undefined {
+  // "BTech (Computer Science)", but not a year or a mark between the brackets.
+  for (const [, brackets] of text.matchAll(/\(([^()]{2,80})\)/g)) {
+    const inner = brackets.trim();
+    const isYearOrMark =
+      /^\d{4}(?:\s*[-–]\s*\d{2,4})?$/.test(inner) ||
+      /^(?:cgpa|gpa|percentage|grade|honou?rs|distinction|first\s*class|\d)/i.test(inner);
+    if (inner && !isYearOrMark) return inner;
   }
+  const subject = text
+    .replace(qualification, " ")
+    .match(
+      /\bin\s+([A-Za-z][A-Za-z0-9\s&/-]{1,60}?)(?=\s+(?:from|at|\b(?:19|20)\d{2}\b)|[,;(]|$)/i
+    )?.[1]
+    .trim();
+  if (subject && !findInstitution(subject)) return subject;
 
-  // 2. "in <Specialization>" before "from"/"at"/comma/paren/year
-  const remainder = qualification ? targetText.replace(qualification, " ").trim() : targetText;
-  const inMatch = remainder.match(
-    /\bin\s+([A-Za-z][A-Za-z0-9\s&\/-]{1,60}?)(?=\s+(?:from|at|\b(?:19|20)\d{2}\b)|[,;(]|$)/i
-  );
-  if (inMatch && inMatch[1]) {
-    const candidate = inMatch[1].trim();
-    if (!extractInstitution(candidate)) {
-      return candidate;
-    }
-  }
-
-  // 3. Fallback keyword search
-  const lower = targetText.toLowerCase();
-  for (const spec of SPECIALIZATION_KEYWORDS) {
-    if (lower.includes(spec)) {
-      return spec.replace(/\b\w/g, (c) => c.toUpperCase());
-    }
-  }
-
-  return undefined;
+  const lower = text.toLowerCase();
+  return SUBJECTS.find((name) => lower.includes(name))?.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function parseSingleEducationSegment(
-  segmentText: string,
-  hasExplicitLabel: boolean,
-  sourceOrder?: number
-): EducationEntry | null {
-  const cleaned = segmentText.trim();
-  if (!cleaned) return null;
-
-  let qualification = "";
-  for (const pattern of DEGREE_PATTERNS) {
-    const match = cleaned.match(pattern);
-    if (match) {
-      qualification = match[0].trim();
-      break;
-    }
-  }
-
-  if (!qualification && !hasExplicitLabel) {
-    return null;
-  }
-
-  if (!qualification && hasExplicitLabel) {
-    qualification = cleaned.split(/[,;(]/)[0].trim();
-  }
-
-  if (!qualification) {
-    return null;
-  }
-
-  const institution = extractInstitution(cleaned);
-
-  let graduationYear: string | undefined;
-  const yearMatch = cleaned.match(YEAR_REGEX);
-  if (yearMatch) {
-    graduationYear = yearMatch[1];
-  }
-
-  const specialization = extractSpecialization(cleaned, qualification);
-
+/** Reads one degree. Behind an education label, text without a known degree counts as well. */
+function parseDegree(text: string, isLabelled: boolean): EducationEntry | null {
+  const degree = DEGREES.map((pattern) => text.match(pattern)?.[0]).find(Boolean);
+  const qualification = (degree ?? (isLabelled ? text.split(/[,;(]/)[0] : "")).trim();
+  if (!qualification) return null;
   return {
     id: generateUUID(),
     qualification,
-    institution,
-    graduationYear,
-    specialization,
-    sourceOrder,
+    institution: findInstitution(text),
+    graduationYear: text.match(YEAR)?.[1],
+    specialization: findSpecialization(text, qualification),
   };
 }
 
-/**
- * Extracts structured education history entries from document text using section awareness
- * and explicit label matching. Preserves partial entries and original sourceOrder.
- */
-export function parseEducationFromStructure(
-  text: string,
-  structure?: ParsedDocumentStructure
-): EducationEntry[] {
-  const docStructure = structure || parseSectionBlocks(text);
+/** Collects the degrees in a document, and marks the statements that it has used. */
+export function parseEducation(items: DocumentItem[]): EducationEntry[] {
   const entries: EducationEntry[] = [];
-
-  for (const item of docStructure.items) {
-    if (item.kind === "label_value") {
-      if (EDUCATION_LABELS.has(item.normalizedLabel)) {
-        const subSegments = item.value
-          .split(/\s*[;|]\s*/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-
-        let parsedAny = false;
-        for (const seg of subSegments) {
-          const entry = parseSingleEducationSegment(seg, true, item.sourceOrder);
-          if (entry) {
-            entries.push(entry);
-            parsedAny = true;
-          }
-        }
-        if (parsedAny) {
-          item.consumed = true;
-        }
-        continue;
-      }
-
-      if (item.section === "education") {
-        const last = entries[entries.length - 1];
-        if (
-          /^(?:specialization|major|stream|branch|field\s*of\s*study)$/i.test(item.normalizedLabel) &&
-          last &&
-          !last.specialization
-        ) {
-          last.specialization = item.value.trim();
-          item.consumed = true;
-          continue;
-        }
-        if (
-          /^(?:institution|university|college|school|institute)$/i.test(item.normalizedLabel) &&
-          last &&
-          !last.institution
-        ) {
-          last.institution = item.value.trim();
-          item.consumed = true;
-          continue;
-        }
-        if (
-          /^(?:graduation\s*year|year\s*of\s*passing|passing\s*year|year)$/i.test(item.normalizedLabel) &&
-          last &&
-          !last.graduationYear
-        ) {
-          const ym = item.value.match(YEAR_REGEX);
-          last.graduationYear = ym ? ym[1] : item.value.trim();
-          item.consumed = true;
-          continue;
-        }
-      }
+  for (const item of items) {
+    const isLabelled = EDUCATION_LABEL.test(item.key);
+    if (isLabelled || (!item.label && item.section === "education")) {
+      const degrees = item.text
+        .split(/[;|]/)
+        .flatMap((part) => parseDegree(part.trim(), isLabelled) ?? []);
+      entries.push(...degrees);
+      if (degrees.length > 0) item.isUsed = true;
       continue;
     }
-
-    if (item.kind === "text_line" && item.section === "education") {
-      const subSegments = item.text
-        .split(/\s*[;|]\s*/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      for (const seg of subSegments) {
-        const entry = parseSingleEducationSegment(seg, false, item.sourceOrder);
-        if (entry) {
-          entries.push(entry);
-          item.consumed = true;
-        }
-      }
+    const last = entries.at(-1);
+    const field =
+      item.section === "education" &&
+      DETAIL_LABELS.find(([, pattern]) => pattern.test(item.key))?.[0];
+    if (last && field && !last[field]) {
+      last[field] = (field === "graduationYear" && item.text.match(YEAR)?.[1]) || item.text;
+      item.isUsed = true;
     }
   }
-
   return entries;
-}
-
-/**
- * Extracts structured education history entries from raw document text.
- */
-export function parseEducation(text: string): EducationEntry[] {
-  return parseEducationFromStructure(text);
 }

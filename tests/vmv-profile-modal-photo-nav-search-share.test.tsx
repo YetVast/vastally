@@ -36,7 +36,6 @@ import type { ServerAuthorizationContext, VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import { registerMember } from "./helpers/app";
 
-vi.stubGlobal("React", React);
 
 const mockPathnameHolder = { value: "/alpha/matches" };
 const mockRedirect = vi.fn((url: string) => {

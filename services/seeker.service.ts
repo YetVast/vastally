@@ -2,20 +2,22 @@ import { assertAdmin, assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rb
 import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
 import { buildPrivateProfileAllianceId, newAllianceRecord } from "@/lib/db/alliance-helpers";
 import { format24HourTo12Hour } from "@/lib/document-processing/normalization/dateNormalizer";
-import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
+import { birthLabelKind } from "@/lib/document-processing/mapping/detailLabels";
+import { validateName } from "@/lib/document-processing/validation/nameValidator";
 import { HttpError } from "@/lib/errors";
 import { makeTimelineEntry } from "@/lib/seeker/alliance-actions";
-import { extractNamePartsFromFullName } from "@/lib/seeker/import-helpers";
-import { formatBirthDateTimeDisplay } from "@/lib/seeker/match-filters";
+import { readBiodata } from "@/lib/seeker/biodata-input";
+import { splitFullName } from "@/lib/seeker/import-helpers";
 import { buildNewSeekerRecord, cleanIdempotencyKey } from "@/lib/seeker/new-record";
 import { verifiedEmail } from "@/lib/seeker/ownership";
 import {
+  birthRow,
   buildInitialSeekerBiodata,
   buildNormalizedSeekerNameKey,
   canUserAccessSeeker,
   isDraftSeekerProfile,
   isPrivateSeekerProfile,
-  projectDetailsFromBiodata,
+  profileTypeRow,
   resolveProfileTypeMetadata,
   validateAddProfileInput,
   validateBirthDateTime,
@@ -34,50 +36,35 @@ import type { StructuredBiodata } from "@/types/biodata";
 import type { CreateSeekerRecordInput, SeekerProfileType, SeekerRecord } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
 
-const COMBINED_BIRTH_LABELS = ["date & time of birth", "date and time of birth"];
-const BIRTH_LABELS = ["date of birth", "birth time", ...COMBINED_BIRTH_LABELS];
-
-const labelOf = (entry: { label: string }) => entry.label.trim().toLowerCase();
 const notFound = () => new HttpError(404, "Seeker profile not found.");
 
-/** What the reviewer chose, or what the biodata itself says; `null` when it says nothing. */
-function readProfileType(chosen: unknown, biodata: StructuredBiodata): SeekerProfileType | null {
-  const isChosen = chosen !== undefined && chosen !== null && String(chosen).trim() !== "";
-  const raw = isChosen
-    ? chosen
-    : biodata.candidateDetails?.find(isProfileTypeEntry)?.value.trim();
-  if (!raw) return null;
-  const profileType = normalizeProfileTypeValue(raw);
-  if (!profileType) {
-    throw new HttpError(400, 'Invalid Profile Type. Must be either "BRIDE" or "GROOM".');
-  }
-  return profileType;
-}
-
-/** The birth fields sent on their own win over rows in the biodata, and those over what is stored. */
-function readBirth(
-  sent: { dateOfBirth?: unknown; timeOfBirth?: unknown },
-  biodata: StructuredBiodata,
-  existing: SeekerRecord,
-  profileType: SeekerProfileType
+/** The profile type and birth that a reviewer sent, or else those already stored. */
+function readFixedFields(
+  sent: { profileType?: unknown; dateOfBirth?: unknown; timeOfBirth?: unknown },
+  existing: SeekerRecord
 ) {
-  const rows = biodata.candidateDetails ?? [];
-  const row = (labels: string[]) => rows.find((entry) => labels.includes(labelOf(entry)));
-  const combined = row(COMBINED_BIRTH_LABELS);
-  const dateOfBirth = (
-    typeof sent.dateOfBirth === "string"
-      ? sent.dateOfBirth
-      : combined?.dateValue || row(["date of birth"])?.dateValue || existing.dateOfBirth
-  ).trim();
-  const timeOfBirth = (
-    typeof sent.timeOfBirth === "string"
-      ? sent.timeOfBirth
-      : combined?.timeValue || row(["birth time"])?.timeValue || existing.timeOfBirth
-  ).trim();
+  const isChosen = String(sent.profileType ?? "").trim() !== "";
+  const profileType = isChosen
+    ? normalizeProfileTypeValue(sent.profileType)
+    : existing.profileTypeUnknown
+      ? null
+      : existing.profileType;
+  if (!profileType) {
+    throw new HttpError(
+      400,
+      isChosen
+        ? 'Invalid Profile Type. Must be either "BRIDE" or "GROOM".'
+        : "Please select Profile Type (Bride or Groom) before saving."
+    );
+  }
+  const read = (value: unknown, stored: string) =>
+    (typeof value === "string" ? value : stored).trim();
+  const dateOfBirth = read(sent.dateOfBirth, existing.dateOfBirth);
+  const timeOfBirth = read(sent.timeOfBirth, existing.timeOfBirth);
   const errors = validateBirthDateTime(dateOfBirth, timeOfBirth, { profileType });
   const problem = errors.dateOfBirth || errors.timeOfBirth;
   if (problem) throw new HttpError(400, problem);
-  return { dateOfBirth, timeOfBirth };
+  return { profileType, dateOfBirth, timeOfBirth };
 }
 
 /** Candidate profiles: adding, reviewing, moderating and deleting them. */
@@ -202,74 +189,39 @@ export class SeekerService {
   async updateSeekerBiodata(
     profileId: string,
     user: VastSessionUser,
-    biodata: StructuredBiodata,
+    sentBiodata: unknown,
     unit: UnitDataScope,
-    sent: { profileType?: unknown; dateOfBirth?: unknown; timeOfBirth?: unknown } = {}
+    sentFields: { profileType?: unknown; dateOfBirth?: unknown; timeOfBirth?: unknown } = {}
   ): Promise<SeekerRecord> {
     const existing = await this.getSeekerForEdit(profileId, user, unit);
-    if (!biodata || typeof biodata !== "object") {
-      throw new HttpError(400, "Invalid biodata payload.");
-    }
-    const profileType =
-      readProfileType(sent.profileType, biodata) ??
-      (existing.profileTypeUnknown ? null : existing.profileType);
-    if (!profileType) {
-      throw new HttpError(400, "Please select Profile Type (Bride or Groom) before saving.");
-    }
-    const birth = readBirth(sent, biodata, existing, profileType);
-    const check = validateBiodata(biodata, { profileType });
-    if (!check.isValid) {
-      throw new HttpError(
-        400,
-        check.errors[0]?.message || "Please resolve validation errors before saving."
-      );
-    }
+    const biodata = readBiodata(sentBiodata);
+    const { profileType, dateOfBirth, timeOfBirth } = readFixedFields(sentFields, existing);
+    const { isValid, sanitizedName: fullName, error } = validateName(biodata.fullName);
+    if (!isValid) throw new HttpError(400, error!);
 
     const { candidateIdentity, candidateGender, candidateGenderLabel } =
       resolveProfileTypeMetadata(profileType);
-    const fullName = biodata.fullName.trim();
-    // Type and birth always come first, once, and say the same as the profile's own fields.
-    const fixedRows = [
-      {
-        id: `profile-type-${existing.seekerUniqueId}`,
-        label: "Profile Type",
-        value: candidateIdentity,
-        fieldKind: "text" as const,
-        sourceOrder: 1,
-      },
-      {
-        id: `birth-datetime-${existing.seekerUniqueId}`,
-        label: "Date & Time of Birth",
-        value: formatBirthDateTimeDisplay(birth.dateOfBirth, birth.timeOfBirth),
-        fieldKind: "date_time" as const,
-        dateValue: birth.dateOfBirth,
-        ...(birth.timeOfBirth ? { timeValue: birth.timeOfBirth } : {}),
-        sourceOrder: 2,
-      },
-    ];
-    const otherRows = (biodata.candidateDetails ?? [])
-      .filter((entry) => !isProfileTypeEntry(entry) && !BIRTH_LABELS.includes(labelOf(entry)))
-      .map((entry) => (isGenderEntry(entry) ? { ...entry, value: candidateGenderLabel } : entry));
     const savedBiodata: StructuredBiodata = {
       ...biodata,
       fullName,
       candidateNameLabel: `${candidateIdentity} Name`,
-      candidateDetails: [...fixedRows, ...otherRows].map((entry, i) => ({
-        ...entry,
-        sortOrder: i + 1,
-      })),
-      personalInfo: { ...biodata.personalInfo, fullName },
+      // Type and birth always come first, once, and say the same as the profile's own fields.
+      candidateDetails: [
+        profileTypeRow(profileType),
+        birthRow(dateOfBirth, timeOfBirth),
+        ...biodata.candidateDetails
+          .filter((row) => !isProfileTypeEntry(row) && !birthLabelKind(row.label))
+          .map((row) => (isGenderEntry(row) ? { ...row, value: candidateGenderLabel } : row)),
+      ],
+      rawExtractedText: existing.biodata.rawExtractedText ?? "",
     };
 
     const nowIso = new Date().toISOString();
     const isReviewedDraft = isDraftSeekerProfile(existing);
-    const parts = extractNamePartsFromFullName(fullName);
     // An unchanged name keeps its split: only the family knows that "De Souza" is a surname.
     const isRenamed = fullName !== existing.fullName || !existing.firstName;
-    const name =
-      isRenamed && parts.valid
-        ? buildNormalizedSeekerNameKey(parts.firstName, parts.surname)
-        : null;
+    const { firstName, surname } = splitFullName(fullName);
+    const name = isRenamed ? buildNormalizedSeekerNameKey(firstName, surname) : null;
     // Working on the stored version keeps files that were uploaded in the meantime.
     const updated = await getUnitDataPlane(unit).seekers.changeSeeker(profileId, (current) => ({
       ...current,
@@ -280,11 +232,10 @@ export class SeekerService {
       profileTypeUnknown: false,
       candidateIdentity,
       candidateGender,
-      dateOfBirth: birth.dateOfBirth,
-      timeOfBirth: birth.timeOfBirth,
-      birthTime12h: format24HourTo12Hour(birth.timeOfBirth),
+      dateOfBirth,
+      timeOfBirth,
+      birthTime12h: format24HourTo12Hour(timeOfBirth),
       biodata: savedBiodata,
-      details: projectDetailsFromBiodata(savedBiodata),
       ...(current.importMetadata
         ? {
             importMetadata: {

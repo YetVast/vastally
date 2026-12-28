@@ -1,9 +1,5 @@
-import {
-  extractFamilyDetailLabel,
-  extractFamilyDetailValue,
-} from "@/lib/document-processing/mapping/biodataOrdering";
-import type { EducationEntry, EmploymentEntry } from "@/types/biodata";
 import type { CandidateProfileCardDto } from "@/types/alliance";
+import type { EducationEntry, EmploymentEntry } from "@/types/biodata";
 import type {
   ShareSelectableSectionId,
   ShareSelectedDetailItem,
@@ -12,14 +8,12 @@ import type {
 } from "@/types/profile-share";
 import type { ShareProfilePreferences } from "@/types/vmv-seeker";
 
-export interface SelectableShareSection {
-  id: ShareSelectableSectionId;
-  title: string;
-  items: ShareSelectedDetailItem[];
-}
-
-export interface SelectableShareCatalog {
-  sections: SelectableShareSection[];
+interface SelectableShareCatalog {
+  sections: Array<{
+    id: ShareSelectableSectionId;
+    title: string;
+    items: ShareSelectedDetailItem[];
+  }>;
   photos: ShareSelectedPhotoItem[];
   totalSelectableCount: number;
 }
@@ -30,331 +24,183 @@ const MAX_KEY_LENGTH = 160;
 const MAX_LABEL_LENGTH = 120;
 const MAX_VALUE_LENGTH = 500;
 
-function cleanText(raw: unknown, maxLen: number): string {
+const JOB_FIELDS = {
+  designation: "Designation",
+  employer: "Employer",
+  location: "Work Location",
+  duration: "Duration",
+};
+const DEGREE_FIELDS = {
+  qualification: "Qualification",
+  specialization: "Specialization",
+  institution: "Institution",
+  graduationYear: "Graduation Year",
+};
+
+function cleanText(raw: unknown, maxLength: number): string {
   if (typeof raw !== "string") return "";
-  return raw.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+  return raw
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
 }
 
-/**
- * Extracts every user-selectable profile field (strictly excluding internal DB IDs,
- * auth IDs, moderation history, private notes, storage credentials, and share tokens)
- * organized into the canonical VMV sections.
- */
+const unique = <T>(values: T[]): T[] => [...new Set(values)];
+
+/** An empty choice is no choice. */
+const asSelection = (
+  details: ShareSelectedDetailItem[],
+  photoFileIds: string[]
+): ShareSelectedItems | null =>
+  details.length + photoFileIds.length > 0 ? { details, photoFileIds } : null;
+
+function rowItems(
+  section: ShareSelectableSectionId,
+  rows: Array<{ id: string; label: string; value: string }>
+): ShareSelectedDetailItem[] {
+  return rows
+    .map((row) => ({
+      key: `${section}:${row.id}`,
+      section,
+      label: row.label.trim(),
+      value: row.value.trim(),
+    }))
+    .filter((item) => item.label && item.value);
+}
+
+/** One item for each filled field of a job or degree, numbered when there are several. */
+function recordItems(
+  section: "employment" | "education",
+  records: Array<{ id: string }>,
+  fields: Record<string, string>
+): ShareSelectedDetailItem[] {
+  const name = section === "employment" ? "Employment" : "Education";
+  return records.flatMap((record, index) => {
+    const prefix = records.length > 1 ? `${name} ${index + 1} · ` : "";
+    return Object.entries(fields).flatMap(([field, label]) => {
+      const value = (record as Record<string, string | undefined>)[field]?.trim();
+      if (!value) return [];
+      const key = `${section}:${record.id}:${field}`;
+      return [{ key, section, label: `${prefix}${label}`, value }];
+    });
+  });
+}
+
+/** Everything in a profile that its owner can choose to put on a share link. */
 export function extractSelectableShareItems(
   profile: CandidateProfileCardDto
 ): SelectableShareCatalog {
-  const sections: SelectableShareSection[] = [];
-
-  const candidateItems: ShareSelectedDetailItem[] = profile.candidateDetails
-    .filter((d) => d.label.trim() && d.value.trim())
-    .map((d) => ({
-      key: `candidate:${d.id}`,
-      section: "candidate",
-      label: d.label.trim(),
-      value: d.value.trim(),
-    }));
-  if (candidateItems.length > 0) {
-    sections.push({
-      id: "candidate",
+  const sections: SelectableShareCatalog["sections"] = [
+    {
+      id: "candidate" as const,
       title: "Candidate Details",
-      items: candidateItems,
-    });
-  }
-
-  const employmentItems: ShareSelectedDetailItem[] = [];
-  profile.employment.forEach((emp, idx) => {
-    const prefix = profile.employment.length > 1 ? `Employment ${idx + 1} · ` : "";
-    if (emp.designation?.trim()) {
-      employmentItems.push({
-        key: `employment:${emp.id}:designation`,
-        section: "employment",
-        label: `${prefix}Designation`,
-        value: emp.designation.trim(),
-      });
-    }
-    if (emp.employer?.trim()) {
-      employmentItems.push({
-        key: `employment:${emp.id}:employer`,
-        section: "employment",
-        label: `${prefix}Employer`,
-        value: emp.employer.trim(),
-      });
-    }
-    if (emp.location?.trim()) {
-      employmentItems.push({
-        key: `employment:${emp.id}:location`,
-        section: "employment",
-        label: `${prefix}Work Location`,
-        value: emp.location.trim(),
-      });
-    }
-    if (emp.duration?.trim()) {
-      employmentItems.push({
-        key: `employment:${emp.id}:duration`,
-        section: "employment",
-        label: `${prefix}Duration`,
-        value: emp.duration.trim(),
-      });
-    }
-  });
-  if (employmentItems.length > 0) {
-    sections.push({
-      id: "employment",
+      items: rowItems("candidate", profile.candidateDetails),
+    },
+    {
+      id: "employment" as const,
       title: "Employment Details",
-      items: employmentItems,
-    });
-  }
-
-  const educationItems: ShareSelectedDetailItem[] = [];
-  profile.education.forEach((edu, idx) => {
-    const prefix = profile.education.length > 1 ? `Education ${idx + 1} · ` : "";
-    if (edu.qualification?.trim()) {
-      educationItems.push({
-        key: `education:${edu.id}:qualification`,
-        section: "education",
-        label: `${prefix}Qualification`,
-        value: edu.qualification.trim(),
-      });
-    }
-    if (edu.specialization?.trim()) {
-      educationItems.push({
-        key: `education:${edu.id}:specialization`,
-        section: "education",
-        label: `${prefix}Specialization`,
-        value: edu.specialization.trim(),
-      });
-    }
-    if (edu.institution?.trim()) {
-      educationItems.push({
-        key: `education:${edu.id}:institution`,
-        section: "education",
-        label: `${prefix}Institution`,
-        value: edu.institution.trim(),
-      });
-    }
-    if (edu.graduationYear?.trim()) {
-      educationItems.push({
-        key: `education:${edu.id}:graduationYear`,
-        section: "education",
-        label: `${prefix}Graduation Year`,
-        value: edu.graduationYear.trim(),
-      });
-    }
-  });
-  if (educationItems.length > 0) {
-    sections.push({
-      id: "education",
+      items: recordItems("employment", profile.employment, JOB_FIELDS),
+    },
+    {
+      id: "education" as const,
       title: "Education Details",
-      items: educationItems,
-    });
-  }
-
-  const familyItems: ShareSelectedDetailItem[] = (profile.familyDetails || [])
-    .map((f, idx) => {
-      const label = extractFamilyDetailLabel(f);
-      const value = extractFamilyDetailValue(f);
-      const safeId = (f.id || "").trim() || `idx-${idx + 1}`;
-      return {
-        key: `family:${safeId}`,
-        section: "family" as const,
-        label,
-        value,
-      };
-    })
-    .filter((item) => item.label && item.value);
-  if (familyItems.length > 0) {
-    sections.push({
-      id: "family",
+      items: recordItems("education", profile.education, DEGREE_FIELDS),
+    },
+    {
+      id: "family" as const,
       title: "Family Details",
-      items: familyItems,
-    });
-  }
-
-  const contactItems: ShareSelectedDetailItem[] = profile.contactDetailsVisible
-    ? profile.contactDetails
-        .filter((c) => c.label.trim() && c.value.trim())
-        .map((c) => ({
-          key: `contact:${c.id}`,
-          section: "contact",
-          label: c.label.trim(),
-          value: c.value.trim(),
-        }))
-    : [];
-  if (contactItems.length > 0) {
-    sections.push({
-      id: "contact",
+      items: rowItems("family", profile.familyDetails),
+    },
+    {
+      id: "contact" as const,
       title: "Contact Details",
-      items: contactItems,
-    });
-  }
-
-  const photos: ShareSelectedPhotoItem[] = (profile.photos || []).map((p) => ({
-    fileId: p.fileId,
-    originalFileName: p.originalFileName,
-    mimeType: p.mimeType,
+      items: profile.contactDetailsVisible ? rowItems("contact", profile.contactDetails) : [],
+    },
+  ].filter((section) => section.items.length > 0);
+  const photos = profile.photos.map(({ fileId, originalFileName, mimeType }) => ({
+    fileId,
+    originalFileName,
+    mimeType,
   }));
-
-  const totalDetails = sections.reduce((sum, s) => sum + s.items.length, 0);
   return {
     sections,
     photos,
-    totalSelectableCount: totalDetails + photos.length,
+    totalSelectableCount:
+      photos.length + sections.reduce((sum, section) => sum + section.items.length, 0),
   };
 }
 
 /**
- * Validates client-submitted selection keys and photo IDs strictly against the
- * authoritative server-side profile DTO, producing a frozen allowlist snapshot.
- * Never trusts client-supplied labels, values, or internal fields.
+ * Turns the choice that a browser sent into what the link will show. Only the keys count; the
+ * labels and values come from the profile itself.
  */
 export function sanitizeAndFreezeSelectedItems(
   authoritativeCard: CandidateProfileCardDto,
   rawInput: unknown
 ): ShareSelectedItems | null {
   if (!rawInput || typeof rawInput !== "object") return null;
-  const obj = rawInput as {
+  const input = rawInput as {
     detailKeys?: unknown;
-    details?: Array<{ key?: unknown }>;
+    details?: unknown;
     photoFileIds?: unknown;
   };
+  const list = (value: unknown, limit: number): unknown[] =>
+    Array.isArray(value) ? value.slice(0, limit) : [];
+  const sentKeys = Array.isArray(input.detailKeys)
+    ? input.detailKeys
+    : list(input.details, MAX_SELECTED_DETAILS).map((item) => (item as { key?: unknown })?.key);
 
   const catalog = extractSelectableShareItems(authoritativeCard);
-  const detailByKey = new Map<string, ShareSelectedDetailItem>();
-  const detailByLowerKey = new Map<string, ShareSelectedDetailItem>();
-  for (const sec of catalog.sections) {
-    for (const item of sec.items) {
-      detailByKey.set(item.key, item);
-      detailByLowerKey.set(item.key.toLowerCase(), item);
-    }
-  }
-  const allowedPhotoIds = new Set(catalog.photos.map((p) => p.fileId));
-
-  const requestedKeys: string[] = [];
-  if (Array.isArray(obj.detailKeys)) {
-    for (const k of obj.detailKeys.slice(0, MAX_SELECTED_DETAILS)) {
-      const clean = cleanText(k, MAX_KEY_LENGTH);
-      if (clean && !requestedKeys.includes(clean)) requestedKeys.push(clean);
-    }
-  } else if (Array.isArray(obj.details)) {
-    for (const item of obj.details.slice(0, MAX_SELECTED_DETAILS)) {
-      const clean = cleanText(item?.key, MAX_KEY_LENGTH);
-      if (clean && !requestedKeys.includes(clean)) requestedKeys.push(clean);
-    }
-  }
-
-  const frozenDetails: ShareSelectedDetailItem[] = [];
-  const addedKeys = new Set<string>();
-  for (const key of requestedKeys) {
-    const matched = detailByKey.get(key) || detailByLowerKey.get(key.toLowerCase());
-    if (matched && !addedKeys.has(matched.key)) {
-      addedKeys.add(matched.key);
-      frozenDetails.push({
-        key: matched.key.slice(0, MAX_KEY_LENGTH),
-        section: matched.section,
-        label: cleanText(matched.label, MAX_LABEL_LENGTH),
-        value: cleanText(matched.value, MAX_VALUE_LENGTH),
-      });
-    }
-  }
-
-  const frozenPhotoIds: string[] = [];
-  if (Array.isArray(obj.photoFileIds)) {
-    for (const id of obj.photoFileIds.slice(0, MAX_SELECTED_PHOTOS)) {
-      const clean = cleanText(id, MAX_KEY_LENGTH);
-      if (clean && allowedPhotoIds.has(clean) && !frozenPhotoIds.includes(clean)) {
-        frozenPhotoIds.push(clean);
-      }
-    }
-  }
-
-  if (frozenDetails.length === 0 && frozenPhotoIds.length === 0) {
-    return null;
-  }
-
-  return {
-    details: frozenDetails,
-    photoFileIds: frozenPhotoIds,
-  };
+  const itemsByKey = new Map(
+    catalog.sections.flatMap(({ items }) => items.map((item) => [item.key.toLowerCase(), item]))
+  );
+  const items = list(sentKeys, MAX_SELECTED_DETAILS).flatMap(
+    (key) => itemsByKey.get(cleanText(key, MAX_KEY_LENGTH).toLowerCase()) ?? []
+  );
+  const photoIds = list(input.photoFileIds, MAX_SELECTED_PHOTOS).filter((id) =>
+    catalog.photos.some((photo) => photo.fileId === id)
+  ) as string[];
+  return asSelection(
+    unique(items).map((item) => ({
+      key: item.key.slice(0, MAX_KEY_LENGTH),
+      section: item.section,
+      label: cleanText(item.label, MAX_LABEL_LENGTH),
+      value: cleanText(item.value, MAX_VALUE_LENGTH),
+    })),
+    unique(photoIds)
+  );
 }
 
-/**
- * Projects a strictly allowlisted `CandidateProfileCardDto` containing ONLY the
- * author-selected frozen detail items and selected photos.
- * Unselected fields and newly added profile fields are NEVER exposed.
- */
+/** Puts the fields of a job or degree that were chosen one by one together again. */
+function joinRecords<Entry extends EmploymentEntry | EducationEntry>(
+  details: ShareSelectedDetailItem[],
+  section: "employment" | "education",
+  fields: object,
+  createEntry: (id: string) => Entry
+): Entry[] {
+  const entries = new Map<string, Entry>();
+  for (const { key, value } of details.filter((item) => item.section === section)) {
+    const [, id = key, field = ""] = key.match(/^\w+:(.+):(\w+)$/) ?? [];
+    const entry = entries.get(id) ?? createEntry(id);
+    entries.set(id, field in fields ? { ...entry, [field]: value } : entry);
+  }
+  return [...entries.values()];
+}
+
+/** The profile as a share link shows it: who it is, and beyond that only the chosen items. */
 export function buildSelectiveSharedProfileDto(params: {
   baseCard: CandidateProfileCardDto;
   selectedItems: ShareSelectedItems | null;
   scopedPhotos: CandidateProfileCardDto["photos"];
 }): CandidateProfileCardDto {
-  const { baseCard, selectedItems, scopedPhotos } = params;
-  const details = selectedItems?.details ?? [];
-  const selectedPhotoIds = selectedItems?.photoFileIds ?? [];
-
-  const candidateDetails = details
-    .filter((d) => d.section === "candidate" || d.section === "other")
-    .map((d) => ({ id: d.key, label: d.label, value: d.value }));
-
-  const familyDetails = details
-    .filter((d) => d.section === "family")
-    .map((d) => ({ id: d.key, label: d.label, value: d.value }));
-
-  const contactDetails = details
-    .filter((d) => d.section === "contact")
-    .map((d) => ({ id: d.key, label: d.label, value: d.value }));
-
-  // Reconstruct structured Employment entries so SeekerProfileView renders each field cleanly
-  const employmentMap = new Map<string, EmploymentEntry>();
-  for (const d of details.filter((x) => x.section === "employment")) {
-    const match = d.key.match(/^employment:(.+):(designation|employer|location|duration)$/);
-    const groupId = match?.[1] || d.key;
-    const field = match?.[2];
-    const entry = employmentMap.get(groupId) ?? { id: groupId, designation: "" };
-    if (field === "designation") {
-      entry.designation = d.value;
-    } else if (field === "employer") {
-      entry.employer = d.value;
-    } else if (field === "location") {
-      entry.location = d.value;
-    } else if (field === "duration") {
-      entry.duration = d.value;
-    } else {
-      entry.designation = d.value;
-    }
-    employmentMap.set(groupId, entry);
-  }
-
-  // Reconstruct structured Education entries so SeekerProfileView renders each field cleanly
-  const educationMap = new Map<string, EducationEntry>();
-  for (const d of details.filter((x) => x.section === "education")) {
-    const match = d.key.match(
-      /^education:(.+):(qualification|specialization|institution|graduationYear)$/
-    );
-    const groupId = match?.[1] || d.key;
-    const field = match?.[2];
-    const entry = educationMap.get(groupId) ?? { id: groupId, qualification: "" };
-    if (field === "qualification") {
-      entry.qualification = d.value;
-    } else if (field === "specialization") {
-      entry.specialization = d.value;
-    } else if (field === "institution") {
-      entry.institution = d.value;
-    } else if (field === "graduationYear") {
-      entry.graduationYear = d.value;
-    } else {
-      entry.qualification = d.value;
-    }
-    educationMap.set(groupId, entry);
-  }
-
-  // Preserve EXACT author-selected photo ordering (never expose unselected photos)
-  const photoById = new Map(scopedPhotos.map((p) => [p.fileId, p]));
-  const orderedPhotos: CandidateProfileCardDto["photos"] = [];
-  for (const fileId of selectedPhotoIds) {
-    const found = photoById.get(fileId);
-    if (found) orderedPhotos.push(found);
-  }
-
+  const { baseCard, scopedPhotos } = params;
+  const { details = [], photoFileIds = [] } = params.selectedItems ?? {};
+  const rows = (...sections: ShareSelectableSectionId[]) =>
+    details
+      .filter((item) => sections.includes(item.section))
+      .map((item) => ({ id: item.key, label: item.label, value: item.value }));
+  const contactDetails = rows("contact");
   return {
     profileId: baseCard.profileId,
     profileType: baseCard.profileType,
@@ -367,11 +213,20 @@ export function buildSelectiveSharedProfileDto(params: {
     status: baseCard.status,
     ...(baseCard.isPrivateProfile ? { isPrivateProfile: true } : {}),
     visibility: baseCard.visibility,
-    photos: orderedPhotos,
-    candidateDetails,
-    employment: Array.from(employmentMap.values()),
-    education: Array.from(educationMap.values()),
-    familyDetails,
+    // In the order in which they were chosen.
+    photos: photoFileIds.flatMap(
+      (fileId) => scopedPhotos.find((photo) => photo.fileId === fileId) ?? []
+    ),
+    candidateDetails: rows("candidate", "other"),
+    employment: joinRecords<EmploymentEntry>(details, "employment", JOB_FIELDS, (id) => ({
+      id,
+      designation: "",
+    })),
+    education: joinRecords<EducationEntry>(details, "education", DEGREE_FIELDS, (id) => ({
+      id,
+      qualification: "",
+    })),
+    familyDetails: rows("family"),
     contactDetails,
     contactDetailsVisible: contactDetails.length > 0,
     createdAt: baseCard.createdAt,
@@ -379,140 +234,63 @@ export function buildSelectiveSharedProfileDto(params: {
   };
 }
 
-/**
- * Converts a profile's selected field items into portable semantic keys
- * (`<section>:<normalizedLabel>`) so saved defaults match equivalent fields
- * across any profile the user shares in the future.
- */
+/** "Father", "Father's Name" and "Father Details" are the same field, in any section. */
+function withParentName(fieldKey: string): string {
+  const parent = fieldKey.match(
+    /^(?:family|candidate):(father|mother)(?:(?:'s)? name| details| info)?$/
+  );
+  return parent ? `family:${parent[1]}` : fieldKey;
+}
+
+/** Names a field in a way that fits any profile, such as "education:institution". */
 function toPortableFieldKey(item: ShareSelectedDetailItem): string {
-  if (item.section === "employment" || item.section === "education") {
-    const match = item.key.match(/^(employment|education):.+:([a-zA-Z]+)$/);
-    if (match) {
-      return `${match[1]}:${match[2].toLowerCase()}`;
-    }
-  }
-  const normalizedLabel = item.label
-    .replace(/^(Employment|Education)\s+\d+\s*·\s*/i, "")
-    .trim()
-    .toLowerCase();
-  if (item.section === "family") {
-    if (
-      normalizedLabel === "father" ||
-      normalizedLabel === "father's name" ||
-      normalizedLabel === "father name" ||
-      normalizedLabel === "father details" ||
-      normalizedLabel === "father info"
-    ) {
-      return "family:father";
-    }
-    if (
-      normalizedLabel === "mother" ||
-      normalizedLabel === "mother's name" ||
-      normalizedLabel === "mother name" ||
-      normalizedLabel === "mother details" ||
-      normalizedLabel === "mother info"
-    ) {
-      return "family:mother";
-    }
-  }
-  return `${item.section}:${normalizedLabel}`;
+  const record = item.key.match(/^(employment|education):.+:(\w+)$/);
+  if (record && record[1] === item.section) return `${record[1]}:${record[2].toLowerCase()}`;
+  const label = item.label.replace(/^(?:Employment|Education)\s+\d+\s*·\s*/i, "");
+  return withParentName(`${item.section}:${label.trim().toLowerCase()}`);
 }
 
-function matchesPreferredField(
-  item: ShareSelectedDetailItem,
-  preferredFields: Set<string>
-): boolean {
-  const portable = toPortableFieldKey(item);
-  if (preferredFields.has(portable)) return true;
-  // Support legacy saved preferences stored before family partitioning or without section prefix
-  const bareLabel = item.label.trim().toLowerCase();
-  if (preferredFields.has(bareLabel)) return true;
-  if (portable === "family:father") {
-    return (
-      preferredFields.has("candidate:father") ||
-      preferredFields.has("candidate:father's name") ||
-      preferredFields.has("candidate:father name") ||
-      preferredFields.has("family:father's name") ||
-      preferredFields.has("family:father name")
-    );
-  }
-  if (portable === "family:mother") {
-    return (
-      preferredFields.has("candidate:mother") ||
-      preferredFields.has("candidate:mother's name") ||
-      preferredFields.has("candidate:mother name") ||
-      preferredFields.has("family:mother's name") ||
-      preferredFields.has("family:mother name")
-    );
-  }
-  return false;
-}
-
+/** Remembers a choice, to be used again for other profiles. */
 export function toPortableSharePreferences(
-  selectedItems: ShareSelectedItems,
+  { details, photoFileIds }: ShareSelectedItems,
   updatedAt: string
 ): ShareProfilePreferences {
-  const fieldSet = new Set<string>();
-  for (const item of selectedItems.details) {
-    const key = toPortableFieldKey(item);
-    if (key) fieldSet.add(key);
-  }
-  const photoIds = Array.from(
-    new Set(selectedItems.photoFileIds.map((id) => id.trim()).filter(Boolean))
-  ).slice(0, MAX_SELECTED_PHOTOS);
-
   return {
-    selectedFields: Array.from(fieldSet).slice(0, MAX_SELECTED_DETAILS),
-    selectedPhotoIds: photoIds,
+    selectedFields: unique(details.map(toPortableFieldKey)).slice(0, MAX_SELECTED_DETAILS),
+    selectedPhotoIds: unique(photoFileIds.map((id) => id.trim()).filter(Boolean)).slice(
+      0,
+      MAX_SELECTED_PHOTOS
+    ),
     updatedAt,
   };
 }
 
-/**
- * Applies saved account-level Share Profile preferences to a target profile,
- * selecting ONLY fields and photos that actually exist and are non-empty on that profile.
- */
+/** Chooses what the remembered choice stands for in this profile, as far as it is there. */
 export function applySharePreferencesToProfile(
   profile: CandidateProfileCardDto,
   preferences: ShareProfilePreferences | null | undefined
 ): ShareSelectedItems | null {
   if (!preferences) return null;
-  const preferredFields = new Set(
-    (preferences.selectedFields || []).map((f) => f.trim().toLowerCase()).filter(Boolean)
+  const fields = new Set(
+    (preferences.selectedFields ?? []).map((field) => withParentName(field.trim().toLowerCase()))
   );
-  const preferredPhotos = (preferences.selectedPhotoIds || [])
-    .map((id) => id.trim())
-    .filter(Boolean);
-  if (preferredFields.size === 0 && preferredPhotos.length === 0) return null;
-
-  const catalog = extractSelectableShareItems(profile);
-  const matchedDetails: ShareSelectedDetailItem[] = [];
-  for (const section of catalog.sections) {
-    for (const item of section.items) {
-      if (item.value.trim() && matchesPreferredField(item, preferredFields)) {
-        matchedDetails.push(item);
-      }
-    }
-  }
-
-  const availablePhotoIds = new Set(catalog.photos.map((p) => p.fileId));
-  const matchedPhotoIds: string[] = [];
-  for (const id of preferredPhotos) {
-    if (availablePhotoIds.has(id) && !matchedPhotoIds.includes(id)) {
-      matchedPhotoIds.push(id);
-    }
-  }
-
-  if (matchedDetails.length === 0 && matchedPhotoIds.length === 0) return null;
-  return {
-    details: matchedDetails,
-    photoFileIds: matchedPhotoIds,
-  };
+  const { sections, photos } = extractSelectableShareItems(profile);
+  return asSelection(
+    sections
+      .flatMap((section) => section.items)
+      .filter(
+        (item) =>
+          fields.has(toPortableFieldKey(item)) ||
+          // Older choices were remembered by the label alone.
+          fields.has(item.label.toLowerCase())
+      ),
+    unique((preferences.selectedPhotoIds ?? []).map((id) => id.trim())).filter((id) =>
+      photos.some((photo) => photo.fileId === id)
+    )
+  );
 }
 
-/**
- * Merges two ShareSelectedItems sets preserving order and deduplicating by key/fileId.
- */
+/** Adds a second choice to a first one, and tells what was new in it. */
 export function mergeShareSelections(
   base: ShareSelectedItems | null,
   overlay: ShareSelectedItems | null
@@ -521,75 +299,39 @@ export function mergeShareSelections(
   addedDetailKeys: string[];
   addedPhotoIds: string[];
 } {
-  const details: ShareSelectedDetailItem[] = [];
-  const seenKeys = new Set<string>();
-  const addedDetailKeys: string[] = [];
-
-  for (const item of base?.details || []) {
-    if (!seenKeys.has(item.key)) {
-      seenKeys.add(item.key);
-      details.push(item);
-    }
-  }
-  for (const item of overlay?.details || []) {
-    if (!seenKeys.has(item.key)) {
-      seenKeys.add(item.key);
-      details.push(item);
-      addedDetailKeys.push(item.key);
-    }
-  }
-
-  const photoFileIds: string[] = [];
-  const seenPhotos = new Set<string>();
-  const addedPhotoIds: string[] = [];
-
-  for (const id of base?.photoFileIds || []) {
-    if (!seenPhotos.has(id)) {
-      seenPhotos.add(id);
-      photoFileIds.push(id);
-    }
-  }
-  for (const id of overlay?.photoFileIds || []) {
-    if (!seenPhotos.has(id)) {
-      seenPhotos.add(id);
-      photoFileIds.push(id);
-      addedPhotoIds.push(id);
-    }
-  }
-
-  if (details.length === 0 && photoFileIds.length === 0) {
-    return { merged: null, addedDetailKeys, addedPhotoIds };
-  }
-  return { merged: { details, photoFileIds }, addedDetailKeys, addedPhotoIds };
+  const added = subtractShareSelectionKeys(
+    overlay,
+    base?.details.map((item) => item.key) ?? [],
+    base?.photoFileIds ?? []
+  );
+  const details = [...(base?.details ?? []), ...(added?.details ?? [])];
+  return {
+    merged: asSelection(
+      [...new Map(details.map((item) => [item.key, item])).values()],
+      unique([...(base?.photoFileIds ?? []), ...(added?.photoFileIds ?? [])])
+    ),
+    addedDetailKeys: unique(added?.details.map((item) => item.key) ?? []),
+    addedPhotoIds: unique(added?.photoFileIds ?? []),
+  };
 }
 
-/**
- * Removes specified detail keys and photo IDs from a selection while preserving
- * all other independently selected entries.
- */
 export function subtractShareSelectionKeys(
   current: ShareSelectedItems | null,
   detailKeysToRemove: Iterable<string>,
   photoIdsToRemove: Iterable<string>
 ): ShareSelectedItems | null {
   if (!current) return null;
-  const dropDetails = new Set(detailKeysToRemove);
-  const dropPhotos = new Set(photoIdsToRemove);
-  const details = current.details.filter((d) => !dropDetails.has(d.key));
-  const photoFileIds = current.photoFileIds.filter((id) => !dropPhotos.has(id));
-  if (details.length === 0 && photoFileIds.length === 0) return null;
-  return { details, photoFileIds };
+  const removedDetails = new Set(detailKeysToRemove);
+  const removedPhotos = new Set(photoIdsToRemove);
+  return asSelection(
+    current.details.filter((item) => !removedDetails.has(item.key)),
+    current.photoFileIds.filter((id) => !removedPhotos.has(id))
+  );
 }
 
-/**
- * Formats selected additional key-value items for inclusion below the two-line preview
- * in the share message.
- */
-export function formatSelectedDetailsLines(
-  details?: ShareSelectedDetailItem[] | null
-): string[] {
-  if (!details || details.length === 0) return [];
-  return details
-    .filter((d) => d.label.trim() && d.value.trim())
-    .map((d) => `${d.label}: ${d.value}`);
+/** One line of text for each chosen item, for the share message. */
+export function formatSelectedDetailsLines(details?: ShareSelectedDetailItem[] | null): string[] {
+  return (details ?? [])
+    .filter((item) => item.label.trim() && item.value.trim())
+    .map((item) => `${item.label}: ${item.value}`);
 }

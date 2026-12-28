@@ -1,9 +1,8 @@
 import {
-  extractFamilyDetailLabel,
-  extractFamilyDetailValue,
-  groupProfileDetailsIntoFourSections,
-  normalizeBiodataSections,
-} from "@/lib/document-processing/mapping/biodataOrdering";
+  groupProfileDetails,
+  listFilledSections,
+} from "@/lib/document-processing/mapping/biodataSections";
+import { birthLabelKind, revealsBirth } from "@/lib/document-processing/mapping/detailLabels";
 import { isImageUpload } from "@/lib/seeker/file-validation";
 import {
   formatBirthDateTimeDisplay,
@@ -20,17 +19,8 @@ import {
 } from "@/lib/seeker/terminology";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto, MatchPhotoDto } from "@/types/alliance";
-import type { ProfileRecord } from "@/types/profile";
+import type { ProfileRecord, ProfileStatus, PublicProfileItem } from "@/types/profile";
 import type { SeekerRecord } from "@/types/seeker";
-
-const HIDDEN_BIRTH_LABELS = new Set([
-  "date of birth",
-  "birth time",
-  "date & time of birth",
-  "date and time of birth",
-]);
-
-const filled = (value?: string) => Boolean(value?.trim());
 
 /** Images only: documents a family uploaded are never listed here. */
 function listPhotos(
@@ -53,9 +43,7 @@ function listPhotos(
 }
 
 export function hasUsableContactDetails(record: SeekerRecord): boolean {
-  return normalizeBiodataSections(record.biodata).contactDetails.some(
-    (contact) => filled(contact.label) && filled(contact.value)
-  );
+  return listFilledSections(record.biodata).contactDetails.length > 0;
 }
 
 /**
@@ -79,16 +67,11 @@ export function toCandidateProfileCardDto(
   const { audience, contactDetailsVisible } = options;
   const isOwnerView = audience === "owner";
   const isPrivate = isPrivateSeekerProfile(record);
-  const sections = normalizeBiodataSections(record.biodata);
+  const sections = listFilledSections(record.biodata);
   const birthMonth = parseBirthYearMonth(record.dateOfBirth);
   const status = normalizeProfileStatus(record.status, { isPrivate });
   const fullBirthDate =
     isOwnerView || options.showFullBirthDate ? formatFullBirthDate(record.dateOfBirth) : "";
-
-  const cleanRows = (rows: { id: string; label: string; value: string }[]) =>
-    rows
-      .filter((row) => filled(row.label) && filled(row.value))
-      .map((row) => ({ id: row.id, label: row.label.trim(), value: row.value.trim() }));
 
   return {
     profileId: record.seekerUniqueId,
@@ -114,30 +97,16 @@ export function toCandidateProfileCardDto(
       ? { isPrivateProfile: true, visibility: "PRIVATE" }
       : { visibility: "PUBLIC" }),
     photos: listPhotos(record, unit.slug, audience),
-    candidateDetails: cleanRows(
-      sections.candidateDetails.filter(
-        (row) =>
-          !isProfileTypeEntry(row) &&
-          !isGenderEntry(row) &&
-          !HIDDEN_BIRTH_LABELS.has(row.label.trim().toLowerCase())
-      )
+    candidateDetails: sections.candidateDetails.filter(
+      (row) =>
+        !isProfileTypeEntry(row) &&
+        !isGenderEntry(row) &&
+        !(isOwnerView ? birthLabelKind(row.label) : revealsBirth(row.label))
     ),
-    employment: sections.employment.filter((job) =>
-      [job.designation, job.employer, job.location, job.duration].some(filled)
-    ),
-    education: sections.education.filter((degree) =>
-      [degree.qualification, degree.specialization, degree.institution, degree.graduationYear].some(
-        filled
-      )
-    ),
-    familyDetails: cleanRows(
-      sections.familyDetails.map((relative, index) => ({
-        id: relative.id?.trim() || `fam-${index + 1}`,
-        label: extractFamilyDetailLabel(relative),
-        value: extractFamilyDetailValue(relative),
-      }))
-    ),
-    contactDetails: contactDetailsVisible ? cleanRows(sections.contactDetails) : [],
+    employment: sections.employment,
+    education: sections.education,
+    familyDetails: sections.familyDetails,
+    contactDetails: contactDetailsVisible ? sections.contactDetails : [],
     contactDetailsVisible,
     ...(options.hasLinkedAccount !== undefined
       ? { hasLinkedAccount: options.hasLinkedAccount }
@@ -151,20 +120,20 @@ export function toCandidateProfileCardDto(
 }
 
 /** The date of birth as it was typed into a profile from the older `profiles` collection. */
-export function findLegacyBirthDate(profile: ProfileRecord): string {
-  return (
-    profile.details?.find((row) => /date\s*of\s*birth|birth\s*date/i.test(row.label))?.value ?? ""
-  );
+export function findLegacyBirthDate(profile: Pick<ProfileRecord, "details">): string {
+  const row = profile.details.find((detail) => /^date/.test(birthLabelKind(detail.label) ?? ""));
+  return row?.value ?? "";
 }
 
 /** Shows a record of the older `profiles` collection like any other profile. */
 export function mapLegacyProfileToCardDto(
-  profile: ProfileRecord,
-  options: { contactDetailsVisible?: boolean } = {}
+  profile: PublicProfileItem & { status?: ProfileStatus },
+  { contactDetailsVisible = true } = {}
 ): CandidateProfileCardDto {
-  const { contactDetailsVisible = true } = options;
   const isGroom = inferProfileTypeFromDetails(profile.details) === "GROOM";
-  const grouped = groupProfileDetailsIntoFourSections(profile.name, profile.details ?? []);
+  const { candidate, employment, education, family, contact } = groupProfileDetails(
+    profile.details
+  );
   const dateOfBirth = findLegacyBirthDate(profile);
   const birthMonth = parseBirthYearMonth(dateOfBirth);
   const joined = (row: { label: string; value: string }) =>
@@ -178,16 +147,14 @@ export function mapLegacyProfileToCardDto(
     dateOfBirth,
     birthYearMonthDisplay: birthMonth?.display || dateOfBirth,
     birthYearMonthKey: birthMonth?.isoKey || "",
-    status: normalizeModerationStatus(profile.status),
+    status: normalizeModerationStatus(profile.status ?? "VERIFIED"),
     visibility: "PUBLIC",
     photos: [],
-    candidateDetails: grouped.candidateDetails.filter(
-      (row) => !["profile type", "gender"].includes(row.label.trim().toLowerCase())
-    ),
-    employment: grouped.employmentDetails.map((row) => ({ id: row.id, designation: joined(row) })),
-    education: grouped.educationDetails.map((row) => ({ id: row.id, qualification: joined(row) })),
-    familyDetails: grouped.familyDetails,
-    contactDetails: contactDetailsVisible ? grouped.contactDetails : [],
+    candidateDetails: candidate.filter((row) => !isProfileTypeEntry(row) && !isGenderEntry(row)),
+    employment: employment.map((row) => ({ id: row.id, designation: joined(row) })),
+    education: education.map((row) => ({ id: row.id, qualification: joined(row) })),
+    familyDetails: family,
+    contactDetails: contactDetailsVisible ? contact : [],
     contactDetailsVisible,
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,

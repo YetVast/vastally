@@ -205,6 +205,12 @@
   font-weight: 600;
 }
 
+.queueWarningLine {
+  width: 100%;
+  font-size: 0.76rem;
+  color: var(--muted-foreground);
+}
+
 .progressWrap {
   display: flex;
   flex-direction: column;

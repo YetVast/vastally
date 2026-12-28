@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getUnitDataPlane, getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
-import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
+import { validateName } from "@/lib/document-processing/validation/nameValidator";
 import {
   buildSyntheticBiodata,
   isOwnedByVmv1TestSeed,
@@ -76,9 +76,7 @@ describe("vmv1test synthetic test data seed script", () => {
       expect(idemKeys.has(fixture.idempotencyKey)).toBe(false);
       idemKeys.add(fixture.idempotencyKey);
 
-      const biodata = buildSyntheticBiodata(fixture, baseId);
-      const validation = validateBiodata(biodata, { profileType: fixture.profileType });
-      expect(validation.isValid).toBe(true);
+      expect(validateName(buildSyntheticBiodata(fixture).fullName).isValid).toBe(true);
 
       if (fixture.profileType === "BRIDE") brides += 1;
       else grooms += 1;

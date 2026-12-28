@@ -17,15 +17,9 @@ import {
   signSeekerContextToken,
 } from "@/lib/auth/seeker-context";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
-import {
-  MAX_SEEKER_FILE_BYTES,
-  MAX_SEEKER_TOTAL_BYTES,
-  validateSeekerUploadFileMetadata,
-} from "@/lib/seeker/file-validation";
-import { validateBiodata } from "@/lib/document-processing/validation/biodataValidator";
+import { MAX_SEEKER_TOTAL_BYTES } from "@/lib/seeker/file-validation";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { BiodataPreview } from "@/components/document/BiodataPreview";
-import { BiodataProfileView } from "@/components/document/BiodataProfileView";
 import { seekerService } from "@/services/seeker.service";
 import { seekerFileService } from "@/services/seeker-file.service";
 import {
@@ -37,6 +31,7 @@ import {
   GET as unitFileGet,
 } from "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/files/[fileId]/route";
 import { PUT as unitSeekerPut } from "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/route";
+import type { StructuredBiodata } from "@/types/biodata";
 import type { SeekerUploadedFileDto } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
@@ -267,7 +262,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     // Overflow and alignment protections
     expect(editorCss).toContain("box-sizing: border-box;");
     expect(editorCss).toContain("min-width: 0;");
-    expect(editorCss).toContain(".identityFieldsGrid");
     expect(editorCss).toContain(".fieldPairGrid");
     expect(editorCss).toContain("@media (max-width: 900px)");
     expect(editorCss).toContain("@media (max-width: 640px)");
@@ -391,7 +385,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(previewIdx).toBeGreaterThan(actionsRowIdx);
     expect(inspectJsonIdx).toBeGreaterThan(actionsRowIdx);
 
-    // Groom terminology check + Preview + ProfileView + Validation messages
+    // Groom terminology check + Preview
     const groom = await seekerService.createSeeker(
       unitAAdmin,
       {
@@ -418,48 +412,28 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(groomHtml).toContain('<option value="GROOM" selected="">Groom</option>');
     expect(groomHtml).not.toContain("Candidate Details");
 
-    // BiodataPreview & BiodataProfileView omit legacy Gender row and display Bride/Groom headings
-    const previewHtml = renderToStaticMarkup(
-      React.createElement(BiodataPreview, {
-        biodata: legacyBride.biodata,
-        profileType: "BRIDE",
-        onBackToEdit: () => {},
-        onSubmit: () => {},
-      })
-    );
+    // The preview omits the Gender row and display Bride/Groom headings
+    const preview = (biodata: StructuredBiodata, profileType: "BRIDE" | "GROOM") =>
+      renderToStaticMarkup(
+        <BiodataPreview
+          biodata={biodata}
+          profileType={profileType}
+          isSubmitting={false}
+          submitLabel="Save Bio-Data"
+          onBackToEdit={() => {}}
+          onSubmit={() => {}}
+        />
+      );
+    const previewHtml = preview(legacyBride.biodata, "BRIDE");
     expect(previewHtml).toContain("Bride Bio-Data");
     expect(previewHtml).toContain("Bride Details");
     expect(previewHtml).toContain("Bride bio-data");
     expect(previewHtml).not.toContain(">Gender<");
-
-    const profileViewHtml = renderToStaticMarkup(
-      React.createElement(BiodataProfileView, {
-        name: "Aarav Mehta",
-        profileType: "GROOM",
-        candidateDetails: [
-          { id: "1", label: "Profile Type", value: "Groom" },
-          { id: "2", label: "Gender", value: "Male" },
-        ],
-        contactDetails: [],
-      })
-    );
-    expect(profileViewHtml).toContain("Groom Details");
-    expect(profileViewHtml).toContain("Groom Bio-Data");
-    expect(profileViewHtml).not.toContain(">Gender<");
-
-    // Validation messages adapt dynamically
-    const brideValidation = validateBiodata(
-      { ...bride.biodata, fullName: "", candidateNames: ["A", "B"], provenance: { fullName: { field: "fullName", status: "uncertain" } } },
-      { profileType: "BRIDE" }
-    );
-    expect(brideValidation.isValid).toBe(false);
-    expect(brideValidation.warnings[0]?.message).toContain("bride names");
+    expect(preview(groom.biodata, "GROOM")).toContain("Groom Details");
 
     const groomTerms = getProfileTerminology("GROOM");
     expect(groomTerms.photosLabel).toBe("Groom photos");
     expect(groomTerms.biodataLabel).toBe("Groom bio-data");
-    expect(groomTerms.uploadButtonLabel).toBe("Upload Photos / Bio-Data");
-
   });
 
   it("persists Profile Type changes via PUT and rejects invalid Profile Type server-side", async () => {
@@ -685,30 +659,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
       { unit: unitA }
     );
     mockSessionHolder.user = unitAAdmin;
-
-    // Extension & MIME validation helper checks
-    expect(
-      validateSeekerUploadFileMetadata({ name: "script.exe", type: "application/octet-stream", size: 100 }).valid
-    ).toBe(false);
-    expect(
-      validateSeekerUploadFileMetadata({ name: "anim.gif", type: "image/gif", size: 100 }).valid
-    ).toBe(false);
-    expect(
-      validateSeekerUploadFileMetadata({ name: "vector.svg", type: "image/svg+xml", size: 100 }).valid
-    ).toBe(false);
-    expect(
-      validateSeekerUploadFileMetadata({ name: "mismatch.jpg", type: "application/pdf", size: 100 }).valid
-    ).toBe(false);
-    expect(
-      validateSeekerUploadFileMetadata({ name: "empty.png", type: "image/png", size: 0 }).valid
-    ).toBe(false);
-    expect(
-      validateSeekerUploadFileMetadata({
-        name: "huge.pdf",
-        type: "application/pdf",
-        size: MAX_SEEKER_FILE_BYTES + 1,
-      }).valid
-    ).toBe(false);
 
     // Server rejects spoofed magic bytes (text bytes disguised as PNG)
     const spoofRes = await unitFilesPost(

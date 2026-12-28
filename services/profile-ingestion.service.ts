@@ -1,20 +1,17 @@
 import crypto from "crypto";
 import { assertAuthenticated, isUnitAdminRole } from "@/lib/auth/rbac";
 import { getUnitDataPlane, type UnitDataScope } from "@/lib/db";
-import {
-  validateIngestionFileMetadata,
-  validateIngestionFileSignature,
-} from "@/lib/document-processing/extraction/bulkFileValidation";
-import { extractUploadedFileServerSide } from "@/lib/document-processing/extraction/serverIngestionExtractor";
+import { readDocument } from "@/lib/document-processing/extraction/readDocument";
 import { parseBiodata } from "@/lib/document-processing/parsing/biodataParser";
 import { splitMultipleBiodatas } from "@/lib/document-processing/parsing/multiBiodataSplitter";
 import { HttpError } from "@/lib/errors";
+import { checkUpload, checkUploadContent } from "@/lib/seeker/file-validation";
 import {
   assessExtractionCompleteness,
-  detectProfileTypeFromBiodata,
-  extractBirthDateAndTimeFromBiodata,
-  extractNamePartsFromFullName,
-  prepareImportedStructuredBiodata,
+  detectProfileType,
+  findBirth,
+  prepareImportedBiodata,
+  splitFullName,
 } from "@/lib/seeker/import-helpers";
 import { buildNewSeekerRecord, cleanIdempotencyKey } from "@/lib/seeker/new-record";
 import { verifiedEmail } from "@/lib/seeker/ownership";
@@ -113,83 +110,31 @@ function assertTextFits(text: string): void {
 /** Checks a file's type, size and real content, then reads its text. */
 async function readUploadedFile(
   file: IngestionFileInput,
-  mode: "single" | "bulk",
-  clientScannedPdfText?: string
+  purpose: "single" | "bulk",
+  scannedText?: string
 ) {
   const { name, mimeType: type, buffer } = file;
-  const check = validateIngestionFileMetadata({ name, type, size: buffer.byteLength }, mode);
-  if (!check.valid || !check.extension || !check.sanitizedFileName || !check.normalizedMimeType) {
-    throw new HttpError(400, check.error || "Invalid uploaded file.", "INVALID_FILE");
-  }
-  const fileName = check.sanitizedFileName;
-  const signature = validateIngestionFileSignature(
-    new Uint8Array(buffer),
-    check.extension,
-    fileName
-  );
-  if (!signature.valid) {
-    throw new HttpError(
-      400,
-      signature.error || "File content does not match its declared format.",
-      "INVALID_FILE_SIGNATURE"
-    );
-  }
-  if (clientScannedPdfText) assertTextFits(clientScannedPdfText);
-  const extraction = await extractUploadedFileServerSide({
-    buffer,
-    fileName,
-    fileKind: signature.fileKind,
-    clientScannedPdfText,
-  });
-  if (extraction.needsClientOcr) {
-    throw new HttpError(
-      422,
-      extraction.errors[0] || "PDF appears to be scanned and requires browser OCR.",
-      "NEEDS_CLIENT_OCR",
-      { needsClientOcr: true }
-    );
-  }
-  if (!extraction.success || !extraction.extractedText.trim()) {
-    throw new HttpError(
-      422,
-      extraction.errors[0] || `Could not extract readable text from "${fileName}".`,
-      "EXTRACTION_FAILED",
-      { skippedEmptyRows: extraction.skippedEmptyRows }
-    );
-  }
-  return { fileName, mimeType: check.normalizedMimeType, extraction };
+  const check = checkUpload({ name, type, size: buffer.byteLength }, purpose);
+  if (!check.valid) throw new HttpError(400, check.error, "INVALID_FILE");
+  const { fileName, mimeType, kind } = check;
+  const problem = checkUploadContent(buffer, fileName);
+  if (problem) throw new HttpError(400, problem, "INVALID_FILE_SIGNATURE");
+  if (scannedText) assertTextFits(scannedText);
+  const content = await readDocument({ buffer, fileName, kind, scannedText });
+  return { fileName, mimeType, kind, content };
 }
 
 type ReadFile = Awaited<ReturnType<typeof readUploadedFile>>;
 
 /** The separate candidates in one file: rows of a workbook, or biodatas after one another. */
-function listCandidatesInFile({ extraction }: ReadFile): {
-  candidates: Array<{ text: string; warnings: string[] }>;
-  fileWarnings: string[];
-} {
-  if (extraction.excelRecords?.length) {
-    return {
-      candidates: extraction.excelRecords.map((record) => ({
-        text: record.formattedText,
-        warnings: record.warnings,
-      })),
-      fileWarnings: extraction.warnings,
-    };
-  }
-  if (extraction.fileKind === "image") {
-    return {
-      candidates: [{ text: extraction.extractedText, warnings: extraction.warnings }],
-      fileWarnings: extraction.warnings,
-    };
-  }
-  const split = splitMultipleBiodatas(extraction.extractedText);
-  return {
-    candidates: split.segments.map((segment) => ({
-      text: segment.text,
-      warnings: split.ambiguous ? split.warnings : [],
-    })),
-    fileWarnings: [...extraction.warnings, ...split.warnings],
-  };
+function listCandidatesInFile({ kind, content }: ReadFile) {
+  const { records, text, warnings } = content;
+  if (records) return records;
+  if (kind === "image") return [{ text, warnings }];
+  return splitMultipleBiodatas(text).map((segment) => ({
+    text: segment.text,
+    warnings: [...warnings, ...segment.warnings],
+  }));
 }
 
 /** Reads biodatas from pasted text and files, and stores them as drafts to be reviewed. */
@@ -239,12 +184,12 @@ export class ProfileIngestionService {
     const read = await readUploadedFile(input.file, "single", input.clientScannedPdfText);
     const original = await this.keepOriginal(user, options.unit, input.file, read);
     const result = await this.createCandidate(user, options, {
-      text: read.extraction.extractedText,
+      text: read.content.text,
       profileType,
       isPrivate: input.visibility === "PRIVATE",
       sourceKind: "SINGLE_FILE",
       source: original.source,
-      warnings: [...read.extraction.warnings, ...original.warnings],
+      warnings: [...read.content.warnings, ...original.warnings],
       idempotencyKey: cleanIdempotencyKey(input.idempotencyKey),
       existing: await this.listExisting(options.unit),
     });
@@ -260,48 +205,22 @@ export class ProfileIngestionService {
   ): Promise<BulkImportFileOutcome> {
     assertAuthenticated(user);
     const { file } = input;
-    const describe = (read?: ReadFile) => ({
-      fileName: read?.fileName ?? file.name,
-      mimeType: read?.mimeType ?? file.mimeType,
-      fileSize: file.size,
-      ...(read ? { extractionMethod: read.extraction.extractionMethod } : {}),
-    });
-    const failedCandidate = (recordIndex: number, error: string): BulkImportCandidateOutcome => ({
-      recordIndex,
-      processingState: "FAILED",
-      extractionStatus: "FAILED",
-      sourceFileName: file.name,
-      profileTypeLabel: "Unknown",
-      error,
-    });
-    const failedFile = (error: string, more: Partial<BulkImportFileOutcome> = {}) => ({
-      ...describe(),
-      processingState: "FAILED" as const,
-      candidates: [failedCandidate(0, error)],
+    const failedFile = (error: string) => ({
+      candidates: [{ error }],
       createdCount: 0,
       failedCount: 1,
       error,
-      ...more,
     });
 
     let read: ReadFile;
     try {
       read = await readUploadedFile(file, "bulk", input.clientScannedPdfText);
     } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      return failedFile(error.message, {
-        ...(error.code === "NEEDS_CLIENT_OCR" ? { needsClientOcr: true, candidates: [] } : {}),
-        ...(typeof error.details?.skippedEmptyRows === "number"
-          ? { skippedEmptyRows: error.details.skippedEmptyRows }
-          : {}),
-      });
+      // The browser has to read a scan first, and then sends the file again.
+      if (!(error instanceof HttpError) || error.code === "NEEDS_CLIENT_OCR") throw error;
+      return failedFile(error.message);
     }
-    const { candidates, fileWarnings } = listCandidatesInFile(read);
-    if (candidates.length === 0) {
-      return failedFile(
-        `No identifiable candidate biodata records were found in "${read.fileName}".`
-      );
-    }
+    const candidates = listCandidatesInFile(read);
     if (candidates.length > MAX_CANDIDATES_PER_FILE) {
       return failedFile(
         `"${read.fileName}" holds ${candidates.length} candidates. Please split it into files of at most ${MAX_CANDIDATES_PER_FILE}.`
@@ -314,7 +233,7 @@ export class ProfileIngestionService {
     const outcomes: BulkImportCandidateOutcome[] = [];
     for (const [recordIndex, candidate] of candidates.entries()) {
       try {
-        const { seeker, ...result } = await this.createCandidate(user, options, {
+        const { seeker, deduplicated } = await this.createCandidate(user, options, {
           text: candidate.text,
           profileType: null,
           isPrivate: false,
@@ -334,42 +253,27 @@ export class ProfileIngestionService {
           existing,
         });
         outcomes.push({
-          recordIndex,
-          processingState: "DRAFT_CREATED",
-          extractionStatus: result.extractionStatus,
-          sourceFileName: read.fileName,
           profileId: seeker.seekerUniqueId,
-          profileName: seeker.fullName || seeker.seekerUniqueId,
-          profileTypeLabel: profileTypeLabel(seeker),
-          dateOfBirth: seeker.dateOfBirth || "Not Available",
-          status: "DRAFT",
-          deduplicated: Boolean(result.deduplicated),
-          missingFields: result.missingFields,
-          warnings: result.warnings,
+          ...(deduplicated ? { deduplicated } : {}),
         });
       } catch (error) {
         console.error("Could not store an imported candidate:", error);
-        outcomes.push(
-          failedCandidate(
-            recordIndex,
-            error instanceof HttpError ? error.message : "This profile could not be saved."
-          )
-        );
+        outcomes.push({
+          error: error instanceof HttpError ? error.message : "This profile could not be saved.",
+        });
       }
     }
 
-    const created = outcomes.filter((outcome) => outcome.processingState === "DRAFT_CREATED");
+    const created = outcomes.filter((outcome) => outcome.profileId);
     if (created.every((outcome) => outcome.deduplicated)) await original.discard();
-    const { skippedEmptyRows } = read.extraction;
+    const error = outcomes.find((outcome) => outcome.error)?.error;
+    const { warnings } = read.content;
     return {
-      ...describe(read),
-      processingState: created.length > 0 ? "DRAFT_CREATED" : "FAILED",
       candidates: outcomes,
       createdCount: created.length,
       failedCount: outcomes.length - created.length,
-      ...(skippedEmptyRows !== undefined ? { skippedEmptyRows } : {}),
-      ...(fileWarnings.length > 0 ? { warnings: fileWarnings } : {}),
-      ...(created.length === 0 ? { error: outcomes[0]?.error } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(error ? { error } : {}),
     };
   }
 
@@ -410,12 +314,12 @@ export class ProfileIngestionService {
     user: VastSessionUser,
     unit: UnitDataScope,
     file: IngestionFileInput,
-    { fileName, mimeType, extraction }: ReadFile
+    { fileName, mimeType, content }: ReadFile
   ) {
     const source = {
       originalFileName: fileName,
       mimeType,
-      extractionMethod: extraction.extractionMethod,
+      extractionMethod: content.method,
     };
     try {
       const storage = getDocumentStorage(unit);
@@ -462,23 +366,20 @@ export class ProfileIngestionService {
     const now = referenceDate ?? new Date();
     const nowIso = now.toISOString();
     const parsed = parseBiodata(input.text);
-    const nameParts = extractNamePartsFromFullName(parsed.fullName);
-    const birth = extractBirthDateAndTimeFromBiodata(parsed, now);
-    const profileType =
-      input.profileType ?? detectProfileTypeFromBiodata(parsed, input.text).profileType;
-    const name = buildNormalizedSeekerNameKey(nameParts.firstName, nameParts.surname);
-    const biodata = prepareImportedStructuredBiodata({
-      parsed,
+    const { firstName, surname } = splitFullName(parsed.fullName);
+    const name = buildNormalizedSeekerNameKey(firstName, surname);
+    const birth = findBirth(parsed, now);
+    const profileType = input.profileType ?? detectProfileType(parsed);
+    const biodata = prepareImportedBiodata(parsed, {
       profileType,
       fullName: name.fullName,
       dateOfBirth: birth.dateOfBirth,
       timeOfBirth: birth.timeOfBirth,
-      sourceKind: input.sourceKind,
     });
     const { extractionStatus, missingFields } = assessExtractionCompleteness({
       hasName: Boolean(name.fullName),
       hasDob: Boolean(birth.dateOfBirth),
-      profileTypeDetected: profileType !== null,
+      hasProfileType: profileType !== null,
       biodata,
     });
 

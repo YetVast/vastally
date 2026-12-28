@@ -23,7 +23,6 @@ import { testSeedService } from "@/services/test-seed.service";
 import { callRoute, signIn, signOut } from "./helpers/app";
 import { LEGACY_UNIT, makeCandidate, makeDirectoryProfile, makeUser } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);

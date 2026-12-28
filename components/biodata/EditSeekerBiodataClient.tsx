@@ -14,15 +14,13 @@ import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { SquareFileUploader } from "@/components/biodata/SquareFileUploader";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
-import {
-  MAX_SEEKER_TOTAL_BYTES,
-  MAX_SEEKER_UPLOAD_FILES,
-  validateSeekerUploadFileMetadata,
-} from "@/lib/seeker/file-validation";
+import { apiJson } from "@/lib/client/api";
+import { prepareUpload } from "@/lib/client/uploads";
+import { errorMessage } from "@/lib/errors";
+import { MAX_SEEKER_TOTAL_BYTES, MAX_SEEKER_UPLOAD_FILES } from "@/lib/seeker/file-validation";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
-import { apiJson } from "@/lib/client/api";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { StructuredBiodata } from "@/types/biodata";
@@ -43,7 +41,6 @@ interface EditSeekerBiodataClientProps {
 
 interface ServerFileSummary {
   files?: SeekerUploadedFileDto[];
-  uploaded?: SeekerUploadedFileDto[];
   uploadCount?: number;
   totalBytes?: number;
 }
@@ -160,25 +157,12 @@ export function EditSeekerBiodataClient({
   useEscapeKey(Boolean(successModalMessage), handleCloseSuccessModal);
 
   const handleSaveBiodata = async (
-    reviewedBiodata: StructuredBiodata,
-    meta?: {
-      profileType: SeekerProfileType | null;
-      dateOfBirth?: string;
-      timeOfBirth?: string;
-    }
+    biodata: StructuredBiodata,
+    fields: { profileType: SeekerProfileType; dateOfBirth: string; timeOfBirth: string }
   ) => {
     if (isSaving) return;
     setIsSaving(true);
     setSaveError("");
-
-    const nextProfileType: SeekerProfileType | null =
-      meta?.profileType ?? selectedProfileType;
-
-    if (!nextProfileType) {
-      setSaveError("Please select Profile Type (Bride or Groom) before saving.");
-      setIsSaving(false);
-      return;
-    }
 
     try {
       await runWithLoading(
@@ -186,12 +170,7 @@ export function EditSeekerBiodataClient({
         async () => {
           const data = await apiJson<{ seeker: SeekerRecord }>(candidateEndpoint, {
             method: "PUT",
-            body: {
-              biodata: reviewedBiodata,
-              profileType: nextProfileType,
-              ...(meta?.dateOfBirth ? { dateOfBirth: meta.dateOfBirth } : {}),
-              ...(meta?.timeOfBirth ? { timeOfBirth: meta.timeOfBirth } : {}),
-            },
+            body: { biodata, ...fields },
             errorMessage: `Failed to save ${terminology.biodataLabel}.`,
           });
 
@@ -248,50 +227,39 @@ export function EditSeekerBiodataClient({
       return;
     }
 
-    let runningTotal = totalBytes;
-    const errors: string[] = [];
-    for (const file of picked) {
-      const check = validateSeekerUploadFileMetadata({
-        name: file.name,
-        type: file.type,
-        size: file.size,
-      });
-      if (!check.valid) {
-        errors.push(check.error || `Invalid file "${file.name}".`);
-        continue;
-      }
-      runningTotal += file.size;
-      if (runningTotal > MAX_SEEKER_TOTAL_BYTES) {
-        errors.push("Total upload size across all files exceeds the 50 MB limit.");
-        break;
-      }
-    }
-
-    if (errors.length > 0) {
-      setUploadError(errors.join(" "));
-      return;
-    }
-
     setIsUploadingFiles(true);
     try {
       await runWithLoading(
         `Uploading ${picked.length} file${picked.length === 1 ? "" : "s"}...`,
         async () => {
-          const formData = new FormData();
-          for (const file of picked) {
-            formData.append("files[]", file);
+          const prepared = await Promise.allSettled(
+            picked.map((file) => prepareUpload(file, "attachment"))
+          );
+          const problems = prepared.flatMap((result) =>
+            result.status === "rejected" ? [errorMessage(result.reason, "Invalid file.")] : []
+          );
+          if (problems.length > 0) throw new Error(problems.join(" "));
+          const files = prepared.flatMap((result) =>
+            result.status === "fulfilled" ? [result.value] : []
+          );
+          if (files.reduce((sum, file) => sum + file.size, totalBytes) > MAX_SEEKER_TOTAL_BYTES) {
+            throw new Error("Total upload size across all files exceeds the 50 MB limit.");
           }
 
-          const data = await apiJson<ServerFileSummary>(filesEndpoint, {
-            body: formData,
-            errorMessage: `Failed to upload ${terminology.photosLabel} / ${terminology.biodataLabel}.`,
-          });
-
-          applyServerFileSummary(data);
-          const addedCount = data.uploaded?.length ?? picked.length;
-          setUploadSuccess(
-            `Uploaded ${addedCount} file${addedCount === 1 ? "" : "s"} (${data.uploadCount ?? uploadCount + addedCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
-          );
+          // One at a time, because together they can be more than the server takes at once.
+          for (const [index, file] of files.entries()) {
+            const body = new FormData();
+            body.append("files[]", file);
+            const summary = await apiJson<ServerFileSummary>(filesEndpoint, {
+              body,
+              errorMessage: `Failed to upload "${file.name}".`,
+            });
+            applyServerFileSummary(summary);
+            const uploaded = index + 1;
+            setUploadSuccess(
+              `Uploaded ${uploaded} file${uploaded === 1 ? "" : "s"} (${summary.uploadCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+            );
+          }
         },
         {
           errorTitle: "Upload Failed",
@@ -427,21 +395,13 @@ export function EditSeekerBiodataClient({
 
       <BiodataReviewEditor
         initialBiodata={seeker.biodata}
-        documentFileName={seeker.seekerUniqueId}
-        submitLabel="Save Bio-Data"
-        isSubmitting={isSaving}
         profileType={selectedProfileType}
-        showProfileTypeDropdown={true}
-        hideGenderField={true}
-        hideEditorHeader={true}
-        collapsibleSections={true}
-        simplifiedSeekerEditor={true}
+        onProfileTypeChange={setSelectedProfileType}
         initialDateOfBirth={seeker.dateOfBirth}
         initialTimeOfBirth={seeker.timeOfBirth}
-        allowUnselectedProfileType={Boolean(seeker.profileTypeUnknown)}
-        allowEmptyInitialBirth={!seeker.dateOfBirth || isDraftProfile}
-        onProfileTypeChange={(nextType) => setSelectedProfileType(nextType)}
-        headerUploadSlot={uploadSlot}
+        isSubmitting={isSaving}
+        submitLabel="Save Bio-Data"
+        uploadSlot={uploadSlot}
         onSubmit={handleSaveBiodata}
       />
 

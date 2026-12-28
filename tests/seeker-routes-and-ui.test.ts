@@ -13,7 +13,6 @@ import { callRoute, signIn, signOut } from "./helpers/app";
 import { LEGACY_UNIT, makeCandidate, makeUser } from "./helpers/fixtures";
 import { createMockYetVastCentralStorage } from "./helpers/mock-yetvast-central-storage";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -81,7 +80,7 @@ describe("Uploads, stored files and screens of the original bureau", () => {
       [[], /file/i],
       [Array.from({ length: 8 }, (_, i) => pdf(`doc${i}.pdf`, i)), /maximum.*7/i],
       [[new File(["alert(1)"], "script.js", { type: "text/javascript" })], /unsupported/i],
-      [[new File(["NOT_A_PDF"], "fake.pdf", { type: "application/pdf" })], /content|type/i],
+      [[new File(["NOT_A_PDF"], "fake.pdf", { type: "application/pdf" })], /damaged, or is not really/],
       [[new File([huge], "huge.pdf", { type: "application/pdf" })], /15 ?MB/i],
     ];
     for (const [files, message] of refused) {

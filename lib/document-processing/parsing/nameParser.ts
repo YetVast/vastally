@@ -1,157 +1,50 @@
-import { validateName, isDisallowedDocumentTitleOrHeading } from "../validation/nameValidator";
-import {
-  ParsedDocumentStructure,
-  ParsedLabelValueItem,
-  isDocumentTitle,
-  parseSectionBlocks,
-} from "./sectionParser";
+import { isCandidateNameLabel } from "../mapping/detailLabels";
+import { isDocumentHeading, validateName } from "../validation/nameValidator";
+import type { DocumentItem } from "./sectionParser";
 
-export interface ParsedNameResult {
-  primaryName: string | null;
-  primaryLabel?: string;
-  candidateNames: string[];
-  sourceMethod?: "explicit_label" | "header_line";
-  requiresConfirmation?: boolean;
-  sourceItemIds?: string[];
-}
+const TITLE_WITH_NAME =
+  /(?:^|\n)\s*(?:bio[\s-]*data|profile|curriculum\s+vitae|resume)\s+of(?:\s*[:\-=]\s*|\s+)([^\n]+)/i;
 
-const EXPLICIT_CANDIDATE_NAME_LABELS = new Set([
-  "full name",
-  "candidate name",
-  "applicant name",
-  "name of candidate",
-  "name of the candidate",
-  "name of applicant",
-  "name of the applicant",
-  "name of person",
-  "name of the person",
-  "biodata of",
-  "bio data of",
-  "bio-data of",
-]);
-
-const GENERIC_NAME_LABEL = "name";
-
-const NON_NAME_HEADER_HINT_REGEX =
+/** Things that stand by themselves above the first heading, and look like a name but are none. */
+const NOT_A_NAME =
   /^(?:male|female|other|indian|american|british|unmarried|never\s*married|married|single|divorced|widowed|hindu|muslim|christian|sikh|jain|buddhist|b\.?\s*tech|m\.?\s*tech|b\.?\s*e\.?|m\.?\s*e\.?|b\.?\s*sc|m\.?\s*sc|m\.?\s*b\.?\s*a|b\.?\s*com|m\.?\s*com|ph\.?\s*d|software\s+engineer|senior\s+software\s+engineer|software\s+developer|team\s+lead|consultant|manager|director|architect|analyst)\b/i;
 
-function isCandidateNameLabel(item: ParsedLabelValueItem): boolean {
-  if (EXPLICIT_CANDIDATE_NAME_LABELS.has(item.normalizedLabel)) {
-    return true;
-  }
-  if (
-    item.normalizedLabel === GENERIC_NAME_LABEL &&
-    (item.section === "header" || item.section === "personal" || item.section === "about")
-  ) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * Parses candidate names using explicit candidate labels and structural header analysis.
- * Preserves the original source label when explicitly provided, and excludes document titles
- * (e.g. "Bio-Data", "Resume") and section headings.
- */
-export function parseCandidateNamesFromStructure(
-  text: string,
-  structure?: ParsedDocumentStructure
-): ParsedNameResult {
-  const docStructure = structure || parseSectionBlocks(text);
-  const explicitCandidates: string[] = [];
-  const sourceItemIds: string[] = [];
-  let primaryLabel: string | undefined;
-
-  // 1. Check inline "Bio-Data of <Name>" / "Profile of <Name>"
-  const bioOfMatch = text.match(
-    /(?:^|\n)\s*(?:bio[\s\-]*data|profile|curriculum\s+vitae|resume)\s+of(?:\s*[:\-=]\s*|\s+)([^\n\r]+)/i
+function isNameLabel({ key, section }: DocumentItem): boolean {
+  // A plain "Name" in the part about the family is somebody else's.
+  return (
+    isCandidateNameLabel(key) ||
+    (key === "name" && ["header", "personal", "about"].includes(section))
   );
-  if (bioOfMatch && bioOfMatch[1]) {
-    const clean = bioOfMatch[1].split(/[,|;]/)[0].trim();
-    const validated = validateName(clean);
-    if (validated.isValid && !explicitCandidates.includes(validated.sanitizedName)) {
-      explicitCandidates.push(validated.sanitizedName);
-    }
-  }
-
-  // 2. Explicit labeled candidate name entries
-  for (const item of docStructure.items) {
-    if (item.kind !== "label_value") continue;
-    if (!isCandidateNameLabel(item)) continue;
-
-    const cleanMatch = item.value.split(/[,|;]/)[0].trim();
-    const validated = validateName(cleanMatch);
-    if (validated.isValid) {
-      item.consumed = true;
-      sourceItemIds.push(item.id);
-      if (!primaryLabel) {
-        primaryLabel = item.label.trim();
-      }
-      if (!explicitCandidates.includes(validated.sanitizedName)) {
-        explicitCandidates.push(validated.sanitizedName);
-      }
-    }
-  }
-
-  if (explicitCandidates.length > 0) {
-    return {
-      primaryName: explicitCandidates[0],
-      primaryLabel,
-      candidateNames: explicitCandidates,
-      sourceMethod: "explicit_label",
-      requiresConfirmation: explicitCandidates.length > 1,
-      sourceItemIds,
-    };
-  }
-
-  // 3. Structural header-line analysis (only unlabelled lines in "header" section before first heading/field)
-  const headerCandidates: string[] = [];
-  const headerIds: string[] = [];
-
-  for (const item of docStructure.items) {
-    if (item.section !== "header") {
-      break;
-    }
-    if (item.kind === "label_value") {
-      break;
-    }
-
-    const line = item.text.trim();
-    if (!line || isDocumentTitle(line) || isDisallowedDocumentTitleOrHeading(line)) {
-      continue;
-    }
-
-    if (/\d/.test(line) || /[:@/]/.test(line) || /https?:\/\//i.test(line)) {
-      continue;
-    }
-    if (NON_NAME_HEADER_HINT_REGEX.test(line)) {
-      continue;
-    }
-
-    const validated = validateName(line);
-    if (validated.isValid) {
-      item.consumed = true;
-      headerIds.push(item.id);
-      if (!headerCandidates.includes(validated.sanitizedName)) {
-        headerCandidates.push(validated.sanitizedName);
-      }
-    }
-  }
-
-  const primaryName = headerCandidates.length > 0 ? headerCandidates[0] : null;
-  return {
-    primaryName,
-    primaryLabel: undefined,
-    candidateNames: headerCandidates,
-    sourceMethod: headerCandidates.length > 0 ? "header_line" : undefined,
-    requiresConfirmation: headerCandidates.length > 1,
-    sourceItemIds: headerIds,
-  };
 }
 
-/**
- * Parses candidate names from raw or normalized biodata text.
- */
-export function parseCandidateNames(text: string): ParsedNameResult {
-  return parseCandidateNamesFromStructure(text);
+/** Every name that can be the candidate's, the likeliest first, and what the document calls it. */
+export function parseCandidateNames(
+  text: string,
+  items: DocumentItem[]
+): { names: string[]; label?: string } {
+  const names = new Set<string>();
+  const addName = (raw: string): boolean => {
+    const { isValid, sanitizedName } = validateName(raw);
+    if (isValid) names.add(sanitizedName);
+    return isValid;
+  };
+  const firstPart = (value: string) => value.split(/[,|;]/)[0];
+
+  let label: string | undefined;
+  addName(firstPart(text.match(TITLE_WITH_NAME)?.[1] ?? ""));
+  for (const item of items) {
+    if (!item.label || !isNameLabel(item) || !addName(firstPart(item.text))) continue;
+    item.isUsed = true;
+    label ??= item.label;
+  }
+  if (names.size > 0) return { names: [...names], label };
+
+  // Otherwise a line above the first heading or label.
+  for (const item of items) {
+    if (item.section !== "header" || item.label) break;
+    const line = item.text;
+    if (isDocumentHeading(line) || /[\d:@/]/.test(line) || NOT_A_NAME.test(line)) continue;
+    item.isUsed = addName(line);
+  }
+  return { names: [...names] };
 }

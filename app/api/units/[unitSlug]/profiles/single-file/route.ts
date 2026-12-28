@@ -4,6 +4,9 @@ import { HttpError } from "@/lib/errors";
 import { assertAddProfileAllowed } from "@/lib/vmv/unit-features";
 import { profileIngestionService } from "@/services/profile-ingestion.service";
 
+/** Seconds. Reading the text in a picture can take a while. */
+export const maxDuration = 60;
+
 /** Creates one profile from exactly one image, PDF or Word file. */
 export const POST = unitMemberRoute(async ({ request, ctx, unit, isAdmin }) => {
   assertAddProfileAllowed(unit, isAdmin);

@@ -1,23 +1,8 @@
-export type FieldSourceStatus =
-  | "extracted"
-  | "user_entered"
-  | "user_modified"
-  | "uncertain"
-  | "missing";
-
-export type HeuristicConfidenceLevel = "high" | "medium" | "low";
-
-export interface BiodataFieldProvenance {
-  field: string;
-  sourceText?: string;
-  sourceLabel?: string;
-  section?: string;
-  pageNumber?: number;
-  confidence?: HeuristicConfidenceLevel | number;
-  confidenceBasis?: string;
-  status: FieldSourceStatus;
-  isAmbiguous?: boolean;
-}
+/**
+ * How the candidate's name got here. `uncertain`: a document had several, and somebody still has
+ * to say which one is right.
+ */
+export type NameSource = "extracted" | "user_entered" | "user_modified" | "uncertain" | "missing";
 
 export interface EducationEntry {
   id: string;
@@ -25,8 +10,6 @@ export interface EducationEntry {
   institution?: string;
   graduationYear?: string;
   specialization?: string;
-  sourceOrder?: number;
-  sortOrder?: number;
 }
 
 export interface EmploymentEntry {
@@ -36,8 +19,6 @@ export interface EmploymentEntry {
   location?: string;
   duration?: string;
   experienceYears?: string;
-  sourceOrder?: number;
-  sortOrder?: number;
 }
 
 export interface FamilyDetailEntry {
@@ -45,87 +26,43 @@ export interface FamilyDetailEntry {
   label: string;
   value: string;
   relation?: string;
-  sourceOrder?: number;
-  sortOrder?: number;
 }
-
-export type AdditionalFieldKind = "text" | "date" | "time" | "date_time";
 
 export interface BiodataDetailEntry {
   id: string;
   label: string;
   value: string;
-  sourceOrder?: number; // Original extracted document order (extraction provenance)
-  sortOrder?: number;   // User-customized display order (persisted)
-  fieldKind?: AdditionalFieldKind;
-  dateValue?: string;   // ISO YYYY-MM-DD for native <input type="date">
-  timeValue?: string;   // 24-hour HH:MM for native <input type="time">
+  /** `YYYY-MM-DD`, on a row with the date of birth. */
+  dateValue?: string;
+  /** 24-hour `HH:MM`, on a row with the time of birth. */
+  timeValue?: string;
+  /** The day and the month of the date could be the other way around. */
   isAmbiguous?: boolean;
-  originalValue?: string;
 }
 
-export type AdditionalDetailEntry = BiodataDetailEntry;
-
+/** A line of a document that could not be matched to anything. */
 export interface UnclassifiedBiodataItem {
   id: string;
   text: string;
   section?: string;
-  pageNumber?: number;
-  sourceOrder?: number;
-  reason: string;
 }
 
-/**
- * Legacy personalInfo container retained strictly for backward compatibility with
- * pre-existing persisted Firestore submissions. Newly parsed outputs keep this minimal
- * ({ fullName }) without duplicating fields stored in candidateDetails/contactDetails.
- */
-export interface PersonalInfo {
-  fullName: string;
-  dateOfBirth?: string;
-  dobIsAmbiguous?: boolean;
-  birthTime?: string;
-  birthPlace?: string;
-  age?: string;
-  gender?: string;
-  maritalStatus?: string;
-  height?: string;
-  complexion?: string;
-  salary?: string;
-  nationality?: string;
-  religion?: string;
-  community?: string;
-  phone?: string;
-  phones?: string[];
-  email?: string;
-  location?: string;
-  nativePlace?: string;
-  address?: string;
-  languages?: string[];
-  familyBackground?: string;
-  personalDescription?: string;
-  customFields?: Array<{ label: string; value: string }>;
-}
-
-export interface StructuredBiodata {
-  fullName: string;
-  candidateNameLabel?: string;
-  candidateNames: string[];
-  personalInfo: PersonalInfo;
-  candidateDetails?: BiodataDetailEntry[];
+/** The rows of each section are kept in the order in which they are shown. */
+export interface BiodataSections {
+  candidateDetails: BiodataDetailEntry[];
   employment: EmploymentEntry[];
+  familyDetails: FamilyDetailEntry[];
   education: EducationEntry[];
-  familyDetails?: FamilyDetailEntry[];
-  contactDetails?: BiodataDetailEntry[];
-  // Legacy v2 field retained optionally for backward-compatible reading of persisted submissions
-  additionalDetails?: AdditionalDetailEntry[];
-  unclassifiedFields?: UnclassifiedBiodataItem[];
-  provenance: Record<string, BiodataFieldProvenance>;
-  rawExtractedText: string;
+  contactDetails: BiodataDetailEntry[];
 }
 
-export interface BiodataValidationResult {
-  isValid: boolean;
-  errors: Array<{ field: string; message: string }>;
-  warnings: Array<{ field: string; message: string }>;
+export interface StructuredBiodata extends BiodataSections {
+  fullName: string;
+  /** What the document calls the name, such as "Bride's Name". */
+  candidateNameLabel?: string;
+  /** Every name that could be the candidate's. */
+  candidateNames: string[];
+  unclassifiedFields: UnclassifiedBiodataItem[];
+  provenance: { fullName?: { status: NameSource } };
+  rawExtractedText: string;
 }

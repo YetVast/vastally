@@ -63,6 +63,12 @@ interface ApiJsonOptions {
   errorMessage?: string;
 }
 
+/** Answers of the hosting itself, which come without a message for people. */
+const HOSTING_ERRORS: Record<number, string> = {
+  413: "This file is too large to send.",
+  504: "The server took too long to answer. Please try again.",
+};
+
 /** Calls a VMV API route and returns its JSON, throwing {@link ApiError} on any failure. */
 export async function apiJson<T>(url: string, options: ApiJsonOptions = {}): Promise<T> {
   const { body, method = body ? "POST" : "GET", signal, errorMessage } = options;
@@ -81,7 +87,7 @@ export async function apiJson<T>(url: string, options: ApiJsonOptions = {}): Pro
     throw new ApiError(
       typeof data.error === "string" && data.error
         ? data.error
-        : errorMessage || "Something went wrong. Please try again.",
+        : (HOSTING_ERRORS[res.status] ?? errorMessage ?? "Something went wrong. Please try again."),
       res.status,
       typeof data.code === "string" ? data.code : undefined,
       data

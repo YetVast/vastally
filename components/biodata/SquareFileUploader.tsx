@@ -15,12 +15,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  acceptAttribute,
   formatUploadFileSize,
   getUploadFileTypeLabel,
   isImageUpload,
   isPdfUpload,
   MAX_SEEKER_UPLOAD_FILES,
-  UPLOAD_ACCEPT_ATTRIBUTE,
 } from "@/lib/seeker/file-validation";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
 import type { SeekerUploadedFileDto } from "@/types/seeker";
@@ -34,16 +34,11 @@ interface SquareFileUploaderProps {
   isUploading: boolean;
   uploadSuccess?: string;
   uploadError?: string;
-  warning?: string;
   onFilesSelected: (files: File[]) => void;
   onDeleteFile: (fileId: string) => Promise<void>;
 }
 
-/**
- * Large fixed-size square photo / bio-data uploader with horizontally scrolling
- * preview cards (strictly no automatic scrolling). Preserves private file validation
- * (7 files, 15 MB per file, 50 MB total, magic bytes, MIME & extension checks).
- */
+/** Square box to add photos and biodata files, with a preview of each that is already there. */
 export function SquareFileUploader({
   files,
   uploadCount,
@@ -52,7 +47,6 @@ export function SquareFileUploader({
   isUploading,
   uploadSuccess,
   uploadError,
-  warning,
   onFilesSelected,
   onDeleteFile,
 }: SquareFileUploaderProps) {
@@ -106,7 +100,7 @@ export function SquareFileUploader({
         ref={inputRef}
         type="file"
         multiple
-        accept={UPLOAD_ACCEPT_ATTRIBUTE}
+        accept={acceptAttribute("attachment")}
         className={styles.hiddenInput}
         data-testid="biodata-file-upload-input"
         aria-label="Upload photos or bio-data files"
@@ -263,7 +257,8 @@ export function SquareFileUploader({
 
       <div className={styles.constraintsNote}>
         <span>
-          Allowed: JPG, JPEG, PNG, WEBP, PDF · Max {maxFiles} files · 15 MB/file · 50 MB total
+          Allowed: JPG, JPEG, PNG, WEBP, PDF · Max {maxFiles} files · Photos up to 15 MB, PDFs up to 4
+          MB · 50 MB total
         </span>
         <span>Original documents remain private</span>
       </div>
@@ -315,13 +310,6 @@ export function SquareFileUploader({
         </div>
       )}
 
-      {warning && (
-        <div className={`${styles.statusBanner} ${styles.statusWarning}`} role="status">
-          <AlertCircle size={16} aria-hidden="true" />
-          <span>{warning}</span>
-        </div>
-      )}
-
       {uploadSuccess && (
         <div className={`${styles.statusBanner} ${styles.statusSuccess}`} role="status">
           <CheckCircle2 size={16} aria-hidden="true" />
@@ -352,7 +340,7 @@ export function SquareFileUploader({
                   {previewFile.originalFileName}
                 </h4>
                 <div className={styles.modalSubtitle}>
-                  {getUploadFileTypeLabel(previewFile.mimeType, previewFile.originalFileName)} ·{" "}
+                  {getUploadFileTypeLabel(previewFile.mimeType)} ·{" "}
                   {formatUploadFileSize(previewFile.fileSize)}
                 </div>
               </div>

@@ -8,7 +8,7 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_DIR_SIGNATURE = 0x02014b50;
 const LOCAL_FILE_SIGNATURE = 0x04034b50;
 
-export interface ZipEntryMeta {
+interface ZipEntryMeta {
   name: string;
   compressionMethod: number;
   compressedSize: number;
@@ -147,28 +147,4 @@ export function listAndReadZipEntries(
   }
 
   return result;
-}
-
-/**
- * Decodes standard XML character entities safely (no external DTD/entity expansion).
- */
-export function decodeXmlEntities(xml: string): string {
-  return xml
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
-      const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-        ? String.fromCodePoint(cp)
-        : "";
-    })
-    .replace(/&#(\d+);/g, (_m, dec) => {
-      const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-        ? String.fromCodePoint(cp)
-        : "";
-    })
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
 }

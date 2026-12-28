@@ -333,12 +333,6 @@
   color: var(--destructive);
 }
 
-.statusWarning {
-  border: 1px solid var(--warning);
-  background-color: rgba(161, 92, 0, 0.08);
-  color: var(--warning);
-}
-
 .modalBackdrop {
   position: fixed;
   inset: 0;

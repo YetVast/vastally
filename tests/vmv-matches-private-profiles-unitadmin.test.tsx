@@ -38,7 +38,6 @@ import {
   makeUser,
 } from "./helpers/fixtures";
 
-vi.stubGlobal("React", React);
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/matches",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
