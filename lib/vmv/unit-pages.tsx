@@ -173,9 +173,13 @@ export async function renderUnitAddProfilePage(options: {
   mode?: string | null;
   method?: string | null;
 }) {
+  // Coming back from the join step must not turn a private profile into a public one.
+  const query = new URLSearchParams();
+  if (options.mode) query.set("mode", options.mode);
+  if (options.method) query.set("method", options.method);
   const page = await openUnitPage({
     unitSlug: options.unitSlug,
-    path: (paths) => paths.addProfile,
+    path: (paths) => (query.size > 0 ? `${paths.addProfile}?${query}` : paths.addProfile),
     signedOut: ({ paths }) =>
       redirect(`${paths.home}?auth_error=Please+sign+in+to+add+a+profile.`),
   });
@@ -279,6 +283,7 @@ export async function renderUnitMyProfilePage(options: { unitSlug: string }) {
       initialProfiles={own.profiles}
       initialPrimaryProfileId={own.primaryProfileId}
       initialDefaultFilter={own.defaultFilter}
+      initialVisitorNotes={own.visitorNotes}
     />
   );
 }

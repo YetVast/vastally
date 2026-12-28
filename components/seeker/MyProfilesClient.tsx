@@ -11,6 +11,7 @@ import {
   Star,
 } from "lucide-react";
 import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
+import { AllianceActivityPanel } from "./AllianceActivityPanel";
 import { SeekerProfileView } from "./SeekerProfileView";
 import { ProfileViewModal } from "./ProfileViewModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
@@ -19,6 +20,7 @@ import { apiJson } from "@/lib/client/api";
 import { describeBirthFilter } from "@/lib/seeker/match-filters";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
+  AllianceViewerDto,
   BirthYearMonthFilter,
   CandidateProfileCardDto,
 } from "@/types/alliance";
@@ -30,6 +32,8 @@ interface MyProfilesClientProps {
   initialProfiles: CandidateProfileCardDto[];
   initialPrimaryProfileId: string | null;
   initialDefaultFilter: BirthYearMonthFilter | null;
+  /** Notes from visitors who opened a share link, by profile. */
+  initialVisitorNotes?: Record<string, AllianceViewerDto>;
 }
 
 export function MyProfilesClient({
@@ -38,6 +42,7 @@ export function MyProfilesClient({
   initialProfiles,
   initialPrimaryProfileId,
   initialDefaultFilter,
+  initialVisitorNotes = {},
 }: MyProfilesClientProps) {
   const paths = unitPaths(unitSlug);
   const { runWithLoading } = useLoadingOverlay();
@@ -48,6 +53,7 @@ export function MyProfilesClient({
   const [defaultFilter, setDefaultFilter] = useState<BirthYearMonthFilter | null>(
     initialDefaultFilter
   );
+  const [visitorNotes, setVisitorNotes] = useState(initialVisitorNotes);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<CandidateProfileCardDto | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
@@ -101,6 +107,7 @@ export function MyProfilesClient({
 
   const activePrimary = profiles.find((p) => p.profileId === primaryProfileId) ?? null;
   const shareUnit = { unitSlug, unitDisplayName };
+  const selectedNotes = selectedProfile && visitorNotes[selectedProfile.profileId];
 
   return (
     <div className={styles.container}>
@@ -204,7 +211,18 @@ export function MyProfilesClient({
         profile={selectedProfile}
         viewerRole="SEEKER"
         showContactOption={true}
-        showNotesSection={false}
+        showNotesSection={Boolean(selectedNotes)}
+        expandedFooter={
+          selectedNotes && (
+            <AllianceActivityPanel
+              alliance={selectedNotes}
+              unitSlug={unitSlug}
+              onChange={(next) =>
+                setVisitorNotes({ ...visitorNotes, [selectedProfile.profileId]: next })
+              }
+            />
+          )
+        }
         showStatusBadge={true}
         showLinkageBadge={false}
         shareUnit={shareUnit}

@@ -57,6 +57,7 @@ import {
 } from "@/lib/vmv/shared-profile-page";
 import { allianceService } from "@/services/alliance.service";
 import { listMatches } from "@/services/matches.service";
+import { getOwnProfileCards } from "@/services/own-profiles.service";
 import { profileShareService } from "@/services/profile-share.service";
 import {
   getSharedProfileForAnonymousToken,
@@ -402,6 +403,28 @@ describe("Sharing a profile", () => {
     });
     expect((await readPreview(profileId, link.shareToken)).title).not.toContain("Harshita");
     await expect(note(profileId, link.shareToken, "Too late")).rejects.toThrow(/revoked/i);
+  });
+
+  it("shows visitors' notes about a member's own candidate on My Profile, to that member only", async () => {
+    const own = await save(
+      makeCandidate(author, unit, { firstName: "Lakshmi", surname: "Narayan", dateOfBirth: "1997-03-12" })
+    );
+    const silent = await save(
+      makeCandidate(author, unit, { firstName: "Arjun", surname: "Narayan", dateOfBirth: "1994-02-02" })
+    );
+    const profileId = own.seekerUniqueId;
+    const ctx = await signInAs(author, unit);
+    const { shareToken } = await profileShareService.createPublicNoteShareLink(ctx, unit, profileId);
+    await profileShareService.createPublicNoteShareLink(ctx, unit, silent.seekerUniqueId);
+    await note(profileId, shareToken, "We met at the wedding.");
+
+    const { visitorNotes } = await getOwnProfileCards(ctx, unit);
+    expect(Object.keys(visitorNotes)).toEqual([profileId]);
+    expect(visitorNotes[profileId]!.myPrivateEntries.map(({ message }) => message)).toContain(
+      "We met at the wedding."
+    );
+    const others = await getOwnProfileCards(await signInAs(other, unit), unit);
+    expect(others.visitorNotes).toEqual({});
   });
 
   it("stops spam and says when a device detail is not known", async () => {

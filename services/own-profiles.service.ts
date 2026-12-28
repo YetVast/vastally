@@ -1,4 +1,5 @@
 import { getUnitDataPlane, getVmvSeekerStore, type UnitDataScope } from "@/lib/db";
+import { buildUnlinkedTargetAllianceId, toAllianceViewerDto } from "@/lib/db/alliance-helpers";
 import { HttpError } from "@/lib/errors";
 import { ALL_BIRTH_DATES } from "@/lib/seeker/match-filters";
 import { isSeekerOwner, verifiedEmail } from "@/lib/seeker/ownership";
@@ -8,6 +9,7 @@ import {
 } from "@/lib/seeker/primary-profile";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { toCandidateProfileCardDto } from "@/lib/seeker/profile-card";
+import type { AllianceViewerDto } from "@/types/alliance";
 import type { SeekerRecord } from "@/types/seeker";
 import type { ServerAuthorizationContext } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
@@ -80,6 +82,27 @@ export async function loadOwnProfiles(
   };
 }
 
+/** What visitors wrote about the account's own candidates through its share links, by profile. */
+async function listVisitorNotes(
+  ctx: ServerAuthorizationContext,
+  unit: UnitRecord,
+  profiles: SeekerRecord[]
+): Promise<Record<string, AllianceViewerDto>> {
+  const { alliances } = getUnitDataPlane(unit);
+  const entries = await Promise.all(
+    profiles.map(async ({ seekerUniqueId }) => {
+      const record = await alliances.getAllianceById(
+        buildUnlinkedTargetAllianceId(unit.unitId, ctx.userId, seekerUniqueId)
+      );
+      const notes = record && toAllianceViewerDto(record, ctx.userId);
+      return notes?.myPrivateEntries.some((entry) => entry.isAnonymous)
+        ? [[seekerUniqueId, notes] as const]
+        : [];
+    })
+  );
+  return Object.fromEntries(entries.flat());
+}
+
 /** The "My Profile" view: the account's candidates with everything their owner may see. */
 export async function getOwnProfileCards(ctx: ServerAuthorizationContext, unit: UnitRecord) {
   const { profiles, primary } = await loadOwnProfiles(ctx, unit);
@@ -96,6 +119,7 @@ export async function getOwnProfileCards(ctx: ServerAuthorizationContext, unit: 
     primaryProfileId: primaryProfile?.profileId ?? null,
     primaryProfile,
     defaultFilter: ALL_BIRTH_DATES,
+    visitorNotes: await listVisitorNotes(ctx, unit, profiles),
   };
 }
 

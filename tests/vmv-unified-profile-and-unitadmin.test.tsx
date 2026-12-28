@@ -420,6 +420,12 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(seekerAddManualHtml).toContain("Choose Profile Type");
     expect(seekerAddManualHtml).toContain("Bride&#x27;s Profile");
     expect(seekerAddManualHtml).toContain("/images/defaults/bride-default.jpg");
+
+    // Joining the bureau first must not turn "private" into an ordinary profile.
+    requestCookies.delete(SEEKER_CONTEXT_COOKIE_NAME);
+    await expect(
+      renderUnitAddProfilePage({ unitSlug: "vmv1test", mode: "private", method: "manual" })
+    ).rejects.toThrow(encodeURIComponent("/vmv1test/addprofile?mode=private&method=manual"));
   });
 
   it("renders exactly three UnitAdmin navbar options and enforces strict UnitAdmin unit isolation server-side", async () => {
