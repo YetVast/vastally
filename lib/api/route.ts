@@ -10,7 +10,6 @@ import { errorResponse } from "@/lib/api/responses";
 import { assertProtectedMutation } from "@/lib/auth/csrf";
 import { HttpError } from "@/lib/errors";
 
-type Params = Record<string, string>;
 type Handler<P, Access> = (
   input: Access & { request: NextRequest; params: P }
 ) => Promise<Response> | Response;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Plus, Settings } from "lucide-react";
-import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
+import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { ContactRequestsPanel } from "@/components/admin/ContactRequestsPanel";
 import { MembersPanel } from "@/components/admin/MembersPanel";
 import {
@@ -27,7 +27,6 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
   const [section, setSection] = useState<Section>("profiles");
   const [waitingMembers, setWaitingMembers] = useState(initialWaiting?.members ?? 0);
   const [waitingContacts, setWaitingContacts] = useState(initialWaiting?.contacts ?? 0);
-  const [addProfileOpen, setAddProfileOpen] = useState(false);
 
   const sections: Array<{ id: Section; label: string; waiting: number }> = [
     { id: "profiles", label: "Profiles", waiting: 0 },
@@ -46,19 +45,10 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
             <Settings size={15} aria-hidden="true" />
             Edit VMV Unit
           </Link>
-          <Link
-            href={paths.addProfile}
-            className={styles.addProfileButton}
-            onClick={(event) => {
-              const opensNewTab = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-              if (opensNewTab || event.button !== 0) return;
-              event.preventDefault();
-              setAddProfileOpen(true);
-            }}
-          >
+          <AddProfileLink unitSlug={unitSlug} className={styles.addProfileButton}>
             <Plus size={16} aria-hidden="true" />
             Add Profile (UnitAdmin)
-          </Link>
+          </AddProfileLink>
         </div>
       </div>
 
@@ -94,11 +84,6 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
         <ContactRequestsPanel unitSlug={unitSlug} onCountChange={setWaitingContacts} />
       )}
 
-      <AddProfileModal
-        open={addProfileOpen}
-        onClose={() => setAddProfileOpen(false)}
-        unitSlug={unitSlug}
-      />
     </div>
   );
 }

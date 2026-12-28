@@ -4,10 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getUnitDataPlane,
   getVmvControlPlaneStore,
-  getVmvSeekerStore,
   resetAllStoresForTesting,
 } from "@/lib/db";
-import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import { issueCsrfToken } from "@/lib/auth/csrf";
 import {
   SEEKER_CONTEXT_COOKIE_NAME,
@@ -54,6 +52,7 @@ vi.mock("@/lib/auth/session", async (importOriginal) => {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/matches",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   redirect: vi.fn(),
   notFound: vi.fn(),
@@ -133,7 +132,6 @@ const secondGroomViewer: VastSessionUser = {
 };
 
 describe("Matches redesign: dynamic birth filter, account linkage, hidden profiles, and ProfileViewModal", () => {
-  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeeker(user: VastSessionUser) {
     const res = await registerMember(user, unitAlpha, new Date("2026-12-24T00:00:00.000Z"));
@@ -170,7 +168,6 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
 
     const cp = getVmvControlPlaneStore();
     await cp.createUnitAtomic(unitAlpha);
-    vmvSeekerStore = getVmvSeekerStore();
   });
 
   it("enforces strict account linkage (email alone != linked), allows Save/Hide/Unhide/Contact on unlinked profiles, blocks interests, and isolates hidden profiles per user", async () => {

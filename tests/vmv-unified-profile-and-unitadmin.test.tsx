@@ -50,6 +50,7 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   usePathname: vi.fn(() => mockPathHolder.pathname),
+  useSearchParams: () => new URLSearchParams(),
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 

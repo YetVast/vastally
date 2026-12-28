@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
+import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -15,6 +15,7 @@ import {
   type ActionTexts,
 } from "@/lib/seeker/match-actions";
 import { MATCH_TABS } from "@/lib/seeker/match-tabs";
+import { useResetOnChange } from "@/lib/ui/useResetOnChange";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type {
   AllianceActionType,
@@ -106,7 +107,9 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
   const [data, setData] = useState(initialData);
   const [loadingMessage, setLoadingMessage] = useState("");
   const viewRef = useRef(view);
-  viewRef.current = view;
+  useLayoutEffect(() => {
+    viewRef.current = view;
+  }, [view]);
   const requestRef = useRef<AbortController | null>(null);
 
   // The open profile is kept apart from the list, so it stays open when an action such as Hide
@@ -119,7 +122,6 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [editChoice, setEditChoice] = useState<MatchListItemDto | null>(null);
-  const [addProfileOpen, setAddProfileOpen] = useState(false);
 
   const { tab } = view;
   const { primaryProfile, items, allOwnProfilesCount } = data;
@@ -171,13 +173,14 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
   const refresh = useCallback(() => load(viewRef.current), [load]);
 
   // The server sent a new list, for example after a click in the page header.
-  useEffect(() => {
-    requestRef.current?.abort();
+  useResetOnChange(initialData, () => {
     setLoadingMessage("");
-    endNavigationLoading();
     setView(toView(initialData));
     setData(initialData);
     openProfile(null);
+  });
+  useEffect(() => {
+    endNavigationLoading();
     return () => requestRef.current?.abort();
   }, [initialData, endNavigationLoading]);
 
@@ -308,12 +311,6 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
 
   const needsOwnProfile = tab !== "saved" && tab !== "hidden";
   const privateProfileHref = `${paths.addProfile}?mode=private`;
-  const openAddProfile = (event: React.MouseEvent) => {
-    const opensNewTab = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-    if (opensNewTab || event.button !== 0) return;
-    event.preventDefault();
-    setAddProfileOpen(true);
-  };
 
   const renderActions = (item: MatchListItemDto, place: "card" | "window") => (
     <MatchActions
@@ -340,9 +337,9 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
             Matching operates on candidate profiles. Add a Bride or Groom profile under your account
             and designate it as Primary to view eligible matches.
           </p>
-          <Link href={paths.addProfile} className={styles.primaryLinkBtn} onClick={openAddProfile}>
+          <AddProfileLink unitSlug={unitSlug} className={styles.primaryLinkBtn}>
             Add Profile
-          </Link>
+          </AddProfileLink>
         </div>
       );
     }
@@ -361,13 +358,9 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
             <Link href={paths.myProfile} className={styles.primaryLinkBtn}>
               Go to My Profile
             </Link>
-            <Link
-              href={paths.addProfile}
-              className={styles.filterBtnSecondary}
-              onClick={openAddProfile}
-            >
+            <AddProfileLink unitSlug={unitSlug} className={styles.filterBtnSecondary}>
               Add Profile
-            </Link>
+            </AddProfileLink>
           </div>
         </div>
       );
@@ -545,11 +538,6 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
         />
       )}
 
-      <AddProfileModal
-        open={addProfileOpen}
-        onClose={() => setAddProfileOpen(false)}
-        unitSlug={unitSlug}
-      />
     </div>
   );
 }

@@ -33,7 +33,7 @@ import { getPublicUnitConfig } from "@/lib/vmv/unit-config";
 import { isInUnit, reconcilePrimaryProfile } from "@/services/own-profiles.service";
 import { seekerFileService } from "@/services/seeker-file.service";
 import type { StructuredBiodata } from "@/types/biodata";
-import type { CreateSeekerRecordInput, SeekerProfileType, SeekerRecord } from "@/types/seeker";
+import type { CreateSeekerRecordInput, SeekerRecord } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
 
 const notFound = () => new HttpError(404, "Seeker profile not found.");

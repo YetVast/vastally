@@ -77,6 +77,7 @@ import {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/vmv1test/profile/some-profile",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);

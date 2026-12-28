@@ -28,6 +28,7 @@ const PHONE = "+91 98450 12345";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/matches",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }));
 

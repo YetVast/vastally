@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Copy, ListChecks, Loader2, Lock, Share2, ShieldOff, X } from "lucide-react";
 import { useNotification } from "@/components/ui/NotificationToast";
 import {
@@ -66,7 +66,12 @@ function ShareProfileWindow({
   testId = "share-profile-modal",
 }: ShareProfileWindowProps) {
   const { notify } = useNotification();
-  const [origin, setOrigin] = useState("");
+  // The server does not know under which address the browser opened the page.
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => ""
+  );
   const [allowPublicNotes, setAllowPublicNotes] = useState(false);
   const [selection, setSelection] = useState<ShareSelectedItems | null>(null);
   /** What "Add My Preferred Info" has added, and will take away again. */
@@ -88,10 +93,7 @@ function ShareProfileWindow({
 
   useBodyScrollLock(true);
   useEscapeKey(true, onClose);
-  useEffect(() => {
-    setOrigin(window.location.origin);
-    return () => clearTimeout(copiedTimer.current);
-  }, []);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   const details = selection?.details ?? [];
   const photoCount = selection?.photoFileIds.length ?? 0;
@@ -179,7 +181,11 @@ function ShareProfileWindow({
       );
     }
     const available =
-      preferred ?? applySharePreferencesToProfile(profile, await shareLinks.reload());
+      preferred ??
+      applySharePreferencesToProfile(
+        profile,
+        (await shareLinks.reload())?.shareProfilePreferences ?? null
+      );
     if (!available) {
       return notify({
         type: "info",

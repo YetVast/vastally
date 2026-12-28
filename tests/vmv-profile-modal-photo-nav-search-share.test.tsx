@@ -12,8 +12,7 @@ import { SeekerProfileView } from "@/components/seeker/SeekerProfileView";
 import { ShareProfileModal } from "@/components/seeker/ShareProfileModal";
 import { SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { sanitizeRelativeReturnTo } from "@/lib/auth/oauth";
-import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
-import type { VmvSeekerStore } from "@/lib/db/registration-store";
+import { getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
 import {
   buildProfileShareMessage,
   buildProfileShareMetadata,
@@ -46,6 +45,7 @@ const mockRedirect = vi.fn((url: string) => {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPathnameHolder.value,
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   redirect: (url: string) => mockRedirect(url),
   notFound: vi.fn(() => {
@@ -259,7 +259,6 @@ const SAMPLE_NO_PHOTOS: CandidateProfileCardDto = {
 };
 
 describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing & Private Notes", () => {
-  let vmvSeekerStore: VmvSeekerStore;
 
   beforeEach(async () => {
     resetAllStoresForTesting();
@@ -272,7 +271,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     const cp = getVmvControlPlaneStore();
     await cp.createUnitAtomic(unitAlpha);
     await cp.createUnitAtomic(unitBeta);
-    vmvSeekerStore = getVmvSeekerStore();
   });
 
   async function registerSeeker(user: VastSessionUser, unit: UnitRecord = unitAlpha) {

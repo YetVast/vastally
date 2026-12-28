@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
+import { useApiData } from "@/lib/client/useApiData";
 import { errorMessage } from "@/lib/errors";
 import type {
   ProfileShareLinkSummaryDto,
@@ -27,6 +28,11 @@ interface ShareLinkOptions {
   savePreferences?: boolean;
 }
 
+interface ShareLinksResponse {
+  activeLinks?: ProfileShareLinkSummaryDto[];
+  shareProfilePreferences?: ShareProfilePreferences | null;
+}
+
 type Saved = { savedPreferences?: ShareProfilePreferences | null };
 
 const toRequest = ({ selection, expiresInDays, savePreferences }: ShareLinkOptions) => ({
@@ -44,31 +50,17 @@ const announceSavedProfile = (profileId: string) =>
 /** The links of the signed-in person for one profile, and what can be done with them. */
 export function useShareLinks(profileId: string, unitApi: string, isEnabled: boolean) {
   const { notify } = useNotification();
-  const [links, setLinks] = useState<ProfileShareLinkSummaryDto[]>([]);
-  const [preferences, setPreferences] = useState<ShareProfilePreferences | null>(null);
   const [newLink, setNewLink] = useState<NewShareLink | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
   const url = `${unitApi}/profiles/${encodeURIComponent(profileId)}/share-links`;
 
-  const reload = useCallback(async () => {
-    if (!isEnabled) return null;
-    try {
-      const data = await apiJson<{
-        activeLinks?: ProfileShareLinkSummaryDto[];
-        shareProfilePreferences?: ShareProfilePreferences | null;
-      }>(url);
-      setLinks(data.activeLinks ?? []);
-      setPreferences(data.shareProfilePreferences ?? null);
-      return data.shareProfilePreferences ?? null;
-    } catch {
-      return null; // Whatever is done next shows its own error.
-    }
-  }, [url, isEnabled]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  // When this fails, whatever is done next shows its own error.
+  const { data, reload, change } = useApiData<ShareLinksResponse>(
+    isEnabled ? url : null,
+    "Unable to load share links."
+  );
+  const links = data?.activeLinks ?? [];
 
   const run = async <Result extends Saved>(
     fallback: string,
@@ -78,7 +70,10 @@ export function useShareLinks(profileId: string, unitApi: string, isEnabled: boo
     setError("");
     try {
       const result = await request();
-      if (result.savedPreferences !== undefined) setPreferences(result.savedPreferences);
+      const { savedPreferences } = result;
+      if (savedPreferences !== undefined) {
+        change((current) => ({ ...current, shareProfilePreferences: savedPreferences }));
+      }
       void reload();
       return result;
     } catch (caught) {
@@ -128,7 +123,10 @@ export function useShareLinks(profileId: string, unitApi: string, isEnabled: boo
       method: "DELETE",
       errorMessage: shareId ? "Unable to revoke share link." : "Unable to revoke active share links.",
     });
-    setLinks((current) => current.filter((link) => shareId && link.shareId !== shareId));
+    change((current) => ({
+      ...current,
+      activeLinks: current.activeLinks?.filter((link) => shareId && link.shareId !== shareId),
+    }));
     if (!shareId || shareId === newLink?.shareId) setNewLink(null);
     void reload();
   };
@@ -146,7 +144,7 @@ export function useShareLinks(profileId: string, unitApi: string, isEnabled: boo
 
   return {
     links,
-    preferences,
+    preferences: data?.shareProfilePreferences ?? null,
     newLink,
     isBusy,
     error,

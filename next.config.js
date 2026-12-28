@@ -1,5 +1,3 @@
-const path = require("path");
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -8,7 +6,7 @@ const nextConfig = {
   serverExternalPackages: ["pdfjs-dist", "tesseract.js"],
   outputFileTracingIncludes: {
     // What reading the text of a picture or PDF loads while it runs.
-    "/api/units/*/profiles/**": [
+    "/api/units/*/profiles/{single-file,bulk-import}/**": [
       "lib/document-processing/ocr-data/*",
       "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
       "node_modules/tesseract.js/src/**/*.js",
@@ -16,17 +14,13 @@ const nextConfig = {
       "node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect,zlibjs}/**/*.{js,json}",
     ],
   },
-  webpack(config, { isServer }) {
-    if (!isServer) {
-      // Workaround for @yetvast/auth@0.4.0 root barrel re-exporting server-only
-      // modules (node:crypto, node:dns/promises). Server bundles continue using
-      // the full @yetvast/auth and @yetvast/auth/server packages unmodified.
-      config.resolve.alias["@yetvast/auth$"] = path.resolve(
-        __dirname,
-        "lib/auth/yetvast-auth-browser-shim.js",
-      );
-    }
-    return config;
+  // Local test data never belongs in the server code.
+  outputFileTracingExcludes: { "/**": ["data/**"] },
+  turbopack: {
+    resolveAlias: {
+      // The entry of @yetvast/auth 0.4.0 also loads modules that only exist on a server.
+      "@yetvast/auth": { browser: "./lib/auth/yetvast-auth-browser-shim.js" },
+    },
   },
 };
 

@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { BiodataPreview } from "@/components/document/BiodataPreview";
 import { AllianceActivityPanel } from "@/components/seeker/AllianceActivityPanel";
@@ -25,7 +25,6 @@ import {
 } from "@/scripts/migrate-profile-status-not-verified-cli";
 import { MemoryDocumentDatabase } from "@/lib/db/document-db";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
-import type { VastSessionUser } from "@/types/user";
 
 
 const SAMPLE_PROFILE: CandidateProfileCardDto = {
@@ -88,16 +87,6 @@ const SAMPLE_ALLIANCE: AllianceViewerDto = {
     },
   ],
   updatedAt: "2026-01-03T00:00:00.000Z",
-};
-
-const ADMIN_USER: VastSessionUser = {
-  yvUserId: "usr_admin",
-  displayName: "Unit Admin",
-  email: "admin@example.com",
-  emailVerified: true,
-  role: "UNIT_ADMIN",
-  provider: "google",
-  authenticatedAt: "2026-01-01T00:00:00.000Z",
 };
 
 describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Migration", () => {

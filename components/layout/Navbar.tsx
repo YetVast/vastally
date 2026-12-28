@@ -1,29 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Bookmark,
-  ChevronDown,
-  EyeOff,
-  Heart,
-  LogOut,
-  PhoneCall,
-  Plus,
-  Settings,
-  ShieldCheck,
-  User,
-  UserCircle2,
-} from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
-import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
-import { signInHref as buildSignInHref, unitPaths } from "@/lib/vmv/unit-paths";
+import { normalizeRole } from "@/lib/auth/role-utils";
+import { onPlainClick } from "@/lib/ui/plain-click";
 import { DEFAULT_LEGACY_UNIT_SLUG, RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
+import { signInHref, unitPaths } from "@/lib/vmv/unit-paths";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
+import { AccountMenu } from "./AccountMenu";
+import { MatchesNavLinks } from "./MatchesNavLinks";
 import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Navbar.module.css";
+
+const PLATFORM_NAME = "Vivaha Maha Vedika";
 
 export interface NavbarUnitSummary {
   unitId: string;
@@ -40,137 +33,17 @@ interface NavbarProps {
   memberUnitSlug?: string;
 }
 
-function readTabFromLocationSearch(): string | null {
-  if (typeof window === "undefined") return null;
-  const tab = new URLSearchParams(window.location.search).get("tab");
-  return tab ? tab.trim().toLowerCase() : null;
+interface NavItem {
+  href: string;
+  label: string;
+  isActive?: boolean;
+  onClick?: React.MouseEventHandler;
 }
 
-function SeekerPrimaryNavLinks({
-  pathname,
-  seekerMatchesBaseHref,
-}: {
-  pathname: string;
-  seekerMatchesBaseHref: string;
-}) {
-  const { beginNavigationLoading } = useLoadingOverlay();
-  const [clientTab, setClientTab] = useState<string | null>(null);
-
-  useEffect(() => {
-    setClientTab(readTabFromLocationSearch());
-    const onTabChange = (event: Event) => {
-      const custom = event as CustomEvent<{ tab?: string }>;
-      setClientTab(custom.detail?.tab ? custom.detail.tab.toLowerCase() : readTabFromLocationSearch());
-    };
-    const onPopState = () => setClientTab(readTabFromLocationSearch());
-    window.addEventListener("vmv:matches-tab-change", onTabChange);
-    window.addEventListener("popstate", onPopState);
-    return () => {
-      window.removeEventListener("vmv:matches-tab-change", onTabChange);
-      window.removeEventListener("popstate", onPopState);
-    };
-  }, [pathname]);
-
-  const isOnMatchesRoute = pathname.startsWith(seekerMatchesBaseHref);
-  const lowerPath = pathname.toLowerCase();
-  const pathSection = lowerPath.endsWith("/matches/contacted")
-    ? "contacted"
-    : lowerPath.endsWith("/matches/saved")
-      ? "saved"
-      : lowerPath.endsWith("/matches/hidden")
-        ? "hidden"
-        : lowerPath.endsWith("/matches/received")
-          ? "received"
-          : lowerPath.endsWith("/matches/sent")
-            ? "sent"
-            : null;
-  const activeMatchesTab = isOnMatchesRoute
-    ? (clientTab || pathSection || "open").toLowerCase()
-    : null;
-
-  const isContactedActive = activeMatchesTab === "contacted";
-  const isSavedActive = activeMatchesTab === "saved";
-  const isHiddenActive = activeMatchesTab === "hidden";
-  const isMatchesActive =
-    isOnMatchesRoute && !isContactedActive && !isSavedActive && !isHiddenActive;
-
-  const handleNavTabClick = (targetTab: string, label: string) => {
-    const switching = !isOnMatchesRoute || activeMatchesTab !== targetTab;
-    setClientTab(targetTab);
-    if (switching) {
-      // Activate loading overlay synchronously on click before route fetch starts
-      beginNavigationLoading(`Loading ${label}...`);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("vmv:matches-tab-starting", {
-            detail: { tab: targetTab, label },
-          })
-        );
-      }
-    }
-  };
-
-  return (
-    <>
-      <Link
-        href={`${seekerMatchesBaseHref}?tab=open`}
-        aria-label="Matches"
-        aria-current={isMatchesActive ? "page" : undefined}
-        title="Matches"
-        className={`${styles.navLink} ${isMatchesActive ? styles.activeNavLink : ""}`}
-        onClick={() => handleNavTabClick("open", "Matches")}
-      >
-        <Heart size={16} aria-hidden="true" />
-        <span className={styles.navTextLabel}>Matches</span>
-      </Link>
-      <span className={styles.seekerNavDivider} aria-hidden="true" />
-      <Link
-        href={`${seekerMatchesBaseHref}?tab=contacted`}
-        aria-label="Contacted"
-        aria-current={isContactedActive ? "page" : undefined}
-        title="Contacted"
-        className={`${styles.navLink} ${isContactedActive ? styles.activeNavLink : ""}`}
-        onClick={() => handleNavTabClick("contacted", "Contacted Profiles")}
-      >
-        <PhoneCall size={16} aria-hidden="true" />
-        <span className={styles.navTextLabel}>Contacted</span>
-      </Link>
-      <span className={styles.seekerNavDivider} aria-hidden="true" />
-      <Link
-        href={`${seekerMatchesBaseHref}?tab=saved`}
-        aria-label="Saved"
-        aria-current={isSavedActive ? "page" : undefined}
-        title="Saved"
-        className={`${styles.navLink} ${isSavedActive ? styles.activeNavLink : ""}`}
-        onClick={() => handleNavTabClick("saved", "Saved Profiles")}
-      >
-        <Bookmark size={16} aria-hidden="true" />
-        <span className={styles.navTextLabel}>Saved</span>
-      </Link>
-      <span className={styles.seekerNavDivider} aria-hidden="true" />
-      <Link
-        href={`${seekerMatchesBaseHref}?tab=hidden`}
-        aria-label="Hidden Profiles"
-        aria-current={isHiddenActive ? "page" : undefined}
-        title="Hidden Profiles"
-        className={`${styles.navLink} ${isHiddenActive ? styles.activeNavLink : ""}`}
-        onClick={() => handleNavTabClick("hidden", "Hidden Profiles")}
-      >
-        <EyeOff size={16} aria-hidden="true" />
-        <span className={styles.navTextLabel}>
-          Hidden<span className={styles.navSecondWord}> Profiles</span>
-        </span>
-      </Link>
-    </>
-  );
-}
-
-function initialsFromTitle(title: string): string {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  }
-  return title.trim().slice(0, 2).toUpperCase() || "VM";
+function initialsOf(title: string): string {
+  const words = title.trim().split(/\s+/);
+  const initials = words.length > 1 ? words[0][0] + words[1][0] : title.trim().slice(0, 2);
+  return initials.toUpperCase();
 }
 
 export function Navbar({
@@ -182,459 +55,161 @@ export function Navbar({
 }: NavbarProps) {
   const pathname = usePathname() || "/";
   const { beginNavigationLoading, endNavigationLoading } = useLoadingOverlay();
-  const profileMenuRef = useRef<HTMLDetailsElement>(null);
-  const [addProfileModalOpen, setAddProfileModalOpen] = useState(false);
-  const isHomeRoute = pathname === "/";
+  const [isAddProfileOpen, setIsAddProfileOpen] = useState(false);
 
-  const closeAllMenus = () => {
-    if (profileMenuRef.current) profileMenuRef.current.open = false;
-  };
-
+  // The Matches page ends its own loading message.
   useEffect(() => {
-    closeAllMenus();
-    // Clear navigation loading overlay once non-Matches route commits
-    if (!pathname.includes("/matches")) {
-      endNavigationLoading();
-    }
+    if (!pathname.includes("/matches")) endNavigationLoading();
   }, [pathname, endNavigationLoading]);
 
-  const handleRouteLinkClick = (targetHref: string, message: string) => {
-    closeAllMenus();
-    const targetPath = targetHref.split("?")[0] || "/";
-    if (pathname !== targetPath) {
-      beginNavigationLoading(message);
-    }
+  const [firstSegment = "", section, ...rest] = pathname.toLowerCase().split("/").filter(Boolean);
+  /** The bureau whose pages are open, if any. */
+  const unitSlug = RESERVED_UNIT_SLUGS.has(firstSegment) ? "" : firstSegment;
+  const isSharedProfilePage = unitSlug && section === "profile" && rest.length === 1;
+  if (isSharedProfilePage) return null;
+
+  const isHome = !firstSegment;
+  const isVmvAdminArea = firstSegment === "vmv-admin";
+  const isUnitAdminArea = firstSegment === "unitadmin" || firstSegment === "editunit";
+
+  const role = user && (platformRole ?? normalizeRole(user.role));
+  const isVmvAdmin = role === "VMV_ADMIN";
+  const isMember = role === "SEEKER";
+  const memberPaths = unitPaths(unitSlug || memberUnitSlug);
+
+  const assignedUnitHere = assignedUnits.find(({ slug }) => slug === unitSlug);
+  /** The bureau that a UnitAdmin works in; the menu stays on it wherever they are. */
+  const adminUnit = role === "UNIT_ADMIN" ? (assignedUnitHere ?? assignedUnits[0]) : undefined;
+  const adminPaths = adminUnit && unitPaths(adminUnit.slug);
+  const shownUnit =
+    adminUnit ??
+    (isUnitAdminArea ? assignedUnits[0] : activeUnits.find(({ slug }) => slug === unitSlug));
+
+  const brand = {
+    href: "/",
+    title: shownUnit?.displayName ?? (unitSlug || PLATFORM_NAME),
+    subtitle: "VastMatchesVerse",
   };
-
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (profileMenuRef.current?.open && !profileMenuRef.current.contains(event.target)) {
-        profileMenuRef.current.open = false;
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeAllMenus();
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
-
-  const segments = pathname.split("/").filter(Boolean);
-  const firstSegment = segments[0] ? segments[0].toLowerCase() : "";
-
-  const isVmvRoute = firstSegment === "vmv-admin";
-  const isUnitAdminRoute = firstSegment === "unitadmin" || firstSegment === "editunit";
-  const isReservedPlatformPath = !firstSegment || RESERVED_UNIT_SLUGS.has(firstSegment);
-  const isSharedProfileRoute =
-    segments.length === 3 &&
-    segments[1]?.toLowerCase() === "profile" &&
-    !isReservedPlatformPath;
-
-  if (isSharedProfileRoute) {
-    return null;
+  if (isVmvAdminArea) {
+    brand.href = "/vmv-admin";
+    brand.subtitle = "VMVAdmin Console";
+  } else if (isUnitAdminArea) {
+    brand.href = "/unitadmin";
+    brand.subtitle = "UnitAdmin Workspace";
+  } else if (unitSlug) {
+    brand.href = unitPaths(unitSlug).home;
+    brand.subtitle = PLATFORM_NAME;
   }
+  if (role === "UNIT_ADMIN") brand.subtitle = "UnitAdmin Workspace";
+  if (adminPaths) brand.href = adminPaths.home;
 
-  const matchedActiveUnit = !isReservedPlatformPath
-    ? activeUnits.find((u) => u.slug === firstSegment)
-    : undefined;
-  const isUnitScopedRoute = Boolean(!isReservedPlatformPath && firstSegment);
-
-  const effectivePlatformRole =
-    platformRole ??
-    (user
-      ? user.role === "VMV_ADMIN"
-        ? "VMV_ADMIN"
-        : isUnitAdminRole(user.role)
-          ? "UNIT_ADMIN"
-          : "SEEKER"
-      : null);
-  const isVmvAdmin = effectivePlatformRole === "VMV_ADMIN";
-  const isStrictUnitAdmin = effectivePlatformRole === "UNIT_ADMIN";
-  const isSeekerUser = Boolean(user && effectivePlatformRole === "SEEKER");
-
-  const primaryAssignedUnit = assignedUnits[0];
-  const assignedUnitOnCurrentRoute = isUnitScopedRoute
-    ? assignedUnits.find((u) => u.slug === firstSegment)
-    : undefined;
-  const activeUnitAdminTarget = isStrictUnitAdmin
-    ? assignedUnitOnCurrentRoute || primaryAssignedUnit
-    : undefined;
-
-  const canAdminActiveUnit = isUnitScopedRoute
-    ? Boolean(
-        isVmvAdmin ||
-          (matchedActiveUnit && assignedUnits.some((u) => u.unitId === matchedActiveUnit.unitId)) ||
-          assignedUnits.some((u) => u.slug === firstSegment)
-      )
-    : Boolean(isVmvAdmin || (user && isUnitAdminRole(user.role)));
-
-  const activeDisplayUnit =
-    (isStrictUnitAdmin ? activeUnitAdminTarget : undefined) ||
-    matchedActiveUnit ||
-    (isUnitAdminRoute ? primaryAssignedUnit : undefined);
-
-  const brandHref = isStrictUnitAdmin && activeUnitAdminTarget
-    ? `/${encodeURIComponent(activeUnitAdminTarget.slug)}`
-    : isHomeRoute
-      ? "/"
-      : isVmvRoute
-        ? "/vmv-admin"
-        : isUnitAdminRoute
-          ? "/unitadmin"
-          : isUnitScopedRoute
-            ? `/${firstSegment}`
-            : "/";
-  const brandTitle = isStrictUnitAdmin && activeUnitAdminTarget
-    ? activeUnitAdminTarget.displayName
-    : isHomeRoute
-      ? "Vivaha Maha Vedika"
-      : isVmvRoute
-        ? "Vivaha Maha Vedika"
-        : activeDisplayUnit
-          ? activeDisplayUnit.displayName
-          : isUnitScopedRoute
-            ? firstSegment
-            : "Vivaha Maha Vedika";
-  const brandSub = isStrictUnitAdmin
-    ? "UnitAdmin Workspace"
-    : isHomeRoute
-      ? "VastMatchesVerse"
-      : isVmvRoute
-        ? "VMVAdmin Console"
-        : isUnitAdminRoute
-          ? "UnitAdmin Workspace"
-          : isUnitScopedRoute
-            ? "Vivaha Maha Vedika"
-            : "VastMatchesVerse";
-  const brandInitials = isStrictUnitAdmin && activeUnitAdminTarget
-    ? initialsFromTitle(activeUnitAdminTarget.displayName)
-    : isHomeRoute
-      ? "VMV"
-      : isVmvRoute
-        ? "VMV"
-        : activeDisplayUnit
-          ? initialsFromTitle(activeDisplayUnit.displayName)
-          : isUnitScopedRoute
-            ? initialsFromTitle(firstSegment)
-            : "VMV";
-
-  let displayRoleBadge = user ? formatRoleLabel(user.role) : "Seeker";
-  let showAdminStyle = Boolean(user && isUnitAdminRole(user.role));
-  if (user && isUnitScopedRoute) {
-    if (isVmvAdmin) {
-      displayRoleBadge = "VMVAdmin";
-      showAdminStyle = true;
-    } else if (canAdminActiveUnit) {
-      displayRoleBadge = "UnitAdmin";
-      showAdminStyle = true;
-    } else {
-      displayRoleBadge = "Seeker";
-      showAdminStyle = false;
+  const navItems = (): NavItem[] => {
+    if (adminPaths) {
+      const page = (href: string, label: string, isActive = false): NavItem => ({
+        href,
+        label,
+        isActive: isActive || pathname === href,
+        onClick: () => {
+          if (pathname !== href) beginNavigationLoading(`Loading ${label}...`);
+        },
+      });
+      return [
+        page(adminPaths.home, "Unit Dashboard", pathname === "/unitadmin"),
+        page(adminPaths.settings, "Unit Settings", firstSegment === "editunit"),
+        {
+          href: adminPaths.addProfile,
+          label: "Add Profile",
+          isActive: pathname === adminPaths.addProfile,
+          onClick: onPlainClick(() => setIsAddProfileOpen(true)),
+        },
+      ];
     }
-  } else if (user && effectivePlatformRole) {
-    displayRoleBadge = formatRoleLabel(effectivePlatformRole);
-    showAdminStyle = isUnitAdminRole(effectivePlatformRole);
-  }
-
-  const signInHref = pathname !== "/" ? buildSignInHref(pathname) : "/api/auth/signin";
-
-  const adminPaths = activeUnitAdminTarget ? unitPaths(activeUnitAdminTarget.slug) : null;
-  const isUnitAdminDashboardActive =
-    pathname === "/unitadmin" || pathname === adminPaths?.home;
-  const isUnitAdminSettingsActive =
-    pathname.startsWith("/editunit") || pathname === adminPaths?.settings;
-  const isUnitAdminAddProfileActive = pathname === adminPaths?.addProfile;
-
-  const memberPaths = unitPaths(isUnitScopedRoute ? firstSegment : memberUnitSlug);
-
-  const useCenteredGrid = isHomeRoute || (isStrictUnitAdmin && Boolean(activeUnitAdminTarget));
+    if (isHome) {
+      if (isVmvAdmin) return [{ href: "/vmv-admin", label: "VMV-Admin-Portal" }];
+      return role === "UNIT_ADMIN" ? [{ href: "/unitadmin", label: "Unit-Admin-Portal" }] : [];
+    }
+    if (isVmvAdminArea && isVmvAdmin) {
+      const units = { href: "/vmv-admin", label: "Units", isActive: pathname === "/vmv-admin" };
+      const editor = "/vmv-admin/editunit";
+      if (pathname === editor) return [units];
+      return [units, { href: editor, label: "Add Unit", isActive: pathname.startsWith(editor) }];
+    }
+    if (isUnitAdminArea) {
+      const items = [
+        { href: "/unitadmin", label: "UnitAdmin Dashboard", isActive: pathname === "/unitadmin" },
+      ];
+      const unit = assignedUnits[0];
+      if (!unit) return items;
+      const { home, feed } = unitPaths(unit.slug);
+      return [
+        ...items,
+        {
+          href: `/editunit/${encodeURIComponent(unit.unitId)}`,
+          label: "Edit Unit",
+          isActive: firstSegment === "editunit",
+        },
+        { href: home, label: "Unit Home" },
+        { href: feed, label: "Public Feed" },
+      ];
+    }
+    const { home, feed } = memberPaths;
+    return [
+      { href: "/", label: "Units" },
+      ...(unitSlug ? [{ href: home, label: "Unit Home", isActive: pathname === home }] : []),
+      { href: feed, label: "Public Feed", isActive: pathname === feed },
+      ...(role === "UNIT_ADMIN" ? [{ href: "/unitadmin", label: "UnitAdmin" }] : []),
+      ...(isVmvAdmin ? [{ href: "/vmv-admin", label: "VMVAdmin" }] : []),
+    ];
+  };
 
   return (
     <header className={styles.header}>
       <div
-        className={`${styles.container} ${
-          useCenteredGrid ? styles.unitAdminContainer : ""
-        }`}
+        className={`${styles.container} ${isHome || adminUnit ? styles.unitAdminContainer : ""}`}
       >
-        <Link href={brandHref} className={styles.brandLink}>
+        <Link href={brand.href} className={styles.brandLink}>
           <div className={styles.brandLogo} aria-hidden="true">
-            {brandInitials}
+            {brand.title === PLATFORM_NAME ? "VMV" : initialsOf(brand.title)}
           </div>
           <div className={styles.brandText}>
-            <span className={styles.brandTitle}>{brandTitle}</span>
-            <span className={styles.brandSub}>{brandSub}</span>
+            <span className={styles.brandTitle}>{brand.title}</span>
+            <span className={styles.brandSub}>{brand.subtitle}</span>
           </div>
         </Link>
 
         <nav className={styles.navLinks} aria-label="Primary navigation">
-          {adminPaths ? (
-            <>
-              <Link
-                href={adminPaths.home}
-                className={`${styles.navLink} ${isUnitAdminDashboardActive ? styles.activeNavLink : ""}`}
-                onClick={() => handleRouteLinkClick(adminPaths.home, "Loading Unit Dashboard...")}
-              >
-                Unit Dashboard
-              </Link>
-              <Link
-                href={adminPaths.settings}
-                className={`${styles.navLink} ${isUnitAdminSettingsActive ? styles.activeNavLink : ""}`}
-                onClick={() => handleRouteLinkClick(adminPaths.settings, "Loading Unit Settings...")}
-              >
-                Unit Settings
-              </Link>
-              <Link
-                href={adminPaths.addProfile}
-                className={`${styles.navLink} ${isUnitAdminAddProfileActive ? styles.activeNavLink : ""}`}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  e.preventDefault();
-                  closeAllMenus();
-                  setAddProfileModalOpen(true);
-                }}
-              >
-                Add Profile
-              </Link>
-            </>
-          ) : isSeekerUser ? (
-            <SeekerPrimaryNavLinks
-              pathname={pathname}
-              seekerMatchesBaseHref={memberPaths.matches}
-            />
-          ) : isHomeRoute ? (
-            user ? (
-              effectivePlatformRole === "VMV_ADMIN" ? (
-                <Link href="/vmv-admin" className={styles.navLink}>
-                  VMV-Admin-Portal
-                </Link>
-              ) : effectivePlatformRole === "UNIT_ADMIN" ? (
-                <Link href="/unitadmin" className={styles.navLink}>
-                  Unit-Admin-Portal
-                </Link>
-              ) : null
-            ) : null
-          ) : isVmvRoute && isVmvAdmin ? (
-            <>
-              <Link
-                href="/vmv-admin"
-                className={`${styles.navLink} ${pathname === "/vmv-admin" ? styles.activeNavLink : ""}`}
-              >
-                Units
-              </Link>
-              {pathname !== "/vmv-admin/editunit" && (
-                <Link
-                  href="/vmv-admin/editunit"
-                  className={`${styles.navLink} ${pathname.startsWith("/vmv-admin/editunit") ? styles.activeNavLink : ""}`}
-                >
-                  Add Unit
-                </Link>
-              )}
-            </>
-          ) : isUnitAdminRoute ? (
-            <>
-              <Link
-                href="/unitadmin"
-                className={`${styles.navLink} ${pathname === "/unitadmin" ? styles.activeNavLink : ""}`}
-              >
-                UnitAdmin Dashboard
-              </Link>
-              {primaryAssignedUnit && (
-                <>
-                  <Link
-                    href={`/editunit/${encodeURIComponent(primaryAssignedUnit.unitId)}`}
-                    className={`${styles.navLink} ${pathname.startsWith("/editunit") ? styles.activeNavLink : ""}`}
-                  >
-                    Edit Unit
-                  </Link>
-                  <Link
-                    href={`/${encodeURIComponent(primaryAssignedUnit.slug)}`}
-                    className={styles.navLink}
-                  >
-                    Unit Home
-                  </Link>
-                  <Link
-                    href={`/${encodeURIComponent(primaryAssignedUnit.slug)}/feed`}
-                    className={styles.navLink}
-                  >
-                    Public Feed
-                  </Link>
-                </>
-              )}
-            </>
-          ) : isUnitScopedRoute ? (
-            <>
-              <Link href="/" className={styles.navLink}>
-                Units
-              </Link>
-              <Link
-                href={`/${firstSegment}`}
-                className={`${styles.navLink} ${pathname === `/${firstSegment}` ? styles.activeNavLink : ""}`}
-              >
-                Unit Home
-              </Link>
-              <Link
-                href={`/${firstSegment}/feed`}
-                className={`${styles.navLink} ${pathname === `/${firstSegment}/feed` ? styles.activeNavLink : ""}`}
-              >
-                Public Feed
-              </Link>
-              {canAdminActiveUnit && !isVmvAdmin && (
-                <Link href="/unitadmin" className={styles.navLink}>
-                  UnitAdmin
-                </Link>
-              )}
-              {isVmvAdmin && (
-                <Link href="/vmv-admin" className={styles.navLink}>
-                  VMVAdmin
-                </Link>
-              )}
-            </>
+          {isMember ? (
+            <MatchesNavLinks pathname={pathname} href={memberPaths.matches} />
           ) : (
-            <>
+            navItems().map(({ href, label, isActive, onClick }) => (
               <Link
-                href="/"
-                className={`${styles.navLink} ${pathname === "/" ? styles.activeNavLink : ""}`}
+                key={href}
+                href={href}
+                className={`${styles.navLink} ${isActive ? styles.activeNavLink : ""}`}
+                onClick={onClick}
               >
-                My Profile
+                {label}
               </Link>
-              <Link
-                href={memberPaths.feed}
-                className={styles.navLink}
-              >
-                Public Feed
-              </Link>
-              {primaryAssignedUnit && !isVmvAdmin && (
-                <Link href="/unitadmin" className={styles.navLink}>
-                  UnitAdmin ({primaryAssignedUnit.displayName})
-                </Link>
-              )}
-              {!primaryAssignedUnit && canAdminActiveUnit && !isVmvAdmin && (
-                <Link href="/unitadmin" className={styles.navLink}>
-                  UnitAdmin
-                </Link>
-              )}
-              {isVmvAdmin && (
-                <Link
-                  href="/vmv-admin"
-                  className={`${styles.navLink} ${pathname.startsWith("/vmv-admin") ? styles.activeNavLink : ""}`}
-                >
-                  VMVAdmin
-                </Link>
-              )}
-            </>
+            ))
           )}
         </nav>
 
         <div className={styles.authControls}>
           <ThemeToggle />
-          {user ? (
-            <details ref={profileMenuRef} className={styles.profileMenu}>
-              <summary className={styles.userBadge} aria-label="Account menu">
-                {showAdminStyle ? (
-                  <ShieldCheck size={16} color="var(--primary)" aria-hidden="true" />
-                ) : (
-                  <User size={16} aria-hidden="true" />
-                )}
-                <span className={styles.accountNameText}>
-                  {user.displayName || user.email || user.yvUserId}
-                </span>
-                <span
-                  className={`${styles.roleTag} ${
-                    showAdminStyle ? styles.roleAdmin : styles.roleSeeker
-                  }`}
-                >
-                  {displayRoleBadge}
-                </span>
-                <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
-              </summary>
-              <div className={styles.profileDropdown} role="menu" aria-label="User profile menu">
-                <div className={styles.profileHeader}>
-                  <span className={styles.profileName}>
-                    {user.displayName || user.email || user.yvUserId}
-                  </span>
-                  {user.email ? (
-                    <span className={styles.profileEmail}>{user.email}</span>
-                  ) : null}
-                </div>
-                <div className={styles.profileDivider} role="separator" />
-                {isSeekerUser && (
-                  <>
-                    <Link
-                      href={memberPaths.myProfile}
-                      role="menuitem"
-                      aria-current={pathname === memberPaths.myProfile ? "page" : undefined}
-                      className={`${styles.profileMenuItem} ${
-                        pathname === memberPaths.myProfile ? styles.profileMenuItemActive : ""
-                      }`}
-                      onClick={closeAllMenus}
-                    >
-                      <UserCircle2 size={15} aria-hidden="true" />
-                      <span>My Profile</span>
-                    </Link>
-                    <Link
-                      href={memberPaths.addProfile}
-                      role="menuitem"
-                      aria-current={pathname === memberPaths.addProfile ? "page" : undefined}
-                      className={`${styles.profileMenuItem} ${
-                        pathname === memberPaths.addProfile ? styles.profileMenuItemActive : ""
-                      }`}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                        e.preventDefault();
-                        closeAllMenus();
-                        setAddProfileModalOpen(true);
-                      }}
-                    >
-                      <Plus size={15} aria-hidden="true" />
-                      <span>Add Profile</span>
-                    </Link>
-                    <Link
-                      href={memberPaths.settings}
-                      role="menuitem"
-                      aria-current={pathname === memberPaths.settings ? "page" : undefined}
-                      className={`${styles.profileMenuItem} ${
-                        pathname === memberPaths.settings ? styles.profileMenuItemActive : ""
-                      }`}
-                      onClick={closeAllMenus}
-                    >
-                      <Settings size={15} aria-hidden="true" />
-                      <span>Account Settings</span>
-                    </Link>
-                    <div className={styles.profileDivider} role="separator" />
-                  </>
-                )}
-                <Link
-                  href="/yetvastauth"
-                  role="menuitem"
-                  aria-current={pathname === "/yetvastauth" ? "page" : undefined}
-                  className={`${styles.profileMenuItem} ${
-                    pathname === "/yetvastauth" ? styles.profileMenuItemActive : ""
-                  }`}
-                  onClick={closeAllMenus}
-                >
-                  <ShieldCheck size={15} aria-hidden="true" />
-                  <span>Yet Vast Auth</span>
-                </Link>
-                {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-                <a
-                  href="/api/auth/signout"
-                  role="menuitem"
-                  className={`${styles.profileMenuItem} ${styles.profileSignOutItem}`}
-                >
-                  <LogOut size={15} aria-hidden="true" />
-                  <span>Sign Out</span>
-                </a>
-              </div>
-            </details>
+          {user && role ? (
+            <AccountMenu
+              key={pathname}
+              user={user}
+              role={role}
+              pathname={pathname}
+              memberPaths={isMember ? memberPaths : null}
+              onAddProfile={() => setIsAddProfileOpen(true)}
+            />
           ) : (
-            <a href={signInHref} className={styles.signInButton}>
+            <a
+              href={isHome ? "/api/auth/signin" : signInHref(pathname)}
+              className={styles.signInButton}
+            >
               <ShieldCheck size={16} aria-hidden="true" />
               Sign in with YetVastAuth
             </a>
@@ -643,9 +218,9 @@ export function Navbar({
       </div>
       {user && (
         <AddProfileModal
-          open={addProfileModalOpen}
-          onClose={() => setAddProfileModalOpen(false)}
-          unitSlug={activeUnitAdminTarget?.slug ?? (isUnitScopedRoute ? firstSegment : memberUnitSlug)}
+          open={isAddProfileOpen}
+          onClose={() => setIsAddProfileOpen(false)}
+          unitSlug={adminUnit?.slug ?? (unitSlug || memberUnitSlug)}
         />
       )}
     </header>

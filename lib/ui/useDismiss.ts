@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 
 /** What Escape closes; the last one opened comes first. */
-const openLayers: Array<RefObject<() => void>> = [];
+const openLayers: Array<() => void> = [];
 
 function closeTopLayer(event: KeyboardEvent) {
   const top = openLayers.at(-1);
   if (event.key !== "Escape" || !top) return;
   event.preventDefault();
   event.stopPropagation();
-  top.current();
+  top();
 }
 
 /**
@@ -18,14 +18,14 @@ function closeTopLayer(event: KeyboardEvent) {
  * each other, only the one opened last is told.
  */
 export function useEscapeKey(isActive: boolean, onEscape: () => void): void {
-  const handler = useRef(onEscape);
-  handler.current = onEscape;
+  const escape = useEffectEvent(onEscape);
   useEffect(() => {
     if (!isActive) return;
+    const layer = () => escape();
     if (openLayers.length === 0) document.addEventListener("keydown", closeTopLayer, true);
-    openLayers.push(handler);
+    openLayers.push(layer);
     return () => {
-      openLayers.splice(openLayers.indexOf(handler), 1);
+      openLayers.splice(openLayers.indexOf(layer), 1);
       if (openLayers.length === 0) document.removeEventListener("keydown", closeTopLayer, true);
     };
   }, [isActive]);
@@ -37,13 +37,12 @@ export function useCloseOnOutsideClick<T extends HTMLElement = HTMLDivElement>(
   close: () => void
 ): RefObject<T | null> {
   const ref = useRef<T>(null);
-  const handler = useRef(close);
-  handler.current = close;
+  const closeMenu = useEffectEvent(close);
   useEscapeKey(isOpen, close);
   useEffect(() => {
     if (!isOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !ref.current?.contains(event.target)) handler.current();
+      if (event.target instanceof Node && !ref.current?.contains(event.target)) closeMenu();
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);

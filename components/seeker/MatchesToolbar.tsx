@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpDown, Check, Filter, Plus, X } from "lucide-react";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
@@ -10,6 +10,7 @@ import {
   parseBirthYearMonth,
 } from "@/lib/seeker/match-filters";
 import { useCloseOnOutsideClick } from "@/lib/ui/useDismiss";
+import { useResetOnChange } from "@/lib/ui/useResetOnChange";
 import type {
   BirthYearMonthFilter,
   CandidateProfileCardDto,
@@ -321,10 +322,10 @@ export function MatchesToolbar({
     setOpenMenu((current) => (current === menu ? null : menu));
 
   // A new section starts with closed menus and the search bar put away.
-  useEffect(() => {
+  useResetOnChange(tab, () => {
     setOpenMenu(null);
     setSearchExpanded(false);
-  }, [tab]);
+  });
 
   return (
     <div className={styles.stickyControlsBar} data-testid="matches-sticky-controls">

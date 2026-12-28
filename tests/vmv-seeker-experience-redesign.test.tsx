@@ -43,6 +43,7 @@ import {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/profile",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);

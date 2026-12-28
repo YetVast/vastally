@@ -4,13 +4,9 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getUnitDataPlane, getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
+import { getUnitDataPlane, getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
 import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
-import type { VmvSeekerStore } from "@/lib/db/registration-store";
-import {
-  SEEKER_CONTEXT_COOKIE_NAME,
-  signSeekerContextToken,
-} from "@/lib/auth/seeker-context";
+import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { Navbar } from "@/components/layout/Navbar";
 import { renderUnitHomePage } from "@/lib/vmv/unit-pages";
@@ -42,6 +38,7 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   usePathname: vi.fn(() => mockPathHolder.pathname),
+  useSearchParams: () => new URLSearchParams(),
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
@@ -63,7 +60,6 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
   const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
   let vmvStore: VmvControlPlaneStore;
-  let vmvSeekerStore: VmvSeekerStore;
   let repoFiles: Map<string, { sha: string; contentBase64: string }>;
   let tempStorageDir: string;
   let unitBhagaswami: UnitRecord;
@@ -134,7 +130,6 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
 
     resetAllStoresForTesting();
     vmvStore = getVmvControlPlaneStore();
-    vmvSeekerStore = getVmvSeekerStore();
     requestCookies.clear();
 
     repoFiles = installMockCentralGitHub().repoFiles;

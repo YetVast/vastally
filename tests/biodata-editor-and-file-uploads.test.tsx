@@ -12,10 +12,7 @@ import {
 } from "@/lib/db";
 import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import type { VmvSeekerStore } from "@/lib/db/registration-store";
-import {
-  SEEKER_CONTEXT_COOKIE_NAME,
-  signSeekerContextToken,
-} from "@/lib/auth/seeker-context";
+import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { MAX_SEEKER_TOTAL_BYTES } from "@/lib/seeker/file-validation";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
@@ -47,6 +44,7 @@ signRequestsAs(mockSessionHolder);
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/alpha/editBioData/mock",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/auth/session", async (importOriginal) => {

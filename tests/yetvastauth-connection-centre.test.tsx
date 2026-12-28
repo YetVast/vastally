@@ -39,6 +39,7 @@ vi.mock("next/navigation", () => ({
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
   usePathname: vi.fn(() => mockPathHolder.pathname),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("next/headers", async (importOriginal) => {

@@ -1,7 +1,4 @@
-import type {
-  BirthYearMonthFilter,
-  CutoffDirection,
-} from "@/types/alliance";
+import type { BirthYearMonthFilter } from "@/types/alliance";
 import type { SeekerProfileType } from "@/types/seeker";
 
 const TITLE_MONTHS = [

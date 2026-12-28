@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { useResetOnChange } from "@/lib/ui/useResetOnChange";
 import styles from "./TabSearchBar.module.css";
 
 interface TabSearchBarProps {
@@ -53,9 +54,7 @@ export function TabSearchBar({
     onExpandedChange?.(next);
   };
 
-  useEffect(() => {
-    setDraft(activeQuery);
-  }, [activeQuery]);
+  useResetOnChange(activeQuery, () => setDraft(activeQuery));
 
   useEffect(() => {
     if (isExpanded) {

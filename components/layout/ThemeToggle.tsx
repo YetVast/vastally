@@ -1,22 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import styles from "./ThemeToggle.module.css";
 
-export const VMV_THEME_STORAGE_KEY = "vmv-theme";
-export type VmvTheme = "light" | "dark";
+/** A script in the page's head reads this before anything is drawn. */
+const STORAGE_KEY = "vmv-theme";
+const ATTRIBUTE = "data-theme";
 
-function readInitialTheme(): VmvTheme {
-  if (typeof window === "undefined") return "light";
-  const attr = document.documentElement.getAttribute("data-theme");
-  if (attr === "dark") return "dark";
+const isDarkTheme = () => document.documentElement.getAttribute(ATTRIBUTE) === "dark";
+
+function onThemeChange(listener: () => void) {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, { attributeFilter: [ATTRIBUTE] });
+  return () => observer.disconnect();
+}
+
+function toggleTheme() {
+  const theme = isDarkTheme() ? "light" : "dark";
+  document.documentElement.setAttribute(ATTRIBUTE, theme);
   try {
-    return window.localStorage.getItem(VMV_THEME_STORAGE_KEY) === "dark"
-      ? "dark"
-      : "light";
+    window.localStorage.setItem(STORAGE_KEY, theme);
   } catch {
-    return "light";
+    // The browser keeps nothing, for example in private mode; the choice lasts for this page.
   }
 }
 
@@ -25,36 +31,16 @@ function readInitialTheme(): VmvTheme {
  * Never inherits `prefers-color-scheme`; persists only explicit user selection.
  */
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<VmvTheme>("light");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const resolved = readInitialTheme();
-    document.documentElement.setAttribute("data-theme", resolved);
-    setTheme(resolved);
-    setMounted(true);
-  }, []);
-
-  const handleToggle = () => {
-    const next: VmvTheme = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    document.documentElement.setAttribute("data-theme", next);
-    try {
-      window.localStorage.setItem(VMV_THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage quota/privacy mode failures
-    }
-  };
-
-  const isDark = mounted && theme === "dark";
+  const isDark = useSyncExternalStore(onThemeChange, isDarkTheme, () => false);
+  const label = isDark ? "Switch to light theme" : "Switch to dark theme";
 
   return (
     <button
       type="button"
       className={styles.toggleBtn}
-      onClick={handleToggle}
-      aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-      title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+      onClick={toggleTheme}
+      aria-label={label}
+      title={label}
       data-testid="theme-toggle-btn"
       data-theme-state={isDark ? "dark" : "light"}
     >

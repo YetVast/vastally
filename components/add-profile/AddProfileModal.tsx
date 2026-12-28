@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -106,6 +106,18 @@ function ChoiceCard({ icon: Icon, title, description, action, testId, onClick }:
   );
 }
 
+function FilePreview({ file }: { file: File }) {
+  const show = useCallback(
+    (image: HTMLImageElement) => {
+      const url = URL.createObjectURL(file);
+      image.src = url;
+      return () => URL.revokeObjectURL(url);
+    },
+    [file]
+  );
+  return <img ref={show} alt={`Preview of ${file.name}`} className={styles.previewThumbImg} />;
+}
+
 /** The ways to add profiles: by hand, from pasted text, from one file, or from many. */
 export function AddProfileModal(props: AddProfileModalProps) {
   // Closing the popup forgets what was typed into it.
@@ -133,7 +145,6 @@ function OpenAddProfileModal({
   const [isPickingType, setIsPickingType] = useState(true);
   const [pastedText, setPastedText] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [progress, setProgress] = useState("");
   const [isImporting, setIsImporting] = useState(false);
@@ -141,16 +152,6 @@ function OpenAddProfileModal({
 
   const isSending = progress !== "";
   const isBusy = isSending || isImporting;
-
-  useEffect(() => {
-    if (!file || !isImageUpload(file.type)) return;
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => {
-      setPreviewUrl(null);
-      URL.revokeObjectURL(url);
-    };
-  }, [file]);
 
   const close = () => {
     if (!isBusy) onClose();
@@ -487,12 +488,8 @@ function OpenAddProfileModal({
                 ) : (
                   <div className={styles.selectedFileCard}>
                     <div className={styles.selectedFileMeta}>
-                      {previewUrl ? (
-                        <img
-                          src={previewUrl}
-                          alt={`Preview of ${file.name}`}
-                          className={styles.previewThumbImg}
-                        />
+                      {isImageUpload(file.type) ? (
+                        <FilePreview file={file} />
                       ) : (
                         <div className={styles.previewIconBox}>
                           <FileText size={24} aria-hidden="true" />

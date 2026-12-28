@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -149,10 +149,10 @@ export function EditSeekerBiodataClient({
     };
   }, [applyServerFileSummary, filesEndpoint]);
 
-  const handleCloseSuccessModal = useCallback(() => {
+  const handleCloseSuccessModal = () => {
     setSuccessModalMessage(null);
     router.push(postSaveRedirectHref);
-  }, [postSaveRedirectHref, router]);
+  };
 
   useEscapeKey(Boolean(successModalMessage), handleCloseSuccessModal);
 

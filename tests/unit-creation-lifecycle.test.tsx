@@ -33,6 +33,7 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   usePathname: vi.fn(() => "/vmv-admin"),
+  useSearchParams: () => new URLSearchParams(),
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 

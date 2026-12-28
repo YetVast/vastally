@@ -33,7 +33,8 @@ export function resolveConfiguredTestDbPath(): string {
   if (!raw) {
     return path.resolve(process.cwd(), DEFAULT_TEST_DB_RELATIVE_PATH);
   }
-  return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+  // The remark keeps the build from adding the whole project to the server code.
+  return path.resolve(/* turbopackIgnore: true */ process.cwd(), raw);
 }
 
 function getDisplayTestDbPath(absPath: string): string {

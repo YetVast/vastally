@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, RefreshCw, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
+import { useApiData } from "@/lib/client/useApiData";
 import { errorMessage } from "@/lib/errors";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { ContactRequestDto } from "@/services/alliance.service";
@@ -22,8 +23,11 @@ interface ContactRequestsPanelProps {
 export function ContactRequestsPanel({ unitSlug, onCountChange }: ContactRequestsPanelProps) {
   const { notify } = useNotification();
   const endpoint = `${unitPaths(unitSlug).api}/admin/contact-requests`;
-  const [requests, setRequests] = useState<ContactRequestDto[] | null>(null);
-  const [error, setError] = useState("");
+  const { data, error, reload } = useApiData<{ requests: ContactRequestDto[] }>(
+    endpoint,
+    "Failed to load contact requests."
+  );
+  const requests = data?.requests;
   const [answering, setAnswering] = useState<{
     request: ContactRequestDto;
     decision: "SHARE" | "DECLINE";
@@ -31,20 +35,9 @@ export function ContactRequestsPanel({ unitSlug, onCountChange }: ContactRequest
   const [busy, setBusy] = useState(false);
   const [answerError, setAnswerError] = useState("");
 
-  const load = useCallback(async () => {
-    setError("");
-    try {
-      const data = await apiJson<{ requests: ContactRequestDto[] }>(endpoint);
-      setRequests(data.requests);
-      onCountChange(data.requests.length);
-    } catch (err) {
-      setError(errorMessage(err, "Failed to load contact requests."));
-    }
-  }, [endpoint, onCountChange]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (requests) onCountChange(requests.length);
+  }, [requests, onCountChange]);
 
   const answer = async () => {
     if (!answering) return;
@@ -61,7 +54,7 @@ export function ContactRequestsPanel({ unitSlug, onCountChange }: ContactRequest
           answering.decision === "SHARE" ? "Contact details shared." : "Contact request declined.",
       });
       setAnswering(null);
-      await load();
+      await reload();
     } catch (err) {
       setAnswerError(errorMessage(err, "Failed to answer the contact request."));
     } finally {
@@ -86,7 +79,7 @@ export function ContactRequestsPanel({ unitSlug, onCountChange }: ContactRequest
           type="button"
           className={styles.iconBtn}
           aria-label="Refresh contact requests"
-          onClick={load}
+          onClick={() => void reload()}
         >
           <RefreshCw size={15} aria-hidden="true" />
         </button>

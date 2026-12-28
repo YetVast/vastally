@@ -102,7 +102,7 @@ export async function callRoute<P>(
     { params: Promise.resolve(params) }
   );
   const isJson = response.headers.get("content-type")?.includes("application/json");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   return { status: response.status, response, body: (isJson ? await response.json() : null) as any };
 }
 

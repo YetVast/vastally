@@ -31,6 +31,7 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   },
   usePathname: () => "/unitadmin",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 const execFileAsync = promisify(execFile);

@@ -4,19 +4,14 @@ import fs from "fs/promises";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";
-import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
+import { getVmvControlPlaneStore, resetAllStoresForTesting } from "@/lib/db";
 import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
-import type { VmvSeekerStore } from "@/lib/db/registration-store";
-import {
-  SEEKER_CONTEXT_COOKIE_NAME,
-  signSeekerContextToken,
-} from "@/lib/auth/seeker-context";
+import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { DATA_REPO_NAME } from "@/lib/github/github-storage-auth";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { formatRoleLabel, resolvePlatformRoleAndUnits } from "@/lib/auth/rbac";
 import { normalizeUnitSlug, validateUnitSlug } from "@/lib/vmv/slug";
 import { Navbar } from "@/components/layout/Navbar";
-import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { VmvUnitsListClient } from "@/components/vmv/VmvUnitsListClient";
 import VmvAdminLayout from "@/app/vmv-admin/layout";
 import VmvAdminUnitsPage from "@/app/vmv-admin/page";
@@ -51,6 +46,7 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   usePathname: vi.fn(() => mockPathHolder.pathname),
+  useSearchParams: () => new URLSearchParams(),
   useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
 }));
 
@@ -75,7 +71,6 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
   const originalFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
   let vmvStore: VmvControlPlaneStore;
-  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeekerToUnit(
     user: VastSessionUser,
@@ -145,7 +140,6 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
 
     resetAllStoresForTesting();
     vmvStore = getVmvControlPlaneStore();
-    vmvSeekerStore = getVmvSeekerStore();
     requestCookies.clear();
 
     mockSessionHolder.user = null;
@@ -358,7 +352,6 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       })
     );
     expect(createdUnitRes.status).toBe(201);
-    const createdUnit = (await createdUnitRes.json()).unit as UnitRecord;
 
     // 1. Missing YETVAST_VMV_ADMIN_USER_ID + legacy YETVAST_APP_ADMIN_USER_IDS / ADMIN role MUST fail closed!
     delete process.env.YETVAST_VMV_ADMIN_USER_ID;

@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, Sparkles } from "lucide-react";
 import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { ProfileViewModal } from "@/components/seeker/ProfileViewModal";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { TabSearchBar } from "@/components/ui/TabSearchBar";
-import { apiJson } from "@/lib/client/api";
+import { useApiData } from "@/lib/client/useApiData";
 import { mapLegacyProfileToCardDto } from "@/lib/seeker/profile-card";
 import { inferProfileTypeFromDetails } from "@/lib/seeker/terminology";
 import { unitPaths } from "@/lib/vmv/unit-paths";
@@ -27,42 +27,28 @@ export function PublicFeedClient({
     () => ({ unitSlug, unitDisplayName }),
     [unitSlug, unitDisplayName]
   );
-  const [profiles, setProfiles] = useState<PublicProfileItem[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
   const [selectedProfile, setSelectedProfile] = useState<PublicProfileItem | null>(null);
 
-  const fetchFeed = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set("search", search.trim());
-      params.set("page", page.toString());
-      params.set("limit", "9");
-
-      const data = await apiJson<PublicProfileListResult>(
-        `${unitPaths(unitSlug).api}/feed?${params.toString()}`,
-        { errorMessage: "Unable to load verified profiles." }
-      );
-      setProfiles(data.profiles || []);
-      setTotalCount(data.total || 0);
-      setTotalPages(data.totalPages || 1);
-    } catch (err) {
-      showError(
-        err instanceof Error ? err.message : "Failed to fetch public feed.",
-        "Unable to Load Profiles"
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [unitSlug, search, page, showError]);
+  const query = new URLSearchParams({
+    ...(search ? { search } : {}),
+    page: String(page),
+    limit: "9",
+  });
+  const {
+    data,
+    error,
+    isLoading: loading,
+  } = useApiData<PublicProfileListResult>(
+    `${unitPaths(unitSlug).api}/feed?${query}`,
+    "Unable to load verified profiles."
+  );
+  const { profiles = [], total: totalCount = 0, totalPages = 1 } = data ?? {};
 
   useEffect(() => {
-    fetchFeed();
-  }, [fetchFeed]);
+    if (error) showError(error, "Unable to Load Profiles");
+  }, [error, showError]);
 
   const selectedCardDto = useMemo(
     () => (selectedProfile ? mapLegacyProfileToCardDto(selectedProfile) : null),

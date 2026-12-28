@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { FileQuestion, Heart, Plus, Settings } from "lucide-react";
-import { AddProfileModalTrigger } from "@/components/add-profile/AddProfileModalTrigger";
+import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { AddProfilePageClient } from "@/components/add-profile/AddProfilePageClient";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
@@ -29,7 +29,6 @@ import { profileService } from "@/services/profile.service";
 import { seekerService } from "@/services/seeker.service";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import { vmvSeekerService } from "@/services/vmv-seeker.service";
-import type { MatchSectionTab } from "@/types/alliance";
 import type { ServerAuthorizationContext } from "@/types/user";
 import styles from "@/components/unit/UnitPages.module.css";
 
@@ -95,10 +94,10 @@ async function renderMemberHome({
           </p>
         </div>
         <div className={styles.actions}>
-          <AddProfileModalTrigger unitSlug={unit.slug} className={styles.primaryAction}>
+          <AddProfileLink unitSlug={unit.slug} className={styles.primaryAction}>
             <Plus size={16} aria-hidden="true" />
             Add Profile
-          </AddProfileModalTrigger>
+          </AddProfileLink>
           <Link href={`${paths.matches}?tab=open`} className={styles.action}>
             <Heart size={16} aria-hidden="true" />
             Matches

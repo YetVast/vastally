@@ -13,6 +13,7 @@ import {
   type ShareUnitContext,
 } from "@/lib/seeker/share";
 import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
+import { useResetOnChange } from "@/lib/ui/useResetOnChange";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import { DefaultProfileImage } from "./DefaultProfileImage";
 import { AllDetails, ContactDetails, DisclosureButton } from "./ProfileDetails";
@@ -244,9 +245,11 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
 
+  useResetOnChange(forceNotesOpen, () => {
+    if (forceNotesOpen) setNotesOpen(true);
+  });
   useEffect(() => {
     if (!forceNotesOpen) return;
-    setNotesOpen(true);
     requestAnimationFrame(() => {
       const body = scrollBodyRef.current;
       body?.scrollTo?.({ top: body.scrollHeight, behavior: "smooth" });

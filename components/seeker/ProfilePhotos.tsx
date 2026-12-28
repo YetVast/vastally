@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   ChevronLeft,
@@ -89,8 +89,6 @@ export function ProfilePhotos({
   const photo = photos[index];
   const attempt = photo ? (attempts[photo.fileId] ?? 0) : 0;
   const move = (step: 1 | -1) => setPosition((index + step + count) % count);
-  const moveRef = useRef(move);
-  moveRef.current = move;
 
   // A photo from the browser's cache can be complete before React listens for its load event.
   useEffect(() => {
@@ -100,14 +98,15 @@ export function ProfilePhotos({
     }
   }, [photo, attempt]);
 
+  const onArrowKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    move(event.key === "ArrowRight" ? 1 : -1);
+    event.preventDefault();
+    event.stopPropagation();
+  });
   useEffect(() => {
     if (!isFullscreen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      moveRef.current(event.key === "ArrowRight" ? 1 : -1);
-      event.preventDefault();
-      event.stopPropagation();
-    };
+    const onKeyDown = (event: KeyboardEvent) => onArrowKey(event);
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [isFullscreen]);

@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { CheckCircle2 } from "lucide-react";
 import {
   PROFILE_TYPE_SELECTION_LABELS,

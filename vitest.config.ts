@@ -3,11 +3,13 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   // As Next.js does it: no file has to import React only for its JSX.
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     environment: "node",
     globals: true,
     setupFiles: ["tests/setup.ts"],
+    // Generous, because the tests run next to each other and some of them write files.
+    testTimeout: 20_000,
   },
   resolve: {
     alias: {

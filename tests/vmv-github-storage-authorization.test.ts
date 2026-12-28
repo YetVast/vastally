@@ -1,13 +1,8 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } from "@/lib/db";
-import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
-import type { VmvSeekerStore } from "@/lib/db/registration-store";
-import {
-  SEEKER_CONTEXT_COOKIE_NAME,
-  signSeekerContextToken,
-} from "@/lib/auth/seeker-context";
+import { resetAllStoresForTesting } from "@/lib/db";
+import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import {
   checkGitHubConnectionStatus,
   DATA_REPO_NAME,
@@ -40,8 +35,6 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
   const CLIENT_SECRET = "vmv-valid-client-secret-32chars-01";
   const VMV_ADMIN_ID = "yv_vmv_admin_1";
 
-  let vmvStore: VmvControlPlaneStore;
-  let vmvSeekerStore: VmvSeekerStore;
 
   async function bindSeekerToUnit(
     user: VastSessionUser,
@@ -109,8 +102,6 @@ describe("VMV — Centrally Assigned Yet Vast-Owned GitHub Storage (Complete Wor
 
   beforeEach(() => {
     resetAllStoresForTesting();
-    vmvStore = getVmvControlPlaneStore();
-    vmvSeekerStore = getVmvSeekerStore();
     requestCookies.clear();
 
     process.env.YETVAST_VMV_ADMIN_USER_ID = VMV_ADMIN_ID;

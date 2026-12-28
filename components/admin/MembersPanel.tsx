@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Ban, Check, Plus, RefreshCw, RotateCcw, Search, X } from "lucide-react";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
+import { useApiData } from "@/lib/client/useApiData";
 import { errorMessage } from "@/lib/errors";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { VmvSeekerAdminDto, VmvSeekerStatus } from "@/types/vmv-seeker";
@@ -37,28 +38,23 @@ export function MembersPanel({
 }: MembersPanelProps) {
   const { notify } = useNotification();
   const endpoint = `${unitPaths(unitSlug).api}/admin/seeker-registrations`;
-  const [members, setMembers] = useState<VmvSeekerAdminDto[] | null>(null);
-  const [error, setError] = useState("");
+  const { data, error: loadError, reload } = useApiData<{ seekers: VmvSeekerAdminDto[] }>(
+    endpoint,
+    "Failed to load members."
+  );
+  const members = useMemo(() => data && [...data.seekers].sort(byUrgency), [data]);
+  const [actionError, setActionError] = useState("");
+  const error = actionError || loadError;
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<VmvSeekerStatus | "">("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogError, setDialogError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setError("");
-    try {
-      const { seekers } = await apiJson<{ seekers: VmvSeekerAdminDto[] }>(endpoint);
-      setMembers(seekers.sort(byUrgency));
-      onWaitingCountChange(seekers.filter((item) => item.status === "PENDING_APPROVAL").length);
-    } catch (err) {
-      setError(errorMessage(err, "Failed to load members."));
-    }
-  }, [endpoint, onWaitingCountChange]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!members) return;
+    onWaitingCountChange(members.filter((item) => item.status === "PENDING_APPROVAL").length);
+  }, [members, onWaitingCountChange]);
 
   const changeStatus = async (
     member: VmvSeekerAdminDto,
@@ -72,16 +68,16 @@ export function MembersPanel({
     });
     const done = { APPROVE: "can now sign in", SUSPEND: "no longer has access", REACTIVATE: "has access again" };
     notify({ type: "success", message: `${member.displayName || member.email} ${done[action]}.` });
-    await load();
+    await reload();
   };
 
   const letIn = async (member: VmvSeekerAdminDto) => {
     setBusy(true);
-    setError("");
+    setActionError("");
     try {
       await changeStatus(member, member.status === "SUSPENDED" ? "REACTIVATE" : "APPROVE");
     } catch (err) {
-      setError(errorMessage(err, "Something went wrong. Please try again."));
+      setActionError(errorMessage(err, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -108,7 +104,7 @@ export function MembersPanel({
           errorMessage: "Failed to invite the member.",
         });
         notify({ type: "success", message: `${field("email")} can now join.` });
-        await load();
+        await reload();
       }
       setDialog(null);
     } catch (err) {
@@ -154,7 +150,15 @@ export function MembersPanel({
               </option>
             ))}
           </select>
-          <button type="button" className={styles.iconBtn} aria-label="Refresh members" onClick={load}>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            aria-label="Refresh members"
+            onClick={() => {
+              setActionError("");
+              void reload();
+            }}
+          >
             <RefreshCw size={15} aria-hidden="true" />
           </button>
           <button

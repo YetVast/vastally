@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
   Trash2,
   UploadCloud,
 } from "lucide-react";
-import { apiJson } from "@/lib/client/api";
+import { useApiData } from "@/lib/client/useApiData";
 import { prepareUpload, uploadBiodataDocument } from "@/lib/client/uploads";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -82,29 +82,10 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
   const [progress, setProgress] = useState("");
   const [batchError, setBatchError] = useState("");
   const [batchNotice, setBatchNotice] = useState("");
-  const [drafts, setDrafts] = useState<BulkImportDraftRowDto[]>([]);
-  const [isLoadingDrafts, setIsLoadingDrafts] = useState(true);
-  const [draftsError, setDraftsError] = useState("");
-
-  const loadDrafts = useCallback(async () => {
-    setIsLoadingDrafts(true);
-    setDraftsError("");
-    try {
-      const data = await apiJson<{ drafts: BulkImportDraftRowDto[] }>(
-        `${api}/profiles/bulk-import`,
-        { errorMessage: "Unable to load saved Draft profiles." }
-      );
-      setDrafts(data.drafts);
-    } catch (error) {
-      setDraftsError(errorMessage(error, "Unable to load Draft profiles."));
-    } finally {
-      setIsLoadingDrafts(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void loadDrafts();
-  }, [loadDrafts]);
+  const drafts = useApiData<{ drafts: BulkImportDraftRowDto[] }>(
+    `${api}/profiles/bulk-import`,
+    "Unable to load saved Draft profiles."
+  );
 
   const addFiles = (picked: File[]) => {
     if (isImporting) return;
@@ -185,7 +166,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
         created += outcome.createdCount;
         failed += outcome.failedCount;
       }
-      await loadDrafts();
+      await drafts.reload();
       setBatchNotice(
         `Import complete: ${count(created, "Draft profile")} created${
           failed > 0
@@ -389,12 +370,12 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
 
       <ImportedDrafts
         unitSlug={unitSlug}
-        drafts={drafts}
+        drafts={drafts.data?.drafts ?? []}
         failures={failures.map(({ id, file, error = "" }) => ({ id, fileName: file.name, error }))}
-        isLoading={isLoadingDrafts}
-        error={draftsError}
+        isLoading={drafts.isLoading}
+        error={drafts.error}
         isImporting={isImporting}
-        onRefresh={() => void loadDrafts()}
+        onRefresh={() => void drafts.reload()}
         onRetry={(id) => void retry(id)}
       />
     </div>
