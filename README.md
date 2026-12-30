@@ -6,7 +6,7 @@ Bureau admins check profiles and members. The live site is https://vmv.yetvast.c
 
 ## Start it on your computer
 
-You need Node.js 22.13 or newer and a GitHub token (classic, with `read:packages`) for the private
+You need Node.js 22.15 or newer and a GitHub token (classic, with `read:packages`) for the private
 `@yetvast/auth` and `@yetvast/auth-ui` packages. Set the token as `NODE_AUTH_TOKEN`.
 
 ```bash
@@ -27,6 +27,9 @@ npm run lint
 npm test
 npm run build
 ```
+
+The build ends with `scripts/check-server-files.mjs`. It starts every page with only the files that the
+host receives, and stops the build when one is missing.
 
 The tests keep their data in memory and in temporary files. They never touch your local data, the
 live database or the internet.

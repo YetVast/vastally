@@ -4,11 +4,12 @@
   "private": true,
   "description": "VMV – Vast Matches Verse (Vivaha Maha Vedhika) — Multi-unit matrimony coordination and bio-data profile management platform for Yet Vast Solutions",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/check-server-files.mjs",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

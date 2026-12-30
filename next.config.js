@@ -27,12 +27,13 @@ const nextConfig = {
       "public/ocr/*",
       "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
       "node_modules/tesseract.js/src/**/*.js",
-      "node_modules/tesseract.js-core/tesseract-core*-lstm.{js,wasm}",
-      "node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect,zlibjs}/**/*.{js,json}",
+      "node_modules/tesseract.js-core/{tesseract-core,tesseract-core-simd,tesseract-core-relaxedsimd}.{js,wasm}",
+      "node_modules/{bmp-js,is-url,regenerator-runtime,wasm-feature-detect,zlibjs}/**/*.{js,cjs,json}",
     ],
   },
-  // Local test data never belongs in the server code.
-  outputFileTracingExcludes: { "/**": ["data/**"] },
+  // Local test data never belongs in the server code. A pattern also matches in the middle of a
+  // name: `data/**` would drop the package gcp-metadata, and every page would fail once deployed.
+  outputFileTracingExcludes: { "/**": ["data/{private-documents,test-db}/**"] },
   turbopack: {
     resolveAlias: {
       // The entry of @yetvast/auth 0.4.0 also loads modules that only exist on a server.

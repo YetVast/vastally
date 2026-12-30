@@ -80,7 +80,7 @@
 1. Compare `VMV_FIREBASE_PROJECT_ID` with the older `FIREBASE_PROJECT_ID`. If they differ, copy the
    data of the first bureau before deploying.
 2. Set `SESSION_SECRET` to at least 32 characters. Changing it signs everybody out.
-3. Choose Node 22.13 or newer.
+3. Choose Node 22.15 or newer.
 4. Set `VMV_FIREBASE_STORAGE_BUCKET`. Without it, imports work but originals are not kept.
 5. Deploy `firestore.rules` and `firestore.indexes.json`.
 6. On a preview, try signing in, uploading a photo and importing a file.
