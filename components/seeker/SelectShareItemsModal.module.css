@@ -260,30 +260,19 @@
   width: 100%;
 }
 
+.cancelBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.applyBtn {
+  composes: primary from "../ui/controls.module.css";
+}
+
 .cancelBtn,
 .applyBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   min-height: 38px;
   padding: 0.48rem 1.05rem;
-  border-radius: var(--radius-md);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.cancelBtn {
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-}
-
-.applyBtn {
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
 }
 
 @media (max-width: 480px) {

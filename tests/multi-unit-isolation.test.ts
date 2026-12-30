@@ -204,7 +204,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     const ownUnitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
-    expect(ownUnitAdminHtml).toContain("Bhagaswami Matrimony — UnitAdmin Dashboard");
+    expect(ownUnitAdminHtml).toContain("<h1>Bhagaswami Matrimony</h1>");
     expect(ownUnitAdminHtml).toContain(`href="/${unitBhagaswami.slug}/settings"`);
 
     const ownEditPageHtml = renderToStaticMarkup(
@@ -303,8 +303,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     ).toBe(403);
   });
 
-  it("isolates profiles, seekers (identical names), feeds, selection images, and unit GitHub biodata folders without UnitAdmin GitHub login", async () => {
-    const { GET: feedGet } = await import("@/app/api/units/[unitSlug]/feed/route");
+  it("isolates profiles, seekers (identical names), selection images, and unit GitHub biodata folders without UnitAdmin GitHub login", async () => {
     const { POST: seekersPost } = await import("@/app/api/units/[unitSlug]/seekers/route");
     const { GET: seekerEditGet } = await import(
       "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/route"
@@ -313,49 +312,18 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     const { GET: configImageGet } = await import("@/app/api/units/[unitSlug]/config/image/route");
     const { GET: ghContentGet } = await import("@/app/api/units/[unitSlug]/github-content/route");
 
-    // 1. Profile & public feed isolation across units
+    // 1. Every bureau keeps its profiles to itself
     await getUnitDataPlane(unitBhagaswami).profiles.saveProfile(
-      makeDirectoryProfile("BHAG1", bhagaswamiAdmin, {
-        name: "Bhagaswami Verified Candidate",
-        status: "VERIFIED",
-      })
+      makeDirectoryProfile("BHAG1", bhagaswamiAdmin, { name: "Bhagaswami Verified Candidate" })
     );
     await getUnitDataPlane(unitRoyal).profiles.saveProfile(
-      makeDirectoryProfile("ROYAL1", royalAdmin, {
-        name: "Royal Verified Candidate",
-        status: "VERIFIED",
-      })
+      makeDirectoryProfile("ROYAL1", royalAdmin, { name: "Royal Verified Candidate" })
     );
-
-    await bindSeekerToUnit(seekerUser, unitBhagaswami);
-    const feedA = await (
-      await feedGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/feed"), {
-        params: Promise.resolve({ unitSlug: "bhagaswami" }),
-      })
-    ).json();
-    expect(feedA.profiles.map((p: { name: string }) => p.name)).toEqual([
-      "Bhagaswami Verified Candidate",
-    ]);
-
-    // While bound to Bhagaswami, Royal feed MUST return 403
-    expect(
-      (
-        await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {
-          params: Promise.resolve({ unitSlug: "royalmatrimony" }),
-        })
-      ).status
-    ).toBe(403);
-
-    // Explicitly binding to Royal allows Royal feed
+    const namesIn = async (unit: typeof unitRoyal) =>
+      (await getUnitDataPlane(unit).profiles.listProfiles()).map(({ name }) => name);
+    expect(await namesIn(unitBhagaswami)).toEqual(["Bhagaswami Verified Candidate"]);
+    expect(await namesIn(unitRoyal)).toEqual(["Royal Verified Candidate"]);
     await bindSeekerToUnit(seekerUser, unitRoyal);
-    const feedB = await (
-      await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {
-        params: Promise.resolve({ unitSlug: "royalmatrimony" }),
-      })
-    ).json();
-    expect(feedB.profiles.map((p: { name: string }) => p.name)).toEqual([
-      "Royal Verified Candidate",
-    ]);
 
     // 2. Identical Seeker Name+DOB+TOB allowed in two different units cleanly
     const identicalPayload = {
@@ -459,36 +427,14 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     expect(crossProxyRes.status).toBe(403);
   });
 
-  it("enforces unit suspension & feature toggles, and adapts Navbar", async () => {
-    const { GET: feedGet } = await import("@/app/api/units/[unitSlug]/feed/route");
+  it("enforces unit suspension, and adapts Navbar", async () => {
     const { GET: adminProfilesGet } = await import(
       "@/app/api/units/[unitSlug]/admin/unified-profiles/route"
     );
 
-    // 1. Disable public feed feature on Bhagaswami -> 403 on Bhagaswami, 200 on Royal
-    await vmvStore.updateUnit(unitBhagaswami.unitId, (current) => ({
-      ...current,
-      features: { ...current.features, publicFeedEnabled: false },
-    }));
-
-    await bindSeekerToUnit(seekerUser, unitBhagaswami);
-    expect(
-      (
-        await feedGet(new NextRequest("http://localhost:3000/api/units/bhagaswami/feed"), {
-          params: Promise.resolve({ unitSlug: "bhagaswami" }),
-        })
-      ).status
-    ).toBe(403);
     await bindSeekerToUnit(seekerUser, unitRoyal);
-    expect(
-      (
-        await feedGet(new NextRequest("http://localhost:3000/api/units/royalmatrimony/feed"), {
-          params: Promise.resolve({ unitSlug: "royalmatrimony" }),
-        })
-      ).status
-    ).toBe(200);
 
-    // 2. Suspend Bhagaswami -> blocks seeker home, feed, and UnitAdmin admin APIs
+    // 1. Suspend Bhagaswami -> blocks seeker home and UnitAdmin admin APIs
     await vmvStore.updateUnit(unitBhagaswami.unitId, (current) => ({ ...current, status: "SUSPENDED" }));
 
     mockSessionHolder.user = bhagaswamiAdmin;
@@ -506,7 +452,7 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     );
     expect(suspendedHomeHtml).toContain("Suspended");
 
-    // 3. Navbar strict UnitAdmin scoping: stays locked to assigned unit with exact 3 options
+    // 2. Navbar strict UnitAdmin scoping: stays locked to assigned unit with exact 3 options
     mockPathHolder.pathname = "/royalmatrimony";
     const navForCrossAdmin = renderToStaticMarkup(
       React.createElement(Navbar, {

@@ -48,64 +48,28 @@
 }
 
 .primaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.55rem 1rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-md);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.primaryBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .secondaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.35rem;
   padding: 0.45rem 0.85rem;
-  background-color: var(--secondary);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.secondaryBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .iconBtn {
+  composes: secondary from "../ui/controls.module.css";
   padding: 0.42rem;
-  background-color: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  color: var(--foreground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.iconBtn:hover {
-  background-color: var(--secondary);
-  border-color: var(--primary);
 }
 
 .errorBanner {
   padding: 0.75rem 1rem;
-  background-color: rgba(198, 40, 40, 0.1);
-  border: 1px solid var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
   border-radius: var(--radius-md);
   color: var(--destructive);
   font-size: 0.86rem;
@@ -168,21 +132,21 @@
 }
 
 .badgeActive {
-  background-color: rgba(22, 128, 60, 0.12);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 
 .badgePending {
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .badgeSuspended {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 .actionsCell {

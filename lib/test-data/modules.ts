@@ -25,7 +25,7 @@ export const TEST_DATA_MODULES: Record<TestDataModuleId, TestDataModuleDescripto
     testRoute: "/unitadmin/test?module=profiles",
     collections: ["profiles"],
     scenarios: [
-      "VERIFIED seeker-created populated profile with contact details (stripped on Public Feed)",
+      "VERIFIED seeker-created populated profile with contact details",
       "VERIFIED admin-created populated profile with Added by Admin & Verified by Admin tags",
       "NOT_VERIFIED seeker-created populated profile ready for moderation",
       "NOT_VERIFIED admin-created sparse profile (name-only minimal details)",

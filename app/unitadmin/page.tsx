@@ -13,9 +13,5 @@ export default async function UnitAdminDashboardPage({
   });
   if (!page.ok) return page.node;
 
-  return renderUnitAdminDashboard({
-    ctx: page.ctx,
-    unit: page.unit,
-    switcherHref: (unit) => `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`,
-  });
+  return renderUnitAdminDashboard({ ctx: page.ctx, unit: page.unit });
 }

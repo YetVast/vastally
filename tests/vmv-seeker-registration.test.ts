@@ -14,7 +14,6 @@ import * as signOutRoute from "@/app/api/auth/signout/route";
 import * as switchRoute from "@/app/api/seeker/switch-unit/route";
 import * as registrationsRoute from "@/app/api/units/[unitSlug]/admin/seeker-registrations/route";
 import * as registrationRoute from "@/app/api/units/[unitSlug]/admin/seeker-registrations/[seekerId]/route";
-import * as feedRoute from "@/app/api/units/[unitSlug]/feed/route";
 import * as matchesRoute from "@/app/api/units/[unitSlug]/matches/route";
 import * as enterRoute from "@/app/api/units/[unitSlug]/seeker/enter/route";
 import * as meRoute from "@/app/api/units/[unitSlug]/seeker/me/route";
@@ -437,7 +436,6 @@ describe("Joining a bureau, and staying inside it", () => {
 
       const other = { unitSlug: "bengaluru" };
       expect((await readMe("bengaluru")).status).toBe(403);
-      expect((await callRoute(feedRoute.GET, `${api("bengaluru")}/feed`, other)).status).toBe(403);
       const secret = React.createElement("div", null, "SECRET");
       const otherBureau = renderToStaticMarkup(
         await UnitLayout({ params: Promise.resolve(other), children: secret })

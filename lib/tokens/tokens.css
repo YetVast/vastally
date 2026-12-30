@@ -1,71 +1,119 @@
+/*
+ * Every colour, size, shadow and movement of the app. Components only use these names, so a change
+ * here reaches every page. The light theme is always the first one shown; only the visitor's own
+ * choice switches to the dark theme.
+ */
 :root,
 :root[data-theme="light"] {
-  /* YVS Canonical Brand Colors */
+  color-scheme: light;
+
+  /* Brand */
   --yvs-yellow: #FFFF11;
   --yvs-indigo: #4B0084;
 
-  /* YVS Light Theme (Always Default — never inherits prefers-color-scheme) */
-  --background: #FFFFFF;
-  --foreground: #17121C;
+  --background: #FBF9FD;
+  --foreground: #1B1322;
   --card: #FFFFFF;
-  --card-foreground: #17121C;
-  --muted: #F4F1F6;
-  --muted-foreground: #655C6B;
-  --border: #DDD6E2;
-  --input: #DDD6E2;
+  --card-foreground: #1B1322;
+  --muted: #F5F1F9;
+  --muted-foreground: #675D70;
+  --border: #E9E2F0;
+  --input: #DCD2E6;
   --primary: #4B0084;
   --primary-foreground: #FFFFFF;
-  --secondary: #F1EDF4;
+  /** What the end of a button's colour gradient leans towards. */
+  --glow: #A23BFF;
+  --secondary: #F3ECFA;
   --secondary-foreground: #4B0084;
   --accent: #FFFF11;
-  --accent-foreground: #160020;
-  --destructive: #C62828;
+  --gold: #E9A100;
+  --destructive: #C8283C;
   --destructive-foreground: #FFFFFF;
-  --success: #16803C;
+  --success: #12793A;
   --success-foreground: #FFFFFF;
-  --warning: #A15C00;
+  --warning: #9A5700;
   --warning-foreground: #FFFFFF;
-  --ring: #4B0084;
-  --brand-border: #4B0084;
+  --ring: #7B2FF7;
+  --brand-border: #C9ACE6;
+  --backdrop: rgba(27, 12, 44, 0.46);
 
-  /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", Helvetica, Arial, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --shadow-color: 268 60% 22%;
+  --shadow-sm: 0 1px 2px hsl(var(--shadow-color) / 0.05), 0 4px 14px hsl(var(--shadow-color) / 0.05);
+  --shadow-md: 0 2px 6px hsl(var(--shadow-color) / 0.06), 0 14px 34px hsl(var(--shadow-color) / 0.11);
+  --shadow-lg: 0 8px 20px hsl(var(--shadow-color) / 0.1), 0 32px 72px hsl(var(--shadow-color) / 0.24);
 
-  /* Spacing & Radii */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  /* Type */
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto,
+    "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Shadows */
-  --shadow-sm: 0 1px 2px 0 rgba(23, 18, 28, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(23, 18, 28, 0.08), 0 2px 4px -1px rgba(23, 18, 28, 0.04);
+  /* Corners */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-full: 999px;
+
+  /* Sizes that several components have to agree on */
+  --header-height: 68px;
+  --bottom-bar-height: 0px;
+
+  /* Movement. The keyframes are in app/globals.css. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.5, 0.64, 1);
+  --transition-control: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease,
+    box-shadow 0.25s ease, filter 0.2s ease, opacity 0.2s ease, translate 0.25s var(--ease-out),
+    scale 0.25s var(--ease-spring);
+  /* None of these keeps its last frame: a kept one would trap windows that open inside it. */
+  --animate-fade: vmv-fade 0.22s ease backwards;
+  --animate-rise: vmv-rise 0.45s var(--ease-out) backwards;
+  --animate-pop: vmv-pop 0.32s var(--ease-spring) backwards;
+  --animate-drop: vmv-drop 0.24s var(--ease-out) backwards;
+  --animate-sheet: vmv-sheet 0.38s var(--ease-out) backwards;
+  --animate-shimmer: vmv-shimmer 1.5s ease-in-out infinite;
 }
 
 :root[data-theme="dark"] {
-  --background: #09060D;
-  --foreground: #F8F5FA;
-  --card: #100B16;
-  --card-foreground: #F8F5FA;
-  --muted: #17121F;
-  --muted-foreground: #B9AFBF;
-  --border: #3A2450;
-  --input: #3A2450;
-  --primary: #FFFF11;
-  --primary-foreground: #160020;
-  --secondary: #21152A;
-  --secondary-foreground: #F8F5FA;
+  color-scheme: dark;
+
+  --background: #0D0814;
+  --foreground: #F6F1FB;
+  --card: #171021;
+  --card-foreground: #F6F1FB;
+  --muted: #1E152B;
+  --muted-foreground: #B5A8C4;
+  --border: #30233F;
+  --input: #46345C;
+  --primary: #C79BFF;
+  --primary-foreground: #1A0530;
+  --glow: #FF9BE4;
+  --secondary: #271A38;
+  --secondary-foreground: #E6D5FB;
   --accent: #FFFF11;
-  --accent-foreground: #160020;
-  --destructive: #FF6B6B;
-  --destructive-foreground: #240006;
-  --success: #55D98A;
+  --gold: #FFC94D;
+  --destructive: #FF7A85;
+  --destructive-foreground: #2B0008;
+  --success: #5BDC8F;
   --success-foreground: #06180D;
   --warning: #FFC44D;
   --warning-foreground: #241400;
-  --ring: #FFFF11;
-  --brand-border: #6D28A8;
-  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.45), 0 2px 4px -1px rgba(0, 0, 0, 0.25);
+  --ring: #C79BFF;
+  --brand-border: #5D3E82;
+  --backdrop: rgba(4, 1, 9, 0.66);
+
+  --shadow-color: 268 90% 2%;
+  --shadow-sm: 0 1px 2px hsl(var(--shadow-color) / 0.4), 0 4px 14px hsl(var(--shadow-color) / 0.35);
+  --shadow-md: 0 2px 6px hsl(var(--shadow-color) / 0.45), 0 14px 34px hsl(var(--shadow-color) / 0.5);
+  --shadow-lg: 0 8px 20px hsl(var(--shadow-color) / 0.5), 0 32px 72px hsl(var(--shadow-color) / 0.7);
+}
+
+/* The menu lies at the bottom of the screen on phones, see Navbar.module.css. */
+@media (max-width: 760px) {
+  :root {
+    --header-height: 60px;
+  }
+
+  :root:has(nav[data-bottom-bar]) {
+    --bottom-bar-height: calc(64px + env(safe-area-inset-bottom));
+  }
 }

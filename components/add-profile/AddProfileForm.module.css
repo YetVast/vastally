@@ -129,26 +129,10 @@
 }
 
 .switchTypeBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.45rem 0.9rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background: var(--card);
-  color: var(--primary);
   font-size: 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.switchTypeBtn:hover:not(:disabled) {
-  background: var(--muted);
-}
-
-.switchTypeBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .formGrid {
@@ -193,7 +177,7 @@
 .input:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.14);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
 }
 
 .inputErrorBorder {
@@ -263,7 +247,7 @@
 .timeSelect:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.14);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
 }
 
 .timeColon {
@@ -352,8 +336,8 @@
 .alertError {
   padding: 0.9rem 1.1rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
   color: var(--destructive);
   font-size: 0.9rem;
   display: flex;
@@ -369,8 +353,8 @@
 .duplicateBox {
   padding: 1.1rem 1.25rem;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--warning);
-  background: rgba(161, 92, 0, 0.08);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--foreground);
   display: flex;
   flex-direction: column;
@@ -392,17 +376,11 @@
 }
 
 .duplicateActionLink {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.45rem;
   align-self: flex-start;
   padding: 0.6rem 1.05rem;
-  border-radius: var(--radius-md);
-  background: var(--primary);
-  color: var(--primary-foreground);
   font-size: 0.875rem;
-  font-weight: 600;
-  text-decoration: none;
 }
 
 .duplicateContactRow {
@@ -423,26 +401,8 @@
 }
 
 .submitBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.5rem;
   padding: 0.78rem 1.5rem;
-  border-radius: var(--radius-md);
-  border: none;
-  background: var(--primary);
-  color: var(--primary-foreground);
   font-size: 0.95rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-
-.submitBtn:hover:not(:disabled) {
-  opacity: 0.92;
-}
-
-.submitBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }

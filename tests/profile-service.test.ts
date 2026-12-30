@@ -104,19 +104,4 @@ describe("Records of the older profile directory", () => {
       toStatus: "IGNORED",
     });
   });
-
-  it("shows only verified records on the public feed, without contact details", async () => {
-    const details = [
-      { id: "1", label: "City", value: "Pune" },
-      { id: "2", label: "Mobile Number", value: "+91 90000 00001" },
-      { id: "3", label: "Notes", value: "call us", section: "contact" as const },
-    ];
-    await store().saveProfile(
-      makeDirectoryProfile("BOB1", bob, { name: "Bob", status: "VERIFIED", details })
-    );
-    const feed = await store().listPublicProfiles({});
-    expect(feed).toMatchObject({ total: 1, totalPages: 1 });
-    expect(feed.profiles[0]!.details.map((row) => row.label)).toEqual(["City"]);
-    expect((await store().listPublicProfiles({ search: "90000" })).total).toBe(0);
-  });
 });

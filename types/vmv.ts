@@ -18,7 +18,6 @@ export interface UnitThemeConfig {
 }
 
 export interface UnitFeaturesConfig {
-  publicFeedEnabled: boolean;
   addProfileEnabled: boolean;
 }
 

@@ -8,11 +8,11 @@ import {
   Plus,
   Settings,
   ShieldCheck,
-  User,
   UserCircle2,
   type LucideIcon,
 } from "lucide-react";
-import { formatRoleLabel, isUnitAdminRole } from "@/lib/auth/role-utils";
+import { formatRoleLabel } from "@/lib/auth/role-utils";
+import { initialsOf } from "@/lib/ui/initials";
 import { onPlainClick } from "@/lib/ui/plain-click";
 import { useCloseOnOutsideClick } from "@/lib/ui/useDismiss";
 import type { UnitPaths } from "@/lib/vmv/unit-paths";
@@ -33,7 +33,6 @@ export function AccountMenu({ user, role, pathname, memberPaths, onAddProfile }:
   const [isOpen, setIsOpen] = useState(false);
   const close = () => setIsOpen(false);
   const menuRef = useCloseOnOutsideClick<HTMLDetailsElement>(isOpen, close);
-  const isAdmin = isUnitAdminRole(role);
   const name = user.displayName || user.email || user.yvUserId;
 
   const item = (
@@ -51,7 +50,7 @@ export function AccountMenu({ user, role, pathname, memberPaths, onAddProfile }:
         className={`${styles.profileMenuItem} ${isCurrent ? styles.profileMenuItemActive : ""}`}
         onClick={onClick}
       >
-        <Icon size={15} aria-hidden="true" />
+        <Icon size={17} aria-hidden="true" />
         <span>{label}</span>
       </Link>
     );
@@ -65,21 +64,17 @@ export function AccountMenu({ user, role, pathname, memberPaths, onAddProfile }:
       onToggle={(event) => setIsOpen(event.currentTarget.open)}
     >
       <summary className={styles.userBadge} aria-label="Account menu">
-        {isAdmin ? (
-          <ShieldCheck size={16} color="var(--primary)" aria-hidden="true" />
-        ) : (
-          <User size={16} aria-hidden="true" />
-        )}
-        <span className={styles.accountNameText}>{name}</span>
-        <span className={`${styles.roleTag} ${isAdmin ? styles.roleAdmin : styles.roleSeeker}`}>
-          {formatRoleLabel(role)}
+        <span className={styles.avatar} aria-hidden="true">
+          {initialsOf(name)}
         </span>
+        <span className={styles.accountNameText}>{name}</span>
         <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
       </summary>
       <div className={styles.profileDropdown} role="menu" aria-label="User profile menu">
         <div className={styles.profileHeader}>
           <span className={styles.profileName}>{name}</span>
           {user.email && <span className={styles.profileEmail}>{user.email}</span>}
+          <span className={styles.roleTag}>{formatRoleLabel(role)}</span>
         </div>
         <div className={styles.profileDivider} role="separator" />
         {memberPaths && (
@@ -105,7 +100,7 @@ export function AccountMenu({ user, role, pathname, memberPaths, onAddProfile }:
           role="menuitem"
           className={`${styles.profileMenuItem} ${styles.profileSignOutItem}`}
         >
-          <LogOut size={15} aria-hidden="true" />
+          <LogOut size={17} aria-hidden="true" />
           <span>Sign Out</span>
         </a>
       </div>

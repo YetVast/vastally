@@ -116,7 +116,7 @@ All database queries are executed via the Firebase Admin SDK on the Next.js serv
 - In-place content updates (`PATCH .../share-links/[shareId]`) enforce authenticated CSRF validation (`"profile-share-link"`), reject spoofed `scope`/`status`/`authorUserId`/`tokenHash` fields, verify active ownership, freeze selected items strictly against the server-side authoritative profile DTO, and never mutate token hash, URL, or access permission scope.
 - Auto-saving profiles on share generation or anonymous note submission operates atomically inside the sharing author's private `AllianceRecord` (`senderState`/`receiverState.saved`) without creating duplicate records or modifying the visitor's account or global profile visibility.
 - Sorting by `latest_private_note` runs server-side strictly against the authenticated caller's own filtered `myPrivateEntries` timestamps, never leaking other users' private note activity.
-- Global `PRIVATE` visibility on profiles is never modified by generating a share link; private profiles remain undiscoverable in Matches, Saved (for others), Hidden, Public Feed, and UnitAdmin Dashboard.
+- Global `PRIVATE` visibility on profiles is never modified by generating a share link; private profiles remain undiscoverable in Matches, Saved (for others), Hidden, and the unit dashboard.
 - Share links can stop working by themselves after 7, 30 or 90 days. Without a choice they work until they are revoked.
 
 ---

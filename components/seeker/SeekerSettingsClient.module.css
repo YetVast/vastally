@@ -88,37 +88,17 @@
 }
 
 .primaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.65rem 1.2rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-md);
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.primaryBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .secondaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.6rem 1.1rem;
-  background-color: var(--secondary);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.88rem;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
 }
 
 .statusMessage {

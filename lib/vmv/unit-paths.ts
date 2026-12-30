@@ -6,7 +6,6 @@ export function unitPaths(unitSlug: string) {
   return {
     home,
     api,
-    feed: `${home}/feed`,
     myProfile: `${home}/profile`,
     matches: `${home}/matches`,
     addProfile: `${home}/addprofile`,

@@ -272,7 +272,6 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       status: "PENDING_SETUP",
       theme: {},
       features: {
-        publicFeedEnabled: true,
         addProfileEnabled: true,
       },
       dataStoreConfig: {
@@ -294,7 +293,6 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       status: "PENDING_SETUP",
       theme: {},
       features: {
-        publicFeedEnabled: true,
         addProfileEnabled: true,
       },
       dataStoreConfig: {
@@ -318,7 +316,6 @@ describe("Generic Add Unit Creation, Persistence, Listing, Recovery & Redirect L
       status: "PENDING_SETUP",
       theme: {},
       features: {
-        publicFeedEnabled: true,
         addProfileEnabled: true,
       },
       dataStoreConfig: {

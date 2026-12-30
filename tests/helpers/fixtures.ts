@@ -36,7 +36,7 @@ export function makeUnit(slug: string, overrides: Partial<UnitRecord> = {}): Uni
     pendingUnitAdminEmails: [],
     status: "ACTIVE",
     theme: {},
-    features: { publicFeedEnabled: true, addProfileEnabled: true },
+    features: { addProfileEnabled: true },
     dataStoreConfig: { provisioningStatus: "READY" },
     createdAt: CREATED_AT,
     updatedAt: CREATED_AT,

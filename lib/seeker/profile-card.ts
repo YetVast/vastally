@@ -19,7 +19,7 @@ import {
 } from "@/lib/seeker/terminology";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { CandidateProfileCardDto, MatchPhotoDto } from "@/types/alliance";
-import type { ProfileRecord, ProfileStatus, PublicProfileItem } from "@/types/profile";
+import type { ProfileRecord } from "@/types/profile";
 import type { SeekerRecord } from "@/types/seeker";
 
 /** Images only: documents a family uploaded are never listed here. */
@@ -127,7 +127,7 @@ export function findLegacyBirthDate(profile: Pick<ProfileRecord, "details">): st
 
 /** Shows a record of the older `profiles` collection like any other profile. */
 export function mapLegacyProfileToCardDto(
-  profile: PublicProfileItem & { status?: ProfileStatus },
+  profile: ProfileRecord,
   { contactDetailsVisible = true } = {}
 ): CandidateProfileCardDto {
   const isGroom = inferProfileTypeFromDetails(profile.details) === "GROOM";
@@ -147,7 +147,7 @@ export function mapLegacyProfileToCardDto(
     dateOfBirth,
     birthYearMonthDisplay: birthMonth?.display || dateOfBirth,
     birthYearMonthKey: birthMonth?.isoKey || "",
-    status: normalizeModerationStatus(profile.status ?? "VERIFIED"),
+    status: normalizeModerationStatus(profile.status),
     visibility: "PUBLIC",
     photos: [],
     candidateDetails: candidate.filter((row) => !isProfileTypeEntry(row) && !isGenderEntry(row)),

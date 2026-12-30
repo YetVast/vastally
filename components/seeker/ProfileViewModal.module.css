@@ -4,7 +4,9 @@
   position: fixed;
   inset: 0;
   z-index: 90;
-  background-color: rgba(16, 11, 22, 0.65);
+  background-color: var(--backdrop);
+  backdrop-filter: blur(6px);
+  animation: var(--animate-fade);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -36,7 +38,8 @@
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(16, 11, 22, 0.35);
+  box-shadow: var(--shadow-lg);
+  animation: var(--animate-pop);
   display: flex;
   flex-direction: column;
   overflow: hidden;

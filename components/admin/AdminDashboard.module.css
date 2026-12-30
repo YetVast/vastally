@@ -34,6 +34,12 @@
   overflow-wrap: anywhere;
 }
 
+.titleArea p {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+  color: var(--muted-foreground);
+}
+
 .headerActions {
   display: flex;
   gap: 0.55rem;
@@ -42,39 +48,17 @@
 }
 
 .editUnitButton {
+  composes: secondary from "../ui/controls.module.css";
   padding: 0.55rem 0.95rem;
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-md);
-  font-weight: 600;
   font-size: 0.85rem;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
   gap: 0.4rem;
-  white-space: nowrap;
 }
 
 .addProfileButton {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.42rem;
   padding: 0.56rem 1rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: opacity 0.15s ease;
-}
-
-.addProfileButton:hover {
-  opacity: 0.92;
 }
 
 /* 4 Compact Clickable Count Cards (Filter Buttons) */
@@ -100,12 +84,26 @@
   text-align: left;
   font-family: inherit;
   min-width: 0;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  transition: var(--transition-control);
+  animation: var(--animate-rise);
+}
+
+.statCardButton:nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+.statCardButton:nth-child(3) {
+  animation-delay: 0.1s;
+}
+
+.statCardButton:nth-child(4) {
+  animation-delay: 0.15s;
 }
 
 .statCardButton:hover {
-  background-color: var(--secondary);
   border-color: var(--brand-border);
+  box-shadow: var(--shadow-md);
+  translate: 0 -2px;
 }
 
 .statCardButton:focus-visible {
@@ -193,24 +191,11 @@
 }
 
 .filterBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.4rem;
   height: 38px;
   padding: 0 0.88rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.filterBtn:hover {
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
 }
 
 .filterBtnActive {
@@ -286,27 +271,19 @@
   gap: 0.5rem;
 }
 
+.filterResetBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.filterApplyBtn {
+  composes: primary from "../ui/controls.module.css";
+}
+
 .filterResetBtn,
 .filterApplyBtn {
   height: 36px;
   padding: 0 0.88rem;
-  border-radius: var(--radius-md);
-  font-family: inherit;
   font-size: 0.83rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.filterResetBtn {
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-}
-
-.filterApplyBtn {
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
 }
 
 .toolbarRight {
@@ -328,30 +305,10 @@
 }
 
 .iconBtn {
+  composes: secondary from "../ui/controls.module.css";
   padding: 0.42rem 0.58rem;
-  background-color: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  color: var(--foreground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.35rem;
-  font-family: inherit;
   font-size: 0.8rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.iconBtn:hover:not(:disabled) {
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
-}
-
-.iconBtn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .emptyCard {
@@ -510,21 +467,21 @@
 }
 
 .badgeNotVerified {
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .badgeVerified {
-  background-color: rgba(22, 128, 60, 0.12);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 
 .badgeIgnored {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 /* Mobile Vertically Stacked Card List (matches Contacted Profiles card layout) */
@@ -635,31 +592,16 @@
 }
 
 .pageBtn {
+  composes: secondary from "../ui/controls.module.css";
   padding: 0.4rem 0.85rem;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
-  color: var(--foreground);
-  font-family: inherit;
-}
-
-.pageBtn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.pageBtn:hover:not(:disabled) {
-  background-color: var(--secondary);
 }
 
 .errorBanner {
   padding: 0.75rem 1rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
   color: var(--destructive);
   font-size: 0.86rem;
   font-weight: 600;
@@ -667,21 +609,11 @@
 
 /* Shared modal action controls */
 .modalEditBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.38rem;
   min-height: 36px;
   padding: 0.44rem 0.82rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.82rem;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .statusDropdownWrap {
@@ -757,18 +689,19 @@
 
 .sectionTabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0.25rem;
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
 }
 
 .sectionTab {
+  position: relative;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
   padding: 0.6rem 0.9rem;
   border: none;
-  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;
@@ -782,8 +715,20 @@
   color: var(--primary);
 }
 
-.sectionTabActive {
-  border-bottom-color: var(--primary);
+/* The line under the open section grows out of its middle. */
+.sectionTab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.6rem 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(90deg, var(--primary), var(--glow));
+  scale: 0 1;
+  transition: scale 0.35s var(--ease-out);
+}
+
+.sectionTabActive::after {
+  scale: 1 1;
 }
 
 .waitingCount {

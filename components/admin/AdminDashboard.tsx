@@ -38,16 +38,17 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
     <div className={styles.dashboardContainer}>
       <div className={styles.headerArea}>
         <div className={styles.titleArea}>
-          <h1>{unitDisplayName} — UnitAdmin Dashboard</h1>
+          <h1>{unitDisplayName}</h1>
+          <p>Unit Dashboard</p>
         </div>
         <div className={styles.headerActions}>
           <Link href={paths.settings} className={styles.editUnitButton}>
             <Settings size={15} aria-hidden="true" />
-            Edit VMV Unit
+            Unit Settings
           </Link>
           <AddProfileLink unitSlug={unitSlug} className={styles.addProfileButton}>
             <Plus size={16} aria-hidden="true" />
-            Add Profile (UnitAdmin)
+            Add Profile
           </AddProfileLink>
         </div>
       </div>

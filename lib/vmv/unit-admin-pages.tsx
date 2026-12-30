@@ -7,7 +7,7 @@ import { ErrorBanner } from "@/components/ui/NoticeCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { errorMessage } from "@/lib/errors";
 import { isTestDataEnvironmentAllowed } from "@/lib/test-data/environment";
-import { signInHref } from "@/lib/vmv/unit-paths";
+import { signInHref, unitPaths } from "@/lib/vmv/unit-paths";
 import { DEFAULT_LEGACY_UNIT_ID } from "@/lib/vmv/slug";
 import { adminProfilesService } from "@/services/admin-profiles.service";
 import { allianceService } from "@/services/alliance.service";
@@ -98,7 +98,6 @@ export async function renderUnitAdminDashboard(options: {
   ctx: ServerAuthorizationContext;
   unit: UnitRecord;
   authError?: string;
-  switcherHref: (unit: UnitRecord) => string;
 }) {
   const { ctx, unit } = options;
   const [firstPage, waitingMembers, contactRequests, switchableUnits] = await Promise.all([
@@ -117,7 +116,7 @@ export async function renderUnitAdminDashboard(options: {
           {switchableUnits.map((item) => (
             <Link
               key={item.unitId}
-              href={options.switcherHref(item)}
+              href={unitPaths(item.slug).home}
               className={
                 item.unitId === unit.unitId ? styles.unitSwitcherActive : styles.unitSwitcherLink
               }

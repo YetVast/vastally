@@ -12,8 +12,8 @@ interface LoadingOverlayProps {
 }
 
 /**
- * Reusable VMV loading overlay displaying a centered spinner and clear status text
- * across the full available content width and ~50% viewport height.
+ * Says that something is running. As an overlay it keeps people from pressing anything until an
+ * action has finished; inline it draws the outline of the list that is on its way.
  */
 export function LoadingOverlay({
   visible,
@@ -32,8 +32,17 @@ export function LoadingOverlay({
         aria-busy="true"
         data-testid={testId}
       >
-        <div className={styles.spinner} aria-hidden="true" />
-        <p className={styles.message}>{message}</p>
+        <p className="vmvReadAloud">{message}</p>
+        {Array.from({ length: 4 }, (_, index) => (
+          <div key={index} className={styles.placeholder} aria-hidden="true">
+            <span className={styles.placeholderPhoto} />
+            <span className={styles.placeholderLines}>
+              <span />
+              <span />
+              <span />
+            </span>
+          </div>
+        ))}
       </div>
     );
   }
@@ -47,7 +56,7 @@ export function LoadingOverlay({
       data-testid={testId}
     >
       <div className={styles.panelOverlay}>
-        <div className={styles.spinner} aria-hidden="true" />
+        <span className={styles.rings} aria-hidden="true" />
         <p className={styles.message}>{message}</p>
       </div>
     </div>
@@ -101,16 +110,17 @@ export function useLoadingOverlay(): LoadingContextValue {
 }
 
 /**
- * Shared provider managing async loading overlay lifecycle and application-level error modal.
- * Strictly token-based for data operations; navigation overlay uses a single replaceable
- * token activated synchronously on tab click and cleared as soon as the destination commits.
+ * Shows what is running: an overlay while an action works, a thin bar at the top while a page is on
+ * its way, and a window when something failed. Every action has a token of its own, so one that ends
+ * never hides another; there is only ever one page on its way.
  */
 export function LoadingOverlayProvider({ children }: { children: React.ReactNode }) {
   const [entries, setEntries] = useState<LoadingEntry[]>([]);
   const [errorState, setErrorState] = useState<LoadingErrorState | null>(null);
   const seqRef = useRef(0);
   const inflightKeysRef = useRef<Set<string>>(new Set());
-  const navTokenRef = useRef<number | null>(null);
+  /** What is on its way, or null. */
+  const [navigation, setNavigation] = useState<string | null>(null);
   const navFailSafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const startLoading = useCallback((message: string): number => {
@@ -126,45 +136,19 @@ export function LoadingOverlayProvider({ children }: { children: React.ReactNode
   }, []);
 
   const endNavigationLoading = useCallback(() => {
-    if (navFailSafeTimerRef.current) {
-      clearTimeout(navFailSafeTimerRef.current);
-      navFailSafeTimerRef.current = null;
-    }
-    const token = navTokenRef.current;
-    if (token !== null) {
-      navTokenRef.current = null;
-      setEntries((prev) => prev.filter((item) => item.token !== token));
-    }
+    if (navFailSafeTimerRef.current) clearTimeout(navFailSafeTimerRef.current);
+    navFailSafeTimerRef.current = null;
+    setNavigation(null);
   }, []);
 
   const beginNavigationLoading = useCallback(
     (message: string) => {
-      if (navFailSafeTimerRef.current) {
-        clearTimeout(navFailSafeTimerRef.current);
-        navFailSafeTimerRef.current = null;
-      }
-      seqRef.current += 1;
-      const nextToken = seqRef.current;
-      const previousToken = navTokenRef.current;
-      navTokenRef.current = nextToken;
-      const clean = message.trim() || "Loading...";
-      setEntries((prev) => {
-        const filtered =
-          previousToken !== null
-            ? prev.filter((item) => item.token !== previousToken)
-            : prev;
-        return [...filtered, { token: nextToken, message: clean }];
-      });
-      // Safety net strictly against aborted/cancelled browser navigations so the UI never hangs forever
-      navFailSafeTimerRef.current = setTimeout(() => {
-        navFailSafeTimerRef.current = null;
-        if (navTokenRef.current === nextToken) {
-          navTokenRef.current = null;
-          setEntries((prev) => prev.filter((item) => item.token !== nextToken));
-        }
-      }, 15000);
+      endNavigationLoading();
+      setNavigation(message.trim() || "Loading...");
+      // The browser does not tell when somebody stops a page that is on its way.
+      navFailSafeTimerRef.current = setTimeout(endNavigationLoading, 15_000);
     },
-    []
+    [endNavigationLoading]
   );
 
   const showError = useCallback((message: string, title = "Request Failed") => {
@@ -240,6 +224,10 @@ export function LoadingOverlayProvider({ children }: { children: React.ReactNode
 
   return (
     <LoadingContext.Provider value={value}>
+      <div className={`${styles.bar} ${navigation ? styles.barRunning : ""}`} aria-hidden="true" />
+      <p className="vmvReadAloud" role="status">
+        {navigation}
+      </p>
       {children}
       <LoadingOverlay visible={isLoading} message={loadingMessage} mode="overlay" />
       <ErrorModal

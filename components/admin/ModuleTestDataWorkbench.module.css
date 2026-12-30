@@ -159,60 +159,24 @@
 }
 
 .primaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.65rem 1.25rem;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-md);
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.primaryBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .secondaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.6rem 1.05rem;
-  background: var(--card);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.875rem;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.secondaryBtn:hover {
-  background: var(--secondary);
 }
 
 .dangerBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: dangerOutline from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.65rem 1.1rem;
-  background: rgba(198, 40, 40, 0.08);
-  color: var(--destructive);
-  border: 1px solid var(--destructive);
-  border-radius: var(--radius-md);
   font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.dangerBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .alertSuccess {
@@ -221,8 +185,8 @@
   gap: 0.75rem;
   padding: 1rem 1.2rem;
   border-radius: var(--radius-md);
-  background: rgba(22, 128, 60, 0.08);
-  border: 1px solid var(--success);
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
   color: var(--foreground);
 }
 
@@ -232,8 +196,8 @@
   gap: 0.5rem;
   padding: 0.85rem 1rem;
   border-radius: var(--radius-md);
-  background: rgba(198, 40, 40, 0.09);
-  border: 1px solid var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
   color: var(--destructive);
   font-size: 0.88rem;
   font-weight: 600;
@@ -283,7 +247,7 @@
   border-radius: var(--radius-sm);
   font-size: 0.74rem;
   font-weight: 700;
-  background: rgba(22, 128, 60, 0.12);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
 }
 

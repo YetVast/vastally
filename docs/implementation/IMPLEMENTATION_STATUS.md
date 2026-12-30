@@ -2,12 +2,13 @@
 
 **Product:** VastAlliance (`vastally`)  
 **Milestone:** V0 Foundation  
-**Last Updated:** 2026-12-28  
+**Last Updated:** 2026-12-30  
 
 ---
 
 > The rows below describe the app on the date of each change, and some files they name are gone. For the
-> current state read [the cleanup and hardening record](2026-12-28-vmv-cleanup-and-hardening.md) and
+> current state read [the UI revamp](2026-12-30-ui-revamp.md),
+> [the cleanup and hardening record](2026-12-28-vmv-cleanup-and-hardening.md) and
 > [the architecture](../architecture/ARCHITECTURE.md).
 
 ## Feature Matrix

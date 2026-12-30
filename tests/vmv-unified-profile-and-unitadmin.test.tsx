@@ -22,7 +22,6 @@ import VmvAdminLayout from "@/app/vmv-admin/layout";
 import { POST as unitSeekersPost } from "@/app/api/units/[unitSlug]/seekers/route";
 import { GET as unitSeekerByIdGet } from "@/app/api/units/[unitSlug]/seekers/[seekerUniqueId]/route";
 import { GET as unitEnterGet } from "@/app/api/units/[unitSlug]/seeker/enter/route";
-import { GET as unitFeedGet } from "@/app/api/units/[unitSlug]/feed/route";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 import { memberCookie, NextRequest, registerMember, signRequestsAs } from "./helpers/app";
@@ -82,7 +81,6 @@ function makeUnit(params: {
     status: "ACTIVE",
     theme: {},
     features: {
-      publicFeedEnabled: true,
       addProfileEnabled: true,
     },
     dataStoreConfig: {
@@ -377,7 +375,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     // UnitAdmin Unit Home renders UnitAdmin Dashboard (no ProfileForm / Create Bio-Data Profile!)
     mockSessionHolder.user = unitAdminVmv1;
     const adminHomeHtml = renderToStaticMarkup(await renderUnitHomePage({ unitSlug: "vmv1test" }));
-    expect(adminHomeHtml).toContain("vmv1test — UnitAdmin Dashboard");
+    expect(adminHomeHtml).toContain("<h1>vmv1test</h1>");
     expect(adminHomeHtml).not.toContain("Create Bio-Data Profile");
     expect(adminHomeHtml).not.toContain("Manual Form Entry");
 
@@ -445,8 +443,8 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     );
 
     const navSection = unitAdminNav.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-    const links = Array.from(navSection.matchAll(/<a[^>]*>([^<]+)<\/a>/g)).map((m) => m[1]);
-    expect(links).toEqual(["Unit Dashboard", "Unit Settings", "Add Profile"]);
+    const links = Array.from(navSection.matchAll(/<span[^>]*>([^<]+)<\/span><\/a>/g)).map((m) => m[1]);
+    expect(links).toEqual(["Unit Dashboard", "Add Profile", "Unit Settings"]);
     expect(navSection).toContain('href="/vmv1test"');
     expect(navSection).toContain('href="/vmv1test/settings"');
     expect(navSection).toContain('href="/vmv1test/addprofile"');
@@ -455,7 +453,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(navSection).not.toContain("/unitadmin");
     expect(navSection).not.toContain("otherunit");
 
-    // VMVAdmin navbar remains unchanged
+    // The VMVAdmin has a menu of their own
     mockPathHolder.pathname = "/vmv-admin";
     const vmvNav = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -495,7 +493,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     expect(seekerNav).not.toContain("Public Feed");
     expect(seekerNav).not.toContain("Unit Dashboard");
 
-    // UnitAdmin blocked from unassigned unit layout, public feed API, /vmv-admin, and seeker registration
+    // UnitAdmin blocked from unassigned unit layout, /vmv-admin, and seeker registration
     mockSessionHolder.user = unitAdminVmv1;
     const otherLayout = renderToStaticMarkup(
       await UnitLayout({
@@ -505,12 +503,6 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     );
     expect(otherLayout).toContain("403");
     expect(otherLayout).not.toContain("OTHER_SECRET");
-
-    const otherFeed = await unitFeedGet(
-      new NextRequest(`${APP_ORIGIN}/api/units/otherunit/feed`),
-      { params: Promise.resolve({ unitSlug: "otherunit" }) }
-    );
-    expect(otherFeed.status).toBe(403);
 
     const enterOther = await unitEnterGet(
       new NextRequest(`${APP_ORIGIN}/api/units/otherunit/seeker/enter`),

@@ -63,30 +63,29 @@
   display: inline-flex;
   align-items: center;
   padding: 0.2rem 0.55rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  white-space: nowrap;
 }
 
 .badgeSuccess {
-  background-color: rgba(22, 128, 60, 0.12);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 
 .badgeWarning {
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .badgeDanger {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 .badgeNeutral {
@@ -96,58 +95,24 @@
 }
 
 .primaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.58rem 1.15rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-md);
   font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  transition: opacity 0.15s ease;
-}
-
-.primaryBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .secondaryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.52rem 0.95rem;
-  background-color: var(--secondary);
-  color: var(--secondary-foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.secondaryBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .dangerBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: dangerOutline from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.52rem 0.95rem;
-  background-color: rgba(198, 40, 40, 0.1);
-  color: var(--destructive);
-  border: 1px solid var(--destructive);
-  border-radius: var(--radius-md);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 .formGrid {
@@ -199,8 +164,8 @@
 .alertSuccess {
   padding: 0.8rem 1rem;
   border-radius: var(--radius-md);
-  background-color: rgba(22, 128, 60, 0.1);
-  border: 1px solid var(--success);
+  background-color: color-mix(in srgb, var(--success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
   color: var(--success);
   font-size: 0.875rem;
   display: flex;
@@ -211,13 +176,12 @@
 .alertError {
   padding: 0.8rem 1rem;
   border-radius: var(--radius-md);
-  background-color: rgba(198, 40, 40, 0.08);
-  border: 1px solid var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
   color: var(--destructive);
   font-size: 0.875rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .listStack {
@@ -284,12 +248,22 @@
   box-shadow: var(--shadow-sm);
   text-decoration: none;
   color: inherit;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.2s ease, box-shadow 0.25s ease, translate 0.25s var(--ease-out);
+  animation: var(--animate-rise);
+}
+
+.unitCardLink:nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+.unitCardLink:nth-child(n + 3) {
+  animation-delay: 0.1s;
 }
 
 .unitCardLink:hover {
-  border-color: var(--primary);
-  background-color: var(--secondary);
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow-md);
+  translate: 0 -2px;
 }
 
 .unitCardMain {
@@ -319,16 +293,6 @@
   font-size: 0.84rem;
   color: var(--muted-foreground);
   word-break: break-word;
-}
-
-.unitCardAction {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--primary);
-  white-space: nowrap;
 }
 
 .emailList {
@@ -434,8 +398,8 @@
 }
 
 .previewBanner {
-  background-color: rgba(161, 92, 0, 0.08);
-  border: 1px solid var(--warning);
+  background-color: color-mix(in srgb, var(--warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
   color: var(--foreground);
   border-radius: var(--radius-md);
   padding: 0.9rem 1.1rem;
@@ -526,11 +490,6 @@
   background-color: var(--secondary);
   border: 1px solid var(--border);
   font-size: 0.85rem;
-}
-
-.dangerBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .editorStack {

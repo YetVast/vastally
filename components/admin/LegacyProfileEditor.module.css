@@ -13,15 +13,15 @@
 }
 
 .badgeVerified {
-  background-color: rgba(22, 128, 60, 0.12);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 
 .badgeIgnored {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 .tagAdmin {
@@ -57,7 +57,7 @@
 
 .removeButton:hover {
   color: var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
 }
 
 .addDetailButton {
@@ -82,61 +82,24 @@
 }
 
 .primaryButton {
+  composes: primary from "../ui/controls.module.css";
   padding: 0.75rem 1.75rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-md);
   font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
   gap: 0.5rem;
-  transition: opacity 0.15s ease;
-}
-
-.primaryButton:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .secondaryButton {
+  composes: secondary from "../ui/controls.module.css";
   padding: 0.65rem 1.25rem;
-  background-color: var(--secondary);
-  color: var(--secondary-foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
   gap: 0.5rem;
-  transition: background-color 0.15s ease;
-}
-
-.secondaryButton:hover {
-  background-color: var(--border);
 }
 
 .deleteOption {
+  composes: dangerOutline from "../ui/controls.module.css";
   padding: 0.5rem 1rem;
-  color: var(--destructive);
-  background-color: transparent;
-  border: 1px solid var(--destructive);
-  border-radius: var(--radius-md);
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
   gap: 0.4rem;
-  transition: all 0.15s ease;
-}
-
-.deleteOption:hover {
-  background-color: rgba(198, 40, 40, 0.08);
 }
 
 /* Modal styles for delete confirmation */

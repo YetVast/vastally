@@ -187,7 +187,7 @@ describe("Uploads, stored files and screens of the original bureau", () => {
       })
     );
     expect(dashboardHtml).toContain('href="/vastalliance/settings"');
-    expect(dashboardHtml).toContain("Edit VMV Unit");
+    expect(dashboardHtml).toContain("Unit Settings");
     expect(dashboardHtml).toContain('data-testid="unitadmin-unified-table"');
     expect(dashboardHtml).toContain("Total Profiles");
   });

@@ -122,7 +122,7 @@ export function buildProfileFixtures(): ProfileRecord[] {
           timestamp: "2026-12-01T10:30:00.000Z",
           fromStatus: "NOT_VERIFIED",
           toStatus: "VERIFIED",
-          reason: "Fixture verified seeker-sourced profile for Public Feed & Dashboard",
+          reason: "Fixture verified seeker-sourced profile for the Dashboard",
         },
       ],
       isDeleted: false,

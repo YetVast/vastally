@@ -7,7 +7,6 @@ import type {
 } from "@/types/vmv";
 
 export const DEFAULT_UNIT_FEATURES: UnitFeaturesConfig = {
-  publicFeedEnabled: true,
   addProfileEnabled: true,
 };
 

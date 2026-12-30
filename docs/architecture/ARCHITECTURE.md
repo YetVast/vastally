@@ -53,7 +53,7 @@ JSON file for development, and memory for tests. The stores (`seeker-store`, `al
 | `units/{unitId}/seekers` | Candidates (biodata profiles) |
 | `units/{unitId}/alliances` | What happens between two candidates, or between a member and one candidate |
 | `units/{unitId}/profileShareTokens` | Share links, stored as hashes |
-| `profiles` | Profiles of the first version, still shown in the public feed |
+| `profiles` | Profiles of the first version, still listed on the unit dashboard |
 
 The first bureau, `vastalliance`, keeps its records in collections of the same names at the top
 level. Fields are described in [the data model](../data/PROFILE_DATA_MODEL.md).

@@ -1,5 +1,3 @@
-/* Shared Expandable Tab Search Bar — Pure CSS Modules + VMV Design Tokens */
-
 .searchRowCollapsed {
   width: 100%;
   display: flex;
@@ -24,33 +22,16 @@
 }
 
 .searchTriggerBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "./controls.module.css";
   gap: 0.42rem;
   min-height: 38px;
   padding: 0 1.1rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.searchTriggerBtn:hover {
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
-  color: var(--primary);
 }
 
 .searchTriggerBtnActive {
-  border-color: #4b0084;
-  background-color: rgba(75, 0, 132, 0.12);
+  border-color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);
 }
 
@@ -72,6 +53,7 @@
 
 /* Expanded Search Row: Red X (left) | Large purple-highlighted input | Search submit (right) */
 .expandedForm {
+  animation: vmv-search-open 0.35s var(--ease-out);
   width: 100%;
   max-width: 100%;
   flex: 1 1 100%;
@@ -81,35 +63,25 @@
   gap: 0.5rem;
   padding: 0.3rem;
   border-radius: var(--radius-lg);
-  border: 2px solid #4b0084;
+  border: 1.5px solid var(--ring);
   background-color: var(--card);
-  box-shadow: 0 0 0 3px rgba(75, 0, 132, 0.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
   box-sizing: border-box;
   overflow: hidden;
 }
 
-:global(:root[data-theme="dark"]) .expandedForm {
-  border-color: #9d4edd;
-  box-shadow: 0 0 0 3px rgba(157, 78, 221, 0.28);
-}
-
 .closeBtn {
+  composes: danger from "./controls.module.css";
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: var(--destructive);
-  color: var(--destructive-foreground);
-  cursor: pointer;
-  transition: opacity 0.15s ease;
 }
 
-.closeBtn:hover {
-  opacity: 0.9;
+@keyframes vmv-search-open {
+  from {
+    opacity: 0;
+    clip-path: inset(0 60% 0 0 round var(--radius-lg));
+  }
 }
 
 .searchInput {
@@ -132,32 +104,13 @@
 }
 
 .submitBtn {
+  composes: primary from "./controls.module.css";
   min-width: 44px;
   height: 40px;
   padding: 0 0.9rem;
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.35rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.86rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.submitBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.submitBtn:hover:not(:disabled) {
-  opacity: 0.92;
 }
 
 @media (max-width: 480px) {

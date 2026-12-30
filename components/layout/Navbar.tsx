@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
-import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { normalizeRole } from "@/lib/auth/role-utils";
+import { initialsOf } from "@/lib/ui/initials";
 import { onPlainClick } from "@/lib/ui/plain-click";
 import { DEFAULT_LEGACY_UNIT_SLUG, RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import { signInHref, unitPaths } from "@/lib/vmv/unit-paths";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
 import { AccountMenu } from "./AccountMenu";
 import { MatchesNavLinks } from "./MatchesNavLinks";
+import { adminMenu } from "./menu";
 import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Navbar.module.css";
 
@@ -29,21 +30,8 @@ interface NavbarProps {
   platformRole?: CanonicalVastRole | null;
   assignedUnits?: NavbarUnitSummary[];
   activeUnits?: NavbarUnitSummary[];
-  /** Unit that member links point at on pages outside any unit, such as the landing page. */
+  /** The bureau that a member has joined. It stays in the menu on pages outside any bureau. */
   memberUnitSlug?: string;
-}
-
-interface NavItem {
-  href: string;
-  label: string;
-  isActive?: boolean;
-  onClick?: React.MouseEventHandler;
-}
-
-function initialsOf(title: string): string {
-  const words = title.trim().split(/\s+/);
-  const initials = words.length > 1 ? words[0][0] + words[1][0] : title.trim().slice(0, 2);
-  return initials.toUpperCase();
 }
 
 export function Navbar({
@@ -51,122 +39,48 @@ export function Navbar({
   platformRole = null,
   assignedUnits = [],
   activeUnits = [],
-  memberUnitSlug = DEFAULT_LEGACY_UNIT_SLUG,
+  memberUnitSlug,
 }: NavbarProps) {
   const pathname = usePathname() || "/";
-  const { beginNavigationLoading, endNavigationLoading } = useLoadingOverlay();
   const [isAddProfileOpen, setIsAddProfileOpen] = useState(false);
-
-  // The Matches page ends its own loading message.
-  useEffect(() => {
-    if (!pathname.includes("/matches")) endNavigationLoading();
-  }, [pathname, endNavigationLoading]);
 
   const [firstSegment = "", section, ...rest] = pathname.toLowerCase().split("/").filter(Boolean);
   /** The bureau whose pages are open, if any. */
-  const unitSlug = RESERVED_UNIT_SLUGS.has(firstSegment) ? "" : firstSegment;
-  const isSharedProfilePage = unitSlug && section === "profile" && rest.length === 1;
+  const pageUnitSlug = RESERVED_UNIT_SLUGS.has(firstSegment) ? "" : firstSegment;
+  const isSharedProfilePage = pageUnitSlug && section === "profile" && rest.length === 1;
   if (isSharedProfilePage) return null;
 
-  const isHome = !firstSegment;
-  const isVmvAdminArea = firstSegment === "vmv-admin";
-  const isUnitAdminArea = firstSegment === "unitadmin" || firstSegment === "editunit";
-
   const role = user && (platformRole ?? normalizeRole(user.role));
-  const isVmvAdmin = role === "VMV_ADMIN";
   const isMember = role === "SEEKER";
-  const memberPaths = unitPaths(unitSlug || memberUnitSlug);
 
-  const assignedUnitHere = assignedUnits.find(({ slug }) => slug === unitSlug);
   /** The bureau that a UnitAdmin works in; the menu stays on it wherever they are. */
-  const adminUnit = role === "UNIT_ADMIN" ? (assignedUnitHere ?? assignedUnits[0]) : undefined;
-  const adminPaths = adminUnit && unitPaths(adminUnit.slug);
-  const shownUnit =
-    adminUnit ??
-    (isUnitAdminArea ? assignedUnits[0] : activeUnits.find(({ slug }) => slug === unitSlug));
+  const adminUnit =
+    role === "UNIT_ADMIN"
+      ? (assignedUnits.find(({ slug }) => slug === pageUnitSlug) ?? assignedUnits[0])
+      : undefined;
+  const memberPaths = unitPaths(pageUnitSlug || memberUnitSlug || DEFAULT_LEGACY_UNIT_SLUG);
+  const items = role ? adminMenu(role, pathname, adminUnit && unitPaths(adminUnit.slug)) : [];
 
-  const brand = {
-    href: "/",
-    title: shownUnit?.displayName ?? (unitSlug || PLATFORM_NAME),
-    subtitle: "VastMatchesVerse",
-  };
-  if (isVmvAdminArea) {
+  const brand = { href: "/", title: PLATFORM_NAME, subtitle: "VastMatchesVerse" };
+  if (role === "VMV_ADMIN") {
     brand.href = "/vmv-admin";
     brand.subtitle = "VMVAdmin Console";
-  } else if (isUnitAdminArea) {
-    brand.href = "/unitadmin";
+  } else if (role === "UNIT_ADMIN") {
+    brand.href = adminUnit ? unitPaths(adminUnit.slug).home : "/unitadmin";
+    brand.title = adminUnit?.displayName ?? PLATFORM_NAME;
     brand.subtitle = "UnitAdmin Workspace";
-  } else if (unitSlug) {
-    brand.href = unitPaths(unitSlug).home;
-    brand.subtitle = PLATFORM_NAME;
+  } else {
+    const slug = pageUnitSlug || (isMember && memberUnitSlug);
+    if (slug) {
+      brand.href = unitPaths(slug).home;
+      brand.title = activeUnits.find((unit) => unit.slug === slug)?.displayName ?? slug;
+      brand.subtitle = PLATFORM_NAME;
+    }
   }
-  if (role === "UNIT_ADMIN") brand.subtitle = "UnitAdmin Workspace";
-  if (adminPaths) brand.href = adminPaths.home;
-
-  const navItems = (): NavItem[] => {
-    if (adminPaths) {
-      const page = (href: string, label: string, isActive = false): NavItem => ({
-        href,
-        label,
-        isActive: isActive || pathname === href,
-        onClick: () => {
-          if (pathname !== href) beginNavigationLoading(`Loading ${label}...`);
-        },
-      });
-      return [
-        page(adminPaths.home, "Unit Dashboard", pathname === "/unitadmin"),
-        page(adminPaths.settings, "Unit Settings", firstSegment === "editunit"),
-        {
-          href: adminPaths.addProfile,
-          label: "Add Profile",
-          isActive: pathname === adminPaths.addProfile,
-          onClick: onPlainClick(() => setIsAddProfileOpen(true)),
-        },
-      ];
-    }
-    if (isHome) {
-      if (isVmvAdmin) return [{ href: "/vmv-admin", label: "VMV-Admin-Portal" }];
-      return role === "UNIT_ADMIN" ? [{ href: "/unitadmin", label: "Unit-Admin-Portal" }] : [];
-    }
-    if (isVmvAdminArea && isVmvAdmin) {
-      const units = { href: "/vmv-admin", label: "Units", isActive: pathname === "/vmv-admin" };
-      const editor = "/vmv-admin/editunit";
-      if (pathname === editor) return [units];
-      return [units, { href: editor, label: "Add Unit", isActive: pathname.startsWith(editor) }];
-    }
-    if (isUnitAdminArea) {
-      const items = [
-        { href: "/unitadmin", label: "UnitAdmin Dashboard", isActive: pathname === "/unitadmin" },
-      ];
-      const unit = assignedUnits[0];
-      if (!unit) return items;
-      const { home, feed } = unitPaths(unit.slug);
-      return [
-        ...items,
-        {
-          href: `/editunit/${encodeURIComponent(unit.unitId)}`,
-          label: "Edit Unit",
-          isActive: firstSegment === "editunit",
-        },
-        { href: home, label: "Unit Home" },
-        { href: feed, label: "Public Feed" },
-      ];
-    }
-    const { home, feed } = memberPaths;
-    return [
-      { href: "/", label: "Units" },
-      ...(unitSlug ? [{ href: home, label: "Unit Home", isActive: pathname === home }] : []),
-      { href: feed, label: "Public Feed", isActive: pathname === feed },
-      ...(role === "UNIT_ADMIN" ? [{ href: "/unitadmin", label: "UnitAdmin" }] : []),
-      ...(isVmvAdmin ? [{ href: "/vmv-admin", label: "VMVAdmin" }] : []),
-    ];
-  };
 
   return (
     <header className={styles.header}>
-      <div
-        className={`${styles.container} ${isHome || adminUnit ? styles.unitAdminContainer : ""}`}
-      >
+      <div className={styles.container}>
         <Link href={brand.href} className={styles.brandLink}>
           <div className={styles.brandLogo} aria-hidden="true">
             {brand.title === PLATFORM_NAME ? "VMV" : initialsOf(brand.title)}
@@ -177,22 +91,28 @@ export function Navbar({
           </div>
         </Link>
 
-        <nav className={styles.navLinks} aria-label="Primary navigation">
-          {isMember ? (
-            <MatchesNavLinks pathname={pathname} href={memberPaths.matches} />
-          ) : (
-            navItems().map(({ href, label, isActive, onClick }) => (
-              <Link
-                key={href}
-                href={href}
-                className={`${styles.navLink} ${isActive ? styles.activeNavLink : ""}`}
-                onClick={onClick}
-              >
-                {label}
-              </Link>
-            ))
-          )}
-        </nav>
+        {(isMember || items.length > 0) && (
+          <nav className={styles.navLinks} aria-label="Primary navigation" data-bottom-bar>
+            {isMember ? (
+              <MatchesNavLinks pathname={pathname} href={memberPaths.matches} />
+            ) : (
+              items.map(({ href, label, Icon, isActive, opensAddProfile }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`${styles.navLink} ${isActive ? styles.activeNavLink : ""}`}
+                  onClick={
+                    opensAddProfile ? onPlainClick(() => setIsAddProfileOpen(true)) : undefined
+                  }
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  <span className={styles.navTextLabel}>{label}</span>
+                </Link>
+              ))
+            )}
+          </nav>
+        )}
 
         <div className={styles.authControls}>
           <ThemeToggle />
@@ -207,11 +127,13 @@ export function Navbar({
             />
           ) : (
             <a
-              href={isHome ? "/api/auth/signin" : signInHref(pathname)}
+              href={pathname === "/" ? "/api/auth/signin" : signInHref(pathname)}
               className={styles.signInButton}
             >
               <ShieldCheck size={16} aria-hidden="true" />
-              Sign in with YetVastAuth
+              <span>
+                Sign in<span className={styles.signInMore}> with YetVastAuth</span>
+              </span>
             </a>
           )}
         </div>
@@ -220,7 +142,9 @@ export function Navbar({
         <AddProfileModal
           open={isAddProfileOpen}
           onClose={() => setIsAddProfileOpen(false)}
-          unitSlug={adminUnit?.slug ?? (unitSlug || memberUnitSlug)}
+          unitSlug={
+            adminUnit?.slug ?? (pageUnitSlug || memberUnitSlug || DEFAULT_LEGACY_UNIT_SLUG)
+          }
         />
       )}
     </header>

@@ -1,4 +1,4 @@
-/* VMV Global Styles — Pure CSS, no Tailwind CSS */
+/* What every page shares. Colours, sizes and movements come from lib/tokens/tokens.css. */
 
 *,
 *::before,
@@ -25,10 +25,198 @@ body::-webkit-scrollbar,
   background: transparent;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  scroll-padding-top: calc(var(--header-height) + 1rem);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--bottom-bar-height);
+  background-color: var(--background);
+  /* A soft light behind the top of every page. */
+  background-image:
+    radial-gradient(60rem 30rem at 12% -12rem, color-mix(in srgb, var(--glow) 13%, transparent), transparent 70%),
+    radial-gradient(50rem 26rem at 92% -10rem, color-mix(in srgb, var(--gold) 9%, transparent), transparent 70%);
+  background-repeat: no-repeat;
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--glow) 32%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Anything that can be pressed gives way a little while it is. */
+button:not(:disabled),
+summary,
+a[href] {
+  touch-action: manipulation;
+}
+
+button {
+  transition: var(--transition-control);
+}
+
+button:not(:disabled):active,
+summary:active {
+  scale: 0.97;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]),
+select,
+textarea {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="search"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
+  outline: none;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--primary);
+}
+
 .vmvMainContent {
   flex: 1 0 auto;
   width: 100%;
   min-width: 0;
-  padding: 0.1rem 1rem;
-  box-sizing: border-box;
+  padding: 1.25rem 1rem 2.5rem;
+}
+
+.vmvFooter {
+  padding: 1.25rem 1.5rem;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+/* For screen readers only. */
+.vmvReadAloud {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The circle that spreads from where something was pressed, see components/ui/PressRipple.tsx. */
+.vmvRipple {
+  position: fixed;
+  z-index: 300;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.vmvRipple::after {
+  content: "";
+  position: absolute;
+  left: var(--ripple-x);
+  top: var(--ripple-y);
+  width: var(--ripple-size);
+  height: var(--ripple-size);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background-color: currentColor;
+  opacity: 0;
+  animation: vmv-ripple 0.55s var(--ease-out);
+}
+
+@keyframes vmv-ripple {
+  from {
+    scale: 0;
+    opacity: 0.24;
+  }
+  to {
+    scale: 1;
+    opacity: 0;
+  }
+}
+
+@keyframes vmv-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes vmv-rise {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+
+@keyframes vmv-pop {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: 0 10px;
+  }
+}
+
+@keyframes vmv-drop {
+  from {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 -8px;
+  }
+}
+
+@keyframes vmv-sheet {
+  from {
+    translate: 0 100%;
+  }
+}
+
+@keyframes vmv-shimmer {
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+
+/* The change between the light and the dark theme, see components/layout/ThemeToggle.tsx. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.3s;
+}
+
+/* Some people get dizzy from movement and have told their device so. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
 }

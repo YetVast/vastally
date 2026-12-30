@@ -35,22 +35,5 @@ export interface ProfileRecord {
   isDeleted: boolean;             // Soft deletion
   deletedAt?: string;
   deletedBy?: string;
-  isTestProfile?: boolean;        // Isolated test profile flag (excluded from public feed & real stats)
-}
-
-export interface PublicProfileItem {
-  profileId: string;
-  name: string;
-  details: Array<{ id: string; label: string; value: string; section?: ProfileDetailSection; sortOrder?: number }>;
-  tags: string[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface PublicProfileListResult {
-  profiles: PublicProfileItem[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
+  isTestProfile?: boolean;        // Isolated test profile flag (excluded from real stats)
 }

@@ -1,39 +1,8 @@
-import { isContactDetail } from "@/lib/document-processing/mapping/detailLabels";
 import { normalizeModerationStatus } from "@/lib/seeker/status";
-import type {
-  ProfileDetailItem,
-  ProfileRecord,
-  PublicProfileItem,
-  PublicProfileListResult,
-} from "@/types/profile";
+import type { ProfileRecord } from "@/types/profile";
 import { Collection, equals, newestFirst, type DocumentDatabase } from "./document-db";
 
-/** Rows the public feed never shows or searches, whatever section they were filed under. */
-const SENSITIVE_LABEL =
-  /\b(phones?|mobiles?|contacts?|whatsapp|tel|telephone|e-?mail|address|document url|storage path)\b/i;
-
-function isSensitiveDetail(detail: ProfileDetailItem): boolean {
-  return (
-    detail.section === "contact" || SENSITIVE_LABEL.test(detail.label) || isContactDetail(detail)
-  );
-}
-
-function toPublicProfile(profile: ProfileRecord): PublicProfileItem {
-  const { profileId, name, tags, createdAt, updatedAt } = profile;
-  const order = (detail: ProfileDetailItem) => detail.sortOrder ?? Number.MAX_SAFE_INTEGER;
-  return {
-    profileId,
-    name,
-    details: profile.details
-      .filter((detail) => !isSensitiveDetail(detail))
-      .sort((a, b) => order(a) - order(b)),
-    tags,
-    createdAt,
-    updatedAt,
-  };
-}
-
-/** Records of the older `profiles` directory, which also feeds the public page. */
+/** Records of the older `profiles` directory. */
 export class ProfileStore {
   private readonly profiles: Collection<ProfileRecord>;
 
@@ -71,39 +40,6 @@ export class ProfileStore {
     return all
       .filter((profile) => options.includeTest || !profile.isTestProfile)
       .sort(newestFirst("createdAt"));
-  }
-
-  /** Verified profiles only, without contact details. */
-  async listPublicProfiles(query: {
-    search?: string;
-    page?: number;
-    limit?: number;
-  }): Promise<PublicProfileListResult> {
-    const verified = await this.profiles.find([
-      equals("isDeleted", false),
-      equals("status", "VERIFIED"),
-    ]);
-    const term = query.search?.trim().toLowerCase() ?? "";
-    const visible = verified
-      .filter((profile) => !profile.isTestProfile)
-      .sort(newestFirst("createdAt"))
-      .map(toPublicProfile)
-      .filter((profile) =>
-        [profile.profileId, profile.name, ...profile.details.flatMap((d) => [d.label, d.value])]
-          .join("\n")
-          .toLowerCase()
-          .includes(term)
-      );
-
-    const page = Math.max(1, query.page || 1);
-    const limit = Math.max(1, Math.min(50, query.limit || 12));
-    return {
-      profiles: visible.slice((page - 1) * limit, page * limit),
-      total: visible.length,
-      page,
-      limit,
-      totalPages: Math.ceil(visible.length / limit) || 1,
-    };
   }
 
   deleteProfileById(profileId: string): Promise<void> {

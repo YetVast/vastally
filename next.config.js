@@ -48,9 +48,12 @@ const nextConfig = {
   // Bookmarks from before every bureau had its own address.
   redirects: async () =>
     [
-      ["/:page(addprofile|feed|matches|profile|settings)", `/${FIRST_UNIT}/:page`],
+      ["/:page(addprofile|matches|profile|settings)", `/${FIRST_UNIT}/:page`],
       ["/editBioData/:id", `/${FIRST_UNIT}/editBioData/:id`],
       ["/:unit/:page(biodata|onboarding)", "/:unit/addprofile"],
+      // The public list of profiles is gone; its address leads to the bureau itself.
+      ["/feed", `/${FIRST_UNIT}`],
+      ["/:unit/feed", "/:unit"],
     ].map(([source, destination]) => ({ source, destination, permanent: false })),
   // Addresses of pictures that are stored in the data of the first bureau.
   rewrites: async () =>

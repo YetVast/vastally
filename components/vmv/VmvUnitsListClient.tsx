@@ -4,15 +4,17 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
-  ArrowRight,
   Building2,
   CheckCircle2,
   Database,
+  LayoutDashboard,
   Plus,
   RefreshCw,
+  Settings,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { GitHubConnectionStatusDto } from "@/lib/github/github-storage-auth";
 import type { UnitRecord, UnitStatus } from "@/types/vmv";
 import styles from "./VmvAdmin.module.css";
@@ -383,8 +385,13 @@ export function VmvUnitsListClient({
                       Resume Provisioning
                     </button>
                   )}
-                  <Link href={detailsHref} className={styles.unitCardAction}>
-                    Manage Unit <ArrowRight size={15} />
+                  <Link href={unitPaths(unit.slug).home} className={styles.secondaryBtn}>
+                    <LayoutDashboard size={15} aria-hidden="true" />
+                    Open Dashboard
+                  </Link>
+                  <Link href={detailsHref} className={styles.secondaryBtn}>
+                    <Settings size={15} aria-hidden="true" />
+                    Manage Unit
                   </Link>
                 </div>
               </div>

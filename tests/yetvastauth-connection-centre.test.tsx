@@ -460,7 +460,7 @@ describe("Yet Vast Auth Connection Centre Integration", () => {
       React.createElement(Navbar, { user: null, platformRole: null }),
     );
     expect(signedOutHtml).not.toContain('href="/yetvastauth"');
-    expect(signedOutHtml).toContain("Sign in with YetVastAuth");
+    expect(signedOutHtml.replace(/<[^>]+>/g, "")).toContain("Sign in with YetVastAuth");
 
     const signedInHtml = renderToStaticMarkup(
       React.createElement(Navbar, {

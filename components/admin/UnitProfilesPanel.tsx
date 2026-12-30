@@ -93,7 +93,8 @@ export function UnitProfilesPanel({
   const paths = unitPaths(unitSlug);
   const shareUnit = { unitSlug, unitDisplayName };
   const { notify } = useNotification();
-  const { startLoading, stopLoading, runWithLoading, showError } = useLoadingOverlay();
+  const { beginNavigationLoading, endNavigationLoading, runWithLoading, showError } =
+    useLoadingOverlay();
   const requestRef = useRef<AbortController | null>(null);
 
   const [counts, setCounts] = useState<UnifiedAdminProfileCounts>(
@@ -120,14 +121,14 @@ export function UnitProfilesPanel({
   const [editingLegacyProfile, setEditingLegacyProfile] = useState<ProfileRecord | null>(null);
 
   const load = useCallback(
-    async (next: Query, message: string, { overlay = true } = {}) => {
+    async (next: Query, message: string) => {
       requestRef.current?.abort();
       const controller = new AbortController();
       requestRef.current = controller;
       setQuery(next);
       setLoadingMessage(message);
       setError("");
-      const token = overlay ? startLoading(message) : null;
+      beginNavigationLoading(message);
       try {
         const params = new URLSearchParams({ page: String(next.page), limit: String(PAGE_SIZE) });
         for (const name of ["status", "profileType", "createdBy", "search"] as const) {
@@ -147,18 +148,20 @@ export function UnitProfilesPanel({
         setError(reason);
         showError(reason, "Unable to Load Profiles");
       } finally {
-        if (token !== null) stopLoading(token);
-        if (!controller.signal.aborted) setLoadingMessage("");
+        if (!controller.signal.aborted) {
+          setLoadingMessage("");
+          endNavigationLoading();
+        }
       }
     },
-    [unitSlug, startLoading, stopLoading, showError]
+    [unitSlug, beginNavigationLoading, endNavigationLoading, showError]
   );
 
   // The server normally sends the first page along; this covers the case that it did not.
   const needsFirstLoad = useRef(!initialProfiles);
   useEffect(() => {
     if (needsFirstLoad.current) {
-      void load({ ...NO_FILTERS, search: "", page: 1 }, "Loading profiles...", { overlay: false });
+      void load({ ...NO_FILTERS, search: "", page: 1 }, "Loading profiles...");
     }
     return () => requestRef.current?.abort();
   }, [load]);
@@ -194,7 +197,7 @@ export function UnitProfilesPanel({
           const message = `Status updated to ${formatProfileStatusLabel(data.profile.status)}.`;
           setFeedback({ message, failed: false });
           notify({ type: "success", message });
-          await load(query, "Refreshing profiles...", { overlay: false });
+          await load(query, "Refreshing profiles...");
         },
         { errorTitle: "Status Update Failed", key: `status-${profile.profileId}` }
       );

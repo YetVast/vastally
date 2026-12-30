@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import "@fontsource-variable/plus-jakarta-sans";
 import "@/lib/tokens/tokens.css";
 import "./globals.css";
 import { Navbar, type NavbarUnitSummary } from "@/components/layout/Navbar";
+import { PageFrame } from "@/components/layout/PageFrame";
 import { LoadingOverlayProvider } from "@/components/ui/LoadingOverlay";
 import { NotificationProvider } from "@/components/ui/NotificationToast";
+import { PressRipple } from "@/components/ui/PressRipple";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import { resolveUnitById } from "@/lib/vmv/unit-resolver";
@@ -56,18 +59,7 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: themeBootScript }}
         />
       </head>
-      <body
-        style={{
-          margin: 0,
-          padding: 0,
-          backgroundColor: "var(--background)",
-          color: "var(--foreground)",
-          fontFamily: "var(--font-sans)",
-          minHeight: "100vh",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
+      <body>
         <NotificationProvider>
           <LoadingOverlayProvider>
             <Navbar
@@ -77,21 +69,13 @@ export default async function RootLayout({
               activeUnits={publicUnits.map(toNavbarUnit)}
               memberUnitSlug={activeMembership?.unitSlug}
             />
-            <main className="vmvMainContent">{children}</main>
-            <footer
-              style={{
-                borderTop: "1px solid var(--border)",
-                padding: "1.5rem",
-                textAlign: "center",
-                fontSize: "0.8rem",
-                color: "var(--muted-foreground)",
-                backgroundColor: "var(--card)",
-              }}
-            >
+            <PageFrame>{children}</PageFrame>
+            <footer className="vmvFooter">
               &copy; 2026 Yet Vast Solutions. Vivaha Maha Vedika · VastMatchesVerse Platform.
             </footer>
           </LoadingOverlayProvider>
         </NotificationProvider>
+        <PressRipple />
       </body>
     </html>
   );

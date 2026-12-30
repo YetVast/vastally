@@ -36,8 +36,8 @@
 }
 
 .errorBanner {
-  background-color: rgba(198, 40, 40, 0.1);
-  border: 1px solid var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
   color: var(--destructive);
   border-radius: var(--radius-md);
   padding: 0.75rem 1rem;
@@ -54,38 +54,15 @@
 }
 
 .primaryLink {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.65rem 1.25rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border-radius: var(--radius-md);
   font-size: 0.9rem;
-  font-weight: 600;
-  text-decoration: none;
 }
 
 .switchButton {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.45rem;
   padding: 0.65rem 1.25rem;
-  background-color: var(--card);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.switchButton:hover:not(:disabled) {
-  background-color: var(--secondary);
-  border-color: var(--primary);
-}
-
-.switchButton:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }

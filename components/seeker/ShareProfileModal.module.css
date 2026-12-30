@@ -77,29 +77,11 @@
 }
 
 .addMoreBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.3rem;
   min-height: 30px;
   padding: 0.24rem 0.65rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--primary);
-  font-family: inherit;
   font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.addMoreBtn:hover:not(:disabled) {
-  border-color: var(--primary);
-}
-
-.addMoreBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .preferredCheckboxLabel {
@@ -135,8 +117,8 @@
   gap: 0.5rem;
   padding: 0.65rem 0.8rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--warning);
-  background-color: rgba(161, 92, 0, 0.12);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
   font-size: 0.8rem;
   font-weight: 600;
@@ -219,50 +201,19 @@
 }
 
 .revokeControlBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: dangerOutline from "../ui/controls.module.css";
   gap: 0.3rem;
   min-height: 32px;
   padding: 0.3rem 0.65rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: transparent;
-  color: var(--destructive);
-  font-family: inherit;
   font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.revokeControlBtn:hover:not(:disabled) {
-  background-color: rgba(198, 40, 40, 0.08);
-}
-
-.revokeControlBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .revokeBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: dangerOutline from "../ui/controls.module.css";
   gap: 0.3rem;
   padding: 0.28rem 0.6rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--destructive);
-  background-color: transparent;
-  color: var(--destructive);
-  font-family: inherit;
   font-size: 0.75rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
   flex-shrink: 0;
-}
-
-.revokeBtn:hover {
-  background-color: rgba(198, 40, 40, 0.08);
 }
 
 .errorText {
@@ -301,7 +252,7 @@
 .urlInput:focus,
 .messagePreview:focus {
   border-color: var(--ring);
-  box-shadow: 0 0 0 2px rgba(75, 0, 132, 0.16);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
 }
 
 .messagePreview {
@@ -335,75 +286,36 @@
   flex-shrink: 0;
 }
 
+.closeBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.copyBtn {
+  composes: primary from "../ui/controls.module.css";
+}
+
+.nativeShareBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.revokeAllBtn {
+  composes: danger from "../ui/controls.module.css";
+}
+
 .closeBtn,
 .copyBtn,
 .nativeShareBtn,
 .revokeAllBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.38rem;
   min-height: 38px;
   padding: 0.48rem 1rem;
-  border-radius: var(--radius-md);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.nativeShareBtn {
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--primary);
-}
-
-.nativeShareBtn:hover:not(:disabled) {
-  border-color: var(--primary);
-}
-
-.closeBtn {
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-}
-
-.closeBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
-}
-
-.copyBtn {
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.copyBtn:hover:not(:disabled) {
-  opacity: 0.92;
-}
-
-.copyBtn:disabled,
-.nativeShareBtn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .copyBtnCopied {
   border-color: var(--success);
   background-color: var(--success);
   color: var(--success-foreground);
-}
-
-.revokeAllBtn {
-  border: 1px solid var(--destructive);
-  background-color: var(--destructive);
-  color: #ffffff;
-}
-
-.revokeAllBtn:hover {
-  opacity: 0.92;
 }
 
 /* Manage / Revoke Links sibling modal */
@@ -479,8 +391,8 @@
   font-size: 0.7rem;
   font-weight: 700;
   color: var(--success);
-  background-color: rgba(46, 125, 50, 0.12);
-  border: 1px solid var(--success);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
   border-radius: var(--radius-sm);
   padding: 0.12rem 0.4rem;
 }

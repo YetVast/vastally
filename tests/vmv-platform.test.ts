@@ -206,7 +206,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(topNavUnitsHtml).toContain("Sign Out");
     expect(topNavUnitsHtml).not.toContain("Applications");
 
-    // On /vmv-admin/editunit: top nav remains minimal & secondary VmvAdminNav is absent
+    // The menu has the same options on every page, and marks the open one
     mockPathHolder.pathname = "/vmv-admin/editunit";
     const topNavCreateHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
@@ -215,7 +215,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
       })
     );
     expect(topNavCreateHtml).toContain("Units");
-    expect(topNavCreateHtml).not.toContain(">Add Unit<");
+    expect(topNavCreateHtml).toMatch(/aria-current="page"[^>]*href="\/vmv-admin\/editunit"/);
     expect(topNavCreateHtml).toContain("Sign Out");
 
     const vmvLayoutHtml = renderToStaticMarkup(
@@ -272,36 +272,36 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(unauthNavHtml).toContain("VastMatchesVerse");
     expect(unauthNavHtml).toContain("Vivaha Maha Vedika");
-    expect(unauthNavHtml).toContain("Sign in with YetVastAuth");
+    expect(unauthNavHtml.replace(/<[^>]+>/g, "")).toContain("Sign in with YetVastAuth");
     expect(unauthNavHtml).toContain('href="/api/auth/signin"');
-    expect(unauthNavHtml).not.toContain("VMV-Admin-Portal");
-    expect(unauthNavHtml).not.toContain("Unit-Admin-Portal");
+    expect(unauthNavHtml).not.toContain("<nav");
     expect(unauthNavHtml).not.toContain("Matches</a>");
 
-    // 2. VMV_ADMIN on "/" sees VMV-Admin-Portal and identity
+    // 2. VMV_ADMIN sees the same menu on "/" as everywhere else, and identity
     const vmvAdminNavHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
         user: vmvAdminUser,
         platformRole: "VMV_ADMIN",
       })
     );
-    expect(vmvAdminNavHtml).toContain("VMV-Admin-Portal");
+    expect(vmvAdminNavHtml).toContain("Units");
+    expect(vmvAdminNavHtml).toContain("Add Unit");
     expect(vmvAdminNavHtml).toContain('href="/vmv-admin"');
     expect(vmvAdminNavHtml).toContain("Platform Admin");
-    expect(vmvAdminNavHtml).not.toContain("Unit-Admin-Portal");
+    expect(vmvAdminNavHtml).not.toContain("Unit Dashboard");
     expect(vmvAdminNavHtml).not.toContain("Sign in with YetVastAuth");
 
-    // 3. UNIT_ADMIN on "/" sees Unit-Admin-Portal and identity
+    // 3. UNIT_ADMIN without a bureau sees the way to the dashboard and identity
     const unitAdminNavHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
         user: unitAdminA,
         platformRole: "UNIT_ADMIN",
       })
     );
-    expect(unitAdminNavHtml).toContain("Unit-Admin-Portal");
+    expect(unitAdminNavHtml).toContain("Unit Dashboard");
     expect(unitAdminNavHtml).toContain('href="/unitadmin"');
     expect(unitAdminNavHtml).toContain("Bhagaswami Admin");
-    expect(unitAdminNavHtml).not.toContain("VMV-Admin-Portal");
+    expect(unitAdminNavHtml).not.toContain("Add Unit");
 
     // 4. SEEKER on "/" sees two primary sections: My Profile and Matches
     const seekerNavHtml = renderToStaticMarkup(
@@ -316,8 +316,8 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(seekerNavHtml).toContain("Matches");
     expect(seekerNavHtml).toContain('href="/vastalliance/matches?tab=open"');
     expect(seekerNavHtml).toContain("Plain Seeker");
-    expect(seekerNavHtml).not.toContain("VMV-Admin-Portal");
-    expect(seekerNavHtml).not.toContain("Unit-Admin-Portal");
+    expect(seekerNavHtml).not.toContain("Add Unit");
+    expect(seekerNavHtml).not.toContain("Unit Dashboard");
 
     // 5. HomePage renders two centered three-word headings and expanded VMV description without extra links/buttons
     const homeHtml = renderToStaticMarkup(React.createElement(HomePage));
@@ -373,7 +373,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     const unitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
-    expect(unitAdminHtml).toContain("Independent Unit — UnitAdmin Dashboard");
+    expect(unitAdminHtml).toContain("<h1>Independent Unit</h1>");
   });
 
   it("enforces complete security & validation matrix (1..15)", async () => {
@@ -563,7 +563,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     const ownUnitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
-    expect(ownUnitAdminHtml).toContain("Bhagaswami Matrimony Updated — UnitAdmin Dashboard");
+    expect(ownUnitAdminHtml).toContain("<h1>Bhagaswami Matrimony Updated</h1>");
 
     const ownEditHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitA.unitId }) })

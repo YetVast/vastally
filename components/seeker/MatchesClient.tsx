@@ -67,16 +67,29 @@ interface PendingAction {
   closesProfile?: boolean;
 }
 
-const toView = (data: MatchesResponseDto): MatchesView => ({
-  tab: data.tab,
-  birth: data.appliedFilter.mode === "range" ? data.appliedFilter : ALL_BIRTH_DATES,
+/** A section with nothing filtered out. */
+const wholeSection = (tab: MatchSectionTab): MatchesView => ({
+  tab,
+  birth: ALL_BIRTH_DATES,
   isQuickFilter: false,
   search: "",
   entryType: "all",
   linkage: "all",
-  sort: data.appliedSort ?? "default",
+  sort: "default",
   limit: PAGE_SIZE,
 });
+
+const toView = (data: MatchesResponseDto): MatchesView => ({
+  ...wholeSection(data.tab),
+  birth: data.appliedFilter.mode === "range" ? data.appliedFilter : ALL_BIRTH_DATES,
+  sort: data.appliedSort ?? "default",
+});
+
+/** The section that the address of the page asks for, if it names one. */
+function sectionInAddress(): MatchSectionTab | undefined {
+  const requested = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+  return MATCH_TABS.find((candidate) => candidate === requested);
+}
 
 function toQuery({ tab, birth, search, entryType, linkage, sort, limit }: MatchesView): string {
   return new URLSearchParams({
@@ -101,7 +114,7 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
   const paths = unitPaths(unitSlug);
   const shareUnit = { unitSlug, unitDisplayName };
   const { notify } = useNotification();
-  const { startLoading, stopLoading, beginNavigationLoading, endNavigationLoading, runWithLoading, showError } =
+  const { beginNavigationLoading, endNavigationLoading, runWithLoading, showError } =
     useLoadingOverlay();
 
   const [view, setView] = useState(() => toView(initialData));
@@ -146,7 +159,7 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
       requestRef.current = controller;
       setView(next);
       setLoadingMessage(message ?? "");
-      const token = message ? startLoading(message) : null;
+      if (message) beginNavigationLoading(message);
       try {
         const result = await apiJson<MatchesResponseDto>(
           `${unitPaths(unitSlug).api}/matches?${toQuery(next)}`,
@@ -162,18 +175,17 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
         setView(previous); // The list still shows the previous section.
         return reason;
       } finally {
-        if (token !== null) stopLoading(token);
         if (!controller.signal.aborted) {
           setLoadingMessage("");
           endNavigationLoading();
         }
       }
     },
-    [unitSlug, startLoading, stopLoading, showError, endNavigationLoading]
+    [unitSlug, showError, beginNavigationLoading, endNavigationLoading]
   );
   const refresh = useCallback(() => load(viewRef.current), [load]);
 
-  // The server sent a new list, for example after a click in the page header.
+  // The server sent a new list.
   useResetOnChange(initialData, () => {
     setLoadingMessage("");
     setView(toView(initialData));
@@ -187,44 +199,43 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
 
   useEffect(() => tellNavbar(tab), [tab]);
 
+  const openSection = useCallback(
+    (next: MatchesView) => {
+      setOpened(null);
+      const url = `${unitPaths(unitSlug).matches}?tab=${next.tab}`;
+      if (`${window.location.pathname}${window.location.search}` !== url) {
+        window.history.pushState(null, "", url);
+      }
+      void load(next, `Loading ${TAB_LABELS[next.tab]}...`);
+    },
+    [unitSlug, load]
+  );
+
   useEffect(() => {
-    const onTabStarting = (event: Event) => {
-      const { detail } = event as CustomEvent<{ tab?: MatchSectionTab; label?: string }>;
-      openProfile(null);
-      setLoadingMessage(`Loading ${detail?.label ?? "profiles"}...`);
-      if (detail?.tab) setView({ ...viewRef.current, tab: detail.tab });
+    const onTabRequest = (event: Event) => {
+      event.preventDefault();
+      openSection(wholeSection((event as CustomEvent<{ tab: MatchSectionTab }>).detail.tab));
     };
-    const onPopState = () => {
-      const requested = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
-      const next = MATCH_TABS.find((candidate) => candidate === requested);
-      if (!next) return;
-      const message = `Loading ${TAB_LABELS[next]}...`;
-      beginNavigationLoading(message);
-      void load(
-        { ...viewRef.current, tab: next, birth: ALL_BIRTH_DATES, isQuickFilter: false },
-        message
-      );
+    // Sections are opened without the server's help, so what it sent can be another section than
+    // the one that the Back button returns to.
+    const followAddress = () => {
+      const tab = sectionInAddress();
+      if (tab && tab !== viewRef.current.tab) {
+        void load(wholeSection(tab), `Loading ${TAB_LABELS[tab]}...`);
+      }
     };
     // Sharing a profile saves it, so the list and the counts can be out of date.
     const onSavedChanged = () => void refresh();
-    window.addEventListener("vmv:matches-tab-starting", onTabStarting);
-    window.addEventListener("popstate", onPopState);
+    followAddress();
+    window.addEventListener("vmv:matches-tab-request", onTabRequest);
+    window.addEventListener("popstate", followAddress);
     window.addEventListener("vmv:saved-profiles-changed", onSavedChanged);
     return () => {
-      window.removeEventListener("vmv:matches-tab-starting", onTabStarting);
-      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("vmv:matches-tab-request", onTabRequest);
+      window.removeEventListener("popstate", followAddress);
       window.removeEventListener("vmv:saved-profiles-changed", onSavedChanged);
     };
-  }, [beginNavigationLoading, load, refresh]);
-
-  const selectTab = (next: MatchSectionTab) => {
-    openProfile(null);
-    const url = `${paths.matches}?tab=${next}`;
-    if (`${window.location.pathname}${window.location.search}` !== url) {
-      window.history.pushState(null, "", url);
-    }
-    void load({ ...view, tab: next, limit: PAGE_SIZE }, `Loading ${TAB_LABELS[next]}...`);
-  };
+  }, [load, openSection, refresh]);
 
   /** Shows the profile first, and then the question on top of it. */
   const askFor = (action: AllianceActionType, item: MatchListItemDto) => {
@@ -429,7 +440,7 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
         loading={loading}
         filterError={data.filterError ?? ""}
         addPrivateProfileHref={privateProfileHref}
-        onSelectTab={selectTab}
+        onSelectTab={(next) => openSection({ ...view, tab: next, limit: PAGE_SIZE })}
         onChange={(change, message) => load({ ...view, ...change, limit: PAGE_SIZE }, message)}
       />
 

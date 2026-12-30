@@ -88,3 +88,13 @@
 - **Context:** A bureau should know who sees its candidates.
 - **Decision:** People who register themselves wait until a UnitAdmin approves them in Members.
 - **Consequence:** Bureaus control who sees their candidates, and have to answer new members.
+
+## ADR-016: One Look for Controls, and Menus That Depend Only on the Person (2026-12-30)
+- **Context:** Every component had its own copy of the button styles, and the menu changed from page to page. The public feed was no longer wanted.
+- **Decision:**
+  1. Colours, shadows and movements are tokens in `lib/tokens/tokens.css`. Buttons take their look from `components/ui/controls.module.css` with `composes`. ADR-002 stays: CSS Modules, no Tailwind.
+  2. The menu is chosen by role alone (`components/layout/menu.ts`).
+  3. The public feed is removed. Its addresses are redirected to the bureau.
+  4. The app serves its font itself, so the content security policy needs no other origin.
+  5. The dark theme's main colour is lavender. The brand's yellow stays a token of its own.
+- **Consequence:** A change of the look is made in one place. A new menu option has to be useful on every page.

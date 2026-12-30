@@ -65,24 +65,11 @@
 }
 
 .browseBtn {
+  composes: primary from "../ui/controls.module.css";
   margin-top: 0.3rem;
-  display: inline-flex;
-  align-items: center;
   gap: 0.4rem;
   padding: 0.5rem 1rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.84rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.browseBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .queueSection {
@@ -117,38 +104,20 @@
   flex-wrap: wrap;
 }
 
+.secondaryBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.primaryBtn {
+  composes: primary from "../ui/controls.module.css";
+}
+
 .secondaryBtn,
 .primaryBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.38rem;
   height: 36px;
   padding: 0 0.9rem;
-  border-radius: var(--radius-md);
-  font-family: inherit;
   font-size: 0.82rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.secondaryBtn {
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-}
-
-.primaryBtn {
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.secondaryBtn:disabled,
-.primaryBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .queueList {
@@ -252,8 +221,8 @@
 .errorBanner {
   padding: 0.7rem 0.9rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
   color: var(--destructive);
   font-size: 0.82rem;
   font-weight: 600;
@@ -338,30 +307,11 @@
 }
 
 .iconBtn {
+  composes: secondary from "../ui/controls.module.css";
   height: 36px;
   padding: 0 0.7rem;
-  background-color: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  color: var(--foreground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.35rem;
-  font-family: inherit;
   font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.iconBtn:hover:not(:disabled) {
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
-}
-
-.iconBtn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* UnitAdmin-matched Table */
@@ -421,9 +371,9 @@
   border-radius: 9999px;
   font-size: 0.65rem;
   font-weight: 700;
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
   white-space: nowrap;
 }
 
@@ -479,57 +429,41 @@
 }
 
 .badgeDraft {
-  background-color: rgba(75, 0, 132, 0.1);
+  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
   color: var(--primary);
   border: 1px solid var(--brand-border);
 }
 
 .badgeSuccess {
-  background-color: rgba(22, 128, 60, 0.12);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 
 .badgePartial {
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .badgeFailed {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 .reviewLink {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.32rem;
   padding: 0.38rem 0.72rem;
-  border-radius: var(--radius-md);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
   font-size: 0.78rem;
-  font-weight: 700;
-  text-decoration: none;
-  white-space: nowrap;
 }
 
 .retryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.28rem;
   padding: 0.32rem 0.62rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background-color: var(--card);
-  color: var(--primary);
-  font-family: inherit;
   font-size: 0.75rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .emptyCard {
@@ -543,21 +477,9 @@
 }
 
 .removeIconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-
-.removeIconBtn:hover:not(:disabled) {
-  color: var(--destructive);
-  border-color: var(--destructive);
 }
 
 /* Mobile Responsive Card Fallback */

@@ -1,5 +1,3 @@
-/* Shared Reusable In-App Confirmation Modal — Pure CSS Modules + VMV Design Tokens */
-
 .message {
   margin: 0;
   font-size: 0.88rem;
@@ -12,8 +10,7 @@
   margin: 0;
   padding: 0.55rem 0.75rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
   color: var(--destructive);
   font-size: 0.82rem;
   font-weight: 600;
@@ -28,49 +25,28 @@
   padding-top: 0.25rem;
 }
 
-.cancelBtn,
-.primaryBtn,
-.dangerBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.5rem 0.95rem;
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
 .cancelBtn {
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
+  composes: secondary from "./controls.module.css";
 }
 
 .primaryBtn {
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
+  composes: primary from "./controls.module.css";
 }
 
 .dangerBtn {
-  border: 1px solid var(--destructive);
-  background-color: var(--destructive);
-  color: #ffffff;
+  composes: danger from "./controls.module.css";
 }
 
-.cancelBtn:disabled,
-.primaryBtn:disabled,
-.dangerBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+.cancelBtn,
+.primaryBtn,
+.dangerBtn {
+  gap: 0.35rem;
+  min-height: 42px;
+  padding: 0.55rem 1.15rem;
+  font-size: 0.88rem;
 }
 
 @media (max-width: 480px) {
-
   .actions {
     flex-direction: column-reverse;
     align-items: stretch;

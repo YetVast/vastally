@@ -84,7 +84,6 @@ const unitAlpha: UnitRecord = {
   status: "ACTIVE",
   theme: {},
   features: {
-    publicFeedEnabled: true,
     addProfileEnabled: true,
   },
   dataStoreConfig: {
@@ -376,8 +375,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     );
 
     const closeBlock = searchCss.slice(searchCss.indexOf(".closeBtn {"));
-    expect(closeBlock).toContain("background-color: var(--destructive);");
-    expect(closeBlock).toContain("border: 1px solid var(--destructive);");
+    expect(closeBlock).toMatch(/^\.closeBtn \{\s+composes: danger from/);
     // Responsive single-row flex toolbars (never force Search onto a separate row with order: -1)
     expect(matchesCss).toContain("display: flex;");
     expect(matchesCss).toContain(".searchCenterSlot");

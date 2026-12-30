@@ -21,7 +21,6 @@ import {
   type UnitPage,
 } from "@/lib/vmv/unit-page-shell";
 import { getPublicUnitConfig } from "@/lib/vmv/unit-config";
-import { unitPaths } from "@/lib/vmv/unit-paths";
 import { listMatches } from "@/services/matches.service";
 import { getOwnProfileCards } from "@/services/own-profiles.service";
 import { sanitizeSeekerForClient } from "@/services/profile-ingestion.service";
@@ -64,7 +63,6 @@ export async function renderUnitHomePage(options: {
       ctx,
       unit,
       authError: options.authError,
-      switcherHref: (other) => unitPaths(other.slug).home,
     });
   }
   return renderMemberHome({ ...page, authError: options.authError });
@@ -117,11 +115,6 @@ async function renderMemberHome({
               <code>{directoryProfile.profileId}</code> · Status: {directoryProfile.status}
             </div>
           </div>
-          {unit.features.publicFeedEnabled !== false && (
-            <Link href={paths.feed} className={styles.textLink}>
-              View Directory →
-            </Link>
-          )}
         </section>
       )}
 

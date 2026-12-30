@@ -9,18 +9,10 @@
 }
 
 .primaryLink {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.6rem 1.1rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
   font-size: 0.88rem;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
 }
 
 .banner {
@@ -34,14 +26,14 @@
 }
 
 .bannerSuccess {
-  border: 1px solid var(--success);
-  background-color: rgba(22, 128, 60, 0.1);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+  background-color: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
 }
 
 .bannerError {
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
   color: var(--destructive);
 }
 
@@ -72,39 +64,17 @@
 }
 
 .actionBtnPrimary {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.5rem 0.95rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
 }
 
 .actionBtnSecondary {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.4rem;
   padding: 0.5rem 0.95rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--primary);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.actionBtnSecondary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .primaryStatusPill {
@@ -113,8 +83,8 @@
   gap: 0.35rem;
   padding: 0.45rem 0.85rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--success);
-  background-color: rgba(22, 128, 60, 0.1);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+  background-color: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
   font-size: 0.83rem;
   font-weight: 700;

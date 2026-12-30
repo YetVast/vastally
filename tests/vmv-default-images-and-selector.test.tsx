@@ -428,7 +428,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
           status: "ACTIVE",
           theme: {},
           features: {
-            publicFeedEnabled: true,
             addProfileEnabled: true,
           },
           dataStoreConfig: {

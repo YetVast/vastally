@@ -350,7 +350,6 @@ describe("VMV First-Login & Session Lifecycle Without Firebase Credentials (Prod
       status: "ACTIVE",
       theme: {},
       features: {
-        publicFeedEnabled: true,
         addProfileEnabled: true,
       },
       dataStoreConfig: {

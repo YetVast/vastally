@@ -1,0 +1,102 @@
+/*
+ * The one look of every button. A component's own class says `composes: primary from "..."` and
+ * adds nothing but its size. The layer lets that class win, whatever order the files load in.
+ */
+@layer controls {
+  .primary,
+  .secondary,
+  .danger,
+  .dangerOutline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: var(--transition-control);
+  }
+
+  .primary {
+    /* The colour of a bureau replaces --primary further down the page, so it is mixed here. */
+    background: linear-gradient(
+        120deg,
+        var(--primary),
+        color-mix(in oklab, var(--primary) 66%, var(--glow))
+      )
+      border-box;
+    color: var(--primary-foreground);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      0 6px 18px color-mix(in srgb, var(--primary) 24%, transparent);
+  }
+
+  .secondary {
+    border-color: var(--border);
+    background-color: var(--card);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px hsl(var(--shadow-color) / 0.05);
+  }
+
+  .danger {
+    background-color: var(--destructive);
+    color: var(--destructive-foreground);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--destructive) 24%, transparent);
+  }
+
+  .dangerOutline {
+    border-color: color-mix(in srgb, var(--destructive) 40%, transparent);
+    background-color: color-mix(in srgb, var(--destructive) 7%, transparent);
+    color: var(--destructive);
+  }
+
+  .primary:active,
+  .secondary:active,
+  .danger:active,
+  .dangerOutline:active {
+    scale: 0.96;
+  }
+
+  .primary:disabled,
+  .secondary:disabled,
+  .danger:disabled,
+  .dangerOutline:disabled {
+    scale: none;
+    opacity: 0.55;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+
+  @media (hover: hover) {
+    .primary:hover:not(:disabled),
+    .danger:hover:not(:disabled) {
+      filter: brightness(1.08);
+      translate: 0 -1px;
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.16),
+        0 10px 26px color-mix(in srgb, var(--primary) 34%, transparent);
+    }
+
+    .danger:hover:not(:disabled) {
+      box-shadow: 0 10px 26px color-mix(in srgb, var(--destructive) 34%, transparent);
+    }
+
+    .secondary:hover:not(:disabled) {
+      border-color: var(--brand-border);
+      background-color: var(--secondary);
+      color: var(--primary);
+    }
+
+    .dangerOutline:hover:not(:disabled) {
+      border-color: color-mix(in srgb, var(--destructive) 28%, transparent);
+      background-color: color-mix(in srgb, var(--destructive) 13%, transparent);
+    }
+  }
+}

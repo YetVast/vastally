@@ -294,7 +294,6 @@ describe("Importing biodata from text and files", () => {
     });
     const { seekerUniqueId } = mine.seeker;
 
-    expect((await getUnitDataPlane(unit).profiles.listPublicProfiles({})).total).toBe(0);
     expect((await adminProfilesService.listUnifiedProfiles(admin, unit)).counts.totalProfiles).toBe(0);
     await signIn(memberA, unit);
     const { context } = await resolveServerAuthContext(params);

@@ -69,9 +69,9 @@
 }
 
 .sourceBrowser {
-  background-color: rgba(161, 92, 0, 0.12);
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--warning);
-  border: 1px solid rgba(161, 92, 0, 0.28);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .detailsList {
@@ -133,24 +133,10 @@
 }
 
 .closeBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   min-height: 36px;
   padding: 0.45rem 1rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.closeBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
 }
 
 @media (max-width: 480px) {

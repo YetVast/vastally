@@ -84,7 +84,7 @@
 }
 
 .tagPrivate {
-  background-color: rgba(161, 92, 0, 0.14);
+  background-color: color-mix(in srgb, var(--warning) 14%, transparent);
   color: var(--warning);
 }
 
@@ -135,24 +135,11 @@
 }
 
 .infoActionBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.25rem;
   height: 24px;
   padding: 0 0.45rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--primary);
-  font-family: inherit;
   font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.infoActionBtn:hover {
-  border-color: var(--brand-border);
-  background-color: var(--secondary);
 }
 
 .honeypotField {
@@ -210,45 +197,18 @@
 }
 
 .submitBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.35rem;
   min-height: 40px;
   padding: 0.45rem 0.9rem;
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
   flex: 0 0 auto;
 }
 
-.submitBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 .inlineIconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-
-.inlineIconBtn:hover:not(:disabled) {
-  color: var(--primary);
-  border-color: var(--brand-border);
 }
 
 .inlineDeleteBtn:hover:not(:disabled) {
@@ -257,20 +217,11 @@
 }
 
 .cancelBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.3rem;
   min-height: 40px;
   padding: 0.45rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
   flex: 0 0 auto;
 }
 

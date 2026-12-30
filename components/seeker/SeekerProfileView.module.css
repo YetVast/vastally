@@ -246,29 +246,29 @@
 }
 
 .statusVerified {
-  background-color: rgba(22, 128, 60, 0.14);
+  background-color: color-mix(in srgb, var(--success) 14%, transparent);
   color: var(--success);
-  border: 1px solid var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
 }
 .statusNotVerified {
-  background-color: rgba(161, 92, 0, 0.14);
+  background-color: color-mix(in srgb, var(--warning) 14%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .statusIgnored {
-  background-color: rgba(198, 40, 40, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   color: var(--destructive);
-  border: 1px solid var(--destructive);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
 }
 
 .statusPrivate {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  background-color: rgba(161, 92, 0, 0.14);
+  background-color: color-mix(in srgb, var(--warning) 14%, transparent);
   color: var(--warning);
-  border: 1px solid var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
 .linkedBadge,
@@ -500,23 +500,10 @@
 }
 
 .photoRetryBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.35rem;
   padding: 0.35rem 0.75rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.photoRetryBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
 }
 
 .carouselArrowBtn {
@@ -538,7 +525,7 @@
 }
 
 .carouselArrowBtn:hover {
-  background-color: rgba(75, 0, 132, 0.9);
+  background-color: color-mix(in srgb, var(--primary) 90%, transparent);
 }
 
 .carouselArrowLeft {
@@ -600,27 +587,12 @@
 }
 
 .optionBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.35rem;
   min-height: 36px;
   padding: 0.44rem 0.82rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
   flex-shrink: 0;
-}
-
-.optionBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
 }
 
 .optionBtnActive {
@@ -869,7 +841,7 @@
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 

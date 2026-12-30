@@ -88,7 +88,7 @@ const SAMPLE_ALLIANCE: AllianceViewerDto = {
 };
 
 describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Migration", () => {
-  it("hides scrollbars globally without overflow:hidden and sets main content padding to 0.1rem 1rem", () => {
+  it("hides scrollbars globally without overflow:hidden and frames every page the same way", () => {
     const globalsCss = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf-8");
     const layoutTsx = fs.readFileSync(path.join(process.cwd(), "app/layout.tsx"), "utf-8");
 
@@ -97,10 +97,8 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
     expect(globalsCss).toContain("::-webkit-scrollbar");
     expect(globalsCss).toContain("display: none;");
     expect(globalsCss).not.toContain("overflow: hidden;");
-    expect(globalsCss).toContain("padding: 0.1rem 1rem;");
     expect(layoutTsx).toContain('import "./globals.css";');
-    expect(layoutTsx).toContain('className="vmvMainContent"');
-    expect(layoutTsx).not.toContain('padding: "2rem 1.5rem"');
+    expect(layoutTsx).toContain("<PageFrame>{children}</PageFrame>");
   });
 
   it("uses fixed consistent 85dvh Profile View modal sizing with and without photos and 85dvh lightbox", () => {

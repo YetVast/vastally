@@ -1,27 +1,15 @@
-/* Navbar Theme Toggle — Pure CSS Modules + VMV Design Tokens */
-
 .toggleBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--muted);
-  color: var(--foreground);
-  cursor: pointer;
+  composes: secondary from "../ui/controls.module.css";
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  border-radius: var(--radius-full);
 }
 
-.toggleBtn:hover {
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
-  color: var(--primary);
+.toggleBtn svg {
+  transition: rotate 0.5s var(--ease-spring);
 }
 
-.toggleBtn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+.toggleBtn:hover svg {
+  rotate: 40deg;
 }

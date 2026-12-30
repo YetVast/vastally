@@ -58,7 +58,6 @@ function makeBaseUnitRecord(overrides: Partial<UnitRecord> = {}): UnitRecord {
     status: "PENDING_SETUP",
     theme: {},
     features: {
-      publicFeedEnabled: true,
       addProfileEnabled: true,
     },
     dataStoreConfig: {

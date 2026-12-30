@@ -7,8 +7,8 @@
 
 ---
 
-> Sections 1 to 3 describe the profiles of the first version (`profiles`), which the public feed still
-> shows. New profiles are candidates (`seekers`), described from section 4 on.
+> Sections 1 to 3 describe the profiles of the first version (`profiles`), which the unit dashboard
+> still lists. New profiles are candidates (`seekers`), described from section 4 on.
 
 ## 1. Bio-Data Profile Model
 

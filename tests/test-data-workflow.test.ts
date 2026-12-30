@@ -201,11 +201,6 @@ describe("Sample data for trying out the app", () => {
     expect([...new Set(seekers.map((item) => item.status))].sort()).toEqual(everyStatus);
     expect([...new Set(seekers.map((item) => item.profileType))].sort()).toEqual(["BRIDE", "GROOM"]);
 
-    const feed = await stores().profiles.listPublicProfiles({ limit: 50 });
-    const ananya = feed.profiles.find((item) => item.name === "Ananya Deshmukh");
-    expect(ananya).toBeDefined();
-    expect(ananya!.details.some(({ label }) => label === "Phone" || label === "Email")).toBe(false);
-
     const config = await stores().config.getConfig();
     expect(config).toMatchObject({
       displayName: "VastAlliance",

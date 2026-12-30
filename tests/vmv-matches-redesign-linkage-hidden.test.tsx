@@ -80,7 +80,6 @@ const unitAlpha: UnitRecord = {
   status: "ACTIVE",
   theme: {},
   features: {
-    publicFeedEnabled: true,
     addProfileEnabled: true,
   },
   dataStoreConfig: {

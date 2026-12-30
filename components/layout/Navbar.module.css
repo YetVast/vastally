@@ -1,151 +1,185 @@
 .header {
-  border-bottom: 1px solid var(--border);
-  background-color: var(--card);
   position: sticky;
   top: 0;
   z-index: 50;
 }
 
-.container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0.75rem 1.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
+/*
+ * The frosted glass lies in a layer of its own. On the header itself it would tie the menu at the
+ * bottom of phones to the header instead of the screen.
+ */
+.header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background-color: color-mix(in srgb, var(--card) 80%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
 }
-.unitAdminContainer {
+
+.container {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 1rem;
-}
-.unitAdminContainer .brandLink {
-  justify-self: start;
-}
-.unitAdminContainer .navLinks {
-  justify-self: center;
-}
-.unitAdminContainer .authControls {
-  justify-self: end;
+  max-width: 1240px;
+  height: var(--header-height);
+  margin: 0 auto;
+  padding: 0 1.25rem;
 }
 
 .brandLink {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.7rem;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--foreground);
-  min-width: 0;
 }
 
 .brandLogo {
-  min-width: 36px;
-  height: 36px;
-  padding: 0 0.45rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  font-size: 0.9rem;
-  letter-spacing: 0.02em;
   flex-shrink: 0;
+  min-width: 42px;
+  height: 42px;
+  padding: 0 0.5rem;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    var(--primary),
+    color-mix(in oklab, var(--primary) 55%, var(--glow))
+  );
+  color: var(--primary-foreground);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 28%, transparent);
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  transition: rotate 0.4s var(--ease-spring), scale 0.4s var(--ease-spring);
+}
+
+.brandLink:hover .brandLogo {
+  rotate: -4deg;
+  scale: 1.05;
 }
 
 .brandText {
   display: flex;
   flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
 }
 
 .brandTitle {
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--foreground);
-  line-height: 1.2;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .brandSub {
-  font-size: 0.68rem;
-  color: var(--muted-foreground);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.navLinks {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: nowrap;
-}
-
-.navLink {
-  color: var(--foreground);
-  text-decoration: none;
-  font-size: 0.875rem;
-  font-weight: 500;
-  padding: 0.45rem 0.85rem;
-  border-radius: var(--radius-md);
-  line-height: 1.25;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  border: 1px solid transparent;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-/* Seeker permanent navigation separator */
-.seekerNavDivider {
-  width: 1px;
-  height: 18px;
-  background-color: var(--border);
-  flex-shrink: 0;
-}
-
-.navTextLabel {
-  display: inline;
-}
-
-.navSecondWord {
-  display: inline;
-}
-
-.accountNameText {
-  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--muted-foreground);
 }
 
-.navLink:hover {
-  background-color: var(--secondary);
-  color: var(--primary);
+.navLinks {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.navLink {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-full);
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--muted-foreground);
+  transition: color 0.2s ease, scale 0.25s var(--ease-spring);
+}
+
+/* The light pill behind the open page. It grows out of the middle of the option. */
+.navLink::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  scale: 0.75 0.85;
+  transition: opacity 0.2s ease, scale 0.35s var(--ease-spring);
+}
+
+.navLink svg {
+  flex-shrink: 0;
+  transition: scale 0.35s var(--ease-spring);
+}
+
+.navLink:active {
+  scale: 0.95;
 }
 
 .activeNavLink {
   color: var(--primary);
-  font-weight: 600;
-  background-color: var(--secondary);
-  border-color: var(--brand-border);
+}
+
+.activeNavLink::before {
+  opacity: 1;
+  scale: 1;
+}
+
+.activeNavLink svg {
+  scale: 1.1;
+}
+
+@media (hover: hover) {
+  .navLink:hover {
+    color: var(--primary);
+  }
 }
 
 .authControls {
+  grid-column: 3;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  justify-self: end;
+  gap: 0.6rem;
+}
+
+.signInButton {
+  composes: primary from "../ui/controls.module.css";
+  min-height: 42px;
+  padding: 0.55rem 1.15rem;
+  border-radius: var(--radius-full);
+  font-size: 0.86rem;
 }
 
 .profileMenu {
@@ -153,229 +187,220 @@
 }
 
 .userBadge {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  composes: secondary from "../ui/controls.module.css";
+  min-height: 42px;
+  padding: 0.25rem 0.75rem 0.25rem 0.3rem;
+  border-radius: var(--radius-full);
   font-size: 0.85rem;
-  padding: 0.35rem 0.65rem;
-  background-color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  cursor: pointer;
   list-style: none;
-  user-select: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .userBadge::-webkit-details-marker {
   display: none;
 }
 
-.userBadge:hover {
-  background-color: var(--secondary);
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--primary) 16%, var(--card)),
+    color-mix(in srgb, var(--glow) 30%, var(--card))
+  );
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 800;
 }
 
-.userBadge:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+.accountNameText {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .profileChevron {
-  color: var(--muted-foreground);
-  transition: transform 0.15s ease;
   flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: rotate 0.3s var(--ease-spring);
 }
 
 .profileMenu[open] .profileChevron {
-  transform: rotate(180deg);
+  rotate: 180deg;
 }
 
 .profileDropdown {
   position: absolute;
+  top: calc(100% + 0.55rem);
   right: 0;
-  top: calc(100% + 0.4rem);
-  min-width: 220px;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  padding: 0.35rem;
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+  min-width: 250px;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation: var(--animate-drop);
 }
 
 .profileHeader {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.45rem 0.6rem;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem 0.65rem;
 }
 
 .profileName {
-  font-size: 0.825rem;
-  font-weight: 600;
-  color: var(--foreground);
+  font-size: 0.92rem;
+  font-weight: 700;
 }
 
 .profileEmail {
-  font-size: 0.725rem;
+  font-size: 0.76rem;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 
+.roleTag {
+  margin-top: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-full);
+  background-color: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 .profileDivider {
   height: 1px;
+  margin: 0.3rem 0.4rem;
   background-color: var(--border);
-  margin: 0.2rem 0.35rem;
 }
 
 .profileMenuItem {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.45rem 0.6rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.825rem;
+  gap: 0.65rem;
+  padding: 0.62rem 0.7rem;
+  border-radius: var(--radius-md);
+  font-size: 0.86rem;
   font-weight: 500;
-  color: var(--foreground);
   text-decoration: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  color: var(--foreground);
+  transition: background-color 0.18s ease, color 0.18s ease, padding 0.25s var(--ease-out);
+}
+
+.profileMenuItem svg {
+  color: var(--muted-foreground);
+  transition: color 0.18s ease;
 }
 
 .profileMenuItem:hover {
+  padding-left: 0.9rem;
   background-color: var(--secondary);
 }
 
-.profileMenuItem:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+.profileMenuItemActive,
+.profileMenuItem:hover svg {
+  color: var(--primary);
 }
 
 .profileMenuItemActive {
-  color: var(--primary);
-  font-weight: 600;
   background-color: var(--secondary);
+  font-weight: 600;
 }
 
-.profileSignOutItem {
-  color: var(--muted-foreground);
-}
-
-.profileSignOutItem:hover {
+.profileSignOutItem:hover,
+.profileSignOutItem:hover svg {
   color: var(--destructive);
 }
 
-.roleTag {
-  font-size: 0.65rem;
-  padding: 0.15rem 0.4rem;
-  border-radius: var(--radius-sm);
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+.profileSignOutItem:hover {
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
 }
 
-.roleAdmin {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.roleSeeker {
-  background-color: var(--border);
-  color: var(--foreground);
-}
-
-.signInButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  transition: opacity 0.15s ease;
-}
-
-.signInButton:hover {
-  opacity: 0.9;
-}
-
-@media (max-width: 860px) {.container,
-.unitAdminContainer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1rem;
-    gap: 0.65rem;
-  }
-
-  .navLinks {
-    order: 3;
-    width: 100%;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-
-  .navLink {
-    font-size: 0.82rem;
-    padding: 0.4rem 0.7rem;
-  }
-
-  .navLinks:empty {
+@media (max-width: 960px) {
+  .accountNameText {
     display: none;
   }
 
-  .authControls {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
-  .brandTitle {
-    font-size: 1rem;
-  }
-
-  .signInButton {
-    padding: 0.45rem 0.75rem;
-    font-size: 0.8rem;
+  .navLink {
+    padding: 0.55rem 0.8rem;
   }
 }
 
-/* Small screens: hide second word where required to save space */
-@media (max-width: 640px) {
+/* On phones the menu lies at the bottom, within reach of the thumb. */
+@media (max-width: 760px) {
+  .container {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.75rem;
+    padding: 0 0.9rem;
+  }
+
+  .authControls {
+    grid-column: 2;
+  }
+
+  .navLinks {
+    position: fixed;
+    inset: auto 0 0;
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 0;
+    height: var(--bottom-bar-height);
+    padding: 0 0.35rem env(safe-area-inset-bottom);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background-color: color-mix(in srgb, var(--card) 90%, transparent);
+    backdrop-filter: blur(18px) saturate(1.6);
+    box-shadow: 0 -8px 28px hsl(var(--shadow-color) / 0.08);
+  }
+
+  .navLink {
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.55rem 0.1rem 0.4rem;
+    border-radius: var(--radius-md);
+    font-size: 0.68rem;
+  }
+
+  /* Here the pill lies behind the icon only. */
+  .navLink::before {
+    inset: 0.32rem calc(50% - 26px) auto;
+    height: 28px;
+    border-radius: var(--radius-full);
+    background-color: var(--secondary);
+    box-shadow: none;
+  }
+
   .navSecondWord {
     display: none;
   }
 
-  .accountNameText {
-    max-width: 100px;
+  .userBadge {
+    padding-right: 0.55rem;
+  }
+
+  .signInButton {
+    min-height: 40px;
+    padding: 0.5rem 0.9rem;
+    font-size: 0.8rem;
   }
 }
 
-/* Very small screens: icons only with accessible labels */
-@media (max-width: 420px) {
-  .navTextLabel {
+@media (max-width: 480px) {
+  .signInMore {
     display: none;
-  }
-
-  .accountNameText {
-    display: none;
-  }
-
-  .brandSub {
-    display: none;
-  }
-
-  .navLink {
-    padding: 0.45rem 0.6rem;
   }
 }

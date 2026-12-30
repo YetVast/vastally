@@ -1,94 +1,179 @@
-/* Reusable VMV Loading Overlay — Pure CSS Modules + VMV Design Tokens */
-
+/* While an action runs. The short wait keeps the window from flashing up for quick ones. */
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: 220;
-  background-color: rgba(16, 11, 22, 0.48);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding:
-    max(1rem, env(safe-area-inset-top))
-    max(0.75rem, env(safe-area-inset-right))
-    max(1rem, env(safe-area-inset-bottom))
-    max(0.75rem, env(safe-area-inset-left));
-  backdrop-filter: blur(2px);
+  padding: 1rem;
+  background-color: var(--backdrop);
+  backdrop-filter: blur(4px);
+  animation: vmv-overlay-in 0.25s ease 0.12s backwards;
 }
 
 .panelOverlay {
-  width: 100%;
-  min-height: 50vh;
-  min-height: 50dvh;
-  max-height: 80dvh;
-  background-color: var(--card);
-  color: var(--foreground);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px rgba(16, 11, 22, 0.35);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  padding: 2rem 1.25rem;
-  text-align: center;
-}
-
-.inlineContainer {
-  width: 100%;
-  min-height: 50vh;
-  min-height: 50dvh;
-  background-color: var(--card);
-  color: var(--foreground);
+  gap: 1.1rem;
+  min-width: 220px;
+  max-width: 340px;
+  padding: 1.9rem 1.75rem 1.6rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  padding: 2rem 1.25rem;
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
   text-align: center;
-  box-shadow: var(--shadow-sm);
-}
-
-.spinner {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 4px solid var(--border);
-  border-top-color: var(--primary);
-  animation: vmvGlobalSpin 0.8s linear infinite;
-  flex-shrink: 0;
+  animation: vmv-panel-in 0.4s var(--ease-spring) 0.12s backwards;
 }
 
 .message {
   margin: 0;
-  font-size: 0.96rem;
-  font-weight: 700;
-  color: var(--foreground);
-  max-width: 420px;
+  font-size: 0.92rem;
+  font-weight: 600;
   line-height: 1.45;
 }
 
-@keyframes vmvGlobalSpin {
-  from {
-    transform: rotate(0deg);
-  }
+/* Two wedding rings that keep changing places. */
+.rings {
+  position: relative;
+  width: 68px;
+  height: 42px;
+}
+
+.rings::before,
+.rings::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 42px;
+  height: 42px;
+  border: 5px solid var(--primary);
+  border-radius: 50%;
+  animation: vmv-ring 1.5s cubic-bezier(0.6, 0, 0.4, 1) infinite alternate;
+}
+
+.rings::after {
+  border-color: var(--gold);
+  animation-name: vmv-ring-back;
+}
+
+@keyframes vmv-ring {
   to {
-    transform: rotate(360deg);
+    translate: 26px 0;
   }
 }
 
-@media (max-width: 640px) {
-  .panelOverlay,
-  .inlineContainer {
-    min-height: 50dvh;
-    padding: 1.5rem 1rem;
+@keyframes vmv-ring-back {
+  from {
+    translate: 26px 0;
   }
+}
 
-  .message {
-    font-size: 0.9rem;
+@keyframes vmv-overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes vmv-panel-in {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+/* While a list is on its way: its outline, with a light running across. */
+.inlineContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  width: 100%;
+  animation: var(--animate-fade);
+}
+
+.placeholder {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+}
+
+.placeholderPhoto,
+.placeholderLines > span {
+  background: linear-gradient(
+      100deg,
+      transparent 30%,
+      color-mix(in srgb, var(--card) 75%, transparent) 50%,
+      transparent 70%
+    )
+    var(--muted);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+.placeholderPhoto {
+  flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-md);
+}
+
+.placeholderLines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.placeholderLines > span {
+  height: 12px;
+  border-radius: var(--radius-full);
+}
+
+.placeholderLines > :nth-child(1) {
+  width: 42%;
+}
+
+.placeholderLines > :nth-child(2) {
+  width: 78%;
+}
+
+.placeholderLines > :nth-child(3) {
+  width: 60%;
+}
+
+/* While a page is on its way. When it arrives, the bar is full at once and fades out. */
+.bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 230;
+  height: 3px;
+  background: linear-gradient(90deg, var(--primary), var(--glow), var(--gold));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--glow) 70%, transparent);
+  transform-origin: left;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s ease 0.12s;
+}
+
+.barRunning {
+  opacity: 1;
+  transition: none;
+  animation: vmv-bar 12s cubic-bezier(0.08, 0.7, 0.15, 1) both;
+}
+
+@keyframes vmv-bar {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 0.94 1;
   }
 }

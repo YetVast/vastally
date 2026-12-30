@@ -107,7 +107,6 @@ function makeUnit(params: {
     status: "ACTIVE",
     theme: {},
     features: {
-      publicFeedEnabled: true,
       addProfileEnabled: true,
     },
     dataStoreConfig: {

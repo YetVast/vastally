@@ -117,23 +117,10 @@
 }
 
 .addMoreBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: primary from "../ui/controls.module.css";
   gap: 0.3rem;
   padding: 0.28rem 0.58rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  font-family: inherit;
   font-size: 0.73rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.addMoreBtn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .previewRail {
@@ -216,16 +203,9 @@
 }
 
 .tileIconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  composes: secondary from "../ui/controls.module.css";
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  cursor: pointer;
   flex-shrink: 0;
 }
 
@@ -254,8 +234,8 @@
   gap: 0.6rem;
   padding: 0.65rem 0.85rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
   font-size: 0.82rem;
   color: var(--foreground);
 }
@@ -266,33 +246,17 @@
 }
 
 .actionBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: secondary from "../ui/controls.module.css";
   gap: 0.3rem;
   padding: 0.35rem 0.7rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--card);
-  color: var(--foreground);
-  font-family: inherit;
   font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 .confirmDeleteBtn {
-  display: inline-flex;
-  align-items: center;
+  composes: danger from "../ui/controls.module.css";
   gap: 0.3rem;
   padding: 0.35rem 0.7rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--destructive);
-  background-color: var(--destructive);
-  color: var(--destructive-foreground);
-  font-family: inherit;
   font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 .constraintsNote {
@@ -322,14 +286,14 @@
 }
 
 .statusSuccess {
-  border: 1px solid var(--success);
-  background-color: rgba(22, 128, 60, 0.1);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+  background-color: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
 }
 
 .statusError {
-  border: 1px solid var(--destructive);
-  background-color: rgba(198, 40, 40, 0.08);
+  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
   color: var(--destructive);
 }
 
