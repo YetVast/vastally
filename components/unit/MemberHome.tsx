@@ -141,11 +141,17 @@ export function MemberHome({
             {unit.tagline || "Look after your bio-data here, and meet the profiles that fit."}
           </p>
           <div className={styles.actions}>
-            <Link href={`${paths.matches}?tab=open`} className={styles.mainAction}>
-              <Heart size={17} aria-hidden="true" />
-              See matches
-            </Link>
-            <AddProfileLink unitSlug={unit.slug} className={styles.action}>
+            {/* Without a profile there is nothing to match yet. */}
+            {hasProfiles && (
+              <Link href={`${paths.matches}?tab=open`} className={styles.mainAction}>
+                <Heart size={17} aria-hidden="true" />
+                See matches
+              </Link>
+            )}
+            <AddProfileLink
+              unitSlug={unit.slug}
+              className={hasProfiles ? styles.action : styles.mainAction}
+            >
               <Plus size={17} aria-hidden="true" />
               Add Profile
             </AddProfileLink>

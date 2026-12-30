@@ -97,6 +97,7 @@ describe("What members see", () => {
     for (const text of [
       "Namaste, Lakshmi",
       "Welcome to Alpha Bureau",
+      "See matches",
       `href="${paths.matches}?tab=received"`,
       `href="${paths.myProfile}"`,
       `href="${paths.editBioData("ASHA1998")}"`,
@@ -107,7 +108,9 @@ describe("What members see", () => {
   });
 
   it("helps a new member to a first profile", () => {
-    expect(renderHome({ memberName: null })).toContain("Add your first profile");
+    const html = renderHome({ memberName: null });
+    expect(html).toContain("Add your first profile");
+    expect(html).not.toContain("See matches");
   });
 
   const renderMatches = (
