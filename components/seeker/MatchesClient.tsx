@@ -2,9 +2,24 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import {
+  Bookmark,
+  EyeOff,
+  Heart,
+  HeartHandshake,
+  Pencil,
+  PhoneCall,
+  Plus,
+  SearchX,
+  Send,
+  Star,
+  Trash2,
+  UserPlus,
+  type LucideIcon,
+} from "lucide-react";
 import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingOverlay, useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { Modal } from "@/components/ui/Modal";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -45,14 +60,38 @@ const TAB_LABELS: Record<MatchSectionTab, string> = {
   hidden: "Hidden Profiles",
 };
 
-const EMPTY_TEXTS: Partial<Record<MatchSectionTab, string>> = {
-  saved:
-    "Save profiles from Open or click Add Private Profile to keep personal candidate notes visible only to you.",
-  hidden: "No hidden profiles. Profiles you hide will appear here and can be restored anytime.",
-  contacted: "No contacted profiles yet.",
+const EMPTY_SECTIONS: Record<MatchSectionTab, { icon: LucideIcon; title: string; text: string }> = {
+  open: {
+    icon: Heart,
+    title: "No matches yet",
+    text: "New profiles appear here as soon as the bureau adds them.",
+  },
+  received: {
+    icon: HeartHandshake,
+    title: "No interests received yet",
+    text: "When a family is interested in your profile, you find them here and can accept.",
+  },
+  sent: {
+    icon: Send,
+    title: "No interests sent yet",
+    text: "Look through the open profiles and press Send Interest on the ones you like.",
+  },
+  contacted: {
+    icon: PhoneCall,
+    title: "No contacted profiles yet",
+    text: "When you ask for the contact details of a family, their profile moves here.",
+  },
+  saved: {
+    icon: Bookmark,
+    title: "Nothing saved yet",
+    text: "Press Save on a profile to keep it here. You can also add a private profile that only you can see.",
+  },
+  hidden: {
+    icon: EyeOff,
+    title: "No hidden profiles",
+    text: "Profiles you hide move here, and you can bring them back at any time.",
+  },
 };
-const DEFAULT_EMPTY_TEXT =
-  "Try adjusting your filter or click Show All to view all eligible profiles.";
 
 interface MatchesClientProps {
   unitSlug: string;
@@ -78,6 +117,12 @@ const wholeSection = (tab: MatchSectionTab): MatchesView => ({
   sort: "default",
   limit: PAGE_SIZE,
 });
+
+const isFiltered = (view: MatchesView) =>
+  Boolean(view.search) ||
+  view.birth.mode !== "all" ||
+  view.entryType !== "all" ||
+  view.linkage !== "all";
 
 const toView = (data: MatchesResponseDto): MatchesView => ({
   ...wholeSection(data.tab),
@@ -339,60 +384,106 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
   );
 
   const renderList = () => {
-    if (loading) return <LoadingOverlay visible message={loadingMessage} mode="inline" />;
+    // Contacted candidates are listed by name only; everything else is in the profile window.
+    const namesOnly = tab === "contacted";
+    if (loading) {
+      return (
+        <LoadingOverlay
+          visible
+          message={loadingMessage}
+          mode="inline"
+          outline={namesOnly ? "rows" : "cards"}
+        />
+      );
+    }
     if (needsOwnProfile && allOwnProfilesCount === 0) {
       return (
-        <div className={styles.emptyCard}>
-          <Sparkles size={32} color="var(--primary)" aria-hidden="true" />
-          <h2 className={styles.emptyTitle}>Create a profile to start matching</h2>
-          <p className={styles.emptyText}>
-            Matching operates on candidate profiles. Add a Bride or Groom profile under your account
-            and designate it as Primary to view eligible matches.
-          </p>
-          <AddProfileLink unitSlug={unitSlug} className={styles.primaryLinkBtn}>
-            Add Profile
-          </AddProfileLink>
-        </div>
+        <EmptyState
+          icon={UserPlus}
+          title="Create a profile to start matching"
+          actions={
+            <AddProfileLink unitSlug={unitSlug} className={styles.primaryLinkBtn}>
+              <Plus size={16} aria-hidden="true" />
+              Add Profile
+            </AddProfileLink>
+          }
+        >
+          Add the profile of a Bride or a Groom to your account, and the profiles that fit appear
+          here.
+        </EmptyState>
       );
     }
     if (needsOwnProfile && !primaryProfile) {
       const isOne = allOwnProfilesCount === 1;
       return (
-        <div className={styles.emptyCard}>
-          <AlertCircle size={32} color="var(--primary)" aria-hidden="true" />
-          <h2 className={styles.emptyTitle}>No active primary profile</h2>
-          <p className={styles.emptyText}>
-            You have {allOwnProfilesCount} registered {isOne ? "profile" : "profiles"}, but{" "}
-            {isOne ? "it is not" : "none are"} currently eligible to be set as Primary. Reactivate a
-            profile in My Profile or add a new active profile.
-          </p>
-          <div className={styles.emptyActions}>
-            <Link href={paths.myProfile} className={styles.primaryLinkBtn}>
-              Go to My Profile
-            </Link>
-            <AddProfileLink unitSlug={unitSlug} className={styles.filterBtnSecondary}>
-              Add Profile
-            </AddProfileLink>
-          </div>
-        </div>
+        <EmptyState
+          icon={Star}
+          title="No active primary profile"
+          actions={
+            <>
+              <Link href={paths.myProfile} className={styles.primaryLinkBtn}>
+                Go to My Profile
+              </Link>
+              <AddProfileLink unitSlug={unitSlug} className={styles.secondaryLinkBtn}>
+                Add Profile
+              </AddProfileLink>
+            </>
+          }
+        >
+          You have {allOwnProfilesCount} {isOne ? "profile" : "profiles"}, but{" "}
+          {isOne ? "it is" : "all of them are"} deactivated. Activate one in My Profile, or add a new
+          one, to see matches.
+        </EmptyState>
       );
     }
     if (items.length === 0) {
+      if (isFiltered(view)) {
+        return (
+          <EmptyState
+            icon={SearchX}
+            title="No profiles found"
+            testId="matches-empty-filtered"
+            actions={
+              <button
+                type="button"
+                className={styles.secondaryLinkBtn}
+                onClick={() => load(wholeSection(tab), "Loading all profiles...")}
+              >
+                Show All
+              </button>
+            }
+          >
+            Nothing here fits what you searched or filtered for.
+          </EmptyState>
+        );
+      }
+      const { icon, title, text } = EMPTY_SECTIONS[tab];
       return (
-        <div className={styles.emptyCard}>
-          <h2 className={styles.emptyTitle}>No profiles found</h2>
-          <p className={styles.emptyText}>{EMPTY_TEXTS[tab] ?? DEFAULT_EMPTY_TEXT}</p>
-          {tab === "saved" && (
-            <Link href={privateProfileHref} className={styles.primaryLinkBtn}>
-              <Plus size={15} aria-hidden="true" />
-              Add Private Profile
-            </Link>
-          )}
-        </div>
+        <EmptyState
+          icon={icon}
+          title={title}
+          testId={`matches-empty-${tab}`}
+          actions={
+            tab === "saved" ? (
+              <Link href={privateProfileHref} className={styles.primaryLinkBtn}>
+                <Plus size={16} aria-hidden="true" />
+                Add Private Profile
+              </Link>
+            ) : tab === "sent" ? (
+              <button
+                type="button"
+                className={styles.primaryLinkBtn}
+                onClick={() => openSection(wholeSection("open"))}
+              >
+                See open profiles
+              </button>
+            ) : undefined
+          }
+        >
+          {text}
+        </EmptyState>
       );
     }
-    // Contacted candidates are listed by name only; everything else is in the profile window.
-    const namesOnly = tab === "contacted";
     const remaining = data.totalItems - items.length;
     return (
       <>
@@ -410,7 +501,7 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
               onNameClick={() => openProfile(item)}
               {...(namesOnly
                 ? { titleOnly: true }
-                : { hideInlineDetails: true, shareUnit, actions: renderActions(item, "card") })}
+                : { shareUnit, actions: renderActions(item, "card") })}
             />
           ))}
         </div>

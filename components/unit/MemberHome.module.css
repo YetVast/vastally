@@ -1,0 +1,354 @@
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.welcome {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  align-items: center;
+  gap: 2rem;
+  padding: clamp(1.6rem, 4vw, 2.6rem) clamp(1.4rem, 4vw, 3rem);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  background:
+    radial-gradient(38rem 22rem at 100% 0%, color-mix(in srgb, var(--glow) 20%, transparent), transparent 70%),
+    radial-gradient(30rem 18rem at 0% 110%, color-mix(in srgb, var(--gold) 13%, transparent), transparent 70%),
+    var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.welcomeText > * {
+  animation: var(--animate-rise);
+}
+
+.welcomeText > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+
+.welcomeText > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+
+.welcomeText > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+
+.greeting {
+  margin: 0 0 0.5rem;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.welcome h1 {
+  margin: 0;
+  font-size: clamp(1.8rem, 4.6vw, 2.7rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.tagline {
+  max-width: 34rem;
+  margin: 0.8rem 0 0;
+  font-size: 1.02rem;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-top: 1.5rem;
+}
+
+.mainAction {
+  composes: primary from "../ui/controls.module.css";
+}
+
+.action {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.mainAction,
+.action {
+  gap: 0.5rem;
+  min-height: 46px;
+  padding: 0.65rem 1.35rem;
+  font-size: 0.95rem;
+}
+
+.art {
+  margin: -1rem 0;
+}
+
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.shortcut {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  color: var(--foreground);
+  text-decoration: none;
+  box-shadow: var(--shadow-sm);
+  transition: var(--transition-control);
+}
+
+.shortcut:active {
+  scale: 0.98;
+}
+
+@media (hover: hover) {
+  .shortcut:hover {
+    border-color: var(--brand-border);
+    box-shadow: var(--shadow-md);
+    translate: 0 -3px;
+  }
+
+  .shortcut:hover .shortcutIcon {
+    scale: 1.1;
+    rotate: -6deg;
+  }
+}
+
+.shortcutIcon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 0.85rem;
+  border-radius: 14px;
+  background-color: var(--secondary);
+  color: var(--primary);
+  transition: scale 0.35s var(--ease-spring), rotate 0.35s var(--ease-spring);
+}
+
+.count {
+  justify-self: end;
+  margin-bottom: 0.85rem;
+  font-size: 1.85rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  animation: var(--animate-pop);
+}
+
+.shortcutTitle,
+.shortcutText {
+  grid-column: 1 / -1;
+}
+
+.shortcutTitle {
+  font-size: 0.97rem;
+  font-weight: 700;
+}
+
+.shortcutText {
+  margin-top: 0.15rem;
+  font-size: 0.83rem;
+  color: var(--muted-foreground);
+}
+
+/* Somebody is interested. */
+.shortcutNew {
+  border-color: transparent;
+  background: linear-gradient(
+    130deg,
+    var(--primary),
+    color-mix(in oklab, var(--primary) 60%, var(--glow))
+  );
+  color: var(--primary-foreground);
+}
+
+.shortcutNew .shortcutIcon {
+  background-color: color-mix(in srgb, var(--primary-foreground) 18%, transparent);
+  color: inherit;
+}
+
+.shortcutNew .shortcutText {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.profiles {
+  margin-top: 0.75rem;
+}
+
+.profilesHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.profilesHeader h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.profilesHeader a {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.profilesHeader a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.profiles ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  animation: var(--animate-rise);
+}
+
+.picture {
+  flex-shrink: 0;
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+}
+
+.profileText {
+  flex: 1;
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.86rem;
+  color: var(--muted-foreground);
+}
+
+.profileText strong {
+  overflow: hidden;
+  font-size: 1.02rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.4rem;
+  margin-top: 0.3rem;
+}
+
+.chip,
+.primaryChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--warning) 13%, transparent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--warning);
+}
+
+.chip[data-status="VERIFIED"] {
+  background-color: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success);
+}
+
+.chip[data-status="IGNORED"] {
+  background-color: color-mix(in srgb, var(--destructive) 11%, transparent);
+  color: var(--destructive);
+}
+
+.primaryChip {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.photoHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.photoHint:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.edit {
+  composes: secondary from "../ui/controls.module.css";
+  gap: 0.4rem;
+  min-height: 42px;
+  padding: 0.5rem 1rem;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 860px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .art {
+    display: none;
+  }
+
+  .shortcuts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .actions > * {
+    flex: 1 1 auto;
+  }
+
+  .shortcut {
+    padding: 0.95rem;
+  }
+
+  .profile {
+    gap: 0.8rem;
+    padding: 0.85rem;
+  }
+
+  .edit {
+    padding: 0.5rem 0.8rem;
+  }
+}

@@ -333,7 +333,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
         unitSlug: "alpha",
         initialProfiles: [BRIDE_NO_PHOTO, BRIDE_WITH_PHOTO],
         initialPrimaryProfileId: BRIDE_NO_PHOTO.profileId,
-        initialDefaultFilter: null,
       })
     );
     expect(myProfileHtml).toContain(`src="${DEFAULT_BRIDE_IMAGE_PATH}"`);

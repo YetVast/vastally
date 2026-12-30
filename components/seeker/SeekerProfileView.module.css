@@ -1,6 +1,7 @@
-/* Shared Seeker Profile View, Carousel & Modal — Pure CSS Modules + VMV Design Tokens */
+/* One candidate: as a card in a list, as a row, and as the content of the profile window. */
 
 .card {
+  position: relative;
   width: 100%;
   background-color: var(--card);
   border: 1px solid var(--border);
@@ -25,24 +26,27 @@
 
 .cardClickable {
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.25s ease, box-shadow 0.3s ease, translate 0.3s var(--ease-out);
 }
 
-.cardClickable:hover {
+.cardClickable:focus-within {
   border-color: var(--brand-border);
 }
 
-/* Profile card minimum dimensions (75px identity + 500px photo + 75px options = 650px) */
-.cardWithPhotos {
-  min-height: 650px;
-}
+@media (hover: hover) {
+  .cardClickable:hover {
+    border-color: var(--brand-border);
+    box-shadow: var(--shadow-md);
+    translate: 0 -3px;
+  }
 
-.cardWithoutPhotos {
-  min-height: 200px;
+  .cardClickable:hover .photosRowCard img {
+    scale: 1.045;
+  }
 }
 
 .cardTitleOnly {
-  min-height: 75px;
+  justify-content: center;
 }
 
 /* Profile View modal: fixed header + single vertical scrolling body below */
@@ -125,8 +129,45 @@
 }
 
 .identityRowCard {
-  min-height: 75px;
-  flex: 0 0 auto;
+  padding: 1rem 1.1rem 0;
+  border-bottom: none;
+}
+
+.identityRowCard .fullName,
+.identityRowCard .fullNameButton {
+  flex: 1 0 100%;
+  font-size: 1.14rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--foreground);
+}
+
+.identityRowCard .identityMetaGroup {
+  gap: 0.4rem;
+}
+
+/* On a card these are one quiet line below the name. */
+.identityRowCard .profileTypeChip,
+.identityRowCard .birthBadge,
+.age {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.identityRowCard .profileTypeChip {
+  color: var(--primary);
+}
+
+.age::before,
+.identityRowCard .profileTypeChip::before {
+  content: "·";
+  margin-right: 0.4rem;
+  color: var(--muted-foreground);
 }
 
 .identityRowModal {
@@ -152,7 +193,7 @@
   transition: background-color 0.15s ease;
 }
 
-.identityRowClickable:hover {
+.identityRowCompactOnly.identityRowClickable:hover {
   background-color: var(--secondary);
 }
 
@@ -162,7 +203,19 @@
 }
 
 .identityRowCompactOnly {
+  padding: 0.7rem 0.9rem;
   border-bottom: none;
+}
+
+.titleOnlyArrow {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: translate 0.25s var(--ease-out), color 0.2s ease;
+}
+
+.identityRowClickable:hover .titleOnlyArrow {
+  translate: 3px 0;
+  color: var(--primary);
 }
 
 .identityMetaGroup {
@@ -182,11 +235,11 @@
 }
 
 .titleOnlyAvatar {
-  width: 42px;
-  height: 42px;
-  aspect-ratio: 1 / 1;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  width: 52px;
+  height: 52px;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  border: 2px solid var(--secondary);
   background-color: var(--muted);
   flex-shrink: 0;
 }
@@ -252,6 +305,7 @@
 .statusBadge {
   display: inline-flex;
   align-items: center;
+  gap: 0.25rem;
   padding: 0.14rem 0.5rem;
   border-radius: 9999px;
   font-size: 0.68rem;
@@ -359,15 +413,55 @@
   overflow: hidden;
 }
 
-.photosRowCardWithPhotos {
-  min-height: 500px;
-  height: 500px;
+/* The photo fills the top of a card; the badges lie on it. */
+.photosRowCard {
+  position: relative;
+  flex: 0 0 auto;
+  aspect-ratio: 1 / 0.95;
+  overflow: hidden;
+  background-color: var(--muted);
 }
 
-.photosRowCardDefault {
-  min-height: 260px;
-  padding: 1rem 1rem 0.9rem;
-  background-color: var(--muted);
+.photosRowCard img {
+  object-fit: cover;
+  object-position: 50% 22%;
+  transition: scale 0.6s var(--ease-out), opacity 0.25s ease;
+}
+
+/* A little shade, so that the badges stay readable on any photo. */
+.photosRowCard .carouselCard::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgb(20 8 34 / 0.2), transparent 24%);
+  pointer-events: none;
+}
+
+.photoBadges {
+  position: absolute;
+  inset: 0.75rem 0.75rem auto;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  pointer-events: none;
+}
+
+.photoBadges > * {
+  gap: 0.28rem;
+  padding: 0.28rem 0.62rem;
+  border-color: transparent;
+  font-size: 0.73rem;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgb(20 8 34 / 0.18);
+}
+
+.photoBadges > :not(.primaryBadge) {
+  background-color: color-mix(in srgb, var(--card) 94%, transparent);
+}
+
+.photoBadges .primaryBadge {
+  margin-left: auto;
 }
 
 .photosRowModalWithPhotos {
@@ -382,24 +476,41 @@
 
 .defaultPhotoButtonCard {
   appearance: none;
+  display: block;
   width: 100%;
+  height: 100%;
   padding: 0;
   border: none;
   background-color: transparent;
+  font-family: inherit;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.defaultPhotoButtonCard:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-lg);
+.defaultPhotoButtonCard:focus-visible,
+.photosRowCard .carouselImageButton:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -3px;
 }
 
+/* Without a photo a card shows the usual portrait, small enough not to pass for one. */
 .defaultPhotoStack,
-.defaultPhotoWrapCard,
+.defaultPhotoWrapCard {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--glow) 24%, transparent), transparent 62%),
+    linear-gradient(160deg, var(--secondary), var(--muted));
+}
+
+.photosRowCard .defaultPhotoCaption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.9rem;
+}
+
 .defaultPhotoWrapModal {
   display: flex;
   flex-direction: column;
@@ -410,14 +521,11 @@
 }
 
 .defaultPhotoFrameCard {
-  width: 220px;
-  height: 220px;
-  aspect-ratio: 1 / 1;
-  border-radius: var(--radius-xl);
-  border: 1.5px solid var(--border);
-  background-color: var(--card);
-  box-shadow: var(--shadow-sm);
-  flex-shrink: 0;
+  width: 60%;
+  aspect-ratio: 1;
+  border: 5px solid var(--card);
+  border-radius: 50%;
+  box-shadow: var(--shadow-md);
 }
 
 .defaultPhotoFrameModal {
@@ -466,6 +574,7 @@
   padding: 0;
   border: none;
   background-color: transparent;
+  font-family: inherit;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -541,6 +650,20 @@
 
 .carouselArrowBtn:hover {
   background-color: color-mix(in srgb, var(--primary) 90%, transparent);
+}
+
+/* On a card the arrows keep out of the way until somebody points at it. */
+.photosRowCard .carouselArrowBtn {
+  width: 34px;
+  height: 34px;
+  border-color: transparent;
+  background-color: rgb(20 8 34 / 0.5);
+}
+
+@media (hover: hover) {
+  .card:not(:hover, :focus-within) .photosRowCard .carouselArrowBtn {
+    opacity: 0;
+  }
 }
 
 .carouselArrowLeft {
@@ -626,23 +749,59 @@
   align-self: center;
 }
 
+/* What a family wants to know first, one short line each. */
+.keyFacts {
+  display: grid;
+  gap: 0.42rem;
+  margin: 0.8rem 1.1rem 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.86rem;
+}
+
+.keyFacts li {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.keyFacts svg {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--primary) 70%, var(--muted-foreground));
+}
+
+.keyFacts span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The main button takes a row of its own, the others share the next one. */
 .actionsRowCard {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.55rem;
-  min-height: 75px;
-  padding: 0.75rem 1rem;
-  background-color: var(--card);
+  gap: 0.45rem 0.3rem;
+  margin-top: auto;
+  padding: 1rem 1.1rem 0.85rem;
+  cursor: default;
+}
+
+:where(.actionsRowCard) > * {
+  flex: 1 1 auto;
+}
+
+.optionBtnQuiet {
+  composes: quiet from "../ui/controls.module.css";
+  gap: 0.38rem;
+  min-height: 40px;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.83rem;
 }
 
 /* EXPANDABLE SECTIONS (strictly normal document flow, never overlapping) */
-.sectionBlock,
-.detailsRow {
+.sectionBlock {
   position: relative;
   flex: 0 0 auto;
   width: 100%;
@@ -685,15 +844,6 @@
   font-size: 0.76rem;
   font-weight: 700;
   color: var(--muted-foreground);
-}
-
-.detailsPanel {
-  padding: 0.85rem 1rem 1rem;
-  border-top: 1px solid var(--border);
-  background-color: var(--background);
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
 }
 
 .contactEmptyStack {
@@ -745,12 +895,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-
-.detailsSection {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
 }
 
 .detailsSectionTitle {
@@ -902,19 +1046,9 @@
     height: 500px;
   }
 
-  .photosRowCardWithPhotos {
-    min-height: 500px;
-    height: 500px;
-  }
-
   .defaultPhotoFrameModal {
     width: 140px;
     height: 140px;
-  }
-
-  .defaultPhotoFrameCard {
-    width: 190px;
-    height: 190px;
   }
 
   .optionsRowModal {
@@ -923,7 +1057,7 @@
 }
 
 @media (max-width: 480px) {
-  .identityRow {
+  .identityRowModal {
     padding: 0.68rem 0.75rem;
   }
 

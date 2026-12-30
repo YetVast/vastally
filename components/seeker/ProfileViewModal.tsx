@@ -10,7 +10,7 @@ import styles from "./ProfileViewModal.module.css";
 interface ProfileViewModalProps
   extends Omit<
     SeekerProfileViewProps,
-    "profile" | "variant" | "titleOnly" | "hideInlineDetails" | "isPrimary" | "onNameClick"
+    "profile" | "variant" | "titleOnly" | "isPrimary" | "onNameClick"
   > {
   profile: CandidateProfileCardDto | null;
   onClose: () => void;

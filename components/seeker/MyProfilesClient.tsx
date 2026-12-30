@@ -2,28 +2,18 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Pencil,
-  Plus,
-  Sparkles,
-  Star,
-} from "lucide-react";
+import { Pencil, Plus, Star, UserPlus } from "lucide-react";
 import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { AllianceActivityPanel } from "./AllianceActivityPanel";
 import { SeekerProfileView } from "./SeekerProfileView";
 import { ProfileViewModal } from "./ProfileViewModal";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { useNotification } from "@/components/ui/NotificationToast";
 import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
-import { describeBirthFilter } from "@/lib/seeker/match-filters";
 import { unitPaths } from "@/lib/vmv/unit-paths";
-import type {
-  AllianceViewerDto,
-  BirthYearMonthFilter,
-  CandidateProfileCardDto,
-} from "@/types/alliance";
+import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import styles from "./MyProfilesClient.module.css";
 
 interface MyProfilesClientProps {
@@ -31,7 +21,6 @@ interface MyProfilesClientProps {
   unitDisplayName: string;
   initialProfiles: CandidateProfileCardDto[];
   initialPrimaryProfileId: string | null;
-  initialDefaultFilter: BirthYearMonthFilter | null;
   /** Notes from visitors who opened a share link, by profile. */
   initialVisitorNotes?: Record<string, AllianceViewerDto>;
 }
@@ -41,45 +30,37 @@ export function MyProfilesClient({
   unitDisplayName,
   initialProfiles,
   initialPrimaryProfileId,
-  initialDefaultFilter,
   initialVisitorNotes = {},
 }: MyProfilesClientProps) {
   const paths = unitPaths(unitSlug);
+  const { notify } = useNotification();
   const { runWithLoading } = useLoadingOverlay();
   const [profiles, setProfiles] = useState<CandidateProfileCardDto[]>(initialProfiles);
   const [primaryProfileId, setPrimaryProfileId] = useState<string | null>(
     initialPrimaryProfileId
   );
-  const [defaultFilter, setDefaultFilter] = useState<BirthYearMonthFilter | null>(
-    initialDefaultFilter
-  );
   const [visitorNotes, setVisitorNotes] = useState(initialVisitorNotes);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<CandidateProfileCardDto | null>(null);
-  const [statusMessage, setStatusMessage] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
 
   const handleSetPrimary = async (profileId: string) => {
     if (updatingId || profileId === primaryProfileId) return;
     setUpdatingId(profileId);
-    setStatusMessage("");
-    setErrorMessage("");
     try {
       await runWithLoading(
         "Updating primary profile...",
         async () => {
-          const data = await apiJson<{
-            primaryProfileId: string;
-            defaultFilter?: BirthYearMonthFilter | null;
-          }>(`${paths.api}/seeker/primary-profile`, {
-            method: "PATCH",
-            body: { profileId },
-            errorMessage: "Unable to update primary profile.",
-          });
+          const data = await apiJson<{ primaryProfileId: string }>(
+            `${paths.api}/seeker/primary-profile`,
+            {
+              method: "PATCH",
+              body: { profileId },
+              errorMessage: "Unable to update primary profile.",
+            }
+          );
 
           const nextPrimaryId = data.primaryProfileId;
           setPrimaryProfileId(nextPrimaryId);
-          setDefaultFilter(data.defaultFilter ?? null);
           setProfiles((prev) =>
             prev.map((p) => ({
               ...p,
@@ -87,19 +68,20 @@ export function MyProfilesClient({
             }))
           );
           const chosen = profiles.find((p) => p.profileId === nextPrimaryId);
-          setStatusMessage(
-            chosen
-              ? `${chosen.fullName} is now your Primary profile. Your default matching context has been updated.`
-              : "Primary profile updated. Your default matching context has been updated."
-          );
+          notify({
+            type: "success",
+            message: chosen
+              ? `Matches are now chosen for ${chosen.fullName}.`
+              : "Primary profile updated.",
+          });
         },
         {
           errorTitle: "Unable to Update Primary Profile",
           key: `primary-${profileId}`,
         }
       );
-    } catch (err) {
-      setErrorMessage((err as Error).message || "Unable to update primary profile.");
+    } catch {
+      // The window with the reason is already open.
     } finally {
       setUpdatingId(null);
     }
@@ -111,41 +93,30 @@ export function MyProfilesClient({
 
   return (
     <div className={styles.container}>
-      {activePrimary && (
-        <div className={styles.contextNote} data-testid="primary-matching-context">
-          <strong>Default Matching Context:</strong>{" "}
-          {activePrimary.fullName} ({activePrimary.candidateIdentity})
-          {defaultFilter ? ` · Default filter: ${describeBirthFilter(defaultFilter)}` : ""}
-        </div>
-      )}
-
-      {statusMessage && (
-        <div className={`${styles.banner} ${styles.bannerSuccess}`} role="status">
-          <CheckCircle2 size={17} aria-hidden="true" />
-          <span>{statusMessage}</span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className={`${styles.banner} ${styles.bannerError}`} role="alert">
-          <AlertCircle size={17} aria-hidden="true" />
-          <span>{errorMessage}</span>
-        </div>
+      {activePrimary && profiles.length > 1 && (
+        <p className={styles.contextNote} data-testid="primary-matching-context">
+          <Star size={17} fill="currentColor" aria-hidden="true" />
+          <span>
+            Matches are chosen for <strong>{activePrimary.fullName}</strong> (
+            {activePrimary.candidateIdentity}). To see matches for somebody else, press{" "}
+            <strong>Set as Primary</strong> on that profile.
+          </span>
+        </p>
       )}
 
       {profiles.length === 0 ? (
-        <div className={styles.emptyCard}>
-          <Sparkles size={32} color="var(--primary)" aria-hidden="true" />
-          <h2 className={styles.emptyTitle}>No profiles added yet</h2>
-          <p style={{ margin: 0, maxWidth: "440px" }}>
-            Create a Bride or Groom profile under your account to start exploring matches in{" "}
-            {unitDisplayName}.
-          </p>
-          <AddProfileLink unitSlug={unitSlug} className={styles.primaryLink}>
-            <Plus size={16} aria-hidden="true" />
-            Add Profile
-          </AddProfileLink>
-        </div>
+        <EmptyState
+          icon={UserPlus}
+          title="No profiles added yet"
+          actions={
+            <AddProfileLink unitSlug={unitSlug} className={styles.primaryLink}>
+              <Plus size={16} aria-hidden="true" />
+              Add Profile
+            </AddProfileLink>
+          }
+        >
+          Add the profile of a Bride or a Groom to start exploring matches in {unitDisplayName}.
+        </EmptyState>
       ) : (
         <div className={styles.profilesList}>
           {profiles.map((profile) => {
@@ -159,13 +130,14 @@ export function MyProfilesClient({
                 profile={profile}
                 isPrimary={isPrimary}
                 showProfileTypeBadge={true}
+                showStatusBadge
                 shareUnit={shareUnit}
                 onNameClick={(p) => setSelectedProfile(p)}
                 actions={
                   <>
                     <Link
                       href={unitPaths(unitSlug).editBioData(profile.profileId)}
-                      className={styles.actionBtnPrimary}
+                      className={`${styles.actionBtnPrimary} ${styles.actionBtnWide}`}
                     >
                       <Pencil size={14} aria-hidden="true" />
                       Edit Bio-Data
@@ -173,16 +145,16 @@ export function MyProfilesClient({
 
                     {isPrimary ? (
                       <span
-                        className={styles.primaryStatusPill}
+                        className={styles.stateNote}
                         data-testid={`is-primary-pill-${profile.profileId}`}
                       >
-                        <Star size={14} aria-hidden="true" />
+                        <Star size={14} fill="currentColor" aria-hidden="true" />
                         Primary Profile
                       </span>
                     ) : isEligible ? (
                       <button
                         type="button"
-                        className={styles.actionBtnSecondary}
+                        className={styles.actionBtnQuiet}
                         disabled={Boolean(updatingId)}
                         onClick={() => handleSetPrimary(profile.profileId)}
                         data-testid={`set-primary-btn-${profile.profileId}`}
@@ -195,15 +167,19 @@ export function MyProfilesClient({
                         {isUpdatingThis ? "Updating..." : "Set as Primary"}
                       </button>
                     ) : (
-                      <span style={{ fontSize: "0.82rem", color: "var(--muted-foreground)" }}>
-                        Deactivated
-                      </span>
+                      <span className={styles.stateNote}>Deactivated</span>
                     )}
                   </>
                 }
               />
             );
           })}
+          <AddProfileLink unitSlug={unitSlug} className={styles.addTile}>
+            <span className={styles.addTileIcon} aria-hidden="true">
+              <Plus size={26} />
+            </span>
+            Add another profile
+          </AddProfileLink>
         </div>
       )}
 
@@ -239,7 +215,6 @@ export function MyProfilesClient({
           ) : undefined
         }
       />
-
     </div>
   );
 }

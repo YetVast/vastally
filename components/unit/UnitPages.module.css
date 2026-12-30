@@ -1,24 +1,11 @@
-.home > *,
 .stack > * {
   animation: var(--animate-rise);
-}
-
-.home > :nth-child(n + 2) {
-  animation-delay: 0.07s;
 }
 
 .stack {
   display: flex;
   flex-direction: column;
   gap: 1rem;
-}
-
-.home {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  max-width: 820px;
-  margin: 0 auto;
 }
 
 .unitSwitcher {
@@ -52,90 +39,6 @@
 .unitSwitcherActive {
   background-color: var(--primary);
   color: var(--primary-foreground);
-}
-
-.welcome {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  padding: 1.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background-color: var(--card);
-  box-shadow: var(--shadow-sm);
-}
-
-.welcome h1 {
-  margin: 0 0 0.25rem;
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.welcome p {
-  margin: 0;
-  font-size: 0.92rem;
-  color: var(--muted-foreground);
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.action {
-  composes: secondary from "../ui/controls.module.css";
-}
-
-.primaryAction {
-  composes: primary from "../ui/controls.module.css";
-}
-
-.action,
-.primaryAction {
-  gap: 0.45rem;
-  min-height: 40px;
-  padding: 0.55rem 1.15rem;
-  font-size: 0.9rem;
-}
-
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-  padding: 1.1rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--card);
-}
-
-.panelTitle {
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  font-size: 0.875rem;
-}
-
-.muted {
-  font-size: 0.82rem;
-  color: var(--muted-foreground);
-}
-
-.textLink {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--primary);
-  text-decoration: underline;
 }
 
 .editorPage {

@@ -1,6 +1,6 @@
 # VMV Seeker Experience — Product Requirements & API Contracts
 
-**Last Updated:** 2026-12-25 (Updated with Add Profile Single & Bulk Profile Ingestion + DRAFT Lifecycle)  
+**Last Updated:** 2026-12-30 (Profile cards, empty sections, members' home and settings)  
 **Scope:** Profiles, Matching, Birth Year/Month Filtering, Alliances, Events, Private Profiles, Single/Bulk Ingestion & UnitAdmin Unified Dashboard
 
 ## 1. Account vs. Candidate Identity
@@ -17,6 +17,8 @@
 - **Page Headers Removed:**
   - Matches page removes the top intro card (heading, description, current profile badge).
   - My Profile page removes the top intro card (heading, description, Open Matches & Add Profile buttons).
+- **Profile cards (since 2026-12-30):** photo with badges, name, birth month and age, profile type, up to four key facts, one main action, then `Save`, `Hide` and `Share`. All details are in the Profile View modal only. My Profile uses the same card with `Edit Bio-Data` and `Set as Primary`.
+- **Empty sections:** each says what belongs there; after a filter or a search there is a `Show All` button.
 - **Matches Page Tabs (strictly 3):**
   1. `Open Profiles` (`open`): Compact card with clickable name → shared Profile View modal; linked actions: `Send Interest`, `Save`/`Unsave`, `Hide`; unlinked actions: `Contact` (or `No contact info available`), `Save`/`Unsave`, `Hide`.
   2. `Received Interests` (`received`): Compact card with clickable name → shared Profile View modal; actions: `Accept Interest`, `Contact` (after accept), `Save`/`Unsave`, `Hide`.
@@ -27,8 +29,8 @@
   - `Hidden Profiles` (`hidden`): Navigated via navbar `Hidden Profiles` dropdown; clickable name → shared Profile View modal; `Unhide`, and `Contact`/`Contacted` when appropriate. Never filtered by birth date so hidden items stay discoverable.
 - **Filter Dropdown:**
   - Anchored to a compact `Filter` button on the left of the listing toolbar (stays open while editing).
-  - Apply validates, filters across matching sections, closes dropdown, and activates a green button state.
-  - Reset restores the dynamic primary-profile default cutoff, clears the active green state, and closes the dropdown.
+  - Apply validates, filters across matching sections, closes dropdown, and shows the button in the main colour.
+  - Reset restores the dynamic primary-profile default cutoff, clears the active state, and closes the dropdown.
 
 ## 3. Birth Year/Month Filtering Boundary Contract
 - Comparisons use `year * 12 + (month - 1)` ignoring day and time (no UTC conversion).

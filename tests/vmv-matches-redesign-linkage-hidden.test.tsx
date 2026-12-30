@@ -541,11 +541,8 @@ describe("Matches redesign: dynamic birth filter, account linkage, hidden profil
     expect(modalCss).toContain("5dvh");
     expect(modalCss).toContain("10dvh");
     expect(profileCss).toContain("min-height: 85dvh;");
-    expect(profileCss).toContain("min-height: 650px;");
     expect(profileCss).toContain("min-height: 500px;");
-    expect(profileCss).toContain("min-height: 75px;");
     expect(profileCss).toContain("min-height: 70px;");
-    expect(profileCss).toContain("min-height: 200px;");
     expect(profileCss).toContain("min-height: 50px;");
     expect(profileCss).toContain("min-height: 60px;");
     expect(profileCss).toContain("minmax(0, 30%) minmax(0, 70%)");

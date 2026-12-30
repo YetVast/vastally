@@ -1,0 +1,8 @@
+/* Cards side by side, as many as fit: one on a phone, two on a tablet and three on a computer. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 1.15rem;
+  width: 100%;
+  min-width: 0;
+}

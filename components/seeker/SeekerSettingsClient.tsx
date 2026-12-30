@@ -1,9 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { ArrowLeftRight, Save } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Save,
+  Share2,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
+import { LocalTime } from "@/components/ui/LocalTime";
+import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
+import { errorMessage } from "@/lib/errors";
+import { initialsOf } from "@/lib/ui/initials";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { VmvSeekerSelfDto } from "@/types/vmv-seeker";
 import styles from "./SeekerSettingsClient.module.css";
@@ -21,234 +31,223 @@ interface SeekerSettingsClientProps {
   otherActiveUnits: AvailableUnitOption[];
 }
 
+const counted = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+function Section({
+  icon: Icon,
+  title,
+  text,
+  testId,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  text: ReactNode;
+  testId: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.card} data-testid={testId}>
+      <span className={styles.icon} aria-hidden="true">
+        <Icon size={20} />
+      </span>
+      <div className={styles.content}>
+        <h2>{title}</h2>
+        <p>{text}</p>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function SeekerSettingsClient({
   unitDisplayName,
   unitSlug,
   seeker: initialSeeker,
   otherActiveUnits,
 }: SeekerSettingsClientProps) {
+  const { notify } = useNotification();
   const [seeker, setSeeker] = useState(initialSeeker);
   const [displayName, setDisplayName] = useState(initialSeeker.displayName || "");
-  const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState("");
-  const [saveError, setSaveError] = useState("");
-
   const [targetSlug, setTargetSlug] = useState(otherActiveUnits[0]?.slug || "");
-  const [switching, setSwitching] = useState(false);
-  const [switchError, setSwitchError] = useState("");
-  const [clearingPrefs, setClearingPrefs] = useState(false);
-  const [prefsNotice, setPrefsNotice] = useState("");
+  const [busy, setBusy] = useState<"name" | "sharing" | "unit" | null>(null);
+
+  const shared = seeker.shareProfilePreferences;
+  const fieldCount = shared?.selectedFields.length ?? 0;
+  const photoCount = shared?.selectedPhotoIds.length ?? 0;
+  const nameToSave = displayName.trim() || null;
+
+  /** Runs one change at a time and says how it ended, unless another page is on its way. */
+  const run = async (task: NonNullable<typeof busy>, change: () => Promise<string | null>) => {
+    setBusy(task);
+    try {
+      const done = await change();
+      if (done === null) return;
+      notify({ type: "success", message: done });
+    } catch (error) {
+      notify({ type: "error", message: errorMessage(error, "This did not work. Please try again.") });
+    }
+    setBusy(null);
+  };
 
   const saveRegistration = async (
-    changes: { displayName: string | null } | { shareProfilePreferences: null },
-    errorMessage: string
+    changes: { displayName: string | null } | { shareProfilePreferences: null }
   ) => {
     const data = await apiJson<{ seeker: VmvSeekerSelfDto }>(
       `${unitPaths(unitSlug).api}/seeker/me`,
-      { method: "PATCH", body: changes, errorMessage }
+      { method: "PATCH", body: changes, errorMessage: "Unable to save your settings." }
     );
     setSeeker(data.seeker);
     return data.seeker;
   };
 
-  const handleClearSharePrefs = async () => {
-    setClearingPrefs(true);
-    setPrefsNotice("");
-    setSaveError("");
-    try {
-      await saveRegistration(
-        { shareProfilePreferences: null },
-        "Unable to clear default share preferences."
-      );
-      setPrefsNotice("Default share preferences cleared.");
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Network error.");
-    } finally {
-      setClearingPrefs(false);
-    }
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setSaveMessage("");
-    setSaveError("");
-    try {
-      const updated = await saveRegistration(
-        { displayName: displayName.trim() || null },
-        "Unable to update profile."
-      );
+  const saveName = (event: React.FormEvent) => {
+    event.preventDefault();
+    void run("name", async () => {
+      const updated = await saveRegistration({ displayName: nameToSave });
       setDisplayName(updated.displayName || "");
-      setSaveMessage("Settings updated.");
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Network error.");
-    } finally {
-      setSaving(false);
-    }
+      return "Your name is saved.";
+    });
   };
 
-  const handleSwitchUnit = async () => {
-    if (!targetSlug) return;
-    setSwitching(true);
-    setSwitchError("");
-    try {
+  const forgetSharing = () =>
+    run("sharing", async () => {
+      await saveRegistration({ shareProfilePreferences: null });
+      return "Your usual selection for sharing is cleared.";
+    });
+
+  const switchUnit = () =>
+    run("unit", async () => {
       const data = await apiJson<{ redirectTo?: string }>("/api/seeker/switch-unit", {
         body: { targetUnitSlug: targetSlug },
-        errorMessage: "Unable to switch unit.",
+        errorMessage: "Unable to change the bureau.",
       });
       window.location.href = data.redirectTo || `/${encodeURIComponent(targetSlug)}`;
-    } catch (err) {
-      setSwitchError(err instanceof Error ? err.message : "Network error.");
-      setSwitching(false);
-    }
-  };
+      return null;
+    });
 
   return (
-    <div className={styles.container}>
-      <section className={styles.card}>
-        <h1 className={styles.heading}>{unitDisplayName} — Seeker Settings</h1>
-        <p className={styles.subheading}>
-          Your active unit-bound Seeker registration for <code>/{unitSlug}</code>.
-        </p>
-
-        <div className={styles.detailGrid}>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Registration ID</span>
-            <span className={`${styles.detailValue} ${styles.mono}`}>{seeker.seekerId}</span>
-          </div>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Yet Vast Identity</span>
-            <span className={`${styles.detailValue} ${styles.mono}`}>{seeker.yvUserId}</span>
-          </div>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Email</span>
-            <span className={styles.detailValue}>{seeker.email}</span>
-          </div>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Unit</span>
-            <span className={styles.detailValue}>
-              {unitDisplayName} (<code>/{seeker.unitSlug}</code>)
-            </span>
-          </div>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Status</span>
-            <span className={styles.detailValue}>{seeker.status}</span>
-          </div>
-          <div className={styles.detailItem}>
-            <span className={styles.detailLabel}>Last Sign-In</span>
-            <span className={styles.detailValue}>
-              {seeker.lastLoginAt ? new Date(seeker.lastLoginAt).toLocaleString() : "—"}
-            </span>
-          </div>
+    <div className={styles.container} data-testid="member-settings">
+      <header className={styles.account}>
+        <span className={styles.avatar} aria-hidden="true">
+          {initialsOf(seeker.displayName || seeker.email)}
+        </span>
+        <div>
+          <h1>{seeker.displayName || "Your account"}</h1>
+          <p>{seeker.email}</p>
+          <p className={styles.membership}>Member of {unitDisplayName}</p>
         </div>
-      </section>
+      </header>
 
-      <section className={styles.card}>
-        <h2 className={styles.heading}>Profile Preferences</h2>
-        <p className={styles.subheading}>
-          Update your permitted display name for this unit registration.
-        </p>
-
-        <form onSubmit={handleSave}>
-          <div className={styles.formGroup}>
-            <label htmlFor="seeker-display-name" className={styles.label}>
-              Display Name
-            </label>
-            <input
-              id="seeker-display-name"
-              type="text"
-              className={styles.input}
-              maxLength={120}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Enter display name"
-            />
-          </div>
-          <div className={styles.rowActions}>
-            <button type="submit" className={styles.primaryBtn} disabled={saving}>
-              <Save size={15} aria-hidden="true" />
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
-            <Link href={`/${encodeURIComponent(unitSlug)}`} className={styles.secondaryBtn}>
-              ← Back to {unitDisplayName}
-            </Link>
-          </div>
-          {saveMessage && <div className={styles.statusMessage}>{saveMessage}</div>}
-          {saveError && <div className={styles.errorMessage}>{saveError}</div>}
+      <Section
+        icon={UserRound}
+        title="Your name"
+        text={`This is how ${unitDisplayName} knows you. The names on your profiles stay as they are.`}
+        testId="settings-name"
+      >
+        <form className={styles.line} onSubmit={saveName}>
+          <input
+            type="text"
+            className={styles.input}
+            maxLength={120}
+            value={displayName}
+            onChange={(event) => setDisplayName(event.target.value)}
+            placeholder="Enter your name"
+            aria-label="Your name"
+            autoComplete="name"
+          />
+          <button
+            type="submit"
+            className={styles.primaryBtn}
+            disabled={busy !== null || nameToSave === (seeker.displayName || null)}
+          >
+            <Save size={16} aria-hidden="true" />
+            {busy === "name" ? "Saving..." : "Save"}
+          </button>
         </form>
-      </section>
+      </Section>
 
-      <section className={styles.card}>
-        <h2 className={styles.heading}>Share Profile Preferences</h2>
-        <p className={styles.subheading}>
-          Default fields and photos automatically selected when you check{" "}
-          <strong>Always Add These Items If Available</strong> inside Share Profile.
-        </p>
-        {seeker.shareProfilePreferences &&
-        (seeker.shareProfilePreferences.selectedFields.length > 0 ||
-          seeker.shareProfilePreferences.selectedPhotoIds.length > 0) ? (
-          <>
-            <p className={styles.subheading} style={{ marginBottom: "0.75rem" }}>
-              {seeker.shareProfilePreferences.selectedFields.length} field
-              {seeker.shareProfilePreferences.selectedFields.length === 1 ? "" : "s"} ·{" "}
-              {seeker.shareProfilePreferences.selectedPhotoIds.length} photo
-              {seeker.shareProfilePreferences.selectedPhotoIds.length === 1 ? "" : "s"} saved
-              as default.
-            </p>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              disabled={clearingPrefs}
-              onClick={() => void handleClearSharePrefs()}
-              data-testid="clear-share-prefs-btn"
-            >
-              {clearingPrefs ? "Clearing..." : "Clear Default Share Items"}
-            </button>
-          </>
-        ) : (
-          <p className={styles.subheading} style={{ marginBottom: 0 }}>
-            No default share items saved yet.
-          </p>
-        )}
-        {prefsNotice && <div className={styles.statusMessage}>{prefsNotice}</div>}
-      </section>
-
-      {otherActiveUnits.length > 0 && (
-        <section className={styles.card}>
-          <h2 className={styles.heading}>Switch Active Unit</h2>
-          <p className={styles.subheading}>
-            Each active Seeker session is strictly bound to one unit. Changing units
-            requires an explicit switch and preserves your Yet Vast Auth sign-in.
-          </p>
-          <div className={styles.formGroup}>
-            <label htmlFor="switch-unit-select" className={styles.label}>
-              Target Unit
-            </label>
-            <select
-              id="switch-unit-select"
-              className={styles.select}
-              value={targetSlug}
-              onChange={(e) => setTargetSlug(e.target.value)}
-            >
-              {otherActiveUnits.map((u) => (
-                <option key={u.unitId} value={u.slug}>
-                  {u.displayName} (/{u.slug})
-                </option>
-              ))}
-            </select>
-          </div>
+      <Section
+        icon={Share2}
+        title="Sharing a profile"
+        text={
+          fieldCount + photoCount > 0 ? (
+            <>
+              When you share a profile, {counted(fieldCount, "detail")} and{" "}
+              {counted(photoCount, "photo")} are chosen for you, because you ticked{" "}
+              <strong>Always Add These Items If Available</strong>.
+            </>
+          ) : (
+            <>
+              You choose each time what a link shows. Tick{" "}
+              <strong>Always Add These Items If Available</strong> while sharing, and your choice is
+              remembered here.
+            </>
+          )
+        }
+        testId="settings-sharing"
+      >
+        {fieldCount + photoCount > 0 && (
           <button
             type="button"
             className={styles.secondaryBtn}
-            onClick={handleSwitchUnit}
-            disabled={switching || !targetSlug}
+            disabled={busy !== null}
+            onClick={forgetSharing}
+            data-testid="clear-share-prefs-btn"
           >
-            <ArrowLeftRight size={15} aria-hidden="true" />
-            {switching ? "Switching..." : "Switch Unit"}
+            {busy === "sharing" ? "Clearing..." : "Choose again each time"}
           </button>
-          {switchError && <div className={styles.errorMessage}>{switchError}</div>}
-        </section>
+        )}
+      </Section>
+
+      {otherActiveUnits.length > 0 && (
+        <Section
+          icon={ArrowLeftRight}
+          title="Change bureau"
+          text="You use one bureau at a time. Everything you have in this one stays, and you can come back."
+          testId="settings-switch-unit"
+        >
+          <div className={styles.line}>
+            <select
+              className={styles.input}
+              value={targetSlug}
+              onChange={(event) => setTargetSlug(event.target.value)}
+              aria-label="Bureau to change to"
+            >
+              {otherActiveUnits.map((unit) => (
+                <option key={unit.unitId} value={unit.slug}>
+                  {unit.displayName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={switchUnit}
+              disabled={busy !== null || !targetSlug}
+            >
+              {busy === "unit" ? "Changing..." : "Change"}
+            </button>
+          </div>
+        </Section>
       )}
+
+      <details className={styles.more}>
+        <summary>
+          Details for the bureau&apos;s help desk
+          <ChevronDown size={17} aria-hidden="true" />
+        </summary>
+        <dl>
+          <dt>Member number</dt>
+          <dd>{seeker.seekerId}</dd>
+          <dt>Yet Vast account</dt>
+          <dd>{seeker.yvUserId}</dd>
+          <dt>Address of the bureau</dt>
+          <dd>/{seeker.unitSlug}</dd>
+          <dt>Last sign-in</dt>
+          <dd>{seeker.lastLoginAt ? <LocalTime value={seeker.lastLoginAt} /> : "—"}</dd>
+        </dl>
+      </details>
     </div>
   );
 }

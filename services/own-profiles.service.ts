@@ -103,23 +103,37 @@ async function listVisitorNotes(
   return Object.fromEntries(entries.flat());
 }
 
-/** The "My Profile" view: the account's candidates with everything their owner may see. */
+/** The one the account acts for comes first, and those that take no part come last. */
+function toOwnCards({ profiles, primary }: OwnProfiles, unit: UnitRecord) {
+  const rank = (seeker: SeekerRecord) =>
+    seeker === primary ? 0 : isEligiblePrimaryProfile(seeker) ? 1 : 2;
+  return [...profiles]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((seeker) =>
+      toCandidateProfileCardDto(seeker, unit, {
+        audience: "owner",
+        isPrimary: seeker === primary,
+        contactDetailsVisible: true,
+      })
+    );
+}
+
+/** The account's candidates with everything their owner may see. */
+export async function listOwnProfileCards(ctx: ServerAuthorizationContext, unit: UnitRecord) {
+  return toOwnCards(await loadOwnProfiles(ctx, unit), unit);
+}
+
+/** The "My Profile" view: the account's candidates and what visitors wrote about them. */
 export async function getOwnProfileCards(ctx: ServerAuthorizationContext, unit: UnitRecord) {
-  const { profiles, primary } = await loadOwnProfiles(ctx, unit);
-  const cards = profiles.map((seeker) =>
-    toCandidateProfileCardDto(seeker, unit, {
-      audience: "owner",
-      isPrimary: seeker === primary,
-      contactDetailsVisible: true,
-    })
-  );
+  const own = await loadOwnProfiles(ctx, unit);
+  const cards = toOwnCards(own, unit);
   const primaryProfile = cards.find((card) => card.isPrimary) ?? null;
   return {
     profiles: cards,
     primaryProfileId: primaryProfile?.profileId ?? null,
     primaryProfile,
     defaultFilter: ALL_BIRTH_DATES,
-    visitorNotes: await listVisitorNotes(ctx, unit, profiles),
+    visitorNotes: await listVisitorNotes(ctx, unit, own.profiles),
   };
 }
 

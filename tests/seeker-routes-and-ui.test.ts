@@ -154,7 +154,6 @@ describe("Uploads, stored files and screens of the original bureau", () => {
     );
     expect(html).toContain("Add Profile");
     expect(html).toContain('href="/vastalliance/matches?tab=open"');
-    expect(html).toContain('href="/vastalliance/settings"');
   });
 
   it("renders the bureau editor and the bureau dashboard", () => {

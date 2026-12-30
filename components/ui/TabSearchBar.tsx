@@ -116,7 +116,7 @@ export function TabSearchBar({
           data-testid={`${testIdPrefix}-open-btn`}
         >
           <Search size={16} aria-hidden="true" />
-          <span>Search</span>
+          <span className={styles.searchLabel}>Search</span>
           {activeQuery.trim() && (
             <span className={styles.activeQueryPill} title={activeQuery.trim()}>
               {activeQuery.trim()}

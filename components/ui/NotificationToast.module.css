@@ -1,6 +1,6 @@
 .toast {
   position: fixed;
-  top: calc(var(--header-height) + 0.75rem);
+  bottom: calc(var(--bottom-bar-height) + 0.75rem);
   left: 50%;
   translate: -50% 0;
   z-index: 260;
@@ -69,10 +69,32 @@
   background-color: var(--primary);
 }
 
+/* An open window leaves some room below it on a phone, which is just enough. */
+:root:has([aria-modal="true"]) .toast {
+  bottom: 0.6rem;
+}
+
+/* On a computer it stands in the corner, where it covers neither the menu nor the filters. */
+@media (min-width: 900px) {
+  .toast {
+    left: 1.25rem;
+    translate: none;
+    width: 400px;
+    animation-name: vmv-toast-corner;
+  }
+}
+
+@keyframes vmv-toast-corner {
+  from {
+    opacity: 0;
+    translate: -32px 0;
+  }
+}
+
 @keyframes vmv-toast {
   from {
     opacity: 0;
-    translate: -50% -32px;
+    translate: -50% 32px;
     scale: 0.92;
   }
 }

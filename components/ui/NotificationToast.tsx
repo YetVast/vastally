@@ -29,7 +29,7 @@ export function useNotification(): NotificationContextValue {
 }
 
 /**
- * Reusable top-center non-blocking notification toast.
+ * Says how something ended, without getting in the way: at the bottom of the screen.
  * - Auto-dismisses after 20 seconds.
  * - Horizontal countdown bar moves right-to-left (no countdown numbers).
  * - Replaces current notification and resets timer cleanly when a new one arrives.

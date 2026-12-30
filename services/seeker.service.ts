@@ -401,24 +401,6 @@ export class SeekerService {
     if (updated.ownerUserId) await reconcilePrimaryProfile(unit, updated.ownerUserId);
     return updated;
   }
-
-  /** The caller's own candidates, without private ones and drafts unless asked for. */
-  async listOwnSeekers(
-    user: VastSessionUser,
-    unit: UnitDataScope,
-    include: { includePrivate?: boolean; includeDrafts?: boolean } = {}
-  ): Promise<SeekerRecord[]> {
-    assertAuthenticated(user);
-    const seekers = await getUnitDataPlane(unit).seekers.listSeekersByOwner(
-      user.yvUserId,
-      verifiedEmail(user)
-    );
-    return seekers.filter(
-      (seeker) =>
-        (include.includePrivate || !isPrivateSeekerProfile(seeker)) &&
-        (include.includeDrafts || !isDraftSeekerProfile(seeker))
-    );
-  }
 }
 
 export const seekerService = new SeekerService();

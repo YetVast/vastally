@@ -540,7 +540,7 @@ describe("Joining a bureau, and staying inside it", () => {
     await signIn(stranger, hyd);
     const registration = await registrationOf(stranger, hyd);
     const settings = renderToStaticMarkup(await renderUnitSettingsPage({ unitSlug: "hyderabad" }));
-    for (const text of ["Hyderabad — Seeker Settings", registration.seekerId, "Switch Active Unit"]) {
+    for (const text of ["member-settings", "Member of Hyderabad", registration.seekerId, "settings-switch-unit"]) {
       expect(settings).toContain(text);
     }
     const client = renderToStaticMarkup(
@@ -551,6 +551,7 @@ describe("Joining a bureau, and staying inside it", () => {
         otherActiveUnits: [blr],
       })
     );
-    expect(client).toContain("Profile Preferences");
+    expect(client).toContain("settings-name");
+    expect(client).toContain("settings-sharing");
   });
 });

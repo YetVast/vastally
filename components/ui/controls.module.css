@@ -6,7 +6,8 @@
   .primary,
   .secondary,
   .danger,
-  .dangerOutline {
+  .dangerOutline,
+  .quiet {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -57,17 +58,24 @@
     color: var(--destructive);
   }
 
+  .quiet {
+    background-color: transparent;
+    color: var(--muted-foreground);
+  }
+
   .primary:active,
   .secondary:active,
   .danger:active,
-  .dangerOutline:active {
+  .dangerOutline:active,
+  .quiet:active {
     scale: 0.96;
   }
 
   .primary:disabled,
   .secondary:disabled,
   .danger:disabled,
-  .dangerOutline:disabled {
+  .dangerOutline:disabled,
+  .quiet:disabled {
     scale: none;
     opacity: 0.55;
     box-shadow: none;
@@ -90,6 +98,11 @@
 
     .secondary:hover:not(:disabled) {
       border-color: var(--brand-border);
+      background-color: var(--secondary);
+      color: var(--primary);
+    }
+
+    .quiet:hover:not(:disabled) {
       background-color: var(--secondary);
       color: var(--primary);
     }

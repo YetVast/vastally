@@ -457,7 +457,6 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
         unitDisplayName: "Alpha Unit",
         initialProfiles: [SAMPLE_WITH_PHOTOS],
         initialPrimaryProfileId: SAMPLE_WITH_PHOTOS.profileId,
-        initialDefaultFilter: { mode: "all" },
       })
     );
     expect(myProfilesHtml).toContain('data-testid="profile-option-share-btn"');

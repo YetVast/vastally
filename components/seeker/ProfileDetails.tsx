@@ -49,8 +49,8 @@ interface Section {
   content: ReactNode;
 }
 
-function listSections(profile: CandidateProfileCardDto, withContacts: boolean): Section[] {
-  const { candidateDetails, employment, familyDetails, education, contactDetails } = profile;
+function listSections(profile: CandidateProfileCardDto): Section[] {
+  const { candidateDetails, employment, familyDetails, education } = profile;
   return [
     {
       title: "Candidate Details",
@@ -97,11 +97,6 @@ function listSections(profile: CandidateProfileCardDto, withContacts: boolean): 
           }))}
         />
       ),
-    },
-    {
-      title: "Contact Details",
-      count: withContacts && profile.contactDetailsVisible ? contactDetails.length : 0,
-      content: <ContactDetails profile={profile} />,
     },
   ].filter((section) => section.count > 0);
 }
@@ -166,20 +161,15 @@ function CollapsibleSection({ title, count, content }: Section) {
 
 interface AllDetailsProps {
   profile: CandidateProfileCardDto;
-  /** The window shows contact details elsewhere and lets each section be closed. */
-  isWindow: boolean;
   defaultOpen: boolean;
 }
 
-/** "All Details": everything in the biodata, in the order a family reads it. */
-export function AllDetails({ profile, isWindow, defaultOpen }: AllDetailsProps) {
+/** "All Details": the biodata without the contact details, in the order a family reads it. */
+export function AllDetails({ profile, defaultOpen }: AllDetailsProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const sections = listSections(profile, !isWindow);
+  const sections = listSections(profile);
   return (
-    <div
-      className={isWindow ? styles.sectionBlock : styles.detailsRow}
-      data-testid="profile-view-row-details"
-    >
+    <div className={styles.sectionBlock} data-testid="profile-view-row-details">
       <DisclosureButton
         label={<span>All Details</span>}
         badge={sections.reduce((total, section) => total + section.count, 0)}
@@ -188,25 +178,15 @@ export function AllDetails({ profile, isWindow, defaultOpen }: AllDetailsProps) 
         testId="profile-more-details-toggle"
       />
       {isOpen && (
-        <div
-          className={isWindow ? styles.modalBioStack : styles.detailsPanel}
-          data-testid="profile-view-details-panel"
-        >
+        <div className={styles.modalBioStack} data-testid="profile-view-details-panel">
           {sections.length === 0 && (
             <p className={styles.noDetailsNote}>
               No additional biodata details have been added yet.
             </p>
           )}
-          {sections.map((section) =>
-            isWindow ? (
-              <CollapsibleSection key={section.title} {...section} />
-            ) : (
-              <div key={section.title} className={styles.detailsSection}>
-                <h4 className={styles.detailsSectionTitle}>{section.title}</h4>
-                {section.content}
-              </div>
-            )
-          )}
+          {sections.map((section) => (
+            <CollapsibleSection key={section.title} {...section} />
+          ))}
         </div>
       )}
     </div>

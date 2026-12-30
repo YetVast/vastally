@@ -18,14 +18,15 @@
 .searchRowInline .searchTriggerBtn {
   max-width: 100%;
   min-width: 0;
-  padding: 0 0.88rem;
+  padding: 0 1rem;
 }
 
 .searchTriggerBtn {
   composes: secondary from "./controls.module.css";
   gap: 0.42rem;
-  min-height: 38px;
+  min-height: 40px;
   padding: 0 1.1rem;
+  border-radius: var(--radius-full);
   font-size: 0.85rem;
 }
 
@@ -114,6 +115,11 @@
 }
 
 @media (max-width: 480px) {
+  /* Next to the filters there is only room for the picture. */
+  .searchRowInline .searchLabel {
+    display: none;
+  }
+
   .submitLabel {
     display: none;
   }

@@ -1,8 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Lock, PhoneCall, Share2, ShieldCheck, Star, UserX, X } from "lucide-react";
+import {
+  BadgeCheck,
+  BriefcaseBusiness,
+  ChevronRight,
+  GraduationCap,
+  Lock,
+  MapPin,
+  PhoneCall,
+  Share2,
+  ShieldCheck,
+  Star,
+  UserRound,
+  UserX,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useNotification } from "@/components/ui/NotificationToast";
+import { getAge, listKeyFacts, type KeyFact } from "@/lib/seeker/key-facts";
 import type { ContactState } from "@/lib/seeker/match-actions";
 import {
   buildProfileShareMessage,
@@ -23,13 +39,14 @@ import styles from "./SeekerProfileView.module.css";
 
 export interface SeekerProfileViewProps {
   profile: CandidateProfileCardDto;
-  /** A card in a list, or the content of the profile window. */
-  /** As a page the content is as long as it needs to be; in a window it scrolls by itself. */
+  /**
+   * A card in a list, or everything about the candidate: in a window, where it scrolls by itself,
+   * or as a page, which is as long as it needs to be.
+   */
   variant?: "card" | "modal" | "page";
   isPrimary?: boolean;
   /** Only the row with the name, as in the Contacted section. */
   titleOnly?: boolean;
-  hideInlineDetails?: boolean;
   /** Opens the profile window; a click anywhere on a card does this. */
   onNameClick?: (profile: CandidateProfileCardDto) => void;
   onClose?: () => void;
@@ -77,35 +94,80 @@ function describeMissingContact(
     : "No contact information available";
 }
 
-interface IdentityRowProps
-  extends Pick<
-    SeekerProfileViewProps,
-    | "profile"
-    | "isPrimary"
-    | "titleOnly"
-    | "showProfileTypeBadge"
-    | "showStatusBadge"
-    | "showLinkageBadge"
-  > {
+type BadgesProps = Pick<
+  SeekerProfileViewProps,
+  "profile" | "isPrimary" | "showStatusBadge" | "showLinkageBadge"
+>;
+
+/** Status and account of the candidate, always in this order. */
+function Badges({ profile, isPrimary, showStatusBadge, showLinkageBadge }: BadgesProps) {
+  const isPrivate = Boolean(profile.isPrivateProfile || profile.status === "PRIVATE");
+  const status = normalizeProfileStatus(profile.status, { isPrivate });
+  return (
+    <>
+      {(showStatusBadge || isPrivate) && (
+        <span
+          className={`${styles.statusBadge} ${STATUS_CLASSES[status] ?? styles.statusNotVerified}`}
+          data-testid={isPrivate ? "private-profile-badge" : "profile-status-badge"}
+          data-profile-status={status}
+        >
+          {isPrivate && <Lock size={11} aria-hidden="true" />}
+          {status === "VERIFIED" && <BadgeCheck size={13} aria-hidden="true" />}
+          {formatProfileStatusLabel(status)}
+        </span>
+      )}
+      {showLinkageBadge && !isPrivate && profile.hasLinkedAccount === true && (
+        <span
+          className={styles.linkedBadge}
+          title="This family has an account here"
+          data-testid="profile-linked-badge"
+        >
+          <ShieldCheck size={11} aria-hidden="true" />
+          Linked
+        </span>
+      )}
+      {showLinkageBadge && !isPrivate && profile.hasLinkedAccount === false && (
+        <span
+          className={styles.unlinkedBadge}
+          title="This family has no account here; the bureau passes on requests"
+          data-testid="profile-unlinked-badge"
+        >
+          <UserX size={11} aria-hidden="true" />
+          Unlinked
+        </span>
+      )}
+      {isPrimary && (
+        <span className={styles.primaryBadge} data-testid="primary-profile-badge">
+          <Star size={11} aria-hidden="true" />
+          Primary
+        </span>
+      )}
+    </>
+  );
+}
+
+interface IdentityRowProps extends BadgesProps {
+  /** A card shows its badges on the photo instead. */
+  isCard?: boolean;
+  titleOnly?: boolean;
+  showProfileTypeBadge?: boolean;
   isHeader?: boolean;
   onOpen?: () => void;
   close?: { onClick: () => void; label: string; testId: string };
 }
 
-/** Name, birth month, type, status and account of the candidate, always in this order. */
+/** Name, birth month and type of the candidate, always in this order, and then the badges. */
 function IdentityRow({
-  profile,
-  isPrimary,
+  isCard = false,
   titleOnly,
   showProfileTypeBadge,
-  showStatusBadge,
-  showLinkageBadge,
   isHeader = false,
   onOpen,
   close,
+  ...badges
 }: IdentityRowProps) {
-  const isPrivate = Boolean(profile.isPrivateProfile || profile.status === "PRIVATE");
-  const status = normalizeProfileStatus(profile.status, { isPrivate });
+  const { profile } = badges;
+  const age = isCard ? getAge(profile.birthYearMonthKey) : null;
   const opens = onOpen && {
     role: "button",
     tabIndex: 0,
@@ -126,7 +188,8 @@ function IdentityRow({
     <div
       className={[
         styles.identityRow,
-        isHeader ? styles.identityRowModal : styles.identityRowCard,
+        isHeader && styles.identityRowModal,
+        isCard && styles.identityRowCard,
         titleOnly && styles.identityRowCompactOnly,
         close && styles.identityRowSticky,
         opens && styles.identityRowClickable,
@@ -157,39 +220,13 @@ function IdentityRow({
         <span className={styles.birthBadge} data-testid="profile-view-birth-col">
           {profile.birthYearMonthDisplay || "—"}
         </span>
+        {age !== null && <span className={styles.age}>{age} years</span>}
         {showProfileTypeBadge && (
           <span className={styles.profileTypeChip} data-testid="profile-type-badge">
             {profile.candidateIdentity}
           </span>
         )}
-        {(showStatusBadge || isPrivate) && (
-          <span
-            className={`${styles.statusBadge} ${STATUS_CLASSES[status] ?? styles.statusNotVerified}`}
-            data-testid={isPrivate ? "private-profile-badge" : "profile-status-badge"}
-            data-profile-status={status}
-          >
-            {isPrivate && <Lock size={11} aria-hidden="true" />}
-            {formatProfileStatusLabel(status)}
-          </span>
-        )}
-        {showLinkageBadge && !isPrivate && profile.hasLinkedAccount === true && (
-          <span className={styles.linkedBadge} data-testid="profile-linked-badge">
-            <ShieldCheck size={11} aria-hidden="true" />
-            Linked
-          </span>
-        )}
-        {showLinkageBadge && !isPrivate && profile.hasLinkedAccount === false && (
-          <span className={styles.unlinkedBadge} data-testid="profile-unlinked-badge">
-            <UserX size={11} aria-hidden="true" />
-            Unlinked
-          </span>
-        )}
-        {isPrimary && (
-          <span className={styles.primaryBadge} data-testid="primary-profile-badge">
-            <Star size={11} aria-hidden="true" />
-            Primary
-          </span>
-        )}
+        {!isCard && <Badges {...badges} />}
       </div>
       {close && (
         <div className={styles.identityRightCol}>
@@ -207,7 +244,36 @@ function IdentityRow({
           </button>
         </div>
       )}
+      {titleOnly && opens && (
+        <ChevronRight size={18} className={styles.titleOnlyArrow} aria-hidden="true" />
+      )}
     </div>
+  );
+}
+
+const FACT_ICONS: Record<KeyFact["kind"], LucideIcon> = {
+  job: BriefcaseBusiness,
+  education: GraduationCap,
+  place: MapPin,
+  background: UserRound,
+};
+
+/** The few things a family wants to know first. */
+function KeyFacts({ profile }: { profile: CandidateProfileCardDto }) {
+  const facts = listKeyFacts(profile);
+  if (facts.length === 0) return null;
+  return (
+    <ul className={styles.keyFacts} data-testid="profile-key-facts">
+      {facts.map(({ kind, text }) => {
+        const Icon = FACT_ICONS[kind];
+        return (
+          <li key={kind}>
+            <Icon size={15} aria-hidden="true" />
+            <span>{text}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -218,7 +284,6 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
     variant = "card",
     isPrimary = false,
     titleOnly = false,
-    hideInlineDetails = false,
     onNameClick,
     onClose,
     actions,
@@ -278,13 +343,8 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
     }
   };
 
-  const identity = {
-    profile,
-    isPrimary,
-    showProfileTypeBadge,
-    showStatusBadge,
-    showLinkageBadge,
-  };
+  const badges = { profile, isPrimary, showStatusBadge, showLinkageBadge };
+  const identity = { ...badges, showProfileTypeBadge };
   const openProfile = onNameClick && (() => onNameClick(profile));
   const label = `${profile.fullName} (${profile.candidateIdentity})`;
 
@@ -317,7 +377,9 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
   const shareButton = shareUnit && showShareOption && (
     <button
       type="button"
-      className={`${styles.optionBtn} ${styles.optionBtnShare}`}
+      className={
+        isWindow ? `${styles.optionBtn} ${styles.optionBtnShare}` : styles.optionBtnQuiet
+      }
       onClick={(event) => {
         event.stopPropagation();
         void share(shareUnit);
@@ -340,43 +402,38 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
   );
 
   if (!isWindow) {
+    // The window for sharing stands beside the card, so that nothing the card does moves it.
     return (
-      <article
-        className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""} ${
-          hasPhotos ? styles.cardWithPhotos : styles.cardWithoutPhotos
-        } ${openProfile ? styles.cardClickable : ""}`}
-        data-testid={testId || `profile-view-${profile.profileId}`}
-        aria-label={label}
-        onClick={openProfile}
-      >
-        <IdentityRow {...identity} onOpen={openProfile} />
-        <div
-          className={`${styles.photosRow} ${
-            hasPhotos ? styles.photosRowCardWithPhotos : styles.photosRowCardDefault
+      <>
+        <article
+          className={`${styles.card} ${isPrimary ? styles.cardPrimary : ""} ${
+            openProfile ? styles.cardClickable : ""
           }`}
-          data-testid="profile-view-row-photos"
+          data-testid={testId || `profile-view-${profile.profileId}`}
+          aria-label={label}
+          onClick={openProfile}
         >
-          {photos}
-        </div>
-        {!hideInlineDetails && (
-          <AllDetails
-            profile={profile}
-            isWindow={false}
-            defaultOpen={props.defaultDetailsOpen ?? false}
-          />
-        )}
-        {(actions || shareButton) && (
-          <div
-            className={styles.actionsRowCard}
-            data-testid="profile-view-row-actions"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {actions}
-            {shareButton}
+          <div className={styles.photosRowCard} data-testid="profile-view-row-photos">
+            {photos}
           </div>
-        )}
+          <IdentityRow {...identity} isCard onOpen={openProfile} />
+          <div className={styles.photoBadges}>
+            <Badges {...badges} />
+          </div>
+          <KeyFacts profile={profile} />
+          {(actions || shareButton) && (
+            <div
+              className={styles.actionsRowCard}
+              data-testid="profile-view-row-actions"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {actions}
+              {shareButton}
+            </div>
+          )}
+        </article>
         {shareWindow}
-      </article>
+      </>
     );
   }
 
@@ -470,7 +527,6 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
 
         <AllDetails
           profile={profile}
-          isWindow
           defaultOpen={props.defaultDetailsOpen ?? !hasPhotos}
         />
 

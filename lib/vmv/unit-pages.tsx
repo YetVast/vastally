@@ -1,34 +1,27 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { FileQuestion, Heart, Plus, Settings, UserRoundX } from "lucide-react";
-import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
+import { FileQuestion, UserRoundX } from "lucide-react";
 import { AddProfilePageClient } from "@/components/add-profile/AddProfilePageClient";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataClient";
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
+import { MemberHome } from "@/components/unit/MemberHome";
 import { UnitWelcome } from "@/components/unit/UnitWelcome";
-import { ErrorBanner, NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
+import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { errorStatus } from "@/lib/errors";
 import { MATCH_TABS } from "@/lib/seeker/match-tabs";
-import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { renderUnitAdminDashboard } from "@/lib/vmv/unit-admin-pages";
-import {
-  openUnitPage,
-  renderSeekerErrorCard,
-  type UnitPage,
-} from "@/lib/vmv/unit-page-shell";
+import { openUnitPage, renderSeekerErrorCard } from "@/lib/vmv/unit-page-shell";
 import { getPublicUnitConfig } from "@/lib/vmv/unit-config";
-import { listMatches } from "@/services/matches.service";
-import { getOwnProfileCards } from "@/services/own-profiles.service";
+import { countMatches, listMatches } from "@/services/matches.service";
+import { getOwnProfileCards, listOwnProfileCards } from "@/services/own-profiles.service";
 import { sanitizeSeekerForClient } from "@/services/profile-ingestion.service";
 import { profileService } from "@/services/profile.service";
 import { seekerService } from "@/services/seeker.service";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import { vmvSeekerService } from "@/services/vmv-seeker.service";
-import type { ServerAuthorizationContext } from "@/types/user";
 import styles from "@/components/unit/UnitPages.module.css";
 
 export async function renderUnitHomePage(options: {
@@ -55,7 +48,7 @@ export async function renderUnitHomePage(options: {
   });
   if (!page.ok) return page.node;
 
-  const { unit, ctx } = page;
+  const { unit, paths, ctx } = page;
   if (page.isAdmin) {
     return renderUnitAdminDashboard({
       ctx,
@@ -63,99 +56,26 @@ export async function renderUnitHomePage(options: {
       authError: options.authError,
     });
   }
-  return renderMemberHome({ ...page, authError: options.authError });
-}
 
-async function renderMemberHome({
-  unit,
-  paths,
-  ctx,
-  authError,
-}: UnitPage & { ctx: ServerAuthorizationContext; authError?: string }) {
-  const [directoryProfile, ownSeekers] = await Promise.all([
+  // Counting goes through every profile of the bureau, so the page does not wait for it.
+  const counts = countMatches(ctx, unit).catch((error: unknown) => {
+    console.warn("Could not count the matches for the member's home.", error);
+    return null;
+  });
+  const [directoryProfile, profiles] = await Promise.all([
     profileService.getOwnProfile(ctx.user, unit),
-    seekerService.listOwnSeekers(ctx.user, unit),
+    listOwnProfileCards(ctx, unit),
   ]);
-
   return (
-    <div className={styles.home}>
-      <ErrorBanner message={authError} />
-
-      <section className={styles.welcome}>
-        <div>
-          <h1>Welcome to {unit.displayName}</h1>
-          <p>
-            {unit.theme.tagline ||
-              `Manage Bride and Groom bio-data profiles and explore verified matches in ${unit.displayName}.`}
-          </p>
-        </div>
-        <div className={styles.actions}>
-          <AddProfileLink unitSlug={unit.slug} className={styles.primaryAction}>
-            <Plus size={16} aria-hidden="true" />
-            Add Profile
-          </AddProfileLink>
-          <Link href={`${paths.matches}?tab=open`} className={styles.action}>
-            <Heart size={16} aria-hidden="true" />
-            Matches
-          </Link>
-          <Link href={paths.settings} className={styles.action}>
-            <Settings size={16} aria-hidden="true" />
-            Settings
-          </Link>
-        </div>
-      </section>
-
-      {directoryProfile && (
-        <section className={`${styles.panel} ${styles.row}`}>
-          <div>
-            <div className={styles.panelTitle}>Directory Profile: {directoryProfile.name}</div>
-            <div className={styles.muted}>
-              <code>{directoryProfile.profileId}</code> · Status: {directoryProfile.status}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {ownSeekers.length > 0 && (
-        <section className={styles.panel}>
-          <div className={styles.panelTitle}>
-            {ownSeekers.length === 1
-              ? getProfileTerminology(ownSeekers[0].profileType).yourProfilesHeading(
-                  1,
-                  unit.displayName
-                )
-              : `Your Bride/Groom Bio-Data Profiles in ${unit.displayName}`}
-          </div>
-          {ownSeekers.map((seeker) => (
-            <div key={seeker.seekerUniqueId} className={styles.row}>
-              <div>
-                <strong>{seeker.fullName}</strong> (
-                {getProfileTerminology(seeker.profileType).subjectLabel}) ·{" "}
-                <code>{seeker.seekerUniqueId}</code>
-              </div>
-              <Link
-                href={paths.editBioData(seeker.seekerUniqueId)}
-                className={styles.primaryAction}
-              >
-                Edit Bio-Data →
-              </Link>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {ownSeekers.length === 0 && !directoryProfile && (
-        <section className={`${styles.panel} ${styles.row}`}>
-          <span className={styles.muted}>
-            No Bride or Groom bio-data profile created in {unit.displayName} yet. Use{" "}
-            <strong>Add Profile</strong> to create one.
-          </span>
-          <Link href={paths.addProfile} className={styles.textLink}>
-            Go to Add Profile →
-          </Link>
-        </section>
-      )}
-    </div>
+    <MemberHome
+      unit={{ slug: unit.slug, displayName: unit.displayName, tagline: unit.theme.tagline }}
+      paths={paths}
+      memberName={page.seeker?.displayName || ctx.user.displayName}
+      profiles={profiles}
+      directoryProfile={directoryProfile}
+      counts={counts}
+      errorMessage={options.authError}
+    />
   );
 }
 
@@ -276,7 +196,6 @@ export async function renderUnitMyProfilePage(options: { unitSlug: string }) {
       unitDisplayName={unit.displayName}
       initialProfiles={own.profiles}
       initialPrimaryProfileId={own.primaryProfileId}
-      initialDefaultFilter={own.defaultFilter}
       initialVisitorNotes={own.visitorNotes}
     />
   );

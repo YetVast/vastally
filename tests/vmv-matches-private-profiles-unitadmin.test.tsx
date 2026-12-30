@@ -176,7 +176,6 @@ describe("Members' screens, private profiles and the bureau's dashboard", () => 
         ...unitProps,
         initialProfiles: [],
         initialPrimaryProfileId: null,
-        initialDefaultFilter: null,
       })
     );
     expect(myProfiles).not.toContain("Open Matches");

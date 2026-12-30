@@ -374,7 +374,7 @@ describe("Finding matches for a family's candidates", () => {
     });
   });
 
-  it("shows a candidate in rows that open one by one", async () => {
+  it("shows a candidate as a card with a photo, the name and what can be done", async () => {
     const groom = await add(father, "GROOM", "Rohan", "1990-12-15");
     const card = toCandidateProfileCardDto(groom, unit, {
       audience: "owner",
@@ -392,8 +392,6 @@ describe("Finding matches for a family's candidates", () => {
       'data-testid="profile-view-row-identity"',
       "1990-Dec",
       'data-testid="profile-view-row-photos"',
-      'data-testid="profile-view-row-details"',
-      'aria-expanded="false"',
       'data-testid="profile-view-row-actions"',
     ]) {
       expect(full).toContain(text);
@@ -408,7 +406,6 @@ describe("Finding matches for a family's candidates", () => {
         ...unitProps,
         initialProfiles: [card],
         initialPrimaryProfileId: card.profileId,
-        initialDefaultFilter: { mode: "all" },
       })
     );
     expect(myProfiles).toContain("Primary Profile");

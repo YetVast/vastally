@@ -8,6 +8,8 @@ interface LoadingOverlayProps {
   visible: boolean;
   message?: string;
   mode?: "overlay" | "inline";
+  /** What the list that is on its way looks like. */
+  outline?: "rows" | "cards";
   testId?: string;
 }
 
@@ -19,6 +21,7 @@ export function LoadingOverlay({
   visible,
   message = "Loading...",
   mode = "overlay",
+  outline = "rows",
   testId = "vmv-loading-overlay",
 }: LoadingOverlayProps) {
   if (!visible) return null;
@@ -26,14 +29,14 @@ export function LoadingOverlay({
   if (mode === "inline") {
     return (
       <div
-        className={styles.inlineContainer}
+        className={outline === "cards" ? styles.inlineCards : styles.inlineContainer}
         role="status"
         aria-live="polite"
         aria-busy="true"
         data-testid={testId}
       >
         <p className="vmvReadAloud">{message}</p>
-        {Array.from({ length: 4 }, (_, index) => (
+        {Array.from({ length: outline === "cards" ? 3 : 4 }, (_, index) => (
           <div key={index} className={styles.placeholder} aria-hidden="true">
             <span className={styles.placeholderPhoto} />
             <span className={styles.placeholderLines}>

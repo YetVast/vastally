@@ -95,6 +95,12 @@
   animation: var(--animate-fade);
 }
 
+/* Cards with a photo at the top instead of rows. */
+.inlineCards {
+  composes: cards from "./grid.module.css";
+  animation: var(--animate-fade);
+}
+
 .placeholder {
   display: flex;
   align-items: center;
@@ -135,6 +141,27 @@
 .placeholderLines > span {
   height: 12px;
   border-radius: var(--radius-full);
+}
+
+.inlineCards .placeholder {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1.2rem;
+  padding: 0 0 1.4rem;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+
+.inlineCards .placeholderPhoto {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 0.95;
+  border-radius: 0;
+}
+
+.inlineCards .placeholderLines {
+  gap: 0.75rem;
+  padding: 0 1.1rem;
 }
 
 .placeholderLines > :nth-child(1) {

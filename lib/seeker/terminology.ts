@@ -48,7 +48,5 @@ export function getProfileTerminology(profileType?: string | null) {
     multipleNamesError: `Multiple ${lower} names were detected. Please click or confirm the correct ${lower} name above before submitting.`,
     previewAriaLabel: `Formatted ${subject} Bio-Data Profile`,
     previewUnnamedLabel: `Unnamed ${subject}`,
-    yourProfilesHeading: (count: number, unitName: string) =>
-      `Your ${subject} Bio-Data Profile${count > 1 ? "s" : ""} in ${unitName}`,
   };
 }

@@ -288,3 +288,12 @@ export async function listMatches(
     ...(filterError ? { filterError } : {}),
   };
 }
+
+/** How many candidates each section of the Matches page holds. */
+export async function countMatches(
+  ctx: ServerAuthorizationContext,
+  unit: UnitRecord
+): Promise<MatchTabCountsDto> {
+  const { counts } = await listMatches(ctx, unit, { tab: "open", filter: { mode: "default" } });
+  return counts;
+}

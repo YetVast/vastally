@@ -1,7 +1,7 @@
-/* Matches 5-section workspace — Pure CSS Modules + VMV Design Tokens */
+/* The sections of the Matches page. */
 
 .container {
-  max-width: 920px;
+  max-width: 1120px;
   width: 100%;
   min-width: 0;
   margin: 0 auto;
@@ -13,15 +13,16 @@
 .quickFilterButton {
   composes: secondary from "../ui/controls.module.css";
   gap: 0.35rem;
-  height: 38px;
-  padding: 0 0.85rem;
-  font-size: 0.84rem;
+  height: 40px;
+  padding: 0 1rem;
+  border-radius: var(--radius-full);
+  font-size: 0.85rem;
 }
 
 .listStackCompact {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 0.75rem;
 }
 
 /* Saved Profile Edit Options Modal (layered above Profile View modal, below ConfirmModal) */
@@ -57,12 +58,14 @@
   min-width: 0;
 }
 
-/* Always-visible 3-tab Matches row: Open | Received | Sent (never a dropdown) */
+/* The three sections of Matches, always side by side. */
 .tabBarAlwaysVisible {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem;
+  align-self: center;
+  gap: 0.25rem;
+  width: min(100%, 560px);
+  padding: 0.3rem;
   background-color: var(--muted);
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
@@ -198,6 +201,7 @@
 }
 
 .sortPopover {
+  animation: var(--animate-drop);
   position: absolute;
   left: 0;
   top: calc(100% + 0.45rem);
@@ -249,21 +253,18 @@
 .filterToggleButton {
   composes: secondary from "../ui/controls.module.css";
   gap: 0.42rem;
-  height: 38px;
-  padding: 0 0.9rem;
+  height: 40px;
+  padding: 0 1rem;
+  border-radius: var(--radius-full);
   font-size: 0.85rem;
 }
 
-/* Active green state when a custom filter is applied */
-.filterToggleButtonActive {
-  background-color: var(--success);
-  color: var(--success-foreground);
-  border-color: var(--success);
-}
-
-.filterToggleButtonActive:hover {
-  background-color: var(--success);
-  opacity: 0.92;
+/* A filter or an order that is in use. */
+.filterToggleButtonActive,
+.filterToggleButtonActive:hover:not(:disabled) {
+  border-color: var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .activeFilterSummary {
@@ -275,10 +276,11 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background-color: var(--success-foreground);
+  background-color: var(--gold);
 }
 
 .filterPopover {
+  animation: var(--animate-drop);
   position: absolute;
   left: 0;
   top: calc(100% + 0.45rem);
@@ -384,69 +386,54 @@
 .addPrivateProfileBtn {
   composes: primary from "../ui/controls.module.css";
   gap: 0.4rem;
-  height: 38px;
-  padding: 0 0.95rem;
+  height: 40px;
+  padding: 0 1.1rem;
+  border-radius: var(--radius-full);
   font-size: 0.85rem;
 }
 
-/* Matches list */
 .listStack {
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
+  composes: cards from "../ui/grid.module.css";
 }
 
 /* The list comes in one card after the other. */
-.listStack > *,
-.listStackCompact > * {
+.listStack > article,
+.listStackCompact > article {
   animation: var(--animate-rise);
 }
 
-.listStack > :nth-child(2),
-.listStackCompact > :nth-child(2) {
+.listStack > article:nth-child(2),
+.listStackCompact > article:nth-child(2) {
   animation-delay: 0.06s;
 }
 
-.listStack > :nth-child(3),
-.listStackCompact > :nth-child(3) {
+.listStack > article:nth-child(3),
+.listStackCompact > article:nth-child(3) {
   animation-delay: 0.12s;
 }
 
-.listStack > :nth-child(n + 4),
-.listStackCompact > :nth-child(n + 4) {
+.listStack > article:nth-child(n + 4),
+.listStackCompact > article:nth-child(n + 4) {
   animation-delay: 0.18s;
-}
-
-.emptyCard {
-  animation: var(--animate-rise);
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 2.25rem 1.5rem;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.7rem;
-  color: var(--muted-foreground);
-}
-
-.emptyTitle {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--foreground);
 }
 
 .primaryLinkBtn {
   composes: primary from "../ui/controls.module.css";
-  gap: 0.4rem;
-  padding: 0.6rem 1.1rem;
-  font-size: 0.88rem;
 }
 
-/* Row 4 action buttons */
+.secondaryLinkBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
 
+.primaryLinkBtn,
+.secondaryLinkBtn {
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.6rem 1.3rem;
+  font-size: 0.92rem;
+}
+
+/* What a member can do with a candidate */
 .actionBtnPrimary {
   composes: primary from "../ui/controls.module.css";
 }
@@ -465,47 +452,108 @@
   color: var(--success-foreground);
 }
 
+.actionBtnQuiet {
+  composes: quiet from "../ui/controls.module.css";
+}
+
 .actionBtnPrimary,
 .actionBtnSecondary,
 .actionBtnDanger,
-.actionBtnSuccess {
-  gap: 0.35rem;
-  padding: 0.48rem 0.88rem;
-  font-size: 0.83rem;
+.actionBtnSuccess,
+.actionBtnQuiet {
+  gap: 0.38rem;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.85rem;
+}
+
+.actionBtnQuiet {
+  padding: 0.45rem 0.6rem;
+}
+
+.actionBtnWide {
+  flex-basis: 100%;
 }
 
 /* Non-clickable Contacted status indicator */
 .contactedStatusBadge {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.48rem 0.88rem;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
   background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  font-size: 0.83rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  cursor: default;
-  user-select: none;
 }
 
 .acceptedHintBadge {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.32rem 0.65rem;
-  border-radius: 9999px;
-  background-color: color-mix(in srgb, var(--success) 10%, transparent);
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
   color: var(--success);
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   font-weight: 700;
 }
 
-/* Second-word hiding on small screens */
+/* On a computer the sections and the filters share one line. */
+@media (min-width: 1080px) {
+  .stickyControlsBar {
+    flex-direction: row;
+    align-items: center;
+    gap: 1rem;
+  }
 
-/* Mobile dropdown on narrow screens */
+  .tabBarAlwaysVisible {
+    flex: 0 0 370px;
+  }
+
+  .tabBarAlwaysVisible + .listingToolbar {
+    justify-content: flex-end;
+  }
+
+  .searchCenterSlot:not(.searchCenterSlotExpanded) {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 380px) {
+  .filterToggleButton svg {
+    display: none;
+  }
+}
+
 @media (max-width: 580px) {
+  .listingToolbar {
+    gap: 0.45rem;
+  }
+
+  .filterDropdownAnchor {
+    gap: 0.35rem;
+  }
+
+  .filterToggleButton,
+  .quickFilterButton {
+    padding: 0 0.66rem;
+    font-size: 0.79rem;
+  }
+
+  .searchCenterSlot:not(.searchCenterSlotExpanded) {
+    flex-basis: 42px;
+  }
+
+  .toolbarRightActions,
+  .addPrivateProfileBtn {
+    flex: 1 1 100%;
+  }
+
   .filterRowPair {
     grid-template-columns: 1fr;
   }
@@ -513,18 +561,6 @@
   .filterPopover {
     width: min(92vw, 340px);
   }
-}
-
-.emptyText {
-  max-width: 460px;
-  margin: 0;
-}
-
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.65rem;
 }
 
 .showMoreBtn {
