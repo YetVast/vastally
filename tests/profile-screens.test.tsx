@@ -268,6 +268,13 @@ describe("shared parts", () => {
     expect(text).toMatch(/^<label[^>]*>[\s\S]*Notes[\s\S]*<input type="checkbox" role="switch"[^>]*checked=""/);
   });
 
+  it("lets the class that a screen passes in win over the shared look, in every build", () => {
+    for (const file of ["components/seeker/DefaultProfileImage", "components/ui/Modal"]) {
+      const css = fs.readFileSync(path.resolve(`${file}.module.css`), "utf-8");
+      expect(css).toMatch(/@layer controls \{\s*\.frame \{/);
+    }
+  });
+
   it("never lets a message cover the buttons of an open window on a phone", () => {
     const css = fs.readFileSync(path.resolve("components/ui/NotificationToast.module.css"), "utf-8");
     expect(css).toMatch(/:has\(\[aria-modal="true"\]\) \.toast \{\s*top:[^}]*bottom: auto;/);

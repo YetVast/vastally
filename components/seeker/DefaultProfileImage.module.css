@@ -1,19 +1,22 @@
-.frame {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background-color: var(--muted);
-  border-radius: var(--radius-lg);
-}
+/* The layer lets the class that a screen passes in win, whatever order the files load in. */
+@layer controls {
+  .frame {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background-color: var(--muted);
+    border-radius: var(--radius-lg);
+  }
 
-.image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-  display: block;
+  .image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top center;
+    display: block;
+  }
 }
 
 .fallback {
