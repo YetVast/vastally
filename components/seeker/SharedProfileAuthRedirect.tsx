@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { Sparkles } from "lucide-react";
-import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
+import { LockKeyhole } from "lucide-react";
+import { ErrorBanner, NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { Spinner } from "@/components/ui/Spinner";
 
 interface SharedProfileAuthRedirectProps {
@@ -28,19 +28,21 @@ export function SharedProfileAuthRedirect({
 
   return (
     <NoticeCard
-      title={`Vivaha Maha Vedika — ${unitDisplayName}`}
-      icon={<Sparkles size={24} aria-hidden="true" />}
+      title={authError ? "Signing In Did Not Work" : "One Moment, Please"}
+      icon={<LockKeyhole aria-hidden="true" />}
       testId="shared-profile-auth-redirect"
       actions={
         <NoticeLink href={signInHref} fullPageLoad testId="shared-profile-signin-link">
-          Sign in to View Profile
+          Sign in with Google
         </NoticeLink>
       }
     >
-      <p>{authError || "Redirecting to sign in so you can view this profile securely..."}</p>
-      {!authError && (
-        <Spinner size={20} color="var(--primary)" />
-      )}
+      <ErrorBanner message={authError} />
+      <p>
+        This profile from <strong>{unitDisplayName}</strong> on Vivaha Maha Vedika can only be seen
+        after signing in.
+      </p>
+      {!authError && <Spinner size={20} color="var(--primary)" />}
     </NoticeCard>
   );
 }

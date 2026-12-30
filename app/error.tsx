@@ -1,5 +1,6 @@
 "use client";
 
+import { CloudAlert } from "lucide-react";
 import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 
 interface ErrorPageProps {
@@ -14,6 +15,7 @@ export default function ErrorPage({ error }: ErrorPageProps) {
       title="Something Went Wrong"
       tone="danger"
       role="alert"
+      icon={<CloudAlert aria-hidden="true" />}
       testId="page-error"
       actions={
         <>

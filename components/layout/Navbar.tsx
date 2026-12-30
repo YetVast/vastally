@@ -6,18 +6,16 @@ import { usePathname } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { AddProfileModal } from "@/components/add-profile/AddProfileModal";
 import { normalizeRole } from "@/lib/auth/role-utils";
-import { initialsOf } from "@/lib/ui/initials";
 import { onPlainClick } from "@/lib/ui/plain-click";
 import { DEFAULT_LEGACY_UNIT_SLUG, RESERVED_UNIT_SLUGS } from "@/lib/vmv/slug";
 import { signInHref, unitPaths } from "@/lib/vmv/unit-paths";
 import type { CanonicalVastRole, VastSessionUser } from "@/types/user";
 import { AccountMenu } from "./AccountMenu";
+import { Brand, PLATFORM_NAME } from "./Brand";
 import { MatchesNavLinks } from "./MatchesNavLinks";
 import { adminMenu } from "./menu";
 import { ThemeToggle } from "./ThemeToggle";
 import styles from "./Navbar.module.css";
-
-const PLATFORM_NAME = "Vivaha Maha Vedika";
 
 export interface NavbarUnitSummary {
   unitId: string;
@@ -58,7 +56,9 @@ export function Navbar({
     role === "UNIT_ADMIN"
       ? (assignedUnits.find(({ slug }) => slug === pageUnitSlug) ?? assignedUnits[0])
       : undefined;
-  const memberPaths = unitPaths(pageUnitSlug || memberUnitSlug || DEFAULT_LEGACY_UNIT_SLUG);
+  // A member stays in their own bureau, also at an address that belongs to another one or to none.
+  const memberSlug = memberUnitSlug || pageUnitSlug || DEFAULT_LEGACY_UNIT_SLUG;
+  const memberPaths = unitPaths(memberSlug);
   const items = role ? adminMenu(role, pathname, adminUnit && unitPaths(adminUnit.slug)) : [];
 
   const brand = { href: "/", title: PLATFORM_NAME, subtitle: "VastMatchesVerse" };
@@ -70,10 +70,11 @@ export function Navbar({
     brand.title = adminUnit?.displayName ?? PLATFORM_NAME;
     brand.subtitle = "UnitAdmin Workspace";
   } else {
-    const slug = pageUnitSlug || (isMember && memberUnitSlug);
-    if (slug) {
+    const slug = isMember ? memberSlug : pageUnitSlug;
+    const unit = activeUnits.find((candidate) => candidate.slug === slug);
+    if (unit) {
       brand.href = unitPaths(slug).home;
-      brand.title = activeUnits.find((unit) => unit.slug === slug)?.displayName ?? slug;
+      brand.title = unit.displayName;
       brand.subtitle = PLATFORM_NAME;
     }
   }
@@ -81,15 +82,7 @@ export function Navbar({
   return (
     <header className={styles.header}>
       <div className={styles.container}>
-        <Link href={brand.href} className={styles.brandLink}>
-          <div className={styles.brandLogo} aria-hidden="true">
-            {brand.title === PLATFORM_NAME ? "VMV" : initialsOf(brand.title)}
-          </div>
-          <div className={styles.brandText}>
-            <span className={styles.brandTitle}>{brand.title}</span>
-            <span className={styles.brandSub}>{brand.subtitle}</span>
-          </div>
-        </Link>
+        <Brand {...brand} />
 
         {(isMember || items.length > 0) && (
           <nav className={styles.navLinks} aria-label="Primary navigation" data-bottom-bar>
@@ -107,7 +100,7 @@ export function Navbar({
                   }
                 >
                   <Icon size={18} aria-hidden="true" />
-                  <span className={styles.navTextLabel}>{label}</span>
+                  <span>{label}</span>
                 </Link>
               ))
             )}
@@ -131,9 +124,7 @@ export function Navbar({
               className={styles.signInButton}
             >
               <ShieldCheck size={16} aria-hidden="true" />
-              <span>
-                Sign in<span className={styles.signInMore}> with YetVastAuth</span>
-              </span>
+              <span>Sign in</span>
             </a>
           )}
         </div>

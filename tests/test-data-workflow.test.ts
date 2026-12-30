@@ -118,7 +118,7 @@ describe("Sample data for trying out the app", () => {
     expect((await change(seed)).status).toBe(401);
 
     await signIn(member, unit);
-    expect(await openPage()).toContain("Unauthorized Access");
+    expect(await openPage()).toContain('data-testid="page-forbidden"');
     expect((await change(seed)).status).toBe(403);
 
     await signIn(admin);
@@ -167,7 +167,7 @@ describe("Sample data for trying out the app", () => {
       vi.stubEnv(`${prefix}_PROJECT_ID`, "vastalliance-prod");
       expect(() => assertSafeTestDataEnvironment()).toThrow(TestDataEnvironmentError);
       const html = await openPage();
-      expect(html).toContain("Test Data Workflow Disabled (Safety Guard)");
+      expect(html).toContain('data-testid="test-data-blocked"');
       expect(html).not.toContain("Add test data");
       expect((await change(seed)).status).toBe(403);
       expect(await run(["setup"])).toBe(1);

@@ -8,7 +8,6 @@ export default async function UnitAdminDashboardPage({
   searchParams: Promise<{ unit?: string }>;
 }) {
   const page = await openUnitAdminPage({
-    routeLabel: "/unitadmin",
     requestedUnitId: (await searchParams).unit,
   });
   if (!page.ok) return page.node;

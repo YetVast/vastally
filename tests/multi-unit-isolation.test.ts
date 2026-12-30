@@ -267,19 +267,19 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     const crossUnitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({ unit: unitRoyal.unitId }) })
     );
-    expect(crossUnitAdminHtml).toContain("403");
+    expect(crossUnitAdminHtml).toContain('data-testid="page-forbidden"');
 
     const crossEditPageHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitRoyal.unitId }) })
     );
-    expect(crossEditPageHtml).toContain("403");
+    expect(crossEditPageHtml).toContain('data-testid="page-forbidden"');
 
     // Server-rendered /royalmatrimony home strictly blocks unassigned bhagaswamiAdmin with 403
     // (never auto-converts a UnitAdmin into a Seeker on another unit)
     const royalHomeHtml = renderToStaticMarkup(
       await renderUnitHomePage({ unitSlug: "royalmatrimony" })
     );
-    expect(royalHomeHtml).toContain("403");
+    expect(royalHomeHtml).toContain('data-testid="page-forbidden"');
     expect(royalHomeHtml).not.toContain("Go to UnitAdmin Dashboard");
 
     // Seeker attempting /unitadmin, /editunit/[unitId], or any unit's admin API -> 403
@@ -287,12 +287,12 @@ describe("Multi-Unit Isolation, Cross-Unit URL Enforcement & Unit Seeker Semanti
     const seekerUnitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
-    expect(seekerUnitAdminHtml).toContain("403");
+    expect(seekerUnitAdminHtml).toContain('data-testid="page-forbidden"');
 
     const seekerEditHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitBhagaswami.unitId }) })
     );
-    expect(seekerEditHtml).toContain("403");
+    expect(seekerEditHtml).toContain('data-testid="page-forbidden"');
 
     expect(
       (

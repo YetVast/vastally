@@ -1,0 +1,107 @@
+.steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.1rem;
+  text-align: center;
+  counter-increment: step;
+}
+
+/* The dotted path from one step to the next. */
+.step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + 48px);
+  top: 32px;
+  width: calc(100% + 1.75rem - 96px);
+  border-top: 2px dashed var(--brand-border);
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 66px;
+  height: 66px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: linear-gradient(140deg, var(--card), var(--secondary));
+  box-shadow: var(--shadow-sm);
+  color: var(--primary);
+  transition: rotate 0.4s var(--ease-spring), scale 0.4s var(--ease-spring);
+}
+
+.step:hover .tile {
+  rotate: -5deg;
+  scale: 1.06;
+}
+
+.tile::after {
+  content: counter(step);
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--background);
+  border-radius: 50%;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.step h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.step p {
+  max-width: 17rem;
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 860px) {
+  .steps {
+    grid-auto-flow: row;
+    gap: 1.6rem;
+  }
+
+  .step {
+    flex-direction: row;
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .step p {
+    max-width: none;
+  }
+
+  .step:not(:last-child)::after {
+    left: 32px;
+    top: 74px;
+    bottom: calc(-1.6rem + 8px);
+    width: 0;
+    border-top: none;
+    border-left: 2px dashed var(--brand-border);
+  }
+}

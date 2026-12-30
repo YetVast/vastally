@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle } from "lucide-react";
 import styles from "./NoticeCard.module.css";
@@ -63,6 +63,11 @@ export function NoticeLink({
       {children}
     </Link>
   );
+}
+
+/** For notices of which the main step is not a page but something to do. */
+export function NoticeButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={styles.primaryLink} {...props} />;
 }
 
 export function ErrorBanner({ message }: { message?: string | null }) {

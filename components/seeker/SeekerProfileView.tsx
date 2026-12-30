@@ -24,7 +24,8 @@ import styles from "./SeekerProfileView.module.css";
 export interface SeekerProfileViewProps {
   profile: CandidateProfileCardDto;
   /** A card in a list, or the content of the profile window. */
-  variant?: "card" | "modal";
+  /** As a page the content is as long as it needs to be; in a window it scrolls by itself. */
+  variant?: "card" | "modal" | "page";
   isPrimary?: boolean;
   /** Only the row with the name, as in the Contacted section. */
   titleOnly?: boolean;
@@ -238,7 +239,8 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
     testId,
   } = props;
   const { notify } = useNotification();
-  const isWindow = variant === "modal";
+  const isWindow = variant !== "card";
+  const isPage = variant === "page";
   const hasPhotos = profile.photos.length > 0;
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
   const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
@@ -251,10 +253,10 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
   useEffect(() => {
     if (!forceNotesOpen) return;
     requestAnimationFrame(() => {
-      const body = scrollBodyRef.current;
+      const body = isPage ? document.documentElement : scrollBodyRef.current;
       body?.scrollTo?.({ top: body.scrollHeight, behavior: "smooth" });
     });
-  }, [forceNotesOpen]);
+  }, [forceNotesOpen, isPage]);
 
   /** Opens the share window, and offers the phone's own share menu at the same time. */
   const share = async (unit: ShareUnitContext) => {
@@ -381,7 +383,7 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
   return (
     <article
       className={`${styles.card} ${styles.cardModal} ${
-        hasPhotos ? styles.cardModalWithPhotos : ""
+        isPage ? styles.cardPage : ""
       }`}
       data-testid={testId || `profile-modal-content-${profile.profileId}`}
       aria-label={label}

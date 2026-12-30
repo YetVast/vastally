@@ -440,12 +440,12 @@ describe("Joining a bureau, and staying inside it", () => {
       const otherBureau = renderToStaticMarkup(
         await UnitLayout({ params: Promise.resolve(other), children: secret })
       );
-      expect(otherBureau).toContain("Active Unit Context Bound");
+      expect(otherBureau).toContain("unit-switch-notice");
       const console = renderToStaticMarkup(await VmvAdminLayout({ children: secret }));
       const dashboard = renderToStaticMarkup(
         await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
       );
-      for (const html of [console, dashboard]) expect(html).toContain("403");
+      for (const html of [console, dashboard]) expect(html).toContain('data-testid="page-forbidden"');
       expect(otherBureau + console).not.toContain("SECRET");
     }
     expect(visibleFields[0]).toEqual(visibleFields[1]);
@@ -533,7 +533,7 @@ describe("Joining a bureau, and staying inside it", () => {
         requestedUnitName: "Bengaluru",
       })
     );
-    for (const text of ["Active Unit Context Bound", "/hyderabad", "Switch to Bengaluru"]) {
+    for (const text of ["unit-switch-notice", "/hyderabad", "Switch to Bengaluru"]) {
       expect(notice).toContain(text);
     }
 

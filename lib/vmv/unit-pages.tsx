@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { FileQuestion, Heart, Plus, Settings } from "lucide-react";
+import { FileQuestion, Heart, Plus, Settings, UserRoundX } from "lucide-react";
 import { AddProfileLink } from "@/components/add-profile/AddProfileLink";
 import { AddProfilePageClient } from "@/components/add-profile/AddProfilePageClient";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
@@ -8,6 +8,7 @@ import { EditSeekerBiodataClient } from "@/components/biodata/EditSeekerBiodataC
 import { MatchesClient } from "@/components/seeker/MatchesClient";
 import { MyProfilesClient } from "@/components/seeker/MyProfilesClient";
 import { SeekerSettingsClient } from "@/components/seeker/SeekerSettingsClient";
+import { UnitWelcome } from "@/components/unit/UnitWelcome";
 import { ErrorBanner, NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { errorStatus } from "@/lib/errors";
@@ -17,7 +18,6 @@ import { renderUnitAdminDashboard } from "@/lib/vmv/unit-admin-pages";
 import {
   openUnitPage,
   renderSeekerErrorCard,
-  renderSignInCard,
   type UnitPage,
 } from "@/lib/vmv/unit-page-shell";
 import { getPublicUnitConfig } from "@/lib/vmv/unit-config";
@@ -41,18 +41,16 @@ export async function renderUnitHomePage(options: {
     path: (paths) => paths.home,
     seekerError: options.seekerError,
     signedOut: ({ unit, paths }) => (
-      <>
-        <ErrorBanner message={options.authError} />
-        {renderSignInCard(
-          `Welcome to ${unit.displayName}`,
-          unit.theme.tagline ||
-            `Connect with ${unit.displayName} on Vivaha Maha Vedika (VastMatchesVerse) using your verified Yet Vast identity.`,
-          paths.enter(),
-          <NoticeLink href={`${paths.matches}?tab=open`} variant="secondary">
-            Matches
-          </NoticeLink>
-        )}
-      </>
+      <UnitWelcome
+        unitDisplayName="Vivaha Maha Vedika"
+        title={unit.displayName}
+        returnTo={paths.enter()}
+        errorMessage={options.authError}
+        showsJoining
+      >
+        {unit.theme.tagline ||
+          "Welcome to our marriage bureau. Sign in to look after your bio-data and to meet matching profiles."}
+      </UnitWelcome>
     ),
   });
   if (!page.ok) return page.node;
@@ -182,10 +180,11 @@ export async function renderUnitAddProfilePage(options: {
   if (unit.features.addProfileEnabled === false && !page.isAdmin) {
     return (
       <NoticeCard
-        title="Add Profile Disabled"
-        actions={<NoticeLink href={paths.home}>← Return to {unit.displayName}</NoticeLink>}
+        title="Adding Profiles Is Switched Off"
+        icon={<UserRoundX aria-hidden="true" />}
+        actions={<NoticeLink href={paths.home}>Go to {unit.displayName}</NoticeLink>}
       >
-        Self-service profile creation is currently disabled for {unit.displayName}.
+        {unit.displayName} adds profiles for its members itself. Please contact the bureau.
       </NoticeCard>
     );
   }
@@ -232,12 +231,12 @@ export async function renderUnitEditBioDataPage(options: {
     if (errorStatus(error) === 404) {
       return (
         <NoticeCard
-          title="404 — Seeker Profile Not Found"
-          icon={<FileQuestion size={28} />}
-          actions={<NoticeLink href={paths.home}>← Return Home</NoticeLink>}
+          title="Profile Not Found"
+          icon={<FileQuestion aria-hidden="true" />}
+          actions={<NoticeLink href={paths.home}>Go to the Start Page</NoticeLink>}
         >
-          No seeker profile matching ID <code>{options.seekerUniqueId}</code> was found in{" "}
-          <strong>{unit.displayName}</strong>.
+          There is no profile <code>{options.seekerUniqueId}</code> in{" "}
+          <strong>{unit.displayName}</strong>. It may have been deleted.
         </NoticeCard>
       );
     }
@@ -245,8 +244,7 @@ export async function renderUnitEditBioDataPage(options: {
     return (
       <AdminUnauthorizedCard
         yvUserId={ctx.userId}
-        routeLabel={paths.editBioData(options.seekerUniqueId)}
-        requiredRoleLabel={`the linked Seeker owner or an authorized UnitAdmin for ${unit.displayName}`}
+        requiredRoleLabel={`its owner and the UnitAdmins of ${unit.displayName}`}
         returnHref={paths.home}
       />
     );
@@ -257,12 +255,15 @@ export async function renderUnitMyProfilePage(options: { unitSlug: string }) {
   const page = await openUnitPage({
     unitSlug: options.unitSlug,
     path: (paths) => paths.myProfile,
-    signedOut: ({ unit, paths }, currentPath) =>
-      renderSignInCard(
-        `Sign in to view My Profile — ${unit.displayName}`,
-        `Sign in through Yet Vast Auth to manage your candidate profiles in ${unit.displayName}.`,
-        paths.enter(currentPath)
-      ),
+    signedOut: ({ unit, paths }, currentPath) => (
+      <UnitWelcome
+        unitDisplayName={unit.displayName}
+        title="Sign in to see your profile"
+        returnTo={paths.enter(currentPath)}
+      >
+        My Profile is where you look after the bio-data that you have added.
+      </UnitWelcome>
+    ),
   });
   if (!page.ok) return page.node;
   if (page.isAdmin) return renderUnitHomePage({ unitSlug: options.unitSlug });
@@ -287,12 +288,15 @@ export async function renderUnitMatchesPage(options: { unitSlug: string; tab?: s
   const page = await openUnitPage({
     unitSlug: options.unitSlug,
     path: (paths) => `${paths.matches}?tab=${tab}`,
-    signedOut: ({ unit, paths }, currentPath) =>
-      renderSignInCard(
-        `Sign in to explore Matches — ${unit.displayName}`,
-        `Sign in through Yet Vast Auth to explore matches and alliances in ${unit.displayName}.`,
-        paths.enter(currentPath)
-      ),
+    signedOut: ({ unit, paths }, currentPath) => (
+      <UnitWelcome
+        unitDisplayName={unit.displayName}
+        title="Sign in to see matches"
+        returnTo={paths.enter(currentPath)}
+      >
+        Matches shows the profiles that fit yours. Only members of {unit.displayName} can see them.
+      </UnitWelcome>
+    ),
   });
   if (!page.ok) return page.node;
 
@@ -314,12 +318,15 @@ export async function renderUnitSettingsPage(options: { unitSlug: string }) {
   const page = await openUnitPage({
     unitSlug: options.unitSlug,
     path: (paths) => paths.settings,
-    signedOut: ({ unit, paths }, currentPath) =>
-      renderSignInCard(
-        `Sign in to manage settings — ${unit.displayName}`,
-        `Sign in through Yet Vast Auth to view your ${unit.displayName} Seeker settings.`,
-        paths.enter(currentPath)
-      ),
+    signedOut: ({ unit, paths }, currentPath) => (
+      <UnitWelcome
+        unitDisplayName={unit.displayName}
+        title="Sign in to open your settings"
+        returnTo={paths.enter(currentPath)}
+      >
+        Your settings belong to your membership in {unit.displayName}.
+      </UnitWelcome>
+    ),
   });
   if (!page.ok) return page.node;
 

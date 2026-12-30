@@ -501,7 +501,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
         children: React.createElement("div", null, "OTHER_SECRET"),
       })
     );
-    expect(otherLayout).toContain("403");
+    expect(otherLayout).toContain('data-testid="page-forbidden"');
     expect(otherLayout).not.toContain("OTHER_SECRET");
 
     const enterOther = await unitEnterGet(
@@ -513,7 +513,7 @@ describe("VMV Unified Profile Creation, Biodata Persistence & UnitAdmin Navbar F
     const vmvAdminBlocked = renderToStaticMarkup(
       await VmvAdminLayout({ children: React.createElement("div", null, "VMV_SECRET") })
     );
-    expect(vmvAdminBlocked).toContain("403");
+    expect(vmvAdminBlocked).toContain('data-testid="page-forbidden"');
     expect(vmvAdminBlocked).not.toContain("VMV_SECRET");
   });
 });

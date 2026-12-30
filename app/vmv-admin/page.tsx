@@ -16,8 +16,7 @@ export default async function VmvAdminUnitsPage() {
     return (
       <AdminUnauthorizedCard
         yvUserId={context.userId}
-        routeLabel="/vmv-admin"
-        requiredRoleLabel="configured VMVAdmin accounts"
+        requiredRoleLabel="VMVAdmins"
       />
     );
   }

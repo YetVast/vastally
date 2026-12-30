@@ -20,7 +20,7 @@ export default async function VmvAdminLayout({
     return (
       <AdminUnauthorizedCard
         yvUserId={resolved.context.userId}
-        routeLabel="/vmv-admin"
+        requiredRoleLabel="VMVAdmins"
       />
     );
   }

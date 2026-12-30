@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
-import { ShieldAlert, Sparkles } from "lucide-react";
+import { Hourglass, ShieldAlert, Store } from "lucide-react";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { UnitSwitchNoticeCard } from "@/components/seeker/UnitSwitchNoticeCard";
 import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
 import { readSeekerContextCookie } from "@/lib/auth/seeker-context";
 import { errorCode } from "@/lib/errors";
-import { signInHref, unitPaths, type UnitPaths } from "@/lib/vmv/unit-paths";
+import { unitPaths, type UnitPaths } from "@/lib/vmv/unit-paths";
 import { resolveUnitById } from "@/lib/vmv/unit-resolver";
 import { hasAdminPrecedenceForUnit, vmvSeekerService } from "@/services/vmv-seeker.service";
 import type { ServerAuthorizationContext } from "@/types/user";
@@ -18,74 +18,73 @@ const SEEKER_ERRORS: Record<string, { title: string; message: string; canRetry?:
   SEEKER_PENDING_APPROVAL: {
     title: "Waiting for Approval",
     message:
-      "Your request to join has been sent and is waiting for the bureau's approval. You can sign in here as soon as a UnitAdmin has approved it.",
+      "Your request to join has reached the bureau. As soon as a UnitAdmin has approved it, you can sign in here.",
   },
   EMAIL_VERIFICATION_REQUIRED: {
     title: "Verified Email Required",
     message:
-      "A pending Seeker registration exists for your email in this unit, but Yet Vast Auth did not confirm email verification. Please sign in with a verified email address to complete identity linking.",
+      "The bureau has invited your email address, but Yet Vast Auth could not confirm that it is yours. Please verify the address and sign in again.",
     canRetry: true,
   },
   SEEKER_SUSPENDED: {
-    title: "Seeker Registration Suspended",
+    title: "Membership Suspended",
     message:
-      "Your Seeker registration in this unit is currently suspended. Please contact your UnitAdmin for assistance.",
+      "Your membership in this bureau is suspended at the moment. Please contact your UnitAdmin.",
   },
   EMAIL_ALREADY_REGISTERED: {
     title: "Email Already Registered",
     message:
-      "This email address is already linked to another Seeker registration in this unit. Please sign in with the linked Yet Vast account or contact your UnitAdmin.",
+      "Another account in this bureau already uses this email address. Please sign in with that account or contact your UnitAdmin.",
   },
   IDENTITY_ALREADY_REGISTERED: {
-    title: "Registration Conflict",
+    title: "Account Already Registered",
     message:
-      "This registration conflicts with an existing linked Seeker identity in this unit. Please contact your UnitAdmin.",
+      "This account already belongs to another membership in this bureau. Please contact your UnitAdmin.",
     canRetry: true,
   },
   UNIT_INACTIVE: {
-    title: "Unit Not Active",
-    message: "This unit is not currently accepting Seeker registrations.",
+    title: "Bureau Not Open",
+    message: "This bureau does not take new members at the moment.",
     canRetry: true,
   },
   EMAIL_REQUIRED: {
     title: "Email Address Required",
-    message:
-      "A verified email address from Yet Vast Auth is required to complete Seeker registration.",
+    message: "To join a bureau, your account needs a verified email address.",
     canRetry: true,
   },
   FIRESTORE_UNAVAILABLE: {
-    title: "Registration Service Temporarily Unavailable",
-    message:
-      "Your Yet Vast Auth session is active, but VMV Seeker persistence is temporarily unavailable. Please try again shortly.",
+    title: "Please Try Again in a Moment",
+    message: "You are signed in, but your membership could not be loaded just now.",
     canRetry: true,
   },
 };
 SEEKER_ERRORS.ALREADY_LINKED = SEEKER_ERRORS.IDENTITY_ALREADY_REGISTERED;
 
 const DEFAULT_SEEKER_ERROR = {
-  title: "Unable to Establish Unit Seeker Session",
+  title: "This Did Not Work",
   message:
-    "We could not complete your Seeker registration or link for this unit. Please try again or contact your UnitAdmin.",
+    "Your membership in this bureau could not be opened. Please try again or contact your UnitAdmin.",
   canRetry: true,
 };
 
 export function renderSeekerErrorCard(code: string, retryHref: string) {
   const { title, message, canRetry } = SEEKER_ERRORS[code] ?? DEFAULT_SEEKER_ERROR;
+  const isWaiting = code === "SEEKER_PENDING_APPROVAL";
   return (
     <NoticeCard
       title={title}
-      tone="danger"
-      icon={<ShieldAlert size={28} />}
+      tone={isWaiting ? "info" : "danger"}
+      icon={isWaiting ? <Hourglass aria-hidden="true" /> : <ShieldAlert aria-hidden="true" />}
       actions={
         <>
-          <NoticeLink href="/" variant="secondary">
-            ← Return Home
-          </NoticeLink>
           {canRetry && (
             <NoticeLink href={retryHref} fullPageLoad>
               Try Again
             </NoticeLink>
           )}
+          <NoticeLink href="/" variant="secondary">
+            Go to the Start Page
+          </NoticeLink>
         </>
       }
     >
@@ -97,38 +96,13 @@ export function renderSeekerErrorCard(code: string, retryHref: string) {
 export function renderUnitUnavailableCard(unit: UnitRecord) {
   return (
     <NoticeCard
-      title={`Unit Currently ${unit.status === "SUSPENDED" ? "Suspended" : "Unavailable"}`}
+      title={unit.status === "SUSPENDED" ? "Bureau Suspended" : "Bureau Not Open Yet"}
       tone="warning"
-      icon={<ShieldAlert size={28} />}
-      actions={<NoticeLink href="/">← Return to Vivaha Maha Vedika</NoticeLink>}
+      icon={<Store aria-hidden="true" />}
+      actions={<NoticeLink href="/">Go to the Start Page</NoticeLink>}
     >
-      <strong>{unit.displayName}</strong> is not currently active on Vivaha Maha Vedika
-      (VastMatchesVerse) (status: <code>{unit.status}</code>). Please contact your UnitAdmin or Yet
-      Vast platform support.
-    </NoticeCard>
-  );
-}
-
-export function renderSignInCard(
-  title: string,
-  subtitle: string,
-  returnTo: string,
-  extraLink?: ReactNode
-) {
-  return (
-    <NoticeCard
-      title={title}
-      icon={<Sparkles size={28} />}
-      actions={
-        <>
-          <NoticeLink href={signInHref(returnTo)} fullPageLoad>
-            Sign in with Google via Yet Vast
-          </NoticeLink>
-          {extraLink}
-        </>
-      }
-    >
-      {subtitle}
+      <strong>{unit.displayName}</strong> is not open on Vivaha Maha Vedika at the moment. Please
+      contact the bureau if you have questions.
     </NoticeCard>
   );
 }
@@ -140,8 +114,7 @@ export function renderSignInCard(
  */
 export async function renderUnitBoundaryNotice(
   ctx: ServerAuthorizationContext,
-  unit: UnitRecord,
-  routeLabel: string
+  unit: UnitRecord
 ): Promise<ReactNode | null> {
   if (hasAdminPrecedenceForUnit(ctx, unit)) return null;
 
@@ -152,10 +125,9 @@ export async function renderUnitBoundaryNotice(
     return (
       <AdminUnauthorizedCard
         yvUserId={ctx.userId}
-        routeLabel={routeLabel}
-        requiredRoleLabel={`authorized UnitAdmins assigned to ${unit.displayName}`}
+        requiredRoleLabel={`the UnitAdmins of ${unit.displayName}`}
         returnHref={assignedUnit ? unitPaths(assignedUnit.slug).home : "/unitadmin"}
-        returnLabel="← Return to Assigned Unit"
+        returnLabel="Go to Your Unit"
       />
     );
   }
@@ -192,7 +164,7 @@ export async function checkUnitVisitor(params: {
   const { ctx, unit, currentPath, seekerError } = params;
   if (hasAdminPrecedenceForUnit(ctx, unit)) return { ok: true, isAdmin: true };
 
-  const boundaryNotice = await renderUnitBoundaryNotice(ctx, unit, currentPath);
+  const boundaryNotice = await renderUnitBoundaryNotice(ctx, unit);
   if (boundaryNotice) return { ok: false, node: boundaryNotice };
 
   const enterUrl = unitPaths(unit.slug).enter(currentPath);

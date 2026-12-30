@@ -14,14 +14,15 @@ export function TestEnvironmentBlockedCard({
 }: TestEnvironmentBlockedCardProps) {
   return (
     <NoticeCard
-      title="Test Data Workflow Disabled (Safety Guard)"
+      title="Test Data Is Switched Off Here"
       tone="danger"
-      icon={<ShieldAlert size={28} />}
-      actions={<NoticeLink href={backHref}>← Return to Admin Screen</NoticeLink>}
+      testId="test-data-blocked"
+      icon={<ShieldAlert aria-hidden="true" />}
+      actions={<NoticeLink href={backHref}>Go to the Unit Dashboard</NoticeLink>}
     >
       <p>{reason}</p>
       <p>
-        Detected target: <code>{databaseLabel}</code>
+        Database: <code>{databaseLabel}</code>
       </p>
     </NoticeCard>
   );

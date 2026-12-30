@@ -1,0 +1,313 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4rem, 10vw, 7rem);
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 3rem) 0 clamp(2rem, 5vw, 4rem);
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(2rem, 5vw, 4.5rem);
+}
+
+.intro > * {
+  animation: var(--animate-rise);
+}
+
+.intro > :nth-child(2) {
+  animation-delay: 0.07s;
+}
+
+.intro > :nth-child(3) {
+  animation-delay: 0.14s;
+}
+
+.intro > :nth-child(4) {
+  animation-delay: 0.21s;
+}
+
+.intro > :nth-child(5) {
+  animation-delay: 0.28s;
+}
+
+.eyebrow {
+  width: fit-content;
+  margin: 0 0 1.35rem;
+  padding: 0.42rem 0.95rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--secondary) 70%, transparent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.hero h1 {
+  margin: 0 0 1.4rem;
+  font-size: clamp(2.9rem, 7.4vw, 5rem);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+
+.hero h1 span {
+  display: block;
+  /* Room for the letters that hang below the line, which the gradient would cut off. */
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+  background: linear-gradient(95deg, var(--primary), var(--glow) 62%, var(--gold));
+  background-clip: text;
+  color: transparent;
+}
+
+.lead {
+  max-width: 30rem;
+  margin: 0 0 0.9rem;
+  font-size: clamp(1.15rem, 2.4vw, 1.4rem);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.text {
+  max-width: 33rem;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.7;
+  color: var(--muted-foreground);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 2rem;
+}
+
+.primaryAction {
+  composes: primary from "../ui/controls.module.css";
+}
+
+.secondaryAction {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.primaryAction,
+.secondaryAction {
+  min-height: 52px;
+  padding: 0.75rem 1.6rem;
+  border-radius: var(--radius-full);
+  font-size: 1rem;
+}
+
+.primaryAction svg {
+  transition: translate 0.3s var(--ease-spring);
+}
+
+.primaryAction:hover svg {
+  translate: 4px 0;
+}
+
+.section > h2,
+.closing h2 {
+  margin: 0 0 clamp(2rem, 5vw, 3.25rem);
+  font-size: clamp(1.65rem, 4vw, 2.4rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  text-align: center;
+}
+
+.section {
+  scroll-margin-top: calc(var(--header-height) + 1.5rem);
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+.feature,
+.bureaus {
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+}
+
+.feature {
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.25s ease, box-shadow 0.3s ease, translate 0.35s var(--ease-out);
+}
+
+.feature:hover {
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow-md);
+  translate: 0 -4px;
+}
+
+.featureIcon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 1.15rem;
+  border-radius: 16px;
+  background-color: var(--secondary);
+  color: var(--primary);
+  transition: background-color 0.25s ease, color 0.25s ease, rotate 0.4s var(--ease-spring);
+}
+
+.feature:hover .featureIcon {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  rotate: -6deg;
+}
+
+.feature h3,
+.bureaus h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1.12rem;
+  font-weight: 700;
+}
+
+.feature p,
+.bureaus p {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.65;
+}
+
+.feature p {
+  color: var(--muted-foreground);
+}
+
+/* The one dark card takes the whole height of the last column. */
+.bureaus {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border: none;
+  background:
+    radial-gradient(26rem 18rem at 100% 0, color-mix(in srgb, #ffc94d 42%, transparent), transparent 68%),
+    linear-gradient(150deg, #7a1fc4, #35005e 72%);
+  color: #ffffff;
+  box-shadow: var(--shadow-md);
+}
+
+.bureaus h3 {
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.bureaus ul {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1.5rem 0 0;
+  padding: 1.5rem 0 0;
+  border-top: 1px solid rgb(255 255 255 / 0.22);
+  list-style: none;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.bureaus li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  line-height: 1.4;
+}
+
+.bureaus svg {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  color: #ffd166;
+}
+
+.closing {
+  padding: clamp(2.5rem, 6vw, 4rem) 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 32px;
+  background:
+    radial-gradient(30rem 16rem at 50% 120%, color-mix(in srgb, var(--glow) 28%, transparent), transparent 70%),
+    var(--card);
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+}
+
+.closing h2 {
+  margin-bottom: 0.6rem;
+}
+
+.closing p {
+  margin: 0 0 1.75rem;
+  color: var(--muted-foreground);
+}
+
+/* Sections come in while the page is scrolled to them, in browsers that can do that. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .section > h2,
+    .section li,
+    .feature,
+    .bureaus,
+    .closing {
+      animation: come-in linear backwards;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+  }
+}
+
+@keyframes come-in {
+  from {
+    opacity: 0;
+    translate: 0 36px;
+  }
+}
+
+@media (max-width: 960px) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bureaus {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.75rem;
+    text-align: center;
+  }
+
+  .eyebrow,
+  .lead,
+  .text {
+    margin-inline: auto;
+  }
+
+  .actions {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions > * {
+    flex: 1 1 100%;
+  }
+}

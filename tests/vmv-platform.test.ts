@@ -19,7 +19,8 @@ import VmvAdminCreateUnitPage from "@/app/vmv-admin/editunit/page";
 import VmvAdminEditUnitPage from "@/app/vmv-admin/editunit/[unitId]/page";
 import UnitAdminDashboardPage from "@/app/unitadmin/page";
 import EditAssignedUnitPage from "@/app/editunit/[unitId]/page";
-import HomePage from "@/app/page";
+import StartPage from "@/app/page";
+import { HomePage } from "@/components/home/HomePage";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";
 
@@ -189,7 +190,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     }
   });
 
-  it("renders minimal VMVAdmin layout/form without secondary nav, Back to Units, or Review Unit Summary, and renders minimal VastAlly HomePage", async () => {
+  it("renders minimal VMVAdmin layout/form without secondary nav, Back to Units, or Review Unit Summary, and renders the start page", async () => {
     expect(DATA_REPO_NAME).toBe("YVSApps_Data_VastMatchesVerse");
 
     mockSessionHolder.user = vmvAdminUser;
@@ -263,7 +264,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     // Root VMV HomePage + role-aware Navbar on "/"
     mockPathHolder.pathname = "/";
 
-    // 1. Unauthenticated visitor on "/" sees VMV branding and Sign in with YetVastAuth, no role links
+    // 1. Unauthenticated visitor on "/" sees VMV branding and Sign in, no role links
     const unauthNavHtml = renderToStaticMarkup(
       React.createElement(Navbar, {
         user: null,
@@ -272,7 +273,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     );
     expect(unauthNavHtml).toContain("VastMatchesVerse");
     expect(unauthNavHtml).toContain("Vivaha Maha Vedika");
-    expect(unauthNavHtml.replace(/<[^>]+>/g, "")).toContain("Sign in with YetVastAuth");
+    expect(unauthNavHtml).toContain("<span>Sign in</span>");
     expect(unauthNavHtml).toContain('href="/api/auth/signin"');
     expect(unauthNavHtml).not.toContain("<nav");
     expect(unauthNavHtml).not.toContain("Matches</a>");
@@ -289,7 +290,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(vmvAdminNavHtml).toContain('href="/vmv-admin"');
     expect(vmvAdminNavHtml).toContain("Platform Admin");
     expect(vmvAdminNavHtml).not.toContain("Unit Dashboard");
-    expect(vmvAdminNavHtml).not.toContain("Sign in with YetVastAuth");
+    expect(vmvAdminNavHtml).not.toContain("Sign in");
 
     // 3. UNIT_ADMIN without a bureau sees the way to the dashboard and identity
     const unitAdminNavHtml = renderToStaticMarkup(
@@ -319,19 +320,33 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     expect(seekerNavHtml).not.toContain("Add Unit");
     expect(seekerNavHtml).not.toContain("Unit Dashboard");
 
-    // 5. HomePage renders two centered three-word headings and expanded VMV description without extra links/buttons
-    const homeHtml = renderToStaticMarkup(React.createElement(HomePage));
-    expect(homeHtml).toContain("Vast");
-    expect(homeHtml).toContain("Matches");
-    expect(homeHtml).toContain("Verse");
-    expect(homeHtml).toContain("Vivaha");
-    expect(homeHtml).toContain("Maha");
-    expect(homeHtml).toContain("Vedika");
-    expect(homeHtml).toContain("community-based matrimonial coordination");
-    expect(homeHtml).toContain("unit administrators");
-    expect(homeHtml).not.toContain("<nav");
-    expect(homeHtml).not.toContain("<a ");
-    expect(homeHtml).not.toContain("<button");
+    // 5. The start page explains the app, and its main button fits who is looking at it.
+    const signIn = { href: "/api/auth/signin", label: "Sign in with Google", isSignIn: true };
+    const homeHtml = renderToStaticMarkup(React.createElement(HomePage, { entry: signIn }));
+    for (const text of [
+      "VastMatchesVerse",
+      "Vivaha",
+      "Maha Vedika",
+      "community-based matrimonial coordination",
+      "Unit administrators",
+      "How it works",
+      "Already with a bureau?",
+      'href="/api/auth/signin"',
+    ]) {
+      expect(homeHtml).toContain(text);
+    }
+    const matches = { href: "/vastalliance/matches", label: "Go to Matches" };
+    const memberHomeHtml = renderToStaticMarkup(React.createElement(HomePage, { entry: matches }));
+    expect(memberHomeHtml).toContain('href="/vastalliance/matches"');
+    expect(memberHomeHtml).not.toContain("/api/auth/signin");
+    expect(memberHomeHtml).not.toContain("Already with a bureau?");
+
+    const openStartPage = async (user: typeof vmvAdminUser | null) => {
+      mockSessionHolder.user = user;
+      return renderToStaticMarkup(await StartPage());
+    };
+    expect(await openStartPage(null)).toContain("href=\"/api/auth/signin\"");
+    expect(await openStartPage(vmvAdminUser)).toContain("href=\"/vmv-admin\"");
   });
 
   it("enforces fail-closed single-ID YETVAST_VMV_ADMIN_USER_ID while preserving independent UnitAdmin authorization", async () => {
@@ -617,7 +632,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     const crossEditPageHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitB.unitId }) })
     );
-    expect(crossEditPageHtml).toContain("403");
+    expect(crossEditPageHtml).toContain('data-testid="page-forbidden"');
     expect(
       (
         await unitAdminPatch(
@@ -682,7 +697,7 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
 
     // 10. UnitAdmin attempting to access VMVAdmin routes, APIs, and storage set-up -> 403
     const unitAdminAtVmvHtml = renderToStaticMarkup(await VmvAdminUnitsPage());
-    expect(unitAdminAtVmvHtml).toContain("403");
+    expect(unitAdminAtVmvHtml).toContain('data-testid="page-forbidden"');
     expect(
       (
         await unitGet(new NextRequest(`http://localhost:3000/api/vmv-admin/units/${unitA.unitId}`), {
@@ -697,11 +712,11 @@ describe("Unified VastMatchesVerse — Simplified VMVAdmin, UnitAdmin & Security
     const seekerUnitAdminHtml = renderToStaticMarkup(
       await UnitAdminDashboardPage({ searchParams: Promise.resolve({}) })
     );
-    expect(seekerUnitAdminHtml).toContain("403");
+    expect(seekerUnitAdminHtml).toContain('data-testid="page-forbidden"');
     const seekerEditUnitHtml = renderToStaticMarkup(
       await EditAssignedUnitPage({ params: Promise.resolve({ unitId: unitA.unitId }) })
     );
-    expect(seekerEditUnitHtml).toContain("403");
+    expect(seekerEditUnitHtml).toContain('data-testid="page-forbidden"');
 
     // 11. UnitAdmin B & Seeker reading Unit A's private GitHub unitdata/unit.json or biodata -> 403
     const { GET: ghProxyGet } = await import("@/app/api/units/[unitSlug]/github-content/route");

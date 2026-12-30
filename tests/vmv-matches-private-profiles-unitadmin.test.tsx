@@ -111,7 +111,7 @@ describe("Members' screens, private profiles and the bureau's dashboard", () => 
     const menu = html.match(/<nav[\s\S]*?<\/nav>/)![0];
     const labels = [
       ...menu.matchAll(
-        /<span[^>]*navTextLabel[^>]*>([^<]+)(?:<span[^>]*>([^<]+)<\/span>)?<\/span>/g
+        /<span>([^<]+)(?:<span[^>]*>([^<]+)<\/span>)?<\/span>/g
       ),
     ].map(([, text, more]) => text + (more ?? ""));
     expect(labels).toEqual(["Matches", "Contacted", "Saved", "Hidden Profiles"]);

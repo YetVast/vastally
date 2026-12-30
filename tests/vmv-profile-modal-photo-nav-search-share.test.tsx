@@ -740,6 +740,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
         editHref: null,
         actorProfileId: "VIKRAM1993Feb010800A",
         returnHref: "/alpha/matches?tab=open",
+        returnLabel: "Matches",
         shareUnit: { unitSlug: "alpha", unitDisplayName: "Alpha Unit" },
       })
     );

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { FileQuestion, ShieldAlert } from "lucide-react";
+import { FileQuestion, Link2Off, LockKeyhole } from "lucide-react";
 import { SharedProfileAuthRedirect } from "@/components/seeker/SharedProfileAuthRedirect";
 import { ShareLinkProfileClient, SharedProfileClient } from "@/components/seeker/SharedProfileClient";
 import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
@@ -13,6 +13,7 @@ import {
   getSharedProfileForViewer,
   getSharedProfileMetadata,
 } from "@/services/shared-profile.service";
+import { hasAdminPrecedenceForUnit } from "@/services/vmv-seeker.service";
 
 interface SharedProfilePageOptions {
   unitSlug: string;
@@ -95,19 +96,17 @@ export async function buildSharedProfilePageMetadata(
   });
 }
 
-function renderShareLinkUnavailableCard(
-  reason: string,
-  signInUrl: string | null
-) {
+function renderShareLinkUnavailableCard(reason: string, signInUrl: string | null) {
   const message =
     reason === "REVOKED"
-      ? "This share link has been revoked and can no longer be used."
+      ? "The person who shared this profile has ended the link. Ask them for a new one."
       : reason === "EXPIRED"
-        ? "This share link has expired."
-        : "This share link is invalid or unavailable.";
+        ? "The link was made for a limited time, which is over. Ask the person who sent it for a new one."
+        : "The link is incomplete or was never valid. Please check that you have copied all of it.";
   return (
     <NoticeCard
-      title="Share Link Unavailable"
+      title="This Link No Longer Works"
+      icon={<Link2Off aria-hidden="true" />}
       testId="shared-profile-link-invalid"
       actions={
         signInUrl && (
@@ -125,16 +124,16 @@ function renderShareLinkUnavailableCard(
 function renderProfileRefusedCard(returnHref: string, isNotFound: boolean) {
   return (
     <NoticeCard
-      title={isNotFound ? "Profile Not Found" : "Access Denied"}
+      title={isNotFound ? "Profile Not Found" : "You Can't See This Profile"}
       tone="danger"
       role="alert"
       testId={isNotFound ? "shared-profile-not-found" : "shared-profile-access-denied"}
-      icon={isNotFound ? <FileQuestion size={28} /> : <ShieldAlert size={28} />}
-      actions={<NoticeLink href={returnHref}>Return</NoticeLink>}
+      icon={isNotFound ? <FileQuestion aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />}
+      actions={<NoticeLink href={returnHref}>Go Back</NoticeLink>}
     >
       {isNotFound
-        ? "This shared profile link is no longer available."
-        : "You do not have permission to view this profile."}
+        ? "The profile may have been deleted or hidden by its owner."
+        : "Its owner has not shared it with your account."}
     </NoticeCard>
   );
 }
@@ -158,8 +157,8 @@ export async function renderSharedProfilePage(
   const paths = unitPaths(unit.slug);
   const profilePath = paths.sharedProfile(profileId);
   const shareUnit = { unitSlug: unit.slug, unitDisplayName: unit.displayName };
-  const returnHref =
-    ctx?.unitRole === "UNIT_ADMIN" ? paths.home : `${paths.matches}?tab=open`;
+  const isAdmin = ctx !== null && hasAdminPrecedenceForUnit(ctx, unit);
+  const returnHref = isAdmin ? paths.home : `${paths.matches}?tab=open`;
 
   const requireSignIn = (returnPath: string) => (
     <SharedProfileAuthRedirect
@@ -179,6 +178,7 @@ export async function renderSharedProfilePage(
       editHref={view.editHref}
       actorProfileId={view.actorProfileId}
       returnHref={returnHref}
+      returnLabel={isAdmin ? "Dashboard" : "Matches"}
       shareUnit={shareUnit}
     />
   );
@@ -203,7 +203,7 @@ export async function renderSharedProfilePage(
     return (
       <ShareLinkProfileClient
         profile={shared.profile}
-        unitSlug={unit.slug}
+        shareUnit={shareUnit}
         shareToken={shareToken}
         allowNotes={shared.allowAnonymousNotes}
         hasSelectedContacts={shared.hasSelectedContacts}

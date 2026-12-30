@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { ArrowLeftRight, ShieldAlert } from "lucide-react";
+import { ArrowLeftRight } from "lucide-react";
+import { ErrorBanner, NoticeButton, NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { apiJson } from "@/lib/client/api";
-import styles from "./UnitSwitchNoticeCard.module.css";
+import { errorMessage } from "@/lib/errors";
+import { unitPaths } from "@/lib/vmv/unit-paths";
 
 interface UnitSwitchNoticeCardProps {
   activeUnitSlug: string;
@@ -12,6 +13,7 @@ interface UnitSwitchNoticeCardProps {
   requestedUnitName: string;
 }
 
+/** Members use one bureau at a time, and only change it knowingly. */
 export function UnitSwitchNoticeCard({
   activeUnitSlug,
   requestedUnitSlug,
@@ -26,46 +28,36 @@ export function UnitSwitchNoticeCard({
     try {
       const data = await apiJson<{ redirectTo?: string }>("/api/seeker/switch-unit", {
         body: { targetUnitSlug: requestedUnitSlug },
-        errorMessage: "Unable to switch unit.",
+        errorMessage: "Unable to switch to this bureau.",
       });
-      window.location.href = data.redirectTo || `/${encodeURIComponent(requestedUnitSlug)}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error while switching unit.");
+      window.location.href = data.redirectTo || unitPaths(requestedUnitSlug).home;
+    } catch (problem) {
+      setError(errorMessage(problem, "Unable to switch to this bureau."));
       setSwitching(false);
     }
   };
 
   return (
-    <div className={styles.card}>
-      <div className={styles.iconWrap} aria-hidden="true">
-        <ShieldAlert size={28} />
-      </div>
-      <h1 className={styles.title}>Active Unit Context Bound</h1>
-      <p className={styles.description}>
-        Your current Seeker session is bound to unit <code>/{activeUnitSlug}</code>.
-        To protect unit isolation, you cannot access <strong>{requestedUnitName}</strong> (
-        <code>/{requestedUnitSlug}</code>) without explicitly switching your active unit.
+    <NoticeCard
+      title={`Switch to ${requestedUnitName}?`}
+      icon={<ArrowLeftRight aria-hidden="true" />}
+      testId="unit-switch-notice"
+      actions={
+        <>
+          <NoticeButton onClick={handleSwitch} disabled={switching}>
+            {switching ? "Switching..." : `Switch to ${requestedUnitName}`}
+          </NoticeButton>
+          <NoticeLink href={unitPaths(activeUnitSlug).home} variant="secondary">
+            Stay with /{activeUnitSlug}
+          </NoticeLink>
+        </>
+      }
+    >
+      <ErrorBanner message={error} />
+      <p>
+        You are using the bureau <strong>/{activeUnitSlug}</strong> right now, and can use one
+        bureau at a time. Your profiles there stay as they are.
       </p>
-
-      {error && <div className={styles.errorBanner}>{error}</div>}
-
-      <div className={styles.actions}>
-        <Link
-          href={`/${encodeURIComponent(activeUnitSlug)}`}
-          className={styles.primaryLink}
-        >
-          ← Return to /{activeUnitSlug}
-        </Link>
-        <button
-          type="button"
-          className={styles.switchButton}
-          onClick={handleSwitch}
-          disabled={switching}
-        >
-          <ArrowLeftRight size={15} aria-hidden="true" />
-          {switching ? "Switching..." : `Switch to ${requestedUnitName}`}
-        </button>
-      </div>
-    </div>
+    </NoticeCard>
   );
 }

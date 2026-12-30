@@ -1,0 +1,197 @@
+/* Every size is a share of the picture's own width, so it looks the same on every screen. */
+.art {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  width: min(100%, 520px);
+  aspect-ratio: 1 / 0.94;
+  margin: 0 auto;
+}
+
+.art::before {
+  content: "";
+  position: absolute;
+  inset: 8%;
+  z-index: -2;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in srgb, var(--glow) 46%, transparent),
+    color-mix(in srgb, var(--primary) 22%, transparent) 55%,
+    transparent 72%
+  );
+  filter: blur(34px);
+}
+
+.mandala {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.3;
+  opacity: 0.5;
+  animation: turn 120s linear infinite;
+}
+
+.card {
+  position: absolute;
+  display: grid;
+  gap: 2.4cqw;
+  width: 47%;
+  padding: 2.6cqw 2.6cqw 4.4cqw;
+  border: 1px solid color-mix(in srgb, var(--card) 70%, var(--border));
+  border-radius: 6cqw;
+  background-color: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+
+.card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4.4cqw;
+}
+
+.bride {
+  left: 5%;
+  top: 7%;
+  rotate: -7deg;
+  animation: arrive-left 0.9s var(--ease-out) 0.15s backwards, float 7s ease-in-out 1.05s infinite alternate;
+}
+
+.groom {
+  right: 5%;
+  bottom: 5%;
+  rotate: 6deg;
+  animation: arrive-right 0.9s var(--ease-out) 0.3s backwards, float 8s ease-in-out 1.2s infinite alternate-reverse;
+}
+
+.line,
+.shortLine {
+  height: 2cqw;
+  margin-left: 1.4cqw;
+  border-radius: var(--radius-full);
+  background-color: var(--secondary);
+}
+
+.line {
+  width: 74%;
+}
+
+.shortLine {
+  width: 46%;
+}
+
+.heart {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 15%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border: 4px solid var(--card);
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--primary), color-mix(in oklab, var(--primary) 45%, var(--glow)));
+  color: var(--primary-foreground);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--primary) 42%, transparent);
+  animation: arrive-heart 0.7s var(--ease-spring) 0.95s backwards, beat 2.6s ease-in-out 2s infinite;
+}
+
+.chip {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-md);
+  font-size: clamp(0.72rem, 2.7cqw, 0.86rem);
+  font-weight: 700;
+  color: var(--foreground);
+  animation: vmv-chip 0.55s var(--ease-spring) backwards;
+}
+
+.verified {
+  right: 9%;
+  top: 14%;
+  animation-delay: 1.15s;
+}
+
+.verified svg {
+  color: var(--success);
+}
+
+.accepted {
+  left: 2%;
+  bottom: 13%;
+  animation-delay: 1.35s;
+}
+
+.accepted svg {
+  color: var(--primary);
+}
+
+@keyframes turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@keyframes float {
+  to {
+    translate: 0 -2.6%;
+  }
+}
+
+@keyframes arrive-left {
+  from {
+    opacity: 0;
+    translate: -14% 6%;
+    rotate: -16deg;
+  }
+}
+
+@keyframes arrive-right {
+  from {
+    opacity: 0;
+    translate: 14% 6%;
+    rotate: 15deg;
+  }
+}
+
+@keyframes arrive-heart {
+  from {
+    opacity: 0;
+    scale: 0.2;
+  }
+}
+
+@keyframes beat {
+  0%,
+  28%,
+  100% {
+    scale: 1;
+  }
+  10% {
+    scale: 1.12;
+  }
+  18% {
+    scale: 0.98;
+  }
+}
+
+@keyframes vmv-chip {
+  from {
+    opacity: 0;
+    scale: 0.7;
+    translate: 0 10px;
+  }
+}

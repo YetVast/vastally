@@ -216,7 +216,7 @@ describe("Adding a profile and editing its biodata", () => {
     expect((await api()).status).toBe(403);
     expect((await api(candidate.biodata)).status).toBe(403);
     const refused = await editPage();
-    expect(refused).toContain("Unauthorized Access");
+    expect(refused).toContain('data-testid="page-forbidden"');
     expect(refused).not.toContain("Meera Joshi");
 
     // The same address, but Yet Vast never verified that it is theirs.

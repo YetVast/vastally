@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Pencil } from "lucide-react";
+import { ArrowLeft, Pencil } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -15,7 +14,8 @@ import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { AllianceViewerDto, CandidateProfileCardDto } from "@/types/alliance";
 import { AllianceActivityPanel } from "./AllianceActivityPanel";
 import { AllianceNoteComposer, AnonymousNoteComposer } from "./NoteComposer";
-import { ProfileViewModal } from "./ProfileViewModal";
+import { SeekerProfileView } from "./SeekerProfileView";
+import { SharedProfileFrame } from "./SharedProfileFrame";
 import styles from "./SharedProfileClient.module.css";
 
 interface SharedProfileClientProps {
@@ -27,6 +27,7 @@ interface SharedProfileClientProps {
   /** The member's own profile that asks for contact, if they have one. */
   actorProfileId: string | null;
   returnHref: string;
+  returnLabel: string;
   shareUnit: ShareUnitContext;
 }
 
@@ -39,9 +40,9 @@ export function SharedProfileClient({
   editHref,
   actorProfileId,
   returnHref,
+  returnLabel,
   shareUnit,
 }: SharedProfileClientProps) {
-  const router = useRouter();
   const { notify } = useNotification();
   const { runWithLoading } = useLoadingOverlay();
   const [profile, setProfile] = useState(initialProfile);
@@ -86,13 +87,21 @@ export function SharedProfileClient({
   };
 
   return (
-    <div className={styles.pageContainer} data-testid="shared-profile-page">
-      <ProfileViewModal
+    <SharedProfileFrame
+      unit={shareUnit}
+      testId="shared-profile-page"
+      action={
+        <Link href={returnHref} className={styles.backLink}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          {returnLabel}
+        </Link>
+      }
+    >
+      <SeekerProfileView
         profile={profile}
-        viewerRole={viewerRole}
-        testId="shared-profile-view-modal"
-        onClose={() => router.push(returnHref)}
+        variant="page"
         shareUnit={shareUnit}
+        showContactOption={viewerRole === "SEEKER"}
         showLinkageBadge={isMatch}
         contactState={contactState}
         onContactOptionClick={canContact ? () => setIsAsking(true) : undefined}
@@ -140,13 +149,13 @@ export function SharedProfileClient({
         }}
         testId="shared-profile-contact-confirm"
       />
-    </div>
+    </SharedProfileFrame>
   );
 }
 
 interface ShareLinkProfileClientProps {
   profile: CandidateProfileCardDto;
-  unitSlug: string;
+  shareUnit: ShareUnitContext;
   shareToken: string;
   allowNotes: boolean;
   hasSelectedContacts: boolean;
@@ -155,41 +164,19 @@ interface ShareLinkProfileClientProps {
 /** What someone with a share link sees: only what the sender chose, and no account options. */
 export function ShareLinkProfileClient({
   profile,
-  unitSlug,
+  shareUnit,
   shareToken,
   allowNotes,
   hasSelectedContacts,
 }: ShareLinkProfileClientProps) {
-  const [isClosed, setIsClosed] = useState(false);
-  if (isClosed) {
-    return (
-      <div className={styles.pageContainer} data-testid="shared-profile-anonymous-closed">
-        <div className={styles.statusCard}>
-          <h1 className={styles.statusTitle}>{profile.fullName}</h1>
-          <p className={styles.statusMessage}>
-            You have closed this shared profile view.{" "}
-            {allowNotes
-              ? "Reopen it to review the profile or submit a note."
-              : "Reopen it to review the profile."}
-          </p>
-          <button type="button" className={styles.statusAction} onClick={() => setIsClosed(false)}>
-            View Profile Again
-          </button>
-        </div>
-      </div>
-    );
-  }
   return (
-    <div className={styles.pageContainer} data-testid="shared-profile-anonymous-page">
-      <ProfileViewModal
+    <SharedProfileFrame unit={shareUnit} testId="shared-profile-anonymous-page">
+      <SeekerProfileView
         profile={profile}
-        viewerRole="PUBLIC"
-        testId="shared-profile-view-modal"
-        onClose={() => setIsClosed(true)}
+        variant="page"
         showContactOption={hasSelectedContacts}
         defaultContactOpen={hasSelectedContacts}
         defaultDetailsOpen
-        showLinkageBadge={false}
         showNotesSection={allowNotes}
         expandedFooter={
           <p className={styles.notesNotice} data-testid="anonymous-notes-privacy-notice">
@@ -200,13 +187,13 @@ export function ShareLinkProfileClient({
         notesFooter={
           allowNotes && (
             <AnonymousNoteComposer
-              unitSlug={unitSlug}
+              unitSlug={shareUnit.unitSlug}
               targetProfileId={profile.profileId}
               shareToken={shareToken}
             />
           )
         }
       />
-    </div>
+    </SharedProfileFrame>
   );
 }

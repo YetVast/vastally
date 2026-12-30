@@ -22,7 +22,6 @@ import styles from "@/components/unit/UnitPages.module.css";
  * they administer it. Shared by `/unitadmin` and `/unitadmin/test`.
  */
 export async function openUnitAdminPage(options: {
-  routeLabel: string;
   requestedUnitId?: string;
 }): Promise<
   { ok: true; ctx: ServerAuthorizationContext; unit: UnitRecord } | { ok: false; node: ReactNode }
@@ -31,12 +30,11 @@ export async function openUnitAdminPage(options: {
   if (!ctx) redirect(signInHref("/unitadmin"));
 
   const isVmvAdmin = ctx.platformRole === "VMV_ADMIN";
-  const refuse = (requiredRoleLabel: string, returnHref = "/", returnLabel = "← Return Home") => ({
+  const refuse = (requiredRoleLabel?: string, returnHref?: string, returnLabel?: string) => ({
     ok: false as const,
     node: (
       <AdminUnauthorizedCard
         yvUserId={ctx.userId}
-        routeLabel={options.routeLabel}
         requiredRoleLabel={requiredRoleLabel}
         returnHref={returnHref}
         returnLabel={returnLabel}
@@ -45,14 +43,14 @@ export async function openUnitAdminPage(options: {
   });
 
   if (!isVmvAdmin && ctx.platformRole !== "UNIT_ADMIN") {
-    return refuse("authorized UnitAdmins");
+    return refuse();
   }
   const requestedUnitId = options.requestedUnitId?.trim();
   if (requestedUnitId && !isVmvAdmin && !ctx.assignedUnitIds.includes(requestedUnitId)) {
     return refuse(
-      "authorized UnitAdmins assigned to the requested unit",
+      "the UnitAdmins of that unit",
       "/unitadmin",
-      "← Return to Assigned Unit"
+      "Go to Your Unit"
     );
   }
 
@@ -68,7 +66,7 @@ export async function openUnitAdminPage(options: {
     return { ok: true, ctx: scoped.context, unit };
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    const reason = errorMessage(error, "authorized UnitAdmins assigned to this unit");
+    const reason = errorMessage(error, "the UnitAdmins of this unit");
     return isVmvAdmin
       ? refuse(reason, "/vmv-admin", "← Return to VMVAdmin Units")
       : refuse(reason);

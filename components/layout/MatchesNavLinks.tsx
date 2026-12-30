@@ -63,7 +63,7 @@ export function MatchesNavLinks({ pathname, href }: { pathname: string; href: st
         onClick={(event) => open(event, tab)}
       >
         <Icon size={18} aria-hidden="true" />
-        <span className={styles.navTextLabel}>
+        <span>
           {firstWord}
           {otherWords.length > 0 && (
             <span className={styles.navSecondWord}> {otherWords.join(" ")}</span>

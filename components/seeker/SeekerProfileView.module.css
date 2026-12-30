@@ -59,8 +59,23 @@
   overflow: hidden;
 }
 
-.cardModalWithPhotos {
-  min-height: 0;
+/* As a page: as long as its content, with the field for notes at the bottom of the screen. */
+.cardPage {
+  height: auto;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.cardPage .modalScrollBody {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
+.cardPage .modalStaticFooter {
+  position: sticky;
+  bottom: 0;
 }
 
 /* Single vertical scroll container for everything below the fixed identity header.

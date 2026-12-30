@@ -29,6 +29,11 @@
   animation-delay: 0.12s;
 }
 
+.icon svg {
+  width: 32px;
+  height: 32px;
+}
+
 .warning .icon {
   background: color-mix(in srgb, var(--warning) 13%, transparent);
   color: var(--warning);

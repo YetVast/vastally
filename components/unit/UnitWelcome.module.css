@@ -1,0 +1,115 @@
+.page {
+  display: grid;
+  gap: clamp(2.5rem, 6vw, 4rem);
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: clamp(0.5rem, 3vw, 2.25rem) 0;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 3.5rem);
+}
+
+.intro > * {
+  animation: var(--animate-rise);
+}
+
+.intro > :nth-child(2) {
+  animation-delay: 0.07s;
+}
+
+.intro > :nth-child(3) {
+  animation-delay: 0.14s;
+}
+
+.intro > :nth-child(n + 4) {
+  animation-delay: 0.21s;
+}
+
+.eyebrow {
+  width: fit-content;
+  margin: 0 0 1.1rem;
+  padding: 0.4rem 0.95rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--secondary) 70%, transparent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.intro h1 {
+  margin: 0 0 1.1rem;
+  font-size: clamp(2.1rem, 5.4vw, 3.5rem);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  max-width: 31rem;
+  margin: 0 0 1.9rem;
+  font-size: 1.05rem;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+.signIn {
+  composes: primary from "../ui/controls.module.css";
+  min-height: 52px;
+  padding: 0.75rem 1.7rem;
+  border-radius: var(--radius-full);
+  font-size: 1rem;
+}
+
+.signIn svg {
+  transition: translate 0.3s var(--ease-spring);
+}
+
+.signIn:hover svg {
+  translate: 4px 0;
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 1rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted-foreground);
+}
+
+.joining {
+  padding: clamp(1.75rem, 4vw, 2.75rem) clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in srgb, var(--card) 80%, transparent);
+  box-shadow: var(--shadow-sm);
+  animation: var(--animate-rise);
+  animation-delay: 0.3s;
+}
+
+@media (max-width: 760px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.25rem;
+    text-align: center;
+  }
+
+  .eyebrow,
+  .text {
+    margin-inline: auto;
+  }
+
+  .signIn {
+    width: 100%;
+  }
+
+  .hint {
+    justify-content: center;
+  }
+}

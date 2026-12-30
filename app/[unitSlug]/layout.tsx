@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { CSSProperties } from "react";
 import { notFound } from "next/navigation";
 import { resolveServerAuthContext } from "@/lib/auth/context";
@@ -7,16 +8,24 @@ import {
   RESERVED_UNIT_SLUGS,
 } from "@/lib/vmv/slug";
 import { renderUnitBoundaryNotice, renderUnitUnavailableCard } from "@/lib/vmv/unit-page-shell";
-import { unitPaths } from "@/lib/vmv/unit-paths";
+import { resolveUnitBySlug } from "@/lib/vmv/unit-resolver";
 
 export const dynamic = "force-dynamic";
+
+type UnitParams = Promise<{ unitSlug: string }>;
+
+/** The name of the bureau, on the tab of the browser. */
+export async function generateMetadata({ params }: { params: UnitParams }): Promise<Metadata> {
+  const unit = await resolveUnitBySlug((await params).unitSlug);
+  return unit ? { title: `${unit.displayName} — Vivaha Maha Vedika` } : {};
+}
 
 export default async function UnitLayout({
   children,
   params,
 }: {
   children: React.ReactNode;
-  params: Promise<{ unitSlug: string }>;
+  params: UnitParams;
 }) {
   const { unitSlug } = await params;
   const normalized = normalizeUnitSlug(unitSlug);
@@ -30,7 +39,7 @@ export default async function UnitLayout({
     notFound();
   }
 
-  const boundaryNotice = ctx && (await renderUnitBoundaryNotice(ctx, unit, unitPaths(unit.slug).home));
+  const boundaryNotice = ctx && (await renderUnitBoundaryNotice(ctx, unit));
   if (boundaryNotice) return boundaryNotice;
   if (unit.status !== "ACTIVE" && ctx?.platformRole !== "VMV_ADMIN") {
     return renderUnitUnavailableCard(unit);

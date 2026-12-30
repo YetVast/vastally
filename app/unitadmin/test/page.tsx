@@ -39,7 +39,6 @@ export default async function UnitAdminTestDataPage({
 
   const sp = await searchParams;
   const page = await openUnitAdminPage({
-    routeLabel: "/unitadmin/test",
     requestedUnitId: sp.unit,
   });
   if (!page.ok) return page.node;

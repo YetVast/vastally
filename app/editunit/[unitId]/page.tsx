@@ -34,8 +34,7 @@ export default async function EditAssignedUnitPage({
       return (
         <AdminUnauthorizedCard
           yvUserId={ctx.userId}
-          routeLabel={`/editunit/${unitId}`}
-          requiredRoleLabel="authorized UnitAdmins assigned to this unit"
+          requiredRoleLabel="the UnitAdmins of this unit"
           returnHref={ctx.platformRole === "UNIT_ADMIN" ? "/unitadmin" : "/"}
           returnLabel={
             ctx.platformRole === "UNIT_ADMIN" ? "← Return to UnitAdmin Dashboard" : "← Return Home"
