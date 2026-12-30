@@ -1,19 +1,37 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, RefreshCw, X } from "lucide-react";
+import { Check, PhoneCall, RefreshCw, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { ErrorBanner } from "@/components/ui/NoticeCard";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
 import { useApiData } from "@/lib/client/useApiData";
 import { errorMessage } from "@/lib/errors";
+import { initialsOf } from "@/lib/ui/initials";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { ContactRequestDto } from "@/services/alliance.service";
-import styles from "./UnitAdminPanels.module.css";
+import styles from "./AdminLists.module.css";
 
 interface ContactRequestsPanelProps {
   unitSlug: string;
   onCountChange: (waiting: number) => void;
+}
+
+function RequestPerson({ label, name }: { label: string; name: string }) {
+  return (
+    <div className={styles.person}>
+      <span className={styles.initials} aria-hidden="true">
+        {initialsOf(name)}
+      </span>
+      <div>
+        <div className={styles.small}>{label}</div>
+        <div className={styles.name}>{name}</div>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -75,69 +93,68 @@ export function ContactRequestsPanel({ unitSlug, onCountChange }: ContactRequest
           Members asking for the contact details of candidates your bureau added. The family has no
           account here, so please check with them before you share.
         </p>
-        <button
-          type="button"
-          className={styles.iconBtn}
-          aria-label="Refresh contact requests"
-          onClick={() => void reload()}
-        >
-          <RefreshCw size={15} aria-hidden="true" />
-        </button>
-      </div>
-      {error && (
-        <div className={styles.errorBanner} role="alert">
-          {error}
+        <div className={styles.toolbarEnd}>
+          <button
+            type="button"
+            className={styles.roundButton}
+            title="Refresh contact requests"
+            aria-label="Refresh contact requests"
+            onClick={() => void reload()}
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+          </button>
         </div>
-      )}
-      <div className={styles.tableContainer}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Asked By</th>
-              <th>Wants to Contact</th>
-              <th>Asked On</th>
-              <th>Answer</th>
-            </tr>
-          </thead>
-          <tbody>
-            {!requests?.length ? (
-              <tr>
-                <td colSpan={4} className={styles.emptyCell}>
-                  {requests ? "No contact requests are waiting." : "Loading contact requests..."}
-                </td>
-              </tr>
-            ) : (
-              requests.map((request) => (
-                <tr key={request.requestId}>
-                  <td className={styles.strong}>{request.requestedBy.fullName}</td>
-                  <td className={styles.strong}>{request.candidate.fullName}</td>
-                  <td>{new Date(request.requestedAt).toLocaleDateString()}</td>
-                  <td>
-                    <div className={styles.actionsCell}>
-                      <button
-                        type="button"
-                        className={styles.primaryBtn}
-                        onClick={() => ask(request, "SHARE")}
-                      >
-                        <Check size={14} aria-hidden="true" />
-                        Share
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        onClick={() => ask(request, "DECLINE")}
-                      >
-                        <X size={14} aria-hidden="true" />
-                        Decline
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
       </div>
+
+      <ErrorBanner message={error} />
+
+      <LoadingOverlay
+        visible={!requests && !error}
+        message="Loading contact requests..."
+        mode="inline"
+      />
+      {requests?.length === 0 && (
+        <EmptyState icon={PhoneCall} title="Nothing to Answer">
+          No contact requests are waiting. A new one appears here, with a number on the tab above.
+        </EmptyState>
+      )}
+      {requests && requests.length > 0 && (
+        <ul className={styles.requests}>
+          {requests.map((request) => (
+            <li key={request.requestId} className={styles.request}>
+              <div className={styles.requestNames}>
+                <RequestPerson label="Asked By" name={request.requestedBy.fullName} />
+                <RequestPerson label="Wants to Contact" name={request.candidate.fullName} />
+              </div>
+              <p className={styles.small}>
+                Asked on{" "}
+                {new Date(request.requestedAt).toLocaleDateString(undefined, {
+                  dateStyle: "medium",
+                })}
+              </p>
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => ask(request, "DECLINE")}
+                >
+                  <X size={15} aria-hidden="true" />
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  className={styles.mainButton}
+                  onClick={() => ask(request, "SHARE")}
+                >
+                  <Check size={15} aria-hidden="true" />
+                  Share
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {answering && (
         <ConfirmModal
           open

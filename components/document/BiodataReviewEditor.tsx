@@ -18,6 +18,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { showField } from "@/lib/client/show-field";
 import { normalizeBiodataSections } from "@/lib/document-processing/mapping/biodataSections";
 import { birthLabelKind } from "@/lib/document-processing/mapping/detailLabels";
 import { validateName } from "@/lib/document-processing/validation/nameValidator";
@@ -45,6 +46,8 @@ import type {
   UnclassifiedBiodataItem,
 } from "@/types/biodata";
 import type { SeekerProfileType } from "@/types/seeker";
+import { SaveBar } from "@/components/ui/SaveBar";
+import { SectionCard } from "@/components/ui/SectionCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { BiodataPreview } from "./BiodataPreview";
 import { ContactActionLinks } from "./ContactActionLinks";
@@ -272,29 +275,6 @@ const FieldError = ({ children }: { children?: string }) =>
     </div>
   ) : null;
 
-function SectionCard(props: {
-  id?: string;
-  icon: LucideIcon;
-  title: string;
-  action?: ReactNode;
-  testId?: string;
-  children: ReactNode;
-}) {
-  const { id, icon: Icon, title, action, testId, children } = props;
-  return (
-    <section id={id} className={styles.card} aria-label={title} data-testid={testId}>
-      <header className={styles.cardHeader}>
-        <span className={styles.cardIcon} aria-hidden="true">
-          <Icon size={18} />
-        </span>
-        <h2 className={styles.cardTitle}>{title}</h2>
-        {action}
-      </header>
-      {children}
-    </section>
-  );
-}
-
 interface BiodataReviewEditorProps {
   initialBiodata: StructuredBiodata;
   /** `null` until somebody has chosen it, when an import could not tell. */
@@ -445,7 +425,7 @@ export function BiodataReviewEditor({
         ? "profile-type-select"
         : "fixed-birth-date";
     // The fields are not there yet when the preview was open.
-    requestAnimationFrame(() => document.getElementById(fieldId)?.focus());
+    requestAnimationFrame(() => showField(fieldId));
   };
 
   if (isPreviewing) {
@@ -758,9 +738,11 @@ export function BiodataReviewEditor({
       ))}
 
       {isJsonShown && (
-        <div className={styles.jsonBox} data-testid="json-inspector-drawer">
-          <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>The biodata as JSON</h2>
+        <SectionCard
+          icon={Code}
+          title="The biodata as JSON"
+          testId="json-inspector-drawer"
+          action={
             <button
               type="button"
               className={styles.smallButton}
@@ -772,9 +754,10 @@ export function BiodataReviewEditor({
             >
               <Copy size={14} aria-hidden="true" /> {isJsonCopied ? "Copied!" : "Copy JSON"}
             </button>
-          </div>
-          <pre>{json}</pre>
-        </div>
+          }
+        >
+          <pre className={styles.json}>{json}</pre>
+        </SectionCard>
       )}
       <button
         type="button"
@@ -785,10 +768,7 @@ export function BiodataReviewEditor({
         <Code size={15} aria-hidden="true" /> {isJsonShown ? "Hide JSON" : "Inspect JSON"}
       </button>
 
-      <div className={styles.saveBar}>
-        <span className={styles.saveHint} role="status">
-          {hint}
-        </span>
+      <SaveBar hint={hint}>
         <button
           type="button"
           className={styles.secondaryButton}
@@ -805,7 +785,7 @@ export function BiodataReviewEditor({
           {isSubmitting ? <Spinner size={17} /> : <Check size={17} aria-hidden="true" />}
           {isSubmitting ? "Saving..." : submitLabel}
         </button>
-      </div>
+      </SaveBar>
     </form>
   );
 }

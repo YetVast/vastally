@@ -440,7 +440,6 @@ describe("VMV Global Canonical Bride & Groom Default Images and Square Selector"
     );
     expect(unitEditorHtml).toContain(`src="${DEFAULT_BRIDE_IMAGE_PATH}"`);
     expect(unitEditorHtml).toContain(`src="${DEFAULT_GROOM_IMAGE_PATH}"`);
-    expect(unitEditorHtml).toContain("Using default VMV Bride image");
-    expect(unitEditorHtml).toContain("Using default VMV Groom image");
+    expect(unitEditorHtml.match(/The standard picture\./g)).toHaveLength(2);
   });
 });

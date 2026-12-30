@@ -1,166 +1,56 @@
-.badge {
-  padding: 0.25rem 0.6rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
+/* A record from before profiles had sections: a list of labels and values. */
 
-.badgePending {
-  background-color: var(--secondary);
-  color: var(--secondary-foreground);
-}
-
-.badgeVerified {
-  background-color: color-mix(in srgb, var(--success) 12%, transparent);
-  color: var(--success);
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
-}
-
-.badgeIgnored {
-  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
-  color: var(--destructive);
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-}
-
-.tagAdmin {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  padding: 0.2rem 0.5rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
-.tagVerified {
-  background-color: var(--success);
-  color: var(--success-foreground);
-  padding: 0.2rem 0.5rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
-.removeButton {
-  padding: 0.5rem;
-  background-color: transparent;
-  color: var(--muted-foreground);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s ease;
-}
-
-.removeButton:hover {
-  color: var(--destructive);
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
-}
-
-.addDetailButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 1rem;
-  background-color: transparent;
-  color: var(--primary);
-  border: 1px dashed var(--brand-border);
-  border-radius: var(--radius-md);
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  width: 100%;
-  justify-content: center;
-  transition: background-color 0.15s ease;
-}
-
-.addDetailButton:hover {
-  background-color: var(--secondary);
-}
-
-.primaryButton {
-  composes: primary from "../ui/controls.module.css";
-  padding: 0.75rem 1.75rem;
-  font-size: 0.95rem;
-  gap: 0.5rem;
-}
-
-.secondaryButton {
-  composes: secondary from "../ui/controls.module.css";
-  padding: 0.65rem 1.25rem;
-  font-size: 0.9rem;
-  gap: 0.5rem;
-}
-
-.deleteOption {
-  composes: dangerOutline from "../ui/controls.module.css";
-  padding: 0.5rem 1rem;
-  font-size: 0.85rem;
-  gap: 0.4rem;
-}
-
-/* Modal styles for delete confirmation */
-
-.badges {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.metaInfo {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  margin: 0;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  background-color: var(--muted);
-  color: var(--muted-foreground);
-  font-size: 0.825rem;
-}
-
-.metaInfo > div {
-  display: flex;
-  gap: 0.35rem;
-}
-
-.metaInfo dt {
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.metaInfo dd {
+.facts {
+  display: grid;
   margin: 0;
 }
 
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.92rem;
 }
 
-.fieldLabel {
-  margin-top: 0.4rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.emptyText {
-  margin: 0;
-  font-size: 0.875rem;
+.facts dt {
   color: var(--muted-foreground);
 }
 
-.input {
-  flex: 1;
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.details {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.details legend {
+  margin-bottom: 0.4rem;
+  padding: 0;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 0.5rem;
+}
+
+.detail > :is(input, select) {
   width: 100%;
   min-width: 0;
-  padding: 0.6rem 0.8rem;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
   border: 1px solid var(--input);
   border-radius: var(--radius-md);
   background-color: var(--background);
@@ -169,39 +59,29 @@
   font-size: 0.92rem;
 }
 
-.input:focus {
-  outline: none;
-  border-color: var(--ring);
+.removeButton {
+  composes: dangerOutline from "../ui/controls.module.css";
+  width: 44px;
+  height: 44px;
 }
 
-.input:disabled {
-  background-color: var(--muted);
-  opacity: 1;
-}
-
-.detailRow {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.formFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin-top: 0.75rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
+.addButton {
+  composes: secondary from "../ui/controls.module.css";
+  justify-self: start;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.45rem 1.05rem;
+  border-radius: var(--radius-full);
+  font-size: 0.88rem;
 }
 
 @media (max-width: 560px) {
-  .detailRow {
-    flex-wrap: wrap;
+  .detail {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .detailRow > .input {
-    flex-basis: 100%;
+  .detail > select,
+  .detail > input:first-child {
+    grid-column: 1 / -1;
   }
 }

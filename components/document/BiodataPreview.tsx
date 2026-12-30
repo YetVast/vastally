@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { ArrowLeft, Check } from "lucide-react";
+import { SaveBar } from "@/components/ui/SaveBar";
 import { Spinner } from "@/components/ui/Spinner";
 import { listFilledSections } from "@/lib/document-processing/mapping/biodataSections";
 import { getProfileTerminology, isGenderEntry } from "@/lib/seeker/terminology";
@@ -126,8 +127,7 @@ export function BiodataPreview({
         <RowsSection title="Contact Details" rows={contactDetails} withContactLinks />
       </article>
 
-      <div className={styles.saveBar}>
-        <span className={styles.saveHint}>This is how the finished biodata reads.</span>
+      <SaveBar hint="This is how the finished biodata reads.">
         <button
           type="button"
           className={styles.secondaryButton}
@@ -145,7 +145,7 @@ export function BiodataPreview({
           {isSubmitting ? <Spinner size={17} /> : <Check size={17} aria-hidden="true" />}
           {isSubmitting ? "Saving..." : submitLabel}
         </button>
-      </div>
+      </SaveBar>
     </div>
   );
 }

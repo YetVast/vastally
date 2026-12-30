@@ -20,6 +20,13 @@ interface AdminDashboardProps extends UnitProfilesPanelProps {
 
 type Section = "profiles" | "members" | "contacts";
 
+function describeWaiting(count: number): string {
+  if (count === 0) return "Nobody is waiting for an answer.";
+  return count === 1
+    ? "1 person is waiting for an answer."
+    : `${count} people are waiting for an answer.`;
+}
+
 /** The bureau's workplace: its candidates, its members and their requests for contact details. */
 export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashboardProps) {
   const { unitSlug, unitDisplayName } = profilesProps;
@@ -35,37 +42,37 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
   ];
 
   return (
-    <div className={styles.dashboardContainer}>
-      <div className={styles.headerArea}>
-        <div className={styles.titleArea}>
+    <div className={styles.dashboard}>
+      <header className={styles.header}>
+        <div className={styles.heading}>
           <h1>{unitDisplayName}</h1>
-          <p>Unit Dashboard</p>
+          <p>{describeWaiting(waitingMembers + waitingContacts)}</p>
         </div>
         <div className={styles.headerActions}>
-          <Link href={paths.settings} className={styles.editUnitButton}>
-            <Settings size={15} aria-hidden="true" />
+          <Link href={paths.settings} className={styles.settingsLink}>
+            <Settings size={16} aria-hidden="true" />
             Unit Settings
           </Link>
-          <AddProfileLink unitSlug={unitSlug} className={styles.addProfileButton}>
-            <Plus size={16} aria-hidden="true" />
+          <AddProfileLink unitSlug={unitSlug} className={styles.addLink}>
+            <Plus size={17} aria-hidden="true" />
             Add Profile
           </AddProfileLink>
         </div>
-      </div>
+      </header>
 
-      <nav className={styles.sectionTabs} aria-label="Dashboard sections">
+      <nav className={styles.sections} aria-label="Dashboard sections">
         {sections.map(({ id, label, waiting }) => (
           <button
             key={id}
             type="button"
             aria-current={section === id ? "page" : undefined}
-            className={`${styles.sectionTab} ${section === id ? styles.sectionTabActive : ""}`}
+            className={styles.section}
             data-testid={`admin-section-${id}`}
             onClick={() => setSection(id)}
           >
             {label}
             {waiting > 0 && (
-              <span className={styles.waitingCount} aria-label={`${waiting} waiting`}>
+              <span className={styles.waiting} aria-label={`${waiting} waiting`}>
                 {waiting}
               </span>
             )}
@@ -84,7 +91,6 @@ export function AdminDashboard({ initialWaiting, ...profilesProps }: AdminDashbo
       {section === "contacts" && (
         <ContactRequestsPanel unitSlug={unitSlug} onCountChange={setWaitingContacts} />
       )}
-
     </div>
   );
 }

@@ -369,20 +369,19 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       path.join(process.cwd(), "components/seeker/MatchesClient.module.css"),
       "utf-8"
     );
-    const adminCss = fs.readFileSync(
-      path.join(process.cwd(), "components/admin/AdminDashboard.module.css"),
+    // The dashboard and Matches share one line of tools above their lists.
+    const toolbarCss = fs.readFileSync(
+      path.join(process.cwd(), "components/ui/toolbar.module.css"),
       "utf-8"
     );
 
     const closeBlock = searchCss.slice(searchCss.indexOf(".closeBtn {"));
     expect(closeBlock).toMatch(/^\.closeBtn \{\s+composes: danger from/);
     // Responsive single-row flex toolbars (never force Search onto a separate row with order: -1)
-    expect(matchesCss).toContain("display: flex;");
-    expect(matchesCss).toContain(".searchCenterSlot");
+    expect(toolbarCss).toContain("display: flex;");
+    expect(toolbarCss).toContain(".searchCenterSlot");
+    expect(toolbarCss).not.toContain("order: -1;");
     expect(matchesCss).not.toContain("order: -1;");
-    expect(adminCss).toContain("background-color: transparent;");
-    expect(adminCss).toContain("border: none;");
-    expect(adminCss).not.toContain("order: -1;");
 
     for (const tab of ["open", "received", "sent", "contacted", "saved", "hidden"] as const) {
       const html = renderToStaticMarkup(

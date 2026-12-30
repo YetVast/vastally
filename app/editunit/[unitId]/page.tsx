@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
+import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
+import { errorMessage } from "@/lib/errors";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
-import styles from "@/components/vmv/VmvAdmin.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -44,36 +44,30 @@ export default async function EditAssignedUnitPage({
     }
 
     return (
-      <div className={styles.pageContainer}>
-        <section className={styles.card}>
-          <div className={styles.alertError}>
-            {err instanceof Error ? err.message : "Unable to load unit."}
-          </div>
-          <div>
-            <Link
-              href={ctx.platformRole === "VMV_ADMIN" ? "/vmv-admin" : "/unitadmin"}
-              className={styles.secondaryBtn}
-            >
-              Back
-            </Link>
-          </div>
-        </section>
-      </div>
+      <NoticeCard
+        title="This Unit Could Not Be Opened"
+        tone="danger"
+        actions={
+          <NoticeLink href={ctx.platformRole === "VMV_ADMIN" ? "/vmv-admin" : "/unitadmin"}>
+            Go Back
+          </NoticeLink>
+        }
+      >
+        <p>{errorMessage(err, "Unable to load the unit.")}</p>
+      </NoticeCard>
     );
   }
 
   const isVmvAdmin = ctx.platformRole === "VMV_ADMIN";
 
   return (
-    <div className={styles.pageContainer}>
-      <UnitEditorForm
-        mode="edit"
-        actorRole={isVmvAdmin ? "VMV_ADMIN" : "UNIT_ADMIN"}
-        submitApiUrl={`/api/unitadmin/units/${encodeURIComponent(unit.unitId)}`}
-        backHref={isVmvAdmin ? "/vmv-admin" : `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`}
-        backLabel={isVmvAdmin ? "Back to Units" : "Back to UnitAdmin Dashboard"}
-        initialUnit={unit}
-      />
-    </div>
+    <UnitEditorForm
+      mode="edit"
+      actorRole={isVmvAdmin ? "VMV_ADMIN" : "UNIT_ADMIN"}
+      submitApiUrl={`/api/unitadmin/units/${encodeURIComponent(unit.unitId)}`}
+      backHref={isVmvAdmin ? "/vmv-admin" : `/unitadmin?unit=${encodeURIComponent(unit.unitId)}`}
+      backLabel={isVmvAdmin ? "Back to Units" : "Back to Unit Dashboard"}
+      initialUnit={unit}
+    />
   );
 }

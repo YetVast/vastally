@@ -120,6 +120,10 @@
     display: none;
   }
 
+  .searchRowInline .searchTriggerBtn {
+    padding: 0 0.75rem;
+  }
+
   .submitLabel {
     display: none;
   }

@@ -247,6 +247,10 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
       path.join(process.cwd(), "components/document/DocumentProcessing.module.css"),
       "utf-8"
     );
+    const sectionCss = await fs.readFile(
+      path.join(process.cwd(), "components/ui/SectionCard.module.css"),
+      "utf-8"
+    );
     const editWrapperCss = await fs.readFile(
       path.join(process.cwd(), "components/biodata/EditSeekerBiodata.module.css"),
       "utf-8"
@@ -260,7 +264,7 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     expect(editorCss).toContain("box-sizing: border-box;");
     expect(editorCss).toContain("min-width: 0;");
     expect(editorCss).toContain(".fieldPairGrid");
-    expect(editorCss).toContain("@media (max-width: 900px)");
+    expect(sectionCss).toContain("@media (max-width: 900px)");
     expect(editorCss).toContain("@media (max-width: 640px)");
     // Purple theme tokens preserved; no stale Google-blue inline tint
     expect(editorCss).toContain("var(--brand-border)");

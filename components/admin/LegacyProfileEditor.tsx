@@ -1,16 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { Edit3, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Modal } from "@/components/ui/Modal";
 import { ErrorBanner } from "@/components/ui/NoticeCard";
+import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import { errorMessage } from "@/lib/errors";
+import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { formatDateTime } from "@/lib/ui/format-date";
 import { generatePrefixedId } from "@/lib/utils/uuid";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { ProfileRecord } from "@/types/profile";
+import lists from "./AdminLists.module.css";
 import styles from "./LegacyProfileEditor.module.css";
 
 const STANDARD_LABELS = [
@@ -79,10 +83,7 @@ function toDetails(rows: DetailRow[]) {
     });
 }
 
-const STATUS_BADGES: Record<string, string> = {
-  VERIFIED: styles.badgeVerified,
-  IGNORED: styles.badgeIgnored,
-};
+const STATUS_TONES: Record<string, BadgeTone> = { VERIFIED: "success", IGNORED: "danger" };
 
 interface LegacyProfileEditorProps {
   profile: ProfileRecord;
@@ -146,179 +147,156 @@ export function LegacyProfileEditor({
   return (
     <>
       <Modal
-        title={isEditing ? "Edit Profile" : "Profile Overview"}
-        subtitle={
-          <div className={styles.badges}>
-            <span
-              className={`${styles.badge} ${STATUS_BADGES[profile.status] ?? styles.badgePending}`}
-            >
-              {profile.status}
-            </span>
-            {profile.tags.includes("Verified by Admin") && (
-              <span className={styles.tagVerified}>Verified by UnitAdmin</span>
-            )}
-            {profile.tags.includes("Added by Admin") && (
-              <span className={styles.tagAdmin}>Added by UnitAdmin</span>
-            )}
-          </div>
-        }
+        title={isEditing ? "Edit Profile" : profile.name}
+        icon={isEditing ? <Pencil size={18} /> : <UserRound size={18} />}
         closeLabel="Close edit profile modal"
         onClose={onClose}
         isLocked={isBusy}
         isCompact
-        maxWidth={640}
+        maxWidth={620}
         testId="legacy-profile-editor"
       >
-        <dl className={styles.metaInfo}>
-          {[
-            ["Profile ID", profile.profileId],
-            ["Source", isAdminMade ? "Added by UnitAdmin" : "Seeker"],
-            ["Created", formatDateTime(profile.createdAt)],
-            ["Last Updated", formatDateTime(profile.updatedAt)],
-          ].map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}:</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-
         <ErrorBanner message={isAskingToDelete ? "" : error} />
 
-        <form className={styles.form} onSubmit={save}>
-          <label className={styles.fieldLabel} htmlFor="profile-name">
-            Candidate Name *
-          </label>
-          <input
-            id="profile-name"
-            type="text"
-            className={styles.input}
-            value={name}
-            disabled={!isEditing}
-            onChange={(event) => setName(event.target.value)}
-          />
-
-          <span className={styles.fieldLabel}>Bio-Data Details</span>
-          {rows.length === 0 && !isEditing && (
-            <p className={styles.emptyText}>No additional bio-data details added yet.</p>
-          )}
-          {rows.map(({ id, label, value, isCustom }) => (
-            <div key={id} className={styles.detailRow}>
-              {isCustom ? (
-                <input
-                  type="text"
-                  className={styles.input}
-                  aria-label="Label"
-                  placeholder="Custom label (e.g. Diet, Hobbies)"
-                  value={label}
-                  disabled={!isEditing}
-                  onChange={(event) => changeRow(id, { label: event.target.value })}
-                />
-              ) : (
-                <select
-                  className={styles.input}
-                  aria-label="Label"
-                  value={label}
-                  disabled={!isEditing}
-                  onChange={({ target }) =>
-                    changeRow(
-                      id,
-                      target.value === CUSTOM_LABEL
-                        ? { label: "", isCustom: true }
-                        : { label: target.value }
-                    )
-                  }
-                >
-                  <option value="" disabled>
-                    Select a detail label...
-                  </option>
-                  {[...STANDARD_LABELS, CUSTOM_LABEL].map((option) => (
-                    <option key={option}>{option}</option>
-                  ))}
-                </select>
-              )}
+        {isEditing ? (
+          <form className={lists.form} onSubmit={save}>
+            <label className={lists.field}>
+              Candidate Name *
               <input
                 type="text"
-                className={styles.input}
-                aria-label={label || "Value"}
-                placeholder={label ? `Enter ${label}` : "Enter value"}
-                value={value}
-                disabled={!isEditing}
-                onChange={(event) => changeRow(id, { value: event.target.value })}
+                value={name}
+                disabled={isBusy}
+                onChange={(event) => setName(event.target.value)}
               />
-              {isEditing && (
-                <button
-                  type="button"
-                  className={styles.removeButton}
-                  aria-label={`Remove ${label || "this detail"}`}
-                  onClick={() => setRows(rows.filter((row) => row.id !== id))}
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          ))}
-          {isEditing && (
-            <button
-              type="button"
-              className={styles.addDetailButton}
-              onClick={() =>
-                setRows([
-                  ...rows,
-                  { id: generatePrefixedId(NEW_ROW), label: "", value: "", isCustom: false },
-                ])
-              }
-            >
-              <Plus size={16} aria-hidden="true" /> Add another detail
-            </button>
-          )}
+            </label>
 
-          <div className={styles.formFooter}>
+            <fieldset className={styles.details} disabled={isBusy}>
+              <legend>Biodata Details</legend>
+              {rows.map(({ id, label, value, isCustom }) => (
+                <div key={id} className={styles.detail}>
+                  {isCustom ? (
+                    <input
+                      type="text"
+                      aria-label="Label"
+                      placeholder="Custom label (e.g. Diet, Hobbies)"
+                      value={label}
+                      onChange={(event) => changeRow(id, { label: event.target.value })}
+                    />
+                  ) : (
+                    <select
+                      aria-label="Label"
+                      value={label}
+                      onChange={({ target }) =>
+                        changeRow(
+                          id,
+                          target.value === CUSTOM_LABEL
+                            ? { label: "", isCustom: true }
+                            : { label: target.value }
+                        )
+                      }
+                    >
+                      <option value="" disabled>
+                        Select a detail label...
+                      </option>
+                      {[...STANDARD_LABELS, CUSTOM_LABEL].map((option) => (
+                        <option key={option}>{option}</option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    aria-label={label || "Value"}
+                    placeholder={label ? `Enter ${label}` : "Enter value"}
+                    value={value}
+                    onChange={(event) => changeRow(id, { value: event.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className={styles.removeButton}
+                    aria-label={`Remove ${label || "this detail"}`}
+                    onClick={() => setRows(rows.filter((row) => row.id !== id))}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className={styles.addButton}
+                onClick={() =>
+                  setRows([
+                    ...rows,
+                    { id: generatePrefixedId(NEW_ROW), label: "", value: "", isCustom: false },
+                  ])
+                }
+              >
+                <Plus size={16} aria-hidden="true" /> Add another detail
+              </button>
+            </fieldset>
+
             {/* The keys keep React from reusing "Edit Profile" as the submit button mid-click. */}
-            {isEditing ? (
-              <>
-                <button key="save" type="submit" className={styles.primaryButton} disabled={isBusy}>
-                  {isBusy ? "Saving..." : "Save Profile"}
-                </button>
-                <button
-                  key="cancel"
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={isBusy}
-                  onClick={cancelEditing}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  key="edit"
-                  type="button"
-                  className={styles.secondaryButton}
-                  onClick={() => setIsEditing(true)}
-                >
-                  <Edit3 size={16} aria-hidden="true" /> Edit Profile
-                </button>
-                <button
-                  key="delete"
-                  type="button"
-                  className={styles.deleteOption}
-                  onClick={() => setIsAskingToDelete(true)}
-                >
-                  <Trash2 size={16} aria-hidden="true" /> Delete Profile
-                </button>
-              </>
-            )}
+            <div className={lists.formActions}>
+              <button
+                key="cancel"
+                type="button"
+                className={lists.button}
+                disabled={isBusy}
+                onClick={cancelEditing}
+              >
+                Cancel
+              </button>
+              <button key="save" type="submit" className={lists.mainButton} disabled={isBusy}>
+                {isBusy && <Spinner size={16} />}
+                {isBusy ? "Saving..." : "Save Profile"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className={lists.form}>
+            <Badge tone={STATUS_TONES[profile.status] ?? "warning"}>
+              {formatProfileStatusLabel(profile.status)}
+            </Badge>
+            <dl className={styles.facts}>
+              {[
+                ...profile.details.map(({ label, value }) => [label, value]),
+                ["Added By", isAdminMade ? "Bureau" : "Member"],
+                ["Added On", formatDateTime(profile.createdAt)],
+                ["Last Changed", formatDateTime(profile.updatedAt)],
+                ["Profile Number", profile.profileId],
+              ].map(([label, value], index) => (
+                <div key={`${index}-${label}`}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className={lists.formActions}>
+              <button
+                key="delete"
+                type="button"
+                className={lists.dangerButton}
+                onClick={() => setIsAskingToDelete(true)}
+              >
+                <Trash2 size={16} aria-hidden="true" /> Delete Profile
+              </button>
+              <button
+                key="edit"
+                type="button"
+                className={lists.mainButton}
+                onClick={() => setIsEditing(true)}
+              >
+                <Pencil size={16} aria-hidden="true" /> Edit Profile
+              </button>
+            </div>
           </div>
-        </form>
+        )}
       </Modal>
 
       <ConfirmModal
         open={isAskingToDelete}
-        title="Confirm Profile Deletion"
-        message={`Are you sure you want to delete profile ${profile.profileId} (${profile.name})? This will archive the profile and mark it as deleted.`}
-        confirmLabel="Confirm Delete"
+        title="Delete This Profile?"
+        message={`${profile.name} will no longer appear anywhere in the bureau.`}
+        confirmLabel="Delete Profile"
         variant="danger"
         busy={isBusy}
         errorMessage={error}

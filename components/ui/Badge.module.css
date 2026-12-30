@@ -1,0 +1,42 @@
+.badge {
+  --tone: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.24rem 0.7rem;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--tone);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.success {
+  --tone: var(--success);
+}
+
+.warning {
+  --tone: var(--warning);
+}
+
+.danger {
+  --tone: var(--destructive);
+}
+
+.brand {
+  --tone: var(--primary);
+}
+
+.neutral {
+  --tone: var(--muted-foreground);
+}

@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
 import { resolveServerAuthContext } from "@/lib/auth/context";
-import styles from "@/components/vmv/VmvAdmin.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -25,5 +24,5 @@ export default async function VmvAdminLayout({
     );
   }
 
-  return <div className={styles.pageContainer}>{children}</div>;
+  return children;
 }

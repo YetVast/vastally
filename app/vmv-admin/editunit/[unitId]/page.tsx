@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AdminUnauthorizedCard } from "@/components/admin/AdminUnauthorizedCard";
+import { NoticeCard, NoticeLink } from "@/components/ui/NoticeCard";
 import { UnitEditorForm } from "@/components/vmv/UnitEditorForm";
 import { resolveServerAuthContext } from "@/lib/auth/context";
+import { errorMessage } from "@/lib/errors";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
-import styles from "@/components/vmv/VmvAdmin.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -20,16 +20,11 @@ export default async function VmvAdminEditUnitPage({
   const resolved = await resolveServerAuthContext();
 
   if (!resolved.context) {
-    redirect(
-      `/api/auth/signin?returnTo=${encodeURIComponent(`/vmv-admin/editunit/${unitId}`)}`
-    );
+    redirect(`/api/auth/signin?returnTo=${encodeURIComponent(`/vmv-admin/editunit/${unitId}`)}`);
   }
   if (resolved.context.platformRole !== "VMV_ADMIN") {
     return (
-      <AdminUnauthorizedCard
-        yvUserId={resolved.context.userId}
-        requiredRoleLabel="VMVAdmins"
-      />
+      <AdminUnauthorizedCard yvUserId={resolved.context.userId} requiredRoleLabel="VMVAdmins" />
     );
   }
 
@@ -44,16 +39,13 @@ export default async function VmvAdminEditUnitPage({
       notFound();
     }
     return (
-      <section className={styles.card}>
-        <div className={styles.alertError}>
-          {err instanceof Error ? err.message : "Unable to load unit."}
-        </div>
-        <div>
-          <Link href="/vmv-admin" className={styles.secondaryBtn}>
-            Back to Units
-          </Link>
-        </div>
-      </section>
+      <NoticeCard
+        title="This Unit Could Not Be Opened"
+        tone="danger"
+        actions={<NoticeLink href="/vmv-admin">Back to Units</NoticeLink>}
+      >
+        <p>{errorMessage(err, "Unable to load the unit.")}</p>
+      </NoticeCard>
     );
   }
 
@@ -61,6 +53,8 @@ export default async function VmvAdminEditUnitPage({
     <UnitEditorForm
       mode="edit"
       actorRole="VMV_ADMIN"
+      backHref="/vmv-admin"
+      backLabel="Back to Units"
       submitApiUrl={`/api/vmv-admin/units/${encodeURIComponent(unit.unitId)}`}
       initialUnit={unit}
       createdSuccessBanner={

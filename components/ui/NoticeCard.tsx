@@ -70,12 +70,24 @@ export function NoticeButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" className={styles.primaryLink} {...props} />;
 }
 
-export function ErrorBanner({ message }: { message?: string | null }) {
+interface ErrorBannerProps {
+  message?: string | null;
+  title?: string;
+  /** What can be done about it. */
+  children?: ReactNode;
+}
+
+/** Says what went wrong, or nothing while there is no message. */
+export function ErrorBanner({ message, title, children }: ErrorBannerProps) {
   if (!message) return null;
   return (
     <div className={styles.errorBanner} role="alert">
       <AlertCircle size={18} aria-hidden="true" />
-      <span>{message}</span>
+      <div>
+        {title && <strong>{title} </strong>}
+        <span>{message}</span>
+        {children}
+      </div>
     </div>
   );
 }

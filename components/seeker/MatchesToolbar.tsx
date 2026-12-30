@@ -18,6 +18,7 @@ import type {
   MatchSortOption,
   MatchTabCountsDto,
 } from "@/types/alliance";
+import toolbar from "@/components/ui/toolbar.module.css";
 import styles from "./MatchesClient.module.css";
 
 /** What the member is looking at; every change of it asks the server for a new list. */
@@ -156,15 +157,15 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
     value: string,
     onChange: (value: string) => void
   ) => (
-    <div className={styles.filterField}>
-      <label className={styles.filterLabel} htmlFor={id}>
+    <div className={toolbar.filterField}>
+      <label className={toolbar.filterLabel} htmlFor={id}>
         {label}
       </label>
       <input
         id={id}
         type="month"
         max={latest}
-        className={styles.filterInput}
+        className={toolbar.filterInput}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -174,16 +175,16 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
   return (
     <form
       id="matches-filter-popover"
-      className={styles.filterPopover}
+      className={toolbar.filterPopover}
       onSubmit={apply}
       aria-label="Filter profiles"
       data-testid="matches-filter-popover"
     >
-      <div className={styles.filterPopoverHeader}>
-        <span className={styles.filterPopoverTitle}>{title}</span>
+      <div className={toolbar.filterPopoverHeader}>
+        <span className={toolbar.filterPopoverTitle}>{title}</span>
         <button
           type="button"
-          className={styles.filterCloseBtn}
+          className={toolbar.filterCloseBtn}
           aria-label="Close filter dropdown"
           onClick={onClose}
         >
@@ -192,13 +193,13 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
       </div>
 
       {mixesPrivate && (
-        <div className={styles.filterField}>
-          <label className={styles.filterLabel} htmlFor="tab-entry-type-filter">
+        <div className={toolbar.filterField}>
+          <label className={toolbar.filterLabel} htmlFor="tab-entry-type-filter">
             Profile Category
           </label>
           <select
             id="tab-entry-type-filter"
-            className={styles.filterSelect}
+            className={toolbar.filterSelect}
             value={entryType}
             onChange={(event) => setEntryType(event.target.value as MatchesView["entryType"])}
             data-testid="entry-type-filter-select"
@@ -217,13 +218,13 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
       )}
 
       {view.tab === "contacted" && (
-        <div className={styles.filterField}>
-          <label className={styles.filterLabel} htmlFor="contacted-linkage-filter">
+        <div className={toolbar.filterField}>
+          <label className={toolbar.filterLabel} htmlFor="contacted-linkage-filter">
             Account Status
           </label>
           <select
             id="contacted-linkage-filter"
-            className={styles.filterSelect}
+            className={toolbar.filterSelect}
             value={linkage}
             onChange={(event) => setLinkage(event.target.value as MatchesView["linkage"])}
             data-testid="linkage-filter-select"
@@ -260,10 +261,10 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
           {error}
         </p>
       )}
-      <div className={styles.filterActionsRow}>
+      <div className={toolbar.filterActionsRow}>
         <button
           type="button"
-          className={styles.filterBtnSecondary}
+          className={toolbar.filterBtnSecondary}
           disabled={loading}
           onClick={() => {
             onClose();
@@ -275,7 +276,7 @@ function FilterForm({ view, title, loading, initialError, onApply, onClose }: Fi
         </button>
         <button
           type="submit"
-          className={styles.filterBtnPrimary}
+          className={toolbar.filterBtnPrimary}
           disabled={loading}
           data-testid="filter-apply-btn"
         >
@@ -331,7 +332,7 @@ export function MatchesToolbar({
     <div className={styles.stickyControlsBar} data-testid="matches-sticky-controls">
       {MATCHES_TABS.some(({ id }) => id === tab) && (
         <nav
-          className={styles.tabBarAlwaysVisible}
+          className={styles.sections}
           aria-label="Matches sections"
           data-testid="matches-tabs-row"
         >
@@ -339,30 +340,30 @@ export function MatchesToolbar({
             <button
               key={id}
               type="button"
-              className={`${styles.tabLink} ${id === tab ? styles.tabLinkActive : ""}`}
+              className={styles.section}
               aria-current={id === tab ? "page" : undefined}
               onClick={() => onSelectTab(id)}
             >
               <span>{label}</span>
-              <span className={styles.tabCount}>{counts[id]}</span>
+              <span className={styles.sectionCount}>{counts[id]}</span>
             </button>
           ))}
         </nav>
       )}
 
       <div
-        className={`${styles.listingToolbar} ${
-          searchExpanded ? styles.listingToolbarSearchExpanded : ""
+        className={`${toolbar.listingToolbar} ${
+          searchExpanded ? toolbar.listingToolbarSearchExpanded : ""
         }`}
         data-testid="matches-filter-search-row"
         data-search-expanded={searchExpanded}
       >
         {!searchExpanded && (
-          <div className={styles.filterDropdownAnchor} ref={menusRef}>
+          <div className={toolbar.filterDropdownAnchor} ref={menusRef}>
             <button
               type="button"
-              className={`${styles.filterToggleButton} ${
-                isFiltered ? styles.filterToggleButtonActive : ""
+              className={`${toolbar.filterToggleButton} ${
+                isFiltered ? toolbar.filterToggleButtonActive : ""
               }`}
               aria-expanded={openMenu === "filter"}
               aria-controls="matches-filter-popover"
@@ -378,8 +379,8 @@ export function MatchesToolbar({
             <div className={styles.sortDropdownAnchor}>
               <button
                 type="button"
-                className={`${styles.filterToggleButton} ${
-                  isSorted ? styles.filterToggleButtonActive : ""
+                className={`${toolbar.filterToggleButton} ${
+                  isSorted ? toolbar.filterToggleButtonActive : ""
                 }`}
                 aria-expanded={openMenu === "sort"}
                 aria-haspopup="menu"
@@ -431,7 +432,7 @@ export function MatchesToolbar({
               <button
                 type="button"
                 className={`${styles.quickFilterButton} ${
-                  view.isQuickFilter ? styles.filterToggleButtonActive : ""
+                  view.isQuickFilter ? toolbar.filterToggleButtonActive : ""
                 }`}
                 aria-pressed={view.isQuickFilter}
                 disabled={loading}
@@ -469,8 +470,8 @@ export function MatchesToolbar({
         )}
 
         <div
-          className={`${styles.searchCenterSlot} ${
-            searchExpanded ? styles.searchCenterSlotExpanded : ""
+          className={`${toolbar.searchCenterSlot} ${
+            searchExpanded ? toolbar.searchCenterSlotExpanded : ""
           }`}
         >
           <TabSearchBar

@@ -1,15 +1,30 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Ban, Check, Plus, RefreshCw, RotateCcw, Search, X } from "lucide-react";
+import {
+  Ban,
+  Check,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SearchX,
+  UserRoundPlus,
+  UsersRound,
+  X,
+} from "lucide-react";
+import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { Modal } from "@/components/ui/Modal";
+import { ErrorBanner } from "@/components/ui/NoticeCard";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { apiJson } from "@/lib/client/api";
 import { useApiData } from "@/lib/client/useApiData";
 import { errorMessage } from "@/lib/errors";
+import { initialsOf } from "@/lib/ui/initials";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { VmvSeekerAdminDto, VmvSeekerStatus } from "@/types/vmv-seeker";
-import styles from "./UnitAdminPanels.module.css";
+import styles from "./AdminLists.module.css";
 
 interface MembersPanelProps {
   unitSlug: string;
@@ -17,12 +32,23 @@ interface MembersPanelProps {
   onWaitingCountChange: (waiting: number) => void;
 }
 
-const STATUS: Record<VmvSeekerStatus, { label: string; badge: string }> = {
-  PENDING_APPROVAL: { label: "Waiting for Approval", badge: styles.badgePending },
-  PENDING_IDENTITY: { label: "Invited", badge: styles.badgeNeutral },
-  ACTIVE: { label: "Active", badge: styles.badgeActive },
-  SUSPENDED: { label: "Suspended", badge: styles.badgeSuspended },
+const STATUS: Record<VmvSeekerStatus, { label: string; tone: BadgeTone }> = {
+  PENDING_APPROVAL: { label: "Waiting for Approval", tone: "warning" },
+  ACTIVE: { label: "Active", tone: "success" },
+  PENDING_IDENTITY: { label: "Invited", tone: "brand" },
+  SUSPENDED: { label: "Suspended", tone: "danger" },
 };
+const FILTERS: Array<{ status: VmvSeekerStatus | ""; label: string }> = [
+  { status: "", label: "Everybody" },
+  ...(Object.keys(STATUS) as VmvSeekerStatus[]).map((status) => ({
+    status,
+    label: STATUS[status].label,
+  })),
+];
+
+const nameOf = (member: VmvSeekerAdminDto) => member.displayName || member.email;
+const dateOf = (moment: string) =>
+  new Date(moment).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /** Waiting people come first, everybody else in the order they registered, newest on top. */
 const byUrgency = (a: VmvSeekerAdminDto, b: VmvSeekerAdminDto) =>
@@ -39,10 +65,11 @@ export function MembersPanel({
 }: MembersPanelProps) {
   const { notify } = useNotification();
   const endpoint = `${unitPaths(unitSlug).api}/admin/seeker-registrations`;
-  const { data, error: loadError, reload } = useApiData<{ seekers: VmvSeekerAdminDto[] }>(
-    endpoint,
-    "Failed to load members."
-  );
+  const {
+    data,
+    error: loadError,
+    reload,
+  } = useApiData<{ seekers: VmvSeekerAdminDto[] }>(endpoint, "Failed to load members.");
   const members = useMemo(() => data && [...data.seekers].sort(byUrgency), [data]);
   const [actionError, setActionError] = useState("");
   const error = actionError || loadError;
@@ -67,8 +94,12 @@ export function MembersPanel({
       body: { action, ...(reason ? { reason } : {}) },
       errorMessage: "Failed to update the member.",
     });
-    const done = { APPROVE: "can now sign in", SUSPEND: "no longer has access", REACTIVATE: "has access again" };
-    notify({ type: "success", message: `${member.displayName || member.email} ${done[action]}.` });
+    const done = {
+      APPROVE: "can now sign in",
+      SUSPEND: "no longer has access",
+      REACTIVATE: "has access again",
+    };
+    notify({ type: "success", message: `${nameOf(member)} ${done[action]}.` });
     await reload();
   };
 
@@ -126,34 +157,21 @@ export function MembersPanel({
   return (
     <section className={styles.panel} aria-label="Members" data-testid="members-panel">
       <div className={styles.toolbar}>
-        <label className={styles.searchBox}>
-          <Search size={16} aria-hidden="true" />
+        <label className={styles.search}>
           <input
             type="search"
-            className={styles.searchInput}
             placeholder="Search by name or email..."
             aria-label="Search members by name or email"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
+          <Search size={17} aria-hidden="true" />
         </label>
-        <div className={styles.actionsCell}>
-          <select
-            className={styles.filterSelect}
-            aria-label="Filter members by status"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as VmvSeekerStatus | "")}
-          >
-            <option value="">All Statuses</option>
-            {Object.entries(STATUS).map(([value, { label }]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+        <div className={styles.toolbarEnd}>
           <button
             type="button"
-            className={styles.iconBtn}
+            className={styles.roundButton}
+            title="Refresh members"
             aria-label="Refresh members"
             onClick={() => {
               setActionError("");
@@ -164,55 +182,100 @@ export function MembersPanel({
           </button>
           <button
             type="button"
-            className={styles.primaryBtn}
+            className={styles.mainButton}
             onClick={() => openDialog({ kind: "INVITE" })}
           >
-            <Plus size={15} aria-hidden="true" />
+            <UserRoundPlus size={16} aria-hidden="true" />
             Invite Member
           </button>
         </div>
       </div>
 
-      {error && (
-        <div className={styles.errorBanner} role="alert">
-          {error}
-        </div>
-      )}
+      <div className={styles.chips} role="group" aria-label="Filter members by status">
+        {FILTERS.map((filter) => (
+          <button
+            key={filter.label}
+            type="button"
+            className={styles.chip}
+            aria-pressed={status === filter.status}
+            onClick={() => setStatus(filter.status)}
+          >
+            {filter.label}
+            {members && (
+              <span>
+                {members.filter((item) => !filter.status || item.status === filter.status).length}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
 
-      <div className={styles.tableContainer}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Member</th>
-              <th>Status</th>
-              <th>Joined Through</th>
-              <th>Since</th>
-              <th>Access</th>
-            </tr>
-          </thead>
-          <tbody>
-            {!visible?.length ? (
+      <ErrorBanner message={error} />
+
+      <LoadingOverlay visible={!members && !error} message="Loading members..." mode="inline" />
+      {members?.length === 0 && (
+        <EmptyState icon={UsersRound} title="No Members Yet">
+          People who ask to join {unitDisplayName} appear here, and so does everybody you invite.
+        </EmptyState>
+      )}
+      {members && members.length > 0 && visible?.length === 0 && (
+        <EmptyState
+          icon={SearchX}
+          title="Nobody Fits"
+          actions={
+            <button
+              type="button"
+              className={styles.button}
+              onClick={() => {
+                setSearch("");
+                setStatus("");
+              }}
+            >
+              Show Everybody
+            </button>
+          }
+        >
+          No member of {unitDisplayName} matches the search and the filter.
+        </EmptyState>
+      )}
+      {visible && visible.length > 0 && (
+        <div className={styles.list}>
+          <table className={styles.table}>
+            <thead>
               <tr>
-                <td colSpan={5} className={styles.emptyCell}>
-                  {visible ? `No members found for ${unitDisplayName}.` : "Loading members..."}
-                </td>
+                <th>Member</th>
+                <th>Status</th>
+                <th>Joined Through</th>
+                <th>Since</th>
+                <th className={styles.end}>Access</th>
               </tr>
-            ) : (
-              visible.map((member) => (
-                <tr key={member.seekerId}>
+            </thead>
+            <tbody>
+              {visible.map((member) => (
+                <tr
+                  key={member.seekerId}
+                  className={`${styles.member} ${
+                    member.status === "PENDING_APPROVAL" ? styles.waits : ""
+                  }`}
+                >
                   <td>
-                    <div className={styles.strong}>{member.displayName || member.email}</div>
-                    {member.displayName && <div className={styles.mutedText}>{member.email}</div>}
-                    {member.emailVerified === false && (
-                      <div className={styles.warningText}>Email not verified</div>
-                    )}
+                    <div className={styles.person}>
+                      <span className={styles.initials} aria-hidden="true">
+                        {initialsOf(nameOf(member))}
+                      </span>
+                      <div>
+                        <div className={styles.name}>{nameOf(member)}</div>
+                        {member.displayName && <div className={styles.small}>{member.email}</div>}
+                        {member.emailVerified === false && (
+                          <div className={styles.warning}>Email not verified</div>
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td>
-                    <span className={`${styles.badge} ${STATUS[member.status].badge}`}>
-                      {STATUS[member.status].label}
-                    </span>
+                    <Badge tone={STATUS[member.status].tone}>{STATUS[member.status].label}</Badge>
                     {member.status === "SUSPENDED" && member.suspensionReason && (
-                      <div className={styles.mutedText}>{member.suspensionReason}</div>
+                      <div className={styles.small}>{member.suspensionReason}</div>
                     )}
                   </td>
                   <td>
@@ -221,65 +284,63 @@ export function MembersPanel({
                       : "Own request"}
                   </td>
                   <td>
-                    {new Date(member.createdAt).toLocaleDateString()}
+                    {dateOf(member.createdAt)}
                     {member.lastLoginAt && (
-                      <div className={styles.mutedText}>
-                        Last visit: {new Date(member.lastLoginAt).toLocaleDateString()}
-                      </div>
+                      <div className={styles.small}>Last visit: {dateOf(member.lastLoginAt)}</div>
                     )}
                   </td>
                   <td>
-                    <div className={styles.actionsCell}>
-                      {(member.status === "PENDING_APPROVAL" || member.status === "SUSPENDED") && (
-                        <button
-                          type="button"
-                          className={
-                            member.status === "SUSPENDED" ? styles.secondaryBtn : styles.primaryBtn
-                          }
-                          disabled={busy}
-                          onClick={() => letIn(member)}
-                        >
-                          {member.status === "SUSPENDED" ? (
-                            <>
-                              <RotateCcw size={14} aria-hidden="true" />
-                              Reactivate
-                            </>
-                          ) : (
-                            <>
-                              <Check size={14} aria-hidden="true" />
-                              Approve
-                            </>
-                          )}
-                        </button>
-                      )}
+                    <div className={styles.actions}>
                       {member.status !== "SUSPENDED" && (
                         <button
                           type="button"
-                          className={styles.secondaryBtn}
+                          className={styles.button}
                           disabled={busy}
                           onClick={() => openDialog({ kind: "SUSPEND", member })}
                         >
                           {member.status === "PENDING_APPROVAL" ? (
                             <>
-                              <X size={14} aria-hidden="true" />
+                              <X size={15} aria-hidden="true" />
                               Decline
                             </>
                           ) : (
                             <>
-                              <Ban size={14} aria-hidden="true" />
+                              <Ban size={15} aria-hidden="true" />
                               Suspend
                             </>
                           )}
                         </button>
                       )}
+                      {member.status === "SUSPENDED" && (
+                        <button
+                          type="button"
+                          className={styles.button}
+                          disabled={busy}
+                          onClick={() => letIn(member)}
+                        >
+                          <RotateCcw size={15} aria-hidden="true" />
+                          Reactivate
+                        </button>
+                      )}
+                      {member.status === "PENDING_APPROVAL" && (
+                        <button
+                          type="button"
+                          className={styles.mainButton}
+                          disabled={busy}
+                          onClick={() => letIn(member)}
+                        >
+                          <Check size={15} aria-hidden="true" />
+                          Approve
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {dialog && (
         <Modal
@@ -290,55 +351,51 @@ export function MembersPanel({
                 ? "Decline Request to Join"
                 : "Suspend Member"
           }
+          icon={dialog.kind === "INVITE" ? <UserRoundPlus size={18} /> : <Ban size={18} />}
+          subtitle={
+            dialog.kind === "INVITE"
+              ? `Somebody who signs in with this verified email address joins ${unitDisplayName} without waiting for approval. No email is sent, so please tell them yourself.`
+              : `${nameOf(dialog.member)} will not be able to use ${unitDisplayName}. You can reactivate them later.`
+          }
           onClose={() => setDialog(null)}
           isLocked={busy}
           isCompact
-          maxWidth={560}
+          maxWidth={540}
           testId="member-dialog"
         >
-          <form onSubmit={submitDialog}>
+          <form className={styles.form} onSubmit={submitDialog}>
             {dialog.kind === "INVITE" ? (
               <>
-                <p className={styles.modalSubtitle}>
-                  Somebody who signs in with this verified email address joins {unitDisplayName}{" "}
-                  without waiting for approval. No email is sent, so please tell them yourself.
-                </p>
                 <label className={styles.field}>
                   Email Address *
-                  <input name="email" type="email" required className={styles.input} autoFocus />
+                  <input name="email" type="email" required autoFocus />
                 </label>
                 <label className={styles.field}>
                   Name (Optional)
-                  <input name="displayName" type="text" maxLength={120} className={styles.input} />
+                  <input name="displayName" type="text" maxLength={120} />
                 </label>
               </>
             ) : (
-              <>
-                <p className={styles.modalSubtitle}>
-                  {dialog.member.displayName || dialog.member.email} will not be able to use{" "}
-                  {unitDisplayName}. You can reactivate them later.
-                </p>
-                <label className={styles.field}>
-                  Reason (Optional, for the bureau only)
-                  <textarea name="reason" className={styles.textarea} />
-                </label>
-              </>
+              <label className={styles.field}>
+                Reason (Optional, for the bureau only)
+                <textarea name="reason" />
+              </label>
             )}
-            {dialogError && (
-              <div className={styles.errorBanner} role="alert">
-                {dialogError}
-              </div>
-            )}
-            <div className={styles.modalActions}>
+            <ErrorBanner message={dialogError} />
+            <div className={styles.formActions}>
               <button
                 type="button"
-                className={styles.secondaryBtn}
+                className={styles.button}
                 disabled={busy}
                 onClick={() => setDialog(null)}
               >
                 Cancel
               </button>
-              <button type="submit" className={styles.primaryBtn} disabled={busy}>
+              <button
+                type="submit"
+                className={dialog.kind === "INVITE" ? styles.mainButton : styles.dangerButton}
+                disabled={busy}
+              >
                 {busy
                   ? "Saving..."
                   : dialog.kind === "INVITE"

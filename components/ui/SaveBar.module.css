@@ -1,0 +1,44 @@
+.bar {
+  position: sticky;
+  bottom: calc(var(--bottom-bar-height) + 0.75rem);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem 0.7rem 0.7rem 1.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: var(--shadow-md);
+}
+
+.hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.35;
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 640px) {
+  .bar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.55rem;
+  }
+
+  .hint {
+    flex-basis: 100%;
+    padding: 0.1rem 0.45rem 0;
+    font-size: 0.82rem;
+  }
+
+  .hint:empty {
+    display: none;
+  }
+
+  .bar > :is(button, a) {
+    flex: 1 1 auto;
+  }
+}

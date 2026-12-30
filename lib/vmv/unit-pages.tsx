@@ -22,7 +22,6 @@ import { profileService } from "@/services/profile.service";
 import { seekerService } from "@/services/seeker.service";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 import { vmvSeekerService } from "@/services/vmv-seeker.service";
-import styles from "@/components/unit/UnitPages.module.css";
 
 export async function renderUnitHomePage(options: {
   unitSlug: string;
@@ -252,16 +251,14 @@ export async function renderUnitSettingsPage(options: { unitSlug: string }) {
   const { unit, paths, ctx, seeker } = page;
   if (page.isAdmin) {
     return (
-      <div className={styles.editorPage}>
-        <UnitEditorForm
-          mode="edit"
-          actorRole={ctx.platformRole === "VMV_ADMIN" ? "VMV_ADMIN" : "UNIT_ADMIN"}
-          submitApiUrl={`/api/unitadmin/units/${encodeURIComponent(unit.unitId)}`}
-          backHref={paths.home}
-          backLabel="Back to Unit Dashboard"
-          initialUnit={unit}
-        />
-      </div>
+      <UnitEditorForm
+        mode="edit"
+        actorRole={ctx.platformRole === "VMV_ADMIN" ? "VMV_ADMIN" : "UNIT_ADMIN"}
+        submitApiUrl={`/api/unitadmin/units/${encodeURIComponent(unit.unitId)}`}
+        backHref={paths.home}
+        backLabel="Back to Unit Dashboard"
+        initialUnit={unit}
+      />
     );
   }
   if (!seeker) return renderSeekerErrorCard("SEEKER_REGISTRATION_REQUIRED", paths.enter());
