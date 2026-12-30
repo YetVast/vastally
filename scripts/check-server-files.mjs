@@ -18,7 +18,8 @@ function filesIn(list) {
   return files.map((file) => resolve(dirname(list), file));
 }
 
-const forEveryPage = filesIn(resolve(".next", `next-server.js${LIST}`));
+/** The host adds the framework itself, so its files are not on the lists. */
+const FRAMEWORK = /[\\/]node_modules[\\/](next|react|react-dom|styled-jsx|@swc[\\/]helpers)[\\/]/;
 let received = null;
 
 registerHooks({
@@ -26,7 +27,7 @@ registerHooks({
     const found = nextResolve(name, context);
     if (received && found.url.startsWith("file:")) {
       const file = realpathSync(fileURLToPath(found.url));
-      if (!received.has(file)) {
+      if (!received.has(file) && !FRAMEWORK.test(file)) {
         const error = new Error(`Cannot find module '${name}' (${relative(".", file)})`);
         throw Object.assign(error, { code: "MODULE_NOT_FOUND" });
       }
@@ -61,7 +62,7 @@ const problems = [];
 for (const list of lists) {
   const page = list.slice(0, -LIST.length);
   for (const file of Object.keys(require.cache)) delete require.cache[file];
-  received = new Set([join(server, page), ...forEveryPage, ...filesIn(join(server, list))]);
+  received = new Set([join(server, page), ...filesIn(join(server, list))]);
   try {
     const { routeModule } = await require(join(server, page));
     if (routeModule?.ensureUserland) await routeModule.ensureUserland();
