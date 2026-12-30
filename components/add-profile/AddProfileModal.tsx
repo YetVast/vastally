@@ -349,7 +349,7 @@ function OpenAddProfileModal({
             {typeField}
             {profileType && (
               <div className={styles.stepPart}>
-                <h3 className={styles.stepLabel}>Step 2: Upload One Biodata File</h3>
+                <h2 className={styles.stepLabel}>Step 2: Upload One Biodata File</h2>
 
                 {!file ? (
                   <div

@@ -31,7 +31,10 @@ export function useEscapeKey(isActive: boolean, onEscape: () => void): void {
   }, [isActive]);
 }
 
-/** Closes a menu on Escape or a click elsewhere; the answer goes on the element around the menu. */
+/**
+ * Closes a menu on Escape, on a click elsewhere and when the keyboard goes on to something else.
+ * The answer goes on the element around the menu.
+ */
 export function useCloseOnOutsideClick<T extends HTMLElement = HTMLDivElement>(
   isOpen: boolean,
   close: () => void
@@ -41,11 +44,19 @@ export function useCloseOnOutsideClick<T extends HTMLElement = HTMLDivElement>(
   useEscapeKey(isOpen, close);
   useEffect(() => {
     if (!isOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !ref.current?.contains(event.target)) closeMenu();
+    const onElsewhere = ({ type, target }: Event) => {
+      const menu = ref.current;
+      if (!menu || !(target instanceof Node) || menu.contains(target)) return;
+      // A click on plain text in the menu gives the keyboard to the window around it.
+      if (type === "focusin" && target.contains(menu)) return;
+      closeMenu();
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onElsewhere);
+    document.addEventListener("focusin", onElsewhere);
+    return () => {
+      document.removeEventListener("pointerdown", onElsewhere);
+      document.removeEventListener("focusin", onElsewhere);
+    };
   }, [isOpen]);
   return ref;
 }

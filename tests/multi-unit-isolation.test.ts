@@ -9,7 +9,7 @@ import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { LocalPrivateDocumentStorage, setDocumentStorageForTesting } from "@/lib/storage";
 import { Navbar } from "@/components/layout/Navbar";
-import { renderUnitHomePage } from "@/lib/vmv/unit-pages";
+import { renderUnitHomePage } from "@/lib/vmv/unit-pages/home";
 import UnitAdminDashboardPage from "@/app/unitadmin/page";
 import EditAssignedUnitPage from "@/app/editunit/[unitId]/page";
 import { clearApplicationDiscoveryCache } from "@yetvast/auth/server";

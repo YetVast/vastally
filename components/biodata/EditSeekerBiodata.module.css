@@ -82,7 +82,7 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  min-height: 34px;
+  min-height: 40px;
   padding: 0.3rem 0.7rem;
   border-radius: var(--radius-full);
   font-size: 0.84rem;
@@ -223,5 +223,16 @@
   .picture {
     width: 56px;
     height: 56px;
+  }
+
+  /* As wide as the page, instead of starting below its button. */
+  .facts {
+    position: static;
+  }
+
+  .facts dl {
+    right: 0;
+    width: auto;
+    max-width: none;
   }
 }

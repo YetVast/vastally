@@ -223,6 +223,7 @@
 
   .headerActions > * {
     flex: 1 1 0;
+    padding-inline: 0.6rem;
   }
 
   .section {
@@ -284,5 +285,35 @@
   .profileCreator {
     grid-area: 3 / 4;
     text-align: right;
+  }
+}
+
+/* The narrowest phones: the status moves below the details, so that they have room. */
+@media (max-width: 400px) {
+  .section {
+    min-height: 40px;
+    padding-inline: 0.3rem;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .profile {
+    grid-template-columns: 46px auto minmax(0, 1fr);
+  }
+
+  .profileName button,
+  .profileOwner,
+  .profileCreator {
+    grid-column: 2 / -1;
+  }
+
+  .profileCreator {
+    grid-row: 4;
+    text-align: left;
+  }
+
+  .profileStatus {
+    grid-area: 5 / 2 / auto / -1;
+    justify-self: start;
   }
 }

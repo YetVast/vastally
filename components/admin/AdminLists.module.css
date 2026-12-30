@@ -180,7 +180,7 @@
 }
 
 .name {
-  padding: 0;
+  padding: 0.2rem 0;
   border: none;
   background-color: transparent;
   color: var(--foreground);

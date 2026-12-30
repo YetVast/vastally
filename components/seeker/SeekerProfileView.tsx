@@ -178,7 +178,6 @@ function IdentityRow({
   const opens = onOpen && {
     role: "button",
     tabIndex: 0,
-    "aria-label": `Open profile details for ${profile.fullName}`,
     onClick: (event: React.MouseEvent) => {
       event.stopPropagation();
       onOpen();

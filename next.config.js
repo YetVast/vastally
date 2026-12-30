@@ -44,6 +44,11 @@ const nextConfig = {
       source: "/:path*",
       headers: Object.entries(SECURITY_HEADERS).map(([key, value]) => ({ key, value })),
     },
+    {
+      // The pictures of profiles without a photo are on nearly every page.
+      source: "/images/defaults/:file",
+      headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+    },
   ],
   // Bookmarks from before every bureau had its own address.
   redirects: async () =>

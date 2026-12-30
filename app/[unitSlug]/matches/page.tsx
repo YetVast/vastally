@@ -1,6 +1,8 @@
-import { renderUnitMatchesPage } from "@/lib/vmv/unit-pages";
+import { renderUnitMatchesPage } from "@/lib/vmv/unit-pages/matches";
 
 export const dynamic = "force-dynamic";
+
+export const metadata = { title: "Matches" };
 
 export default async function UnitMatchesPage({
   params,

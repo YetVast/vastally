@@ -70,6 +70,7 @@
   display: flex;
   flex-direction: column;
   padding-bottom: 1.25rem;
+  scroll-padding-block: 1rem 6rem;
 }
 
 .modalScrollBody > * {

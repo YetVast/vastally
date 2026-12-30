@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
+import { useWindowFocus } from "@/lib/ui/useWindowFocus";
 import styles from "./Modal.module.css";
 
 interface ModalProps {
@@ -31,8 +32,7 @@ interface ModalProps {
 }
 
 /**
- * A window over the page. Escape, the close button and a click beside it close it, and the
- * keyboard returns to where it was before.
+ * A window over the page. Escape, the close button and a click beside it close it.
  */
 export function Modal({
   onClose,
@@ -53,9 +53,6 @@ export function Modal({
   children,
 }: ModalProps) {
   const frameRef = useRef<HTMLDivElement>(null);
-  const [openedFrom] = useState(() =>
-    typeof document === "undefined" ? null : document.activeElement
-  );
   // Selecting text and letting go beside the window must not close it.
   const pressedBeside = useRef(false);
 
@@ -64,15 +61,7 @@ export function Modal({
   };
   useEscapeKey(true, close);
 
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame?.contains(document.activeElement)) frame?.focus({ preventScroll: true });
-    return () => {
-      if (openedFrom instanceof HTMLElement && openedFrom.isConnected) {
-        openedFrom.focus({ preventScroll: true });
-      }
-    };
-  }, [openedFrom]);
+  useWindowFocus(frameRef);
 
   const titleId = `${testId}-title`;
   return (

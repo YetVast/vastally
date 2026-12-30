@@ -35,7 +35,8 @@ import { getVmvControlPlaneStore, getVmvSeekerStore, resetAllStoresForTesting } 
 import { FirestoreDocumentDatabase } from "@/lib/db/document-db";
 import { VmvSeekerStore, VMV_SEEKERS_COLLECTION } from "@/lib/db/registration-store";
 import { generateCanonicalSeekerId, generatePendingSeekerId } from "@/lib/vmv/seeker-id";
-import { renderUnitHomePage, renderUnitSettingsPage } from "@/lib/vmv/unit-pages";
+import { renderUnitHomePage } from "@/lib/vmv/unit-pages/home";
+import { renderUnitSettingsPage } from "@/lib/vmv/unit-pages/settings";
 import { vmvSeekerService } from "@/services/vmv-seeker.service";
 import type { VastSessionUser } from "@/types/user";
 import type { UnitRecord } from "@/types/vmv";

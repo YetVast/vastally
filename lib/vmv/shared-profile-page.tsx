@@ -44,7 +44,7 @@ function buildMetadata(params: {
 }): Metadata {
   const { title, description, hasShareToken, type, imageUrl, nocache = true } = params;
   return {
-    title,
+    title: { absolute: title },
     description,
     robots: { index: false, follow: false, nocache },
     // The share token is in the address; never pass it on to other sites.

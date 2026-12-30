@@ -14,6 +14,8 @@ import { testSeedService } from "@/services/test-seed.service";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Test Data" };
+
 export default async function UnitAdminTestDataPage({
   searchParams,
 }: {

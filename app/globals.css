@@ -28,7 +28,8 @@ body::-webkit-scrollbar,
 html {
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
-  scroll-padding-top: calc(var(--header-height) + 1rem);
+  /* What the keyboard reaches is never behind the bars at the top and the bottom. */
+  scroll-padding-block: calc(var(--header-height) + 1rem) calc(var(--bottom-bar-height) + 1rem);
 }
 
 body {
@@ -87,7 +88,7 @@ textarea {
   transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
 }
 
-input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="search"]):focus,
+input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="search"]):focus-within,
 select:focus,
 textarea:focus {
   border-color: var(--ring);
@@ -115,12 +116,32 @@ input[type="radio"] {
   color: var(--muted-foreground);
 }
 
+/* The first stop of the Tab key; nobody else sees it. */
+.vmvSkipLink {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 280;
+  padding: 0.7rem 1.2rem;
+  border-radius: var(--radius-md);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 700;
+  text-decoration: none;
+  transition-property: none;
+}
+
+.vmvSkipLink:not(:focus) {
+  translate: 0 -200%;
+}
+
 /* For screen readers only. */
 .vmvReadAloud {
   position: absolute;
   width: 1px;
   height: 1px;
   margin: -1px;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }

@@ -14,10 +14,12 @@ export const dynamic = "force-dynamic";
 
 type UnitParams = Promise<{ unitSlug: string }>;
 
-/** The name of the bureau, on the tab of the browser. */
+/** The name of the bureau, and that of the page before it, on the tab of the browser. */
 export async function generateMetadata({ params }: { params: UnitParams }): Promise<Metadata> {
   const unit = await resolveUnitBySlug((await params).unitSlug);
-  return unit ? { title: `${unit.displayName} — Vivaha Maha Vedika` } : {};
+  return unit
+    ? { title: { default: unit.displayName, template: `%s — ${unit.displayName}` } }
+    : {};
 }
 
 export default async function UnitLayout({

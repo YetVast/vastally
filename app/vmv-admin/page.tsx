@@ -9,6 +9,8 @@ import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Units" };
+
 export default async function VmvAdminUnitsPage() {
   const { context } = await resolveServerAuthContext();
   if (!context) redirect("/api/auth/signin?returnTo=/vmv-admin");

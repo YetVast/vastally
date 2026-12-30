@@ -63,11 +63,15 @@ export function AccountMenu({ user, role, pathname, memberPaths, onAddProfile }:
       open={isOpen}
       onToggle={(event) => setIsOpen(event.currentTarget.open)}
     >
-      <summary className={styles.userBadge} aria-label="Account menu">
+      <summary className={styles.userBadge}>
         <span className={styles.avatar} aria-hidden="true">
           {initialsOf(name)}
         </span>
-        <span className={styles.accountNameText}>{name}</span>
+        {/* The name is only seen where there is room for it, but always read aloud. */}
+        <span className={styles.accountNameText} aria-hidden="true">
+          {name}
+        </span>
+        <span className="vmvReadAloud">{`${name}, account menu`}</span>
         <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />
       </summary>
       <div className={styles.profileDropdown} role="menu" aria-label="User profile menu">

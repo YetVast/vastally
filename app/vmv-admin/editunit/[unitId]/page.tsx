@@ -8,6 +8,8 @@ import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Unit Settings" };
+
 export default async function VmvAdminEditUnitPage({
   params,
   searchParams,

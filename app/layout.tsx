@@ -14,7 +14,10 @@ import { resolveUnitById } from "@/lib/vmv/unit-resolver";
 import { vmvPlatformService } from "@/services/vmv-platform.service";
 
 export const metadata: Metadata = {
-  title: "Vivaha Maha Vedika (VastMatchesVerse) — Yet Vast Solutions",
+  title: {
+    default: "Vivaha Maha Vedika (VastMatchesVerse) — Yet Vast Solutions",
+    template: "%s — Vivaha Maha Vedika",
+  },
   description:
     "Vivaha Maha Vedika (VastMatchesVerse) — Unified multi-unit matrimony coordination and bio-data administration platform by Yet Vast Solutions",
 };
@@ -62,6 +65,9 @@ export default async function RootLayout({
       <body>
         <NotificationProvider>
           <LoadingOverlayProvider>
+            <a href="#content" className="vmvSkipLink">
+              Skip to the content
+            </a>
             <Navbar
               user={ctx?.user ?? null}
               platformRole={ctx?.platformRole ?? null}

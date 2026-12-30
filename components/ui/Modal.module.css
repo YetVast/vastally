@@ -5,11 +5,8 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding:
-    max(1rem, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(1rem, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   background-color: var(--backdrop);
   backdrop-filter: blur(6px);
   animation: var(--animate-fade);
@@ -90,7 +87,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 32px;
+  min-height: 40px;
   color: var(--primary);
 }
 
@@ -118,8 +115,8 @@
 
 .closeBtn {
   composes: secondary from "./controls.module.css";
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border-radius: var(--radius-full);
 }

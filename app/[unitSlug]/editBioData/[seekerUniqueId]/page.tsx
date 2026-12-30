@@ -1,6 +1,8 @@
-import { renderUnitEditBioDataPage } from "@/lib/vmv/unit-pages";
+import { renderUnitEditBioDataPage } from "@/lib/vmv/unit-pages/edit-bio-data";
 
 export const dynamic = "force-dynamic";
+
+export const metadata = { title: "Edit Bio-Data" };
 
 export default async function UnitEditBioDataPage({
   params,

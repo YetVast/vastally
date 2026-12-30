@@ -5,6 +5,8 @@ import { resolveServerAuthContext } from "@/lib/auth/context";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Add Unit" };
+
 export default async function VmvAdminCreateUnitPage() {
   const resolved = await resolveServerAuthContext();
   if (!resolved.context) {

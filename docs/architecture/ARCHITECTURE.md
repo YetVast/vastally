@@ -30,8 +30,9 @@ which checks who is asking.
    things the person should know, and use the stores in `lib/db`.
 4. In the browser, `lib/client/api.ts` sends all requests and `useApiData` loads lists.
 
-Pages of a bureau go through `lib/vmv/unit-pages.tsx` and `unit-page-shell.tsx`, which make the same
-access decision as the routes (`lib/api/access.ts`).
+Pages of a bureau go through `lib/vmv/unit-pages/` and `unit-page-shell.tsx`, which make the same
+access decision as the routes (`lib/api/access.ts`). There is one file per page, so that a page only
+loads its own code.
 
 ## Roles
 

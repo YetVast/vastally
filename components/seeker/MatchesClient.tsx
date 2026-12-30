@@ -523,7 +523,8 @@ export function MatchesClient({ unitSlug, unitDisplayName, initialData }: Matche
     opened !== null && getContactState(opened.profile, opened.alliance) === "available";
 
   return (
-    <div className={styles.container} aria-label={`Matches in ${unitDisplayName}`}>
+    <div className={styles.container}>
+      <h1 className="vmvReadAloud">Matches in {unitDisplayName}</h1>
       <MatchesToolbar
         view={view}
         counts={data.counts}

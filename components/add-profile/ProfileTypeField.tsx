@@ -61,9 +61,9 @@ export function ProfileTypeField({
   }
   return (
     <div className={styles.typeField}>
-      <h3 className={styles.stepLabel}>
+      <h2 className={styles.stepLabel}>
         {label} <span className={styles.requiredMark}>*</span>
-      </h3>
+      </h2>
       <ProfileTypeSelector
         selectedType={value}
         disabled={disabled}

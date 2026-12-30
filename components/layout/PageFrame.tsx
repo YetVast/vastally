@@ -48,7 +48,7 @@ export function PageFrame({ children }: { children: ReactNode }) {
   }, [pathname]);
 
   return (
-    <main ref={mainRef} className="vmvMainContent">
+    <main ref={mainRef} id="content" className="vmvMainContent">
       {children}
     </main>
   );

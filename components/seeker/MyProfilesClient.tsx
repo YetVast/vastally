@@ -93,6 +93,7 @@ export function MyProfilesClient({
 
   return (
     <div className={styles.container}>
+      <h1 className="vmvReadAloud">My Profile</h1>
       {activePrimary && profiles.length > 1 && (
         <p className={styles.contextNote} data-testid="primary-matching-context">
           <Star size={17} fill="currentColor" aria-hidden="true" />

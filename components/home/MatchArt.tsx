@@ -28,7 +28,7 @@ function ProfileCard({ image, side }: { image: string; side: "bride" | "groom" }
   return (
     <div className={`${styles.card} ${styles[side]}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={image} alt="" width={720} height={720} />
+      <img src={image} alt="" width={640} height={640} />
       <span className={styles.line} />
       <span className={styles.shortLine} />
     </div>

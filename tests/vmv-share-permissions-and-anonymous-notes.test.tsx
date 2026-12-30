@@ -401,7 +401,7 @@ describe("Sharing a profile", () => {
       ok: false,
       reason: "REVOKED",
     });
-    expect((await readPreview(profileId, link.shareToken)).title).not.toContain("Harshita");
+    expect(JSON.stringify(await readPreview(profileId, link.shareToken))).not.toContain("Harshita");
     await expect(note(profileId, link.shareToken, "Too late")).rejects.toThrow(/revoked/i);
   });
 
@@ -594,7 +594,7 @@ describe("Sharing a profile", () => {
     expect(opened).not.toMatch(secrets);
     expect(opened).not.toMatch(/anonymous-note-composer-footer|profile-option-share-btn/);
     const preview = await readPreview(profileId, link.shareToken);
-    expect(preview.title).toBe("Harshita Gowda (vmv1test)");
+    expect(preview.title).toEqual({ absolute: "Harshita Gowda (vmv1test)" });
     expect(preview.description).toBe("1998-Jul-23 * Height: 5ft 5in");
     expect(JSON.stringify(preview.openGraph)).toContain("photo_sel");
     expect(JSON.stringify(preview)).not.toMatch(secrets);

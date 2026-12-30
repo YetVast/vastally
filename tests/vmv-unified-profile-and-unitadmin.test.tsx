@@ -11,12 +11,10 @@ import type { VmvControlPlaneStore } from "@/lib/db/unit-store";
 import type { VmvSeekerStore } from "@/lib/db/registration-store";
 import { SEEKER_CONTEXT_COOKIE_NAME } from "@/lib/auth/seeker-context";
 import { Navbar } from "@/components/layout/Navbar";
-import {
-  renderUnitHomePage,
-  renderUnitEditBioDataPage,
-  renderUnitSettingsPage,
-  renderUnitAddProfilePage,
-} from "@/lib/vmv/unit-pages";
+import { renderUnitHomePage } from "@/lib/vmv/unit-pages/home";
+import { renderUnitEditBioDataPage } from "@/lib/vmv/unit-pages/edit-bio-data";
+import { renderUnitSettingsPage } from "@/lib/vmv/unit-pages/settings";
+import { renderUnitAddProfilePage } from "@/lib/vmv/unit-pages/add-profile";
 import UnitLayout from "@/app/[unitSlug]/layout";
 import VmvAdminLayout from "@/app/vmv-admin/layout";
 import { POST as unitSeekersPost } from "@/app/api/units/[unitSlug]/seekers/route";

@@ -1,6 +1,8 @@
-import { renderUnitAddProfilePage } from "@/lib/vmv/unit-pages";
+import { renderUnitAddProfilePage } from "@/lib/vmv/unit-pages/add-profile";
 
 export const dynamic = "force-dynamic";
+
+export const metadata = { title: "Add Profile" };
 
 export default async function UnitAddProfilePage({
   params,

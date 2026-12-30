@@ -1,4 +1,4 @@
-import { renderUnitHomePage } from "@/lib/vmv/unit-pages";
+import { renderUnitHomePage } from "@/lib/vmv/unit-pages/home";
 
 export const dynamic = "force-dynamic";
 

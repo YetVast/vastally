@@ -2,6 +2,8 @@ import { openUnitAdminPage, renderUnitAdminDashboard } from "@/lib/vmv/unit-admi
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Unit Dashboard" };
+
 export default async function UnitAdminDashboardPage({
   searchParams,
 }: {

@@ -8,6 +8,8 @@ import "@/components/yetvastauth/connection-centre.css";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { title: "Yet Vast Auth" };
+
 export default async function YetVastAuthConnectionCentrePage() {
   const resolved = await resolveServerAuthContext();
   if (!resolved.context || !resolved.context.userId) {

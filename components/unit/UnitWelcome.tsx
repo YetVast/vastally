@@ -64,7 +64,8 @@ export function UnitWelcome({
         <MatchArt />
       </section>
       {showsJoining && (
-        <section className={styles.joining} aria-label="How to join">
+        <section className={styles.joining}>
+          <h2 className="vmvReadAloud">How to join</h2>
           <Steps steps={JOINING} />
         </section>
       )}

@@ -344,7 +344,7 @@ export function VmvUnitsListClient({
         </section>
       )}
 
-      <footer className={styles.storage} role="status" data-connected={isConnected}>
+      <div className={styles.storage} role="status" data-connected={isConnected}>
         <Database size={16} aria-hidden="true" />
         <span>
           {isConnected ? "Central Storage: Connected" : "Central Storage: Configuration Required"}
@@ -360,7 +360,7 @@ export function VmvUnitsListClient({
             Initialize Central Storage
           </button>
         )}
-      </footer>
+      </div>
     </div>
   );
 }

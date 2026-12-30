@@ -191,7 +191,7 @@
 
 .profilesHeader {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   margin-bottom: 0.85rem;
@@ -204,6 +204,7 @@
 }
 
 .profilesHeader a {
+  padding-block: 0.6rem;
   font-size: 0.9rem;
   font-weight: 700;
   color: var(--primary);
@@ -299,6 +300,7 @@
 .photoHint {
   display: inline-flex;
   align-items: center;
+  min-height: 40px;
   gap: 0.3rem;
   font-size: 0.78rem;
   font-weight: 700;

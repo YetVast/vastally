@@ -8,16 +8,10 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding:
-    max(5vh, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(10vh, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
-  padding:
-    max(5dvh, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(10dvh, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
+  padding: max(5vh, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(10vh, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  padding: max(5dvh, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(10dvh, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -44,6 +38,10 @@
   box-sizing: border-box;
 }
 
+.dialog:focus {
+  outline: none;
+}
+
 /* On phones it slides up from the bottom, like every other window. */
 @media (max-width: 640px) {
   .backdrop {
@@ -63,5 +61,18 @@
   .backdrop[data-is-typing] {
     align-items: flex-start;
     padding-top: 0.5rem;
+  }
+}
+
+/* A phone held sideways: the window takes all the height there is. */
+@media (max-height: 480px) {
+  .backdrop {
+    padding-block: 0.5rem;
+  }
+
+  .dialog {
+    height: 100%;
+    min-height: 0;
+    max-height: none;
   }
 }

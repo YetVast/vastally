@@ -221,7 +221,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
         <span className={frame.dropIcon}>
           <UploadCloud size={26} aria-hidden="true" />
         </span>
-        <h3 className={frame.stepLabel}>Upload Multiple Biodata Files</h3>
+        <h2 className={frame.stepLabel}>Upload Multiple Biodata Files</h2>
         <p className={frame.dropHint}>
           Drop them here or choose them. We find every Bride and Groom in them. Excel, PDF and Word
           files can be up to 4 MB each, and photos up to 15 MB.
@@ -261,12 +261,12 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
       {queue.length > 0 && (
         <section className={styles.queueSection} aria-label="Upload queue">
           <div className={styles.queueHeader}>
-            <h3 className={frame.stepLabel}>
+            <h2 className={frame.stepLabel}>
               Selected Files{" "}
               <span className={styles.quietCount}>
                 {queue.length} of at most {MAX_BULK_IMPORT_FILES}
               </span>
-            </h3>
+            </h2>
             <div className={styles.queueActions}>
               <button
                 type="button"

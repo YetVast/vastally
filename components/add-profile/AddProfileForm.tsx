@@ -275,7 +275,7 @@ export function AddProfileForm({
 
       {profileType && (
         <form onSubmit={submit} noValidate className={styles.form} aria-busy={isSubmitting}>
-          <h3 className={frame.stepLabel}>{person}’s Initial Details</h3>
+          <h2 className={frame.stepLabel}>{person}’s Initial Details</h2>
 
           {duplicate && (
             <div className={styles.duplicateBox} role="alert">

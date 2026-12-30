@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
+import { useWindowFocus } from "@/lib/ui/useWindowFocus";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import { SeekerProfileView, type SeekerProfileViewProps } from "./SeekerProfileView";
 import styles from "./ProfileViewModal.module.css";
 
-interface ProfileViewModalProps
-  extends Omit<
-    SeekerProfileViewProps,
-    "profile" | "variant" | "titleOnly" | "isPrimary" | "onNameClick"
-  > {
+interface ProfileViewModalProps extends Omit<
+  SeekerProfileViewProps,
+  "profile" | "variant" | "titleOnly" | "isPrimary" | "onNameClick"
+> {
   profile: CandidateProfileCardDto | null;
   onClose: () => void;
   /** Sets what is offered by default; the server decides what is allowed. */
@@ -19,11 +19,11 @@ interface ProfileViewModalProps
 }
 
 /** The visible height while a phone's keyboard covers part of the page, otherwise `null`. */
-function useHeightAboveKeyboard(isActive: boolean): number | null {
+function useHeightAboveKeyboard(): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!isActive || !viewport) return;
+    if (!viewport) return;
     const measure = () => {
       const isCovered = viewport.height > 0 && viewport.height < window.innerHeight - 80;
       setHeight(isCovered ? Math.round(viewport.height) : null);
@@ -31,12 +31,16 @@ function useHeightAboveKeyboard(isActive: boolean): number | null {
     measure();
     viewport.addEventListener("resize", measure);
     return () => viewport.removeEventListener("resize", measure);
-  }, [isActive]);
+  }, []);
   return height;
 }
 
 /** The one window in which members, bureaus and visitors look at a candidate. */
-export function ProfileViewModal({
+export function ProfileViewModal({ profile, ...props }: ProfileViewModalProps) {
+  return profile && <ProfileWindow {...props} profile={profile} />;
+}
+
+function ProfileWindow({
   profile,
   onClose,
   viewerRole = "SEEKER",
@@ -45,13 +49,12 @@ export function ProfileViewModal({
   allowPublicNotesOption = viewerRole !== "PUBLIC",
   showLinkageBadge = true,
   ...viewProps
-}: ProfileViewModalProps) {
-  const isOpen = profile !== null;
-  const height = useHeightAboveKeyboard(isOpen);
-  useBodyScrollLock(isOpen);
-  useEscapeKey(isOpen, onClose);
-
-  if (!profile) return null;
+}: ProfileViewModalProps & { profile: CandidateProfileCardDto }) {
+  const height = useHeightAboveKeyboard();
+  const windowRef = useRef<HTMLDivElement>(null);
+  useBodyScrollLock(true);
+  useEscapeKey(true, onClose);
+  useWindowFocus(windowRef);
   const hasPhotos = profile.photos.length > 0;
 
   return (
@@ -67,6 +70,8 @@ export function ProfileViewModal({
       onClick={onClose}
     >
       <div
+        ref={windowRef}
+        tabIndex={-1}
         className={styles.dialog}
         style={
           height === null

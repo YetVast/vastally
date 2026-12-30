@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   ChevronLeft,
@@ -12,6 +12,7 @@ import {
 import { Spinner } from "@/components/ui/Spinner";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
 import { useEscapeKey } from "@/lib/ui/useDismiss";
+import { useWindowFocus } from "@/lib/ui/useWindowFocus";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import { DefaultProfileImage } from "./DefaultProfileImage";
 import styles from "./SeekerProfileView.module.css";
@@ -61,6 +62,55 @@ function PhotoNavigation({ index, count, onMove, testIdPrefix }: PhotoNavigation
   );
 }
 
+const NO_PHOTOS = "No photos added yet.";
+
+interface FullScreenPhotoProps {
+  name: string;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+function FullScreenPhoto({ name, onClose, children }: FullScreenPhotoProps) {
+  const windowRef = useRef<HTMLDivElement>(null);
+  useBodyScrollLock(true);
+  useEscapeKey(true, onClose);
+  useWindowFocus(windowRef);
+  return (
+    <div
+      className={styles.lightboxBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${name} — Photo preview`}
+      data-testid="fullscreen-photo-preview"
+      onClick={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <div
+        ref={windowRef}
+        tabIndex={-1}
+        className={styles.lightboxFullscreen}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className={styles.lightboxHeader}>
+          <strong>{name}</strong>
+          <button
+            type="button"
+            className={styles.lightboxClose}
+            onClick={onClose}
+            aria-label="Close photo preview"
+            data-testid="fullscreen-photo-close"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface ProfilePhotosProps {
   profile: CandidateProfileCardDto;
   isWindow: boolean;
@@ -78,8 +128,6 @@ export function ProfilePhotos({ profile, isWindow, onOpenProfile }: ProfilePhoto
   const [isFullscreen, setIsFullscreen] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
-  useBodyScrollLock(isFullscreen);
-  useEscapeKey(isFullscreen, () => setIsFullscreen(false));
 
   const index = Math.min(position, Math.max(0, count - 1));
   const photo = photos[index];
@@ -132,7 +180,7 @@ export function ProfilePhotos({ profile, isWindow, onOpenProfile }: ProfilePhoto
           imgClassName={styles.defaultPhotoImg}
           testId="profile-default-image"
         />
-        <span className={styles.defaultPhotoCaption}>No photos added yet.</span>
+        <span className={styles.defaultPhotoCaption}>{NO_PHOTOS}</span>
       </>
     );
     if (onOpenProfile) {
@@ -144,7 +192,7 @@ export function ProfilePhotos({ profile, isWindow, onOpenProfile }: ProfilePhoto
             event.stopPropagation();
             onOpenProfile();
           }}
-          aria-label={`Open profile view for ${profile.fullName}`}
+          aria-label={`${NO_PHOTOS} Open profile view for ${profile.fullName}`}
           data-testid="card-photo-profile-trigger"
         >
           <div className={styles.defaultPhotoStack} data-testid="photos-empty-centered">
@@ -249,46 +297,22 @@ export function ProfilePhotos({ profile, isWindow, onOpenProfile }: ProfilePhoto
       </div>
 
       {isFullscreen && (
-        <div
-          className={styles.lightboxBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${profile.fullName} — Photo preview`}
-          data-testid="fullscreen-photo-preview"
-          onClick={(event) => {
-            event.stopPropagation();
-            setIsFullscreen(false);
-          }}
-        >
-          <div className={styles.lightboxFullscreen} onClick={(event) => event.stopPropagation()}>
-            <div className={styles.lightboxHeader}>
-              <strong>{profile.fullName}</strong>
-              <button
-                type="button"
-                className={styles.lightboxClose}
-                onClick={() => setIsFullscreen(false)}
-                aria-label="Close photo preview"
-                data-testid="fullscreen-photo-close"
-              >
-                <X size={20} aria-hidden="true" />
-              </button>
-            </div>
-            <div className={styles.lightboxBodyFullscreen} {...swipe}>
-              {hasFailed ? (
-                <ImageIcon size={40} color="var(--muted-foreground)" aria-hidden="true" />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  key={fileId}
-                  src={withRetry(previewUrl, attempt)}
-                  alt={originalFileName}
-                  className={styles.lightboxImgFullscreen}
-                />
-              )}
-              <PhotoNavigation index={index} count={count} onMove={move} testIdPrefix="fullscreen" />
-            </div>
+        <FullScreenPhoto name={profile.fullName} onClose={() => setIsFullscreen(false)}>
+          <div className={styles.lightboxBodyFullscreen} {...swipe}>
+            {hasFailed ? (
+              <ImageIcon size={40} color="var(--muted-foreground)" aria-hidden="true" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={fileId}
+                src={withRetry(previewUrl, attempt)}
+                alt={originalFileName}
+                className={styles.lightboxImgFullscreen}
+              />
+            )}
+            <PhotoNavigation index={index} count={count} onMove={move} testIdPrefix="fullscreen" />
           </div>
-        </div>
+        </FullScreenPhoto>
       )}
     </>
   );

@@ -52,9 +52,9 @@ export function ImportedDrafts({
   return (
     <section className={styles.drafts} aria-label="Imported draft profiles">
       <div className={styles.queueHeader}>
-        <h3 className={frame.stepLabel}>
+        <h2 className={frame.stepLabel}>
           Draft Profiles Awaiting Review <span className={styles.quietCount}>{drafts.length}</span>
-        </h3>
+        </h2>
         <button
           type="button"
           className={styles.refreshBtn}
