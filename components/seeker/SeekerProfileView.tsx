@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Lock,
   MapPin,
+  NotebookPen,
   PhoneCall,
   Share2,
   ShieldCheck,
@@ -61,7 +62,6 @@ export interface SeekerProfileViewProps {
   /** Whether links may let visitors add notes; not for people who are not signed in. */
   allowPublicNotesOption?: boolean;
   shareUnit?: ShareUnitContext | null;
-  defaultDetailsOpen?: boolean;
   showNotesSection?: boolean;
   /** Opens the notes and scrolls to them, for example after a note was added. */
   forceNotesOpen?: boolean;
@@ -146,28 +146,35 @@ function Badges({ profile, isPrimary, showStatusBadge, showLinkageBadge }: Badge
   );
 }
 
+const IDENTITY_CLASSES = {
+  card: styles.identityRowCard,
+  window: styles.identityRowModal,
+  row: styles.identityRowCompactOnly,
+};
+
 interface IdentityRowProps extends BadgesProps {
-  /** A card shows its badges on the photo instead. */
-  isCard?: boolean;
-  titleOnly?: boolean;
+  /** Where it stands: on a card, at the top of the window, or as a row that is all there is. */
+  place: "card" | "window" | "row";
   showProfileTypeBadge?: boolean;
-  isHeader?: boolean;
   onOpen?: () => void;
-  close?: { onClick: () => void; label: string; testId: string };
+  onClose?: () => void;
 }
 
-/** Name, birth month and type of the candidate, always in this order, and then the badges. */
+/**
+ * Name, birth month, age and type of the candidate, always in this order. Cards and the window
+ * show the badges on the photo; a row has no photo and shows them last.
+ */
 function IdentityRow({
-  isCard = false,
-  titleOnly,
+  place,
   showProfileTypeBadge,
-  isHeader = false,
   onOpen,
-  close,
+  onClose,
   ...badges
 }: IdentityRowProps) {
   const { profile } = badges;
-  const age = isCard ? getAge(profile.birthYearMonthKey) : null;
+  const isRow = place === "row";
+  const age = isRow ? null : getAge(profile.birthYearMonthKey);
+  const Name = place === "window" ? "h2" : "span";
   const opens = onOpen && {
     role: "button",
     tabIndex: 0,
@@ -186,21 +193,14 @@ function IdentityRow({
 
   return (
     <div
-      className={[
-        styles.identityRow,
-        isHeader && styles.identityRowModal,
-        isCard && styles.identityRowCard,
-        titleOnly && styles.identityRowCompactOnly,
-        close && styles.identityRowSticky,
-        opens && styles.identityRowClickable,
-      ]
-        .filter(Boolean)
-        .join(" ")}
+      className={`${styles.identityRow} ${IDENTITY_CLASSES[place]} ${
+        opens ? styles.identityRowClickable : ""
+      }`}
       data-testid="profile-view-row-identity"
       {...opens}
     >
       <div className={styles.identityMetaGroup} data-testid="profile-view-name-col">
-        {titleOnly && (
+        {isRow && (
           <DefaultProfileImage
             profileType={profile.profileType}
             src={profile.photos[0]?.previewUrl ?? null}
@@ -211,12 +211,12 @@ function IdentityRow({
             testId="profile-title-only-avatar"
           />
         )}
-        <span
+        <Name
           className={opens ? styles.fullNameButton : styles.fullName}
           data-testid={opens && "profile-name-trigger"}
         >
           {profile.fullName}
-        </span>
+        </Name>
         <span className={styles.birthBadge} data-testid="profile-view-birth-col">
           {profile.birthYearMonthDisplay || "—"}
         </span>
@@ -226,25 +226,20 @@ function IdentityRow({
             {profile.candidateIdentity}
           </span>
         )}
-        {!isCard && <Badges {...badges} />}
+        {isRow && <Badges {...badges} />}
       </div>
-      {close && (
-        <div className={styles.identityRightCol}>
-          <button
-            type="button"
-            className={styles.identityCloseBtn}
-            onClick={(event) => {
-              event.stopPropagation();
-              close.onClick();
-            }}
-            aria-label={close.label}
-            data-testid={close.testId}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
+      {onClose && (
+        <button
+          type="button"
+          className={styles.closeBtn}
+          onClick={onClose}
+          aria-label="Close profile view"
+          data-testid="profile-view-modal-close"
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
       )}
-      {titleOnly && opens && (
+      {isRow && opens && (
         <ChevronRight size={18} className={styles.titleOnlyArrow} aria-hidden="true" />
       )}
     </div>
@@ -278,35 +273,35 @@ function KeyFacts({ profile }: { profile: CandidateProfileCardDto }) {
 }
 
 /** One candidate, everywhere in VMV: as a card in a list and as the content of the window. */
-export function SeekerProfileView(props: SeekerProfileViewProps) {
-  const {
-    profile,
-    variant = "card",
-    isPrimary = false,
-    titleOnly = false,
-    onNameClick,
-    onClose,
-    actions,
-    showContactOption = true,
-    defaultContactOpen = false,
-    contactState,
-    onContactOptionClick,
-    shareUnit,
-    showShareOption = true,
-    allowPublicNotesOption = true,
-    forceNotesOpen = false,
-    expandedFooter,
-    notesFooter,
-    showNotesSection = Boolean(expandedFooter || notesFooter),
-    showProfileTypeBadge = true,
-    showStatusBadge = true,
-    showLinkageBadge = false,
-    testId,
-  } = props;
+export function SeekerProfileView({
+  profile,
+  variant = "card",
+  isPrimary = false,
+  titleOnly = false,
+  onNameClick,
+  onClose,
+  actions,
+  showContactOption = true,
+  defaultContactOpen = false,
+  contactState,
+  onContactOptionClick,
+  shareUnit,
+  showShareOption = true,
+  allowPublicNotesOption = true,
+  forceNotesOpen = false,
+  expandedFooter,
+  notesFooter,
+  showNotesSection = Boolean(expandedFooter || notesFooter),
+  showProfileTypeBadge = true,
+  showStatusBadge = true,
+  showLinkageBadge = false,
+  testId,
+}: SeekerProfileViewProps) {
   const { notify } = useNotification();
   const isWindow = variant !== "card";
   const isPage = variant === "page";
   const hasPhotos = profile.photos.length > 0;
+  const hasContactDetails = profile.contactDetailsVisible && profile.contactDetails.length > 0;
   const [contactOpen, setContactOpen] = useState(defaultContactOpen);
   const [notesOpen, setNotesOpen] = useState(forceNotesOpen);
   const [shareOpen, setShareOpen] = useState(false);
@@ -336,10 +331,10 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
     if (outcome === "shared") {
       notify({
         type: "success",
-        message: copied ? `Shared ${name} and copied link to clipboard.` : `Shared ${name}.`,
+        message: copied ? `Shared ${name} and copied the link.` : `Shared ${name}.`,
       });
     } else if (copied && outcome !== "cancelled") {
-      notify({ type: "success", message: `Share message and link copied for ${name}.` });
+      notify({ type: "success", message: `Text and link for ${name} copied.` });
     }
   };
 
@@ -355,7 +350,7 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
         data-testid={testId || `profile-view-${profile.profileId}`}
         aria-label={label}
       >
-        <IdentityRow {...identity} titleOnly onOpen={openProfile} />
+        <IdentityRow {...identity} place="row" onOpen={openProfile} />
       </article>
     );
   }
@@ -365,21 +360,17 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
       profile={profile}
       isWindow={isWindow}
       onOpenProfile={isWindow ? undefined : openProfile}
-      renderFullscreenHeader={(close) => (
-        <IdentityRow
-          {...identity}
-          isHeader
-          close={{ onClick: close, label: "Close photo preview", testId: "fullscreen-photo-close" }}
-        />
-      )}
     />
+  );
+  const photoBadges = (
+    <div className={styles.photoBadges}>
+      <Badges {...badges} />
+    </div>
   );
   const shareButton = shareUnit && showShareOption && (
     <button
       type="button"
-      className={
-        isWindow ? `${styles.optionBtn} ${styles.optionBtnShare}` : styles.optionBtnQuiet
-      }
+      className={styles.optionBtnQuiet}
       onClick={(event) => {
         event.stopPropagation();
         void share(shareUnit);
@@ -416,10 +407,8 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
           <div className={styles.photosRowCard} data-testid="profile-view-row-photos">
             {photos}
           </div>
-          <IdentityRow {...identity} isCard onOpen={openProfile} />
-          <div className={styles.photoBadges}>
-            <Badges {...badges} />
-          </div>
+          <IdentityRow {...identity} place="card" onOpen={openProfile} />
+          {photoBadges}
           <KeyFacts profile={profile} />
           {(actions || shareButton) && (
             <div
@@ -439,23 +428,11 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
 
   return (
     <article
-      className={`${styles.card} ${styles.cardModal} ${
-        isPage ? styles.cardPage : ""
-      }`}
+      className={`${styles.card} ${styles.cardModal} ${isPage ? styles.cardPage : ""}`}
       data-testid={testId || `profile-modal-content-${profile.profileId}`}
       aria-label={label}
     >
-      <IdentityRow
-        {...identity}
-        isHeader
-        close={
-          onClose && {
-            onClick: onClose,
-            label: "Close profile view",
-            testId: "profile-view-modal-close",
-          }
-        }
-      />
+      <IdentityRow {...identity} place="window" onClose={onClose} />
 
       <div
         ref={scrollBodyRef}
@@ -469,7 +446,10 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
           data-testid="profile-view-row-photos"
         >
           {photos}
+          {photoBadges}
         </div>
+
+        <KeyFacts profile={profile} />
 
         {(showContactOption || actions || shareButton) && (
           <div
@@ -477,63 +457,54 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
             data-testid="profile-view-row-options"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className={styles.optionsLeftGroup}>
-              {showContactOption && (
-                <button
-                  type="button"
-                  className={`${styles.optionBtn} ${contactOpen ? styles.optionBtnActive : ""}`}
-                  aria-expanded={contactOpen}
-                  onClick={() => {
-                    setContactOpen(onContactOptionClick ? true : !contactOpen);
-                    onContactOptionClick?.();
-                  }}
-                  data-testid="profile-option-contact-btn"
-                >
-                  <PhoneCall size={14} aria-hidden="true" />
-                  <span>Contact</span>
-                </button>
-              )}
-              {actions}
-            </div>
+            {showContactOption && (
+              <button
+                type="button"
+                className={
+                  onContactOptionClick || hasContactDetails
+                    ? styles.optionBtnMain
+                    : styles.optionBtnSecond
+                }
+                aria-expanded={contactOpen}
+                onClick={() => {
+                  setContactOpen(onContactOptionClick ? true : !contactOpen);
+                  onContactOptionClick?.();
+                }}
+                data-main
+                data-testid="profile-option-contact-btn"
+              >
+                <PhoneCall size={16} aria-hidden="true" />
+                <span>
+                  {onContactOptionClick && !profile.hasLinkedAccount ? "Ask for Contact" : "Contact"}
+                </span>
+              </button>
+            )}
+            {actions}
             {shareButton}
           </div>
         )}
 
         {showContactOption && contactOpen && (
           <div className={styles.contactInlinePanel} data-testid="profile-contact-details-panel">
-            {profile.contactDetailsVisible && profile.contactDetails.length > 0 ? (
+            {hasContactDetails ? (
               <ContactDetails profile={profile} />
             ) : (
-              <div className={styles.contactEmptyStack}>
-                <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
-                  {profile.contactDetailsVisible
-                    ? "No contact information available"
-                    : describeMissingContact(profile, contactState)}
-                </p>
-                {onContactOptionClick && (
-                  <button
-                    type="button"
-                    className={`${styles.optionBtn} ${styles.optionBtnActive}`}
-                    onClick={onContactOptionClick}
-                  >
-                    <PhoneCall size={14} aria-hidden="true" />
-                    <span>{profile.hasLinkedAccount ? "Contact" : "Ask for Contact"}</span>
-                  </button>
-                )}
-              </div>
+              <p className={styles.noDetailsNote} data-testid="no-contact-info-note">
+                {profile.contactDetailsVisible
+                  ? "No contact information available"
+                  : describeMissingContact(profile, contactState)}
+              </p>
             )}
           </div>
         )}
 
-        <AllDetails
-          profile={profile}
-          defaultOpen={props.defaultDetailsOpen ?? !hasPhotos}
-        />
+        <AllDetails profile={profile} />
 
         {showNotesSection && (
           <div className={styles.sectionBlock} data-testid="profile-view-row-notes">
             <DisclosureButton
-              label={<span>Private Notes and Activity</span>}
+              icon={NotebookPen}
+              label="Private Notes and Activity"
               isOpen={notesOpen}
               onToggle={() => setNotesOpen(!notesOpen)}
               testId="profile-notes-section-toggle"
@@ -545,7 +516,7 @@ export function SeekerProfileView(props: SeekerProfileViewProps) {
                 onClick={(event) => event.stopPropagation()}
               >
                 {expandedFooter || (
-                  <p className={styles.noDetailsNote} style={{ padding: "0.85rem 1rem" }}>
+                  <p className={styles.noDetailsNote}>
                     Save, Contact, or Send Interest on this profile to begin recording private notes
                     and activity.
                   </p>

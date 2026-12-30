@@ -1,0 +1,2 @@
+# The same line ends on every computer; some tests compare whole lines of a file.
+* text=auto eol=lf

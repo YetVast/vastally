@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Info, Lock, Pencil, Share2, Trash2, X } from "lucide-react";
+import { Check, Heart, Info, Lock, Pencil, Trash2, X } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { useNotification } from "@/components/ui/NotificationToast";
@@ -71,15 +71,10 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
       aria-label={isPrivateRecord ? "Private comments" : "Activity and private notes"}
       data-testid="alliance-activity-panel"
     >
-      <div className={styles.headerRow}>
-        <h4 className={styles.title}>
-          {isPrivateRecord ? "Private Comments" : "Activity & Private Notes"}
-        </h4>
-        <span className={styles.privacyNote}>
-          <Lock size={12} aria-hidden="true" />
-          Private notes are visible only to you
-        </span>
-      </div>
+      <p className={styles.privacyNote}>
+        <Lock size={13} aria-hidden="true" />
+        {isPrivateRecord ? "Private Comments" : "Private notes"} are visible only to you
+      </p>
 
       {entries.length === 0 && <p className={styles.emptyNote}>No activity recorded yet.</p>}
       <ul className={styles.timelineList}>
@@ -94,22 +89,16 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
           return (
             <li
               key={entryId}
-              className={`${styles.entryItem} ${isShared ? styles.entryShared : styles.entryPrivate}`}
+              className={`${styles.entryItem} ${isShared ? "" : styles.entryPrivate}`}
               data-visibility={entry.visibility}
               data-anonymous={isFromVisitor || undefined}
             >
+              <span className={styles.entryDot} aria-hidden="true">
+                {isShared ? <Heart size={12} /> : <Lock size={12} />}
+              </span>
               <div className={styles.entryMetaRow}>
                 <span className={styles.metaBadgeGroup}>
-                  <span
-                    className={`${styles.visibilityTag} ${
-                      isShared ? styles.tagShared : styles.tagPrivate
-                    }`}
-                  >
-                    {isShared ? (
-                      <Share2 size={10} aria-hidden="true" />
-                    ) : (
-                      <Lock size={10} aria-hidden="true" />
-                    )}
+                  <span className={styles.visibilityTag}>
                     {isShared ? "Shared Event" : "Private Note"}
                   </span>
                   {isFromVisitor && (
@@ -129,7 +118,7 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
                       onClick={() => setInfoEntry(entry)}
                       data-testid="anonymous-note-info-btn"
                     >
-                      <Info size={12} aria-hidden="true" />
+                      <Info size={14} aria-hidden="true" />
                       <span>Info</span>
                     </button>
                   )}
@@ -145,7 +134,7 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
                         setEditing({ entryId, text: entry.message });
                       }}
                     >
-                      <Pencil size={12} aria-hidden="true" />
+                      <Pencil size={14} aria-hidden="true" />
                     </button>
                   )}
                   {(isOwnNote || isFromVisitor) && !isEditing && (
@@ -160,7 +149,7 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
                         setDeletingId(entryId);
                       }}
                     >
-                      <Trash2 size={12} aria-hidden="true" />
+                      <Trash2 size={14} aria-hidden="true" />
                     </button>
                   )}
                 </span>
@@ -195,7 +184,7 @@ export function AllianceActivityPanel({ alliance, unitSlug, onChange }: Alliance
                   />
                   <button
                     type="submit"
-                    className={styles.submitBtn}
+                    className={styles.saveBtn}
                     disabled={isBusy || !editing.text.trim()}
                   >
                     <Check size={13} aria-hidden="true" />

@@ -1,439 +1,302 @@
-/* Share Profile Modal — Pure CSS Modules + VMV Design Tokens */
+/* Sharing a profile, and the links that somebody has made. */
 
 .scrollBody {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 1rem 1.25rem;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 1.1rem;
+  min-height: 0;
+  padding: 1.2rem 1.35rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
-.scrollBody::-webkit-scrollbar {
-  display: none;
-}
-
-/* Prevent flexbox from compressing child sections inside scrollable body */
 .scrollBody > * {
   flex: 0 0 auto;
 }
 
-.previewCard {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.85rem 1rem;
-  border-radius: var(--radius-lg);
+/* Who can open the link, how long it works, and stopping it */
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.rows > * {
+  min-height: 56px;
+  padding: 0.75rem 1rem;
+}
+
+.rows > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.expiry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  animation: var(--animate-drop);
+}
+
+.expiry select {
+  min-height: 40px;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.linksRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: solid var(--border);
+  border-width: 1px 0 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: none;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.linksRow:hover:not(:disabled) {
   background-color: var(--muted);
 }
 
-.previewLinePrimary {
+.linksRow svg {
+  color: var(--muted-foreground);
+  transition: translate 0.25s var(--ease-out);
+}
+
+.linksRow:hover:not(:disabled) svg {
+  translate: 3px 0;
+}
+
+.linksCount {
+  margin-left: auto;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.errorText {
+  margin: 0;
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--destructive);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+/* What arrives with the other person, drawn like a chat message */
+.message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: var(--radius-lg);
+  background-color: var(--muted);
+}
+
+.messageHeading {
+  margin-bottom: -0.4rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.bubble {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.85rem 1rem;
+  border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.bubble strong {
   font-size: 1rem;
   font-weight: 700;
-  color: var(--foreground);
-  line-height: 1.38;
-  overflow-wrap: anywhere;
 }
 
-.previewLineSecondary {
-  font-size: 0.82rem;
-  font-weight: 400;
-  color: var(--foreground);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.selectedPhotoNote {
-  margin-top: 0.15rem;
-  font-size: 0.76rem;
+.photoCount {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
   font-weight: 600;
   color: var(--primary);
 }
 
-.previewControlsRow {
-  margin-top: 0.45rem;
-  padding-top: 0.48rem;
-  border-top: 1px dashed var(--border);
+.choose {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 0.45rem 0.75rem;
-  flex-wrap: wrap;
-}
-
-.previewControlsRight {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .addMoreBtn {
   composes: secondary from "../ui/controls.module.css";
-  gap: 0.3rem;
-  min-height: 30px;
-  padding: 0.24rem 0.65rem;
-  font-size: 0.76rem;
+  min-height: 42px;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.9rem;
 }
 
-.preferredCheckboxLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--foreground);
-  cursor: pointer;
-  user-select: none;
-}
-
-.inlineClearBtn {
-  border: none;
-  background: transparent;
-  padding: 0.15rem 0.3rem;
-  font-family: inherit;
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--destructive);
-  cursor: pointer;
-}
-
-.inlineClearBtn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.clearBtn {
+  composes: quiet from "../ui/controls.module.css";
+  min-height: 42px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.9rem;
 }
 
 .privateNotice {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.65rem 0.8rem;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
-  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
+  background-color: color-mix(in srgb, var(--warning) 11%, transparent);
   color: var(--warning);
-  font-size: 0.8rem;
+  font-size: 0.88rem;
   font-weight: 600;
   line-height: 1.45;
 }
 
 .privateNotice > svg {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 0.1rem;
 }
 
-.controlsSection {
-  display: flex;
-  flex-direction: column;
+.field {
+  display: grid;
   gap: 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
 }
 
-/* Who can open the link, how long it works, and stopping it */
-.actionRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  padding: 0.55rem 0.7rem;
+.field input,
+.field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--input);
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
   background-color: var(--background);
-}
-
-.accessControlGroup {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.65rem;
-}
-
-.checkboxControl {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.38rem;
-  cursor: pointer;
-  font-size: 0.78rem;
-  font-weight: 600;
   color: var(--foreground);
-  user-select: none;
-  min-height: 32px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  text-overflow: ellipsis;
 }
 
-.expiryControl {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.expirySelect {
-  min-height: 32px;
-  padding: 0.2rem 0.4rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--card);
-  color: var(--foreground);
-  font: inherit;
-}
-
-.checkboxInput {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--primary);
-  cursor: pointer;
+/* The buttons at the bottom of all three windows */
+.actions {
+  display: flex;
   flex-shrink: 0;
+  gap: 0.6rem;
+  padding: 1rem 1.35rem;
+  border-top: 1px solid var(--border);
 }
 
-.checkboxText {
-  line-height: 1.25;
+.mainBtn {
+  composes: primary from "../ui/controls.module.css";
 }
 
-.revokeControlBtn {
+.secondBtn {
+  composes: secondary from "../ui/controls.module.css";
+}
+
+.dangerBtn {
   composes: dangerOutline from "../ui/controls.module.css";
-  gap: 0.3rem;
-  min-height: 32px;
-  padding: 0.3rem 0.65rem;
-  font-size: 0.78rem;
+}
+
+.mainBtn,
+.secondBtn,
+.dangerBtn {
+  flex: 1 1 0;
+  min-height: 48px;
+  padding: 0.6rem 1rem;
+  font-size: 0.95rem;
+}
+
+.isCopied {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--success-foreground);
+}
+
+/* The links that still work */
+.links {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  animation: var(--animate-rise);
+}
+
+.linkIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background-color: var(--secondary);
+  color: var(--primary);
+}
+
+.linkText {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0.1rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.linkText strong {
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--foreground);
 }
 
 .revokeBtn {
   composes: dangerOutline from "../ui/controls.module.css";
-  gap: 0.3rem;
-  padding: 0.28rem 0.6rem;
-  font-size: 0.75rem;
   flex-shrink: 0;
-}
-
-.errorText {
-  margin: 0;
-  font-size: 0.78rem;
-  color: var(--destructive);
-  font-weight: 600;
-}
-
-.urlFieldGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.urlLabel {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--muted-foreground);
-}
-
-.urlInput {
-  width: 100%;
   min-height: 40px;
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--input);
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  box-sizing: border-box;
-  outline: none;
-}
-
-.urlInput:focus,
-.messagePreview:focus {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
-}
-
-.messagePreview {
-  width: 100%;
-  min-height: 92px;
-  max-height: 260px;
-  padding: 0.55rem 0.75rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--input);
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: inherit;
-  font-size: 0.82rem;
-  line-height: 1.5;
-  resize: vertical;
-  overflow-y: auto;
-  box-sizing: border-box;
-  outline: none;
-  scrollbar-width: thin;
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-  padding: 0.85rem 1.25rem max(0.85rem, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background-color: var(--card);
-  flex-shrink: 0;
-}
-
-.closeBtn {
-  composes: secondary from "../ui/controls.module.css";
-}
-
-.copyBtn {
-  composes: primary from "../ui/controls.module.css";
-}
-
-.nativeShareBtn {
-  composes: secondary from "../ui/controls.module.css";
-}
-
-.revokeAllBtn {
-  composes: danger from "../ui/controls.module.css";
-}
-
-.closeBtn,
-.copyBtn,
-.nativeShareBtn,
-.revokeAllBtn {
-  gap: 0.38rem;
-  min-height: 38px;
-  padding: 0.48rem 1rem;
-  font-size: 0.85rem;
-}
-
-.copyBtnCopied {
-  border-color: var(--success);
-  background-color: var(--success);
-  color: var(--success-foreground);
-}
-
-/* Manage / Revoke Links sibling modal */
-
-.manageBody {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 1rem 1.2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.manageBody::-webkit-scrollbar {
-  display: none;
-}
-
-.manageBody > * {
-  flex: 0 0 auto;
-}
-
-.manageEmpty {
-  margin: 0;
-  padding: 1.5rem 0.5rem;
-  text-align: center;
-  font-size: 0.86rem;
-  color: var(--muted-foreground);
-}
-
-.manageLinkCard {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.75rem 0.85rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--background);
-}
-
-.manageLinkMeta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
-.manageLinkTop {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-
-.manageScopeBadge {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--primary);
-  background-color: var(--secondary);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-sm);
-  padding: 0.14rem 0.45rem;
-}
-
-.manageStatusBadge {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--success);
-  background-color: color-mix(in srgb, var(--success) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
-  border-radius: var(--radius-sm);
-  padding: 0.12rem 0.4rem;
-}
-
-.manageLinkSub {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  font-size: 0.74rem;
-  color: var(--muted-foreground);
-}
-
-.manageFooter {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.55rem;
-  padding: 0.85rem 1.2rem max(0.85rem, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background-color: var(--card);
-  flex-shrink: 0;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.88rem;
 }
 
 @media (max-width: 480px) {
-  .scrollBody,
-  .actions {
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
-
-  .actionRow {
-    gap: 0.5rem 0.65rem;
-  }
-
-  .actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
-  }
-
-  .manageLinkCard {
-    flex-direction: column;
-    align-items: stretch;
+  .linkIcon {
+    display: none;
   }
 }

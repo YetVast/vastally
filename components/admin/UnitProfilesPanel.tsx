@@ -560,7 +560,11 @@ export function UnitProfilesPanel({
           selected && (
             <>
               {selected.sourceCollection === "seekers" ? (
-                <Link href={paths.editBioData(selected.profileId)} className={styles.modalEditBtn}>
+                <Link
+                  href={paths.editBioData(selected.profileId)}
+                  className={styles.modalEditBtn}
+                  data-main
+                >
                   <Pencil size={14} aria-hidden="true" />
                   Edit Profile
                 </Link>
@@ -568,6 +572,7 @@ export function UnitProfilesPanel({
                 <button
                   type="button"
                   className={styles.modalEditBtn}
+                  data-main
                   onClick={() => {
                     setEditingLegacyProfile(selected.legacyProfile ?? null);
                     setSelected(null);

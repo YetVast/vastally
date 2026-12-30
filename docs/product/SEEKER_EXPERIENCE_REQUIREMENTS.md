@@ -68,6 +68,7 @@
   - `GET /profiles/bulk-import` — List persisted `DRAFT` profiles accessible to the caller within the unit.
   - `POST /profiles/bulk-import` — Sequentially process a multi-file batch with mandatory partial success.
   - `POST /profiles/bulk-import/item` — Sequentially process one file from the UI queue with live progress and retry idempotency.
+- **Screens (since 2026-12-30):** every way to add a profile shows its steps and a way back. The edit page has one card per section and a bar with `Preview` and `Save Bio-Data` that stays in view. The Profile View modal opens with all details unfolded. See `docs/implementation/2026-12-30-ui-revamp.md`, stage 4.
 
 ## 6. Non-Goals (Deferred)
 - Direct participant-to-participant chat, real-time messaging, and conversation persistence are intentionally deferred and excluded from `AllianceActivityPanel`.

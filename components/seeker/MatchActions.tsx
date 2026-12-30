@@ -26,9 +26,6 @@ const LOOKS = {
   danger: styles.actionBtnDanger,
   quiet: styles.actionBtnQuiet,
 };
-/** On a card these get a row of their own. */
-const MAIN_LOOKS = ["primary", "success", "danger"];
-
 interface ActionButtonProps {
   icon: LucideIcon;
   label: string;
@@ -36,7 +33,6 @@ interface ActionButtonProps {
   description?: string;
   look: keyof typeof LOOKS;
   disabled: boolean;
-  isCard: boolean;
   onClick: () => void;
   testId?: string;
 }
@@ -47,22 +43,20 @@ function ActionButton({
   description,
   look,
   disabled,
-  isCard,
   onClick,
   testId,
 }: ActionButtonProps) {
   return (
     <button
       type="button"
-      className={`${LOOKS[look]} ${
-        isCard && MAIN_LOOKS.includes(look) ? styles.actionBtnWide : ""
-      }`}
+      className={LOOKS[look]}
+      data-main={look !== "quiet" || undefined}
       aria-label={description}
       disabled={disabled}
       onClick={onClick}
       data-testid={testId}
     >
-      <Icon size={14} aria-hidden="true" />
+      <Icon size={15} aria-hidden="true" />
       {label}
     </button>
   );
@@ -106,13 +100,12 @@ export function MatchActions({
       description={description}
       look={look}
       disabled={disabled}
-      isCard={isCard}
       onClick={() => onAction(action)}
       testId={testId}
     />
   );
   const hide = (testId?: string) =>
-    button("HIDE", EyeOff, "Hide", isCard ? "quiet" : "danger", { testId });
+    button("HIDE", EyeOff, "Hide", "quiet", { testId });
   const unhide = (look: "primary" | "secondary") =>
     button("UNHIDE", Eye, "Unhide", look, { testId: "unhide-profile-btn" });
 
@@ -124,7 +117,6 @@ export function MatchActions({
           label="Edit"
           look="primary"
           disabled={disabled}
-          isCard={isCard}
           onClick={onEditPrivate}
           testId="saved-edit-btn"
         />
@@ -133,11 +125,9 @@ export function MatchActions({
     );
   }
 
-  const save = !alliance?.mySaved
-    ? button("SAVE", Bookmark, "Save", isCard ? "quiet" : "secondary")
-    : isCard
-      ? button("UNSAVE", BookmarkCheck, "Saved", "quiet", { description: "Remove from Saved" })
-      : button("UNSAVE", BookmarkCheck, "Remove from Saved", "secondary");
+  const save = alliance?.mySaved
+    ? button("UNSAVE", BookmarkCheck, "Saved", "quiet", { description: "Remove from Saved" })
+    : button("SAVE", Bookmark, "Save", "quiet");
   const contact = (look: "primary" | "secondary" = "primary") => {
     const state = getContactState(profile, alliance);
     if (state === "available") {
@@ -147,7 +137,8 @@ export function MatchActions({
     const Icon = state === "contacted" ? PhoneCall : Clock;
     return (
       <span
-        className={`${styles.contactedStatusBadge} ${isCard ? styles.actionBtnWide : ""}`}
+        className={styles.contactedStatusBadge}
+        data-main
         data-testid="contacted-status-badge"
       >
         <Icon size={14} aria-hidden="true" />

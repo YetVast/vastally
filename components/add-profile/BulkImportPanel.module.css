@@ -1,107 +1,64 @@
-/* Bulk Import Panel & Results Table — Mirrors UnitAdmin Dashboard CSS Modules + YVS Tokens */
+/* Importing many files: the files, how far the import is, and the drafts that came out of it. */
 
 .container {
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  width: 100%;
+  display: grid;
+  gap: 1.25rem;
   min-width: 0;
 }
 
-.dropZone {
-  border: 2px dashed var(--brand-border);
-  border-radius: var(--radius-xl);
-  padding: 1.6rem 1.2rem;
-  background-color: var(--background);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0.55rem;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.dropZoneDragging {
-  background-color: var(--secondary);
-  border-color: var(--primary);
-}
-
-.hiddenInput {
-  display: none;
-}
-
-.dropTitle {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 800;
-  color: var(--foreground);
-}
-
-.dropSubtitle {
-  margin: 0;
-  font-size: 0.83rem;
-  color: var(--muted-foreground);
-  max-width: 580px;
-  line-height: 1.45;
-}
-
-.formatBadges {
+.formats {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.35rem;
-  margin-top: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.formatPill {
-  padding: 0.16rem 0.5rem;
-  border-radius: 9999px;
-  border: 1px solid var(--border);
+.formats li {
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-full);
   background-color: var(--secondary);
   color: var(--secondary-foreground);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 
-.browseBtn {
-  composes: primary from "../ui/controls.module.css";
-  margin-top: 0.3rem;
-  gap: 0.4rem;
-  padding: 0.5rem 1rem;
-  font-size: 0.84rem;
+.queueSection,
+.drafts {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
 }
 
 .queueSection {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background-color: var(--card);
-  padding: 0.95rem 1.05rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  animation: var(--animate-drop);
 }
 
-.queueHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-}
-
-.queueTitle {
-  margin: 0;
-  font-size: 0.92rem;
-  font-weight: 800;
-  color: var(--foreground);
-}
-
+.queueHeader,
+.toolbar,
 .queueActions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
   flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.queueHeader {
+  justify-content: space-between;
+}
+
+.drafts .queueHeader {
+  flex-wrap: nowrap;
+}
+
+.quietCount {
+  margin-left: 0.25rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted-foreground);
 }
 
 .secondaryBtn {
@@ -112,413 +69,254 @@
   composes: primary from "../ui/controls.module.css";
 }
 
+.refreshBtn {
+  composes: quiet from "../ui/controls.module.css";
+}
+
 .secondaryBtn,
-.primaryBtn {
-  gap: 0.38rem;
-  height: 36px;
-  padding: 0 0.9rem;
-  font-size: 0.82rem;
-}
-
-.queueList {
-  display: flex;
-  flex-direction: column;
+.primaryBtn,
+.refreshBtn {
   gap: 0.45rem;
-  max-height: 240px;
-  overflow-y: auto;
+  min-height: 42px;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.9rem;
 }
 
-.queueRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.7rem;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--background);
-  flex-wrap: wrap;
+.refreshBtn {
+  padding-inline: 0.7rem;
+  font-size: 0.86rem;
 }
 
-.queueFileInfo {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  min-width: 0;
-  flex: 1 1 200px;
+.refreshBtn:active svg {
+  rotate: 180deg;
 }
 
-.queueFileName {
-  font-size: 0.83rem;
-  font-weight: 700;
-  color: var(--foreground);
-  overflow-wrap: anywhere;
-}
-
-.queueFileMeta {
-  font-size: 0.74rem;
-  color: var(--muted-foreground);
-}
-
-.queueRowRight {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-shrink: 0;
-}
-
-.queueErrorLine {
-  width: 100%;
-  font-size: 0.76rem;
-  color: var(--destructive);
-  font-weight: 600;
-}
-
-.queueWarningLine {
-  width: 100%;
-  font-size: 0.76rem;
-  color: var(--muted-foreground);
+.refreshBtn svg {
+  transition: rotate 0.4s var(--ease-out);
 }
 
 .progressWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+  display: grid;
+  gap: 0.4rem;
 }
 
 .progressBarTrack {
-  width: 100%;
-  height: 7px;
-  border-radius: 9999px;
-  background-color: var(--muted);
+  height: 8px;
   overflow: hidden;
+  border-radius: var(--radius-full);
+  background-color: var(--muted);
 }
 
 .progressBarFill {
   height: 100%;
-  background-color: var(--primary);
-  transition: width 0.2s ease;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), color-mix(in oklab, var(--primary) 60%, var(--glow)));
+  transition: width 0.5s var(--ease-out);
 }
 
 .progressLabel {
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--muted-foreground);
 }
 
-.noticeBanner {
-  padding: 0.7rem 0.9rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  font-size: 0.82rem;
+.noticeBanner,
+.errorBanner {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  animation: var(--animate-drop);
+}
+
+.noticeBanner {
+  background-color: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--success);
 }
 
 .errorBanner {
-  padding: 0.7rem 0.9rem;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
   color: var(--destructive);
-  font-size: 0.82rem;
-  font-weight: 600;
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
 }
 
-/* Results Toolbar (mirrors UnitAdmin Dashboard) */
-.resultsSection {
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
+.noticeBanner svg,
+.errorBanner svg {
+  flex-shrink: 0;
 }
 
-.resultsHeaderRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.resultsTitle {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 800;
-  color: var(--foreground);
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  width: 100%;
-}
-
-.searchInputWrap {
+.search {
   position: relative;
-  flex: 1 1 220px;
-  min-width: 180px;
+  flex: 1 1 14rem;
 }
 
-.searchIcon {
+.search svg {
   position: absolute;
-  left: 0.7rem;
+  left: 0.95rem;
   top: 50%;
-  transform: translateY(-50%);
+  translate: 0 -50%;
   color: var(--muted-foreground);
   pointer-events: none;
 }
 
-.searchInput {
-  width: 100%;
-  height: 36px;
-  box-sizing: border-box;
-  padding: 0.35rem 0.75rem 0.35rem 2.1rem;
-  border-radius: var(--radius-md);
+.search input,
+.filterSelect {
+  min-height: 42px;
   border: 1px solid var(--input);
+  border-radius: var(--radius-full);
   background-color: var(--background);
   color: var(--foreground);
   font-family: inherit;
-  font-size: 0.83rem;
+  font-size: 0.9rem;
 }
 
-.searchInput:focus {
-  outline: none;
-  border-color: var(--primary);
+.search input {
+  width: 100%;
+  padding: 0.45rem 1rem 0.45rem 2.5rem;
 }
 
 .filterSelect {
-  height: 36px;
-  padding: 0.3rem 0.6rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: inherit;
-  font-size: 0.81rem;
-  font-weight: 600;
+  padding: 0.45rem 1rem;
 }
 
-.iconBtn {
-  composes: secondary from "../ui/controls.module.css";
-  height: 36px;
-  padding: 0 0.7rem;
-  gap: 0.35rem;
-  font-size: 0.8rem;
+.rows {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-/* UnitAdmin-matched Table */
-.tableContainer {
-  width: 100%;
-  background-color: var(--card);
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.85rem;
+  padding: 0.75rem 0.9rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  overflow-x: auto;
-  box-shadow: var(--shadow-sm);
+  background-color: var(--card);
+  animation: var(--animate-rise);
 }
 
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 0.85rem;
+.row > :nth-child(2) {
+  flex: 1 1 12rem;
 }
 
-.table th {
-  background-color: var(--muted);
-  color: var(--foreground);
-  padding: 0.7rem 0.85rem;
-  font-weight: 700;
-  font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.table td {
-  padding: 0.72rem 0.85rem;
-  border-bottom: 1px solid var(--border);
-  color: var(--foreground);
-  vertical-align: middle;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
+.rowIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
   background-color: var(--secondary);
+  color: var(--primary);
 }
 
-.nameCell {
-  font-weight: 700;
-  color: var(--foreground);
+.draftPicture {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
 }
 
-.tempIdNote {
-  display: inline-flex;
+.rowRight {
+  display: flex;
   align-items: center;
-  margin-left: 0.35rem;
-  padding: 0.1rem 0.38rem;
-  border-radius: 9999px;
-  font-size: 0.65rem;
-  font-weight: 700;
-  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
-  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
-.typePill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.14rem 0.5rem;
-  border-radius: 9999px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  background-color: var(--secondary);
-  color: var(--secondary-foreground);
-  border: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.dobCell {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
+.queueErrorLine,
+.queueWarningLine {
+  flex-basis: 100%;
+  font-size: 0.84rem;
+  line-height: 1.45;
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 
-.sourceCell {
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-  max-width: 190px;
-  overflow-wrap: anywhere;
+.queueErrorLine {
+  font-weight: 600;
+  color: var(--destructive);
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.18rem 0.5rem;
-  border-radius: 9999px;
-  font-size: 0.68rem;
+  gap: 0.3rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--badge-color) 13%, transparent);
+  color: var(--badge-color);
+  font-size: 0.76rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .badgeQueued {
-  background-color: var(--muted);
-  color: var(--muted-foreground);
-  border: 1px solid var(--border);
+  --badge-color: var(--muted-foreground);
 }
 
 .badgeWorking {
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
-}
-
-.badgeDraft {
-  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
+  --badge-color: var(--primary);
 }
 
 .badgeSuccess {
-  background-color: color-mix(in srgb, var(--success) 12%, transparent);
-  color: var(--success);
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+  --badge-color: var(--success);
 }
 
 .badgePartial {
-  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
-  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  --badge-color: var(--warning);
 }
 
 .badgeFailed {
-  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
-  color: var(--destructive);
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+  --badge-color: var(--destructive);
 }
 
-.reviewLink {
-  composes: primary from "../ui/controls.module.css";
-  gap: 0.32rem;
-  padding: 0.38rem 0.72rem;
-  font-size: 0.78rem;
-}
-
+.reviewLink,
 .retryBtn {
   composes: secondary from "../ui/controls.module.css";
-  gap: 0.28rem;
-  padding: 0.32rem 0.62rem;
-  font-size: 0.75rem;
-}
-
-.emptyCard {
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.75rem 1.25rem;
-  text-align: center;
-  color: var(--muted-foreground);
-  font-size: 0.86rem;
+  gap: 0.35rem;
+  min-height: 38px;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.85rem;
 }
 
 .removeIconBtn {
-  composes: secondary from "../ui/controls.module.css";
-  width: 28px;
-  height: 28px;
+  composes: quiet from "../ui/controls.module.css";
+  width: 38px;
+  height: 38px;
 }
 
-/* Mobile Responsive Card Fallback */
-.mobileCardList {
-  display: none;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.mobileCard {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background-color: var(--card);
-  padding: 0.8rem 0.9rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-}
-
-.mobileCardTop {
+.loading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.mobileCardMeta {
-  font-size: 0.77rem;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 2rem 1rem;
+  font-size: 0.9rem;
   color: var(--muted-foreground);
-  overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
-  .tableContainer {
-    display: none;
+@media (max-width: 560px) {
+  .queueActions {
+    flex: 1 1 100%;
   }
 
-  .mobileCardList {
-    display: flex;
+  .queueActions > .primaryBtn {
+    flex: 1 1 auto;
+  }
+
+  .row > .rowRight {
+    flex-basis: 100%;
+  }
+
+  .row .reviewLink {
+    margin-left: auto;
   }
 }

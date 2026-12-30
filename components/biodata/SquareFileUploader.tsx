@@ -5,20 +5,21 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
-  Eye,
   FileText,
   Image as ImageIcon,
+  Lock,
   Plus,
   Trash2,
   Upload,
 } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { errorMessage } from "@/lib/errors";
 import {
   acceptAttribute,
   formatUploadFileSize,
   getUploadFileTypeLabel,
-  isImageUpload,
   isPdfUpload,
   MAX_SEEKER_UPLOAD_FILES,
 } from "@/lib/seeker/file-validation";
@@ -37,7 +38,7 @@ interface SquareFileUploaderProps {
   onDeleteFile: (fileId: string) => Promise<void>;
 }
 
-/** Square box to add photos and biodata files, with a preview of each that is already there. */
+/** A square to add photos and biodata files, in a row with those that are already there. */
 export function SquareFileUploader({
   files,
   uploadCount,
@@ -50,44 +51,31 @@ export function SquareFileUploader({
   onDeleteFile,
 }: SquareFileUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [isDraggedOver, setIsDraggedOver] = useState(false);
   const [previewFile, setPreviewFile] = useState<SeekerUploadedFileDto | null>(null);
-  const [confirmDeleteFile, setConfirmDeleteFile] =
-    useState<SeekerUploadedFileDto | null>(null);
-  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
+  const [fileToDelete, setFileToDelete] = useState<SeekerUploadedFileDto | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
+  const [brokenIds, setBrokenIds] = useState<string[]>([]);
 
-  const atLimit = uploadCount >= maxFiles;
+  const isFull = uploadCount >= maxFiles;
+  const isBlocked = isUploading || isFull;
+  const hasFiles = files.length > 0;
 
-  const openPicker = () => {
-    if (isUploading || atLimit) return;
-    inputRef.current?.click();
+  const take = (picked: FileList | null) => {
+    if (picked?.length && !isBlocked) onFilesSelected(Array.from(picked));
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = "";
-    if (picked.length > 0) {
-      onFilesSelected(picked);
-    }
-  };
-
-  const handleConfirmDelete = async (file: SeekerUploadedFileDto) => {
-    if (deletingFileId) return;
+  const deleteFile = async (file: SeekerUploadedFileDto) => {
     setDeleteError("");
-    setDeletingFileId(file.fileId);
+    setIsDeleting(true);
     try {
       await onDeleteFile(file.fileId);
-      setConfirmDeleteFile(null);
-      if (previewFile?.fileId === file.fileId) {
-        setPreviewFile(null);
-      }
-    } catch (err) {
-      setDeleteError(
-        (err as Error).message || `Failed to delete "${file.originalFileName}".`
-      );
+      setFileToDelete(null);
+    } catch (error) {
+      setDeleteError(errorMessage(error, `Failed to delete "${file.originalFileName}".`));
     } finally {
-      setDeletingFileId(null);
+      setIsDeleting(false);
     }
   };
 
@@ -101,229 +89,150 @@ export function SquareFileUploader({
         className={styles.hiddenInput}
         data-testid="biodata-file-upload-input"
         aria-label="Upload photos or bio-data files"
-        onChange={handleInputChange}
+        onChange={(event) => {
+          take(event.target.files);
+          event.target.value = "";
+        }}
       />
 
       <div
-        className={`${styles.squareShell} ${
-          isUploading || atLimit ? styles.squareShellDisabled : ""
-        }`}
-        data-testid="square-upload-box"
+        className={styles.previewRail}
+        role="region"
+        aria-label="Uploaded files"
+        data-testid="square-upload-preview-rail"
       >
-        {files.length === 0 ? (
-          <button
-            type="button"
-            className={styles.uploadTriggerArea}
-            disabled={isUploading || atLimit}
-            onClick={openPicker}
-          >
-            <span className={styles.uploadIconCircle} aria-hidden="true">
-              {isUploading ? <Spinner size={24} /> : <Upload size={24} />}
-            </span>
-            <span className={styles.uploadTriggerTitle}>
-              Upload Photos / Bio-Data
-            </span>
-            <span className={styles.uploadTriggerMeta}>
-              Select one or multiple JPG, JPEG, PNG, WEBP, or PDF files
-            </span>
-            <span
-              className={`${styles.capacityBadge} ${
-                atLimit ? styles.capacityBadgeFull : ""
-              }`}
-              data-testid="editor-upload-capacity"
+        <button
+          type="button"
+          className={`${styles.squareShell} ${hasFiles ? styles.squareShellSmall : ""} ${
+            isDraggedOver ? styles.squareShellActive : ""
+          }`}
+          disabled={isBlocked}
+          data-testid="square-upload-box"
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setIsDraggedOver(true);
+          }}
+          onDragLeave={() => setIsDraggedOver(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setIsDraggedOver(false);
+            take(event.dataTransfer.files);
+          }}
+        >
+          <span className={styles.uploadIcon} aria-hidden="true">
+            {isUploading ? <Spinner size={24} /> : hasFiles ? <Plus size={24} /> : <Upload size={24} />}
+          </span>
+          <strong>
+            {isUploading
+              ? "Uploading..."
+              : isFull
+                ? "No more room"
+                : hasFiles
+                  ? "Add more"
+                  : "Upload Photos / Bio-Data"}
+          </strong>
+          {!hasFiles && <span>Choose photos or PDF files, or drop them here</span>}
+          <span className={styles.capacity} data-testid="editor-upload-capacity">
+            {uploadCount} / {maxFiles} files
+          </span>
+        </button>
+
+        {files.map((file) => {
+          const name = file.originalFileName;
+          return (
+            <figure
+              key={file.fileId}
+              className={styles.tile}
+              data-testid={`uploaded-file-tile-${String(file.fileIndex).padStart(2, "0")}`}
             >
-              {uploadCount} / {maxFiles} files
-            </span>
-          </button>
-        ) : (
-          <>
-            <div className={styles.previewHeaderBar}>
-              <span
-                className={styles.previewCountText}
-                data-testid="editor-upload-capacity"
-              >
-                Uploaded: {uploadCount} / {maxFiles}
-              </span>
               <button
                 type="button"
-                className={styles.addMoreBtn}
-                disabled={isUploading || atLimit}
-                onClick={openPicker}
-                title={
-                  atLimit
-                    ? `Maximum limit of ${maxFiles} files reached`
-                    : "Upload more photos or bio-data files"
-                }
+                className={styles.tileMedia}
+                onClick={() => setPreviewFile(file)}
+                aria-label={`Preview ${name}`}
               >
-                {isUploading ? (
-                  <Spinner size={13} />
+                {isPdfUpload(file.mimeType) ? (
+                  <FileText size={38} aria-hidden="true" />
+                ) : brokenIds.includes(file.fileId) ? (
+                  <ImageIcon size={38} aria-hidden="true" />
                 ) : (
-                  <Plus size={13} aria-hidden="true" />
+                  <img
+                    src={file.previewUrl}
+                    alt={name}
+                    loading="lazy"
+                    onError={() => setBrokenIds((ids) => [...ids, file.fileId])}
+                  />
                 )}
-                <span>Upload</span>
               </button>
-            </div>
+              <figcaption title={name}>{name}</figcaption>
+              <button
+                type="button"
+                className={styles.tileDelete}
+                onClick={() => {
+                  setDeleteError("");
+                  setFileToDelete(file);
+                }}
+                aria-label={`Delete ${name}`}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            </figure>
+          );
+        })}
 
-            <div
-              className={styles.previewRail}
-              role="region"
-              aria-label="Uploaded file previews"
-              data-testid="square-upload-preview-rail"
-            >
-              {files.map((file) => {
-                const isPdf = isPdfUpload(file.mimeType);
-                const isImg = isImageUpload(file.mimeType);
-                const thumbFailed = Boolean(failedThumbIds[file.fileId]);
-                const paddedIdx = String(file.fileIndex).padStart(2, "0");
-
-                return (
-                  <div
-                    key={file.fileId}
-                    className={styles.previewTile}
-                    data-testid={`uploaded-file-tile-${paddedIdx}`}
-                  >
-                    <button
-                      type="button"
-                      className={styles.tileMediaBtn}
-                      onClick={() => setPreviewFile(file)}
-                      aria-label={`Preview ${file.originalFileName}`}
-                    >
-                      {isImg && !thumbFailed ? (
-                        <img
-                          src={file.previewUrl}
-                          alt={file.originalFileName}
-                          className={styles.tileImg}
-                          loading="lazy"
-                          onError={() =>
-                            setFailedThumbIds((prev) => ({
-                              ...prev,
-                              [file.fileId]: true,
-                            }))
-                          }
-                        />
-                      ) : isPdf ? (
-                        <>
-                          <FileText size={32} color="var(--primary)" aria-hidden="true" />
-                          <span className={styles.tilePdfLabel}>PDF Document</span>
-                        </>
-                      ) : (
-                        <ImageIcon size={32} aria-hidden="true" />
-                      )}
-                    </button>
-
-                    <div className={styles.tileFooter}>
-                      <span
-                        className={styles.tileName}
-                        title={`${paddedIdx} — ${file.originalFileName}`}
-                      >
-                        {paddedIdx} — {file.originalFileName}
-                      </span>
-                      <button
-                        type="button"
-                        className={styles.tileIconBtn}
-                        onClick={() => setPreviewFile(file)}
-                        aria-label={`Preview ${file.originalFileName}`}
-                      >
-                        <Eye size={12} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.tileIconBtn} ${styles.tileDeleteBtn}`}
-                        disabled={Boolean(deletingFileId)}
-                        onClick={() => {
-                          setDeleteError("");
-                          setConfirmDeleteFile(file);
-                        }}
-                        aria-label={`Delete ${file.originalFileName}`}
-                      >
-                        <Trash2 size={12} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className={styles.previewFooterMeta}>
-              <span>{Math.max(0, maxFiles - uploadCount)} slots remaining</span>
-              <span>{formatUploadFileSize(totalBytes)} / 50 MB</span>
-            </div>
-          </>
+        {!hasFiles && (
+          <ul className={styles.rules}>
+            <li>
+              <ImageIcon size={18} aria-hidden="true" /> Photos (JPG, PNG or WEBP) up to 15 MB each
+            </li>
+            <li>
+              <FileText size={18} aria-hidden="true" /> PDF files up to 4 MB each
+            </li>
+            <li>
+              <Lock size={18} aria-hidden="true" /> PDF files stay private. Photos show in the profile.
+            </li>
+          </ul>
         )}
       </div>
 
-      <div className={styles.constraintsNote}>
-        <span>
-          Allowed: JPG, JPEG, PNG, WEBP, PDF · Max {maxFiles} files · Photos up to 15 MB, PDFs up to 4
-          MB · 50 MB total
-        </span>
-        <span>Original documents remain private</span>
-      </div>
-
-      {confirmDeleteFile && (
-        <div
-          className={styles.confirmDeleteBar}
-          role="alertdialog"
-          aria-label={`Confirm deletion of ${confirmDeleteFile.originalFileName}`}
-        >
-          <span>
-            Delete{" "}
-            <strong>
-              {String(confirmDeleteFile.fileIndex).padStart(2, "0")} —{" "}
-              {confirmDeleteFile.originalFileName}
-            </strong>
-            ?
-          </span>
-          <div className={styles.confirmActions}>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              disabled={Boolean(deletingFileId)}
-              onClick={() => setConfirmDeleteFile(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={styles.confirmDeleteBtn}
-              disabled={Boolean(deletingFileId)}
-              onClick={() => handleConfirmDelete(confirmDeleteFile)}
-            >
-              {deletingFileId ? (
-                <Spinner size={13} />
-              ) : (
-                <Trash2 size={13} aria-hidden="true" />
-              )}
-              <span>{deletingFileId ? "Deleting..." : "Confirm Delete"}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isUploading && (
-        <div className={`${styles.statusBanner} ${styles.statusProgress}`} role="status">
-          <Spinner size={16} />
-          <span>Uploading files to private storage...</span>
-        </div>
+      {hasFiles && (
+        <p className={styles.note}>
+          Photos up to 15 MB, PDF files up to 4 MB. {formatUploadFileSize(totalBytes)} of 50 MB used.
+          PDF files stay private.
+        </p>
       )}
 
       {uploadSuccess && (
         <div className={`${styles.statusBanner} ${styles.statusSuccess}`} role="status">
-          <CheckCircle2 size={16} aria-hidden="true" />
+          <CheckCircle2 size={18} aria-hidden="true" />
           <span>{uploadSuccess}</span>
         </div>
       )}
 
-      {(uploadError || deleteError) && (
+      {uploadError && (
         <div className={`${styles.statusBanner} ${styles.statusError}`} role="alert">
-          <AlertCircle size={16} aria-hidden="true" />
-          <span>{uploadError || deleteError}</span>
+          <AlertCircle size={18} aria-hidden="true" />
+          <span>{uploadError}</span>
         </div>
       )}
 
+      <ConfirmModal
+        open={Boolean(fileToDelete)}
+        title="Delete this file?"
+        message={`“${fileToDelete?.originalFileName}” is removed from the profile. This cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        busy={isDeleting}
+        errorMessage={deleteError}
+        onConfirm={() => fileToDelete && void deleteFile(fileToDelete)}
+        onCancel={() => setFileToDelete(null)}
+        testId="delete-file-modal"
+      />
+
       {previewFile && (
         <Modal
-          title={`${String(previewFile.fileIndex).padStart(2, "0")} — ${previewFile.originalFileName}`}
+          title={previewFile.originalFileName}
           subtitle={
             <div className={styles.previewMeta}>
               <span>

@@ -20,7 +20,8 @@ function mapMethodToStep(method?: string | null): AddProfileModalStep {
   if (norm === "paste") return "paste";
   if (norm === "single-file" || norm === "file") return "single-file";
   if (norm === "bulk") return "bulk";
-  if (norm === "single") return "single";
+  // Whoever goes back from the form sees the other ways to add one profile.
+  if (norm === "single" || norm === "manual") return "single";
   return "root";
 }
 
@@ -39,33 +40,15 @@ export function AddProfilePageClient({
 
   if (showManualForm) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-        <div style={{ maxWidth: "820px", width: "100%", margin: "0 auto" }}>
-          <button
-            type="button"
-            onClick={() => setShowManualForm(false)}
-            style={{
-              background: "transparent",
-              border: "none",
-              padding: "0.25rem 0",
-              color: "var(--primary)",
-              fontWeight: 700,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-            }}
-          >
-            ← Back to Add Profile Options
-          </button>
-        </div>
-        <AddProfileForm
-          currentUser={currentUser}
-          initialBrideImageUrl={initialBrideImageUrl}
-          initialGroomImageUrl={initialGroomImageUrl}
-          initialAdminContactPhone={initialAdminContactPhone}
-          unitSlug={unitSlug}
-          isPrivateMode={isPrivateMode}
-        />
-      </div>
+      <AddProfileForm
+        currentUser={currentUser}
+        initialBrideImageUrl={initialBrideImageUrl}
+        initialGroomImageUrl={initialGroomImageUrl}
+        initialAdminContactPhone={initialAdminContactPhone}
+        unitSlug={unitSlug}
+        isPrivateMode={isPrivateMode}
+        onBack={() => setShowManualForm(false)}
+      />
     );
   }
 

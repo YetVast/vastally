@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Image as ImageIcon, ListChecks, Lock } from "lucide-react";
+import { Check, ListChecks } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import {
   applySharePreferencesToProfile,
   extractSelectableShareItems,
 } from "@/lib/seeker/share-items";
-import { formatProfileStatusLabel, normalizeProfileStatus } from "@/lib/seeker/status";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import type { ShareSelectedItems } from "@/types/profile-share";
 import type { ShareProfilePreferences } from "@/types/vmv-seeker";
@@ -68,60 +67,47 @@ export function SelectShareItemsModal({
     />
   );
 
-  const section = (id: string, title: string, keys: string[], icon: ReactNode, content: ReactNode) => {
+  const section = (id: string, title: string, keys: string[], content: ReactNode) => {
     const tickedCount = keys.filter((key) => ticked.has(key)).length;
     return (
-      <section key={id} className={styles.sectionCard} data-testid={`${testId}-section-${id}`}>
-        <div className={styles.sectionHeader}>
-          <label className={styles.sectionCheckLabel}>
-            <input
-              type="checkbox"
-              className={styles.checkbox}
-              checked={tickedCount === keys.length}
-              aria-label={`Select all ${title}`}
-              ref={(input) => {
-                if (input) input.indeterminate = tickedCount > 0 && tickedCount < keys.length;
-              }}
-              onChange={(event) => setAll(keys, event.target.checked)}
-              data-testid={`${testId}-section-toggle-${id}`}
-            />
-            {icon}
-            <span className={styles.sectionTitle}>{title}</span>
-          </label>
-          <span className={styles.sectionCount}>
-            {tickedCount}/{keys.length}
+      <section key={id} data-testid={`${testId}-section-${id}`}>
+        <label className={styles.sectionHeader}>
+          <input
+            type="checkbox"
+            className={styles.checkbox}
+            checked={tickedCount === keys.length}
+            aria-label={`Select all ${title}`}
+            ref={(input) => {
+              if (input) input.indeterminate = tickedCount > 0 && tickedCount < keys.length;
+            }}
+            onChange={(event) => setAll(keys, event.target.checked)}
+            data-testid={`${testId}-section-toggle-${id}`}
+          />
+          <h3>{title}</h3>
+          <span>
+            {tickedCount} of {keys.length}
           </span>
-        </div>
+        </label>
         {content}
       </section>
     );
   };
 
-  const isPrivate = Boolean(profile.isPrivateProfile || profile.status === "PRIVATE");
   return (
     <Modal
       title="Add Info Items"
       icon={<ListChecks size={18} aria-hidden="true" />}
-      subtitle={
-        <div className={styles.profileMetaRow}>
-          <span className={styles.profileName}>{profile.fullName}</span>
-          <span className={styles.profileDob}>{profile.birthYearMonthDisplay || "—"}</span>
-          <span className={styles.statusChip}>
-            {isPrivate && <Lock size={10} aria-hidden="true" />}
-            {formatProfileStatusLabel(normalizeProfileStatus(profile.status, { isPrivate }))}
-          </span>
-        </div>
-      }
+      subtitle={`Tick what the link shows of ${profile.fullName}.`}
       closeLabel="Close item selection dialog"
       onClose={onCancel}
-      maxWidth={620}
+      maxWidth={560}
       className={styles.dialog}
       testId={testId}
     >
       <div className={styles.body}>
         {catalog.totalSelectableCount === 0 && (
           <p className={styles.emptyNotice}>
-            No additional profile details or photos are available to select yet.
+            This profile has no details or photos to choose from yet.
           </p>
         )}
         {catalog.sections.map(({ id, title, items: rows }) =>
@@ -129,15 +115,14 @@ export function SelectShareItemsModal({
             id,
             title,
             rows.map((item) => item.key),
-            null,
             <ul className={styles.itemList}>
               {rows.map((item) => (
-                <li key={item.key} className={styles.itemRow}>
-                  <label className={styles.itemCheckLabel}>
+                <li key={item.key}>
+                  <label className={styles.item}>
                     {checkbox(item.key, undefined, `${testId}-item-${item.key}`)}
-                    <span className={styles.itemContent}>
-                      <span className={styles.itemLabel}>{item.label}</span>
-                      <span className={styles.itemValue}>{item.value}</span>
+                    <span className={styles.itemText}>
+                      <span>{item.label}</span>
+                      <strong>{item.value}</strong>
                     </span>
                   </label>
                 </li>
@@ -150,26 +135,19 @@ export function SelectShareItemsModal({
             "photos",
             "Profile Photos",
             catalog.photos.map((photo) => photo.fileId),
-            <ImageIcon size={14} color="var(--primary)" aria-hidden="true" />,
             <div className={styles.photoGrid}>
               {profile.photos.map((photo, index) => (
                 <label
                   key={photo.fileId}
-                  className={`${styles.photoTile} ${
-                    ticked.has(photo.fileId) ? styles.photoTileSelected : ""
-                  }`}
+                  className={styles.photo}
                   data-testid={`${testId}-photo-${photo.fileId}`}
                 >
-                  <span className={styles.photoCheckboxWrap}>
-                    {checkbox(photo.fileId, `Select photo ${index + 1}: ${photo.originalFileName}`)}
-                  </span>
+                  {checkbox(photo.fileId, `Select photo ${index + 1}: ${photo.originalFileName}`)}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photo.previewUrl}
-                    alt={photo.originalFileName || `Photo ${index + 1}`}
-                    className={styles.photoThumb}
-                  />
-                  <span className={styles.photoCaption}>Photo {index + 1}</span>
+                  <img src={photo.previewUrl} alt={photo.originalFileName || `Photo ${index + 1}`} />
+                  <span className={styles.photoTick} aria-hidden="true">
+                    <Check size={16} />
+                  </span>
                 </label>
               ))}
             </div>
@@ -177,21 +155,19 @@ export function SelectShareItemsModal({
       </div>
 
       <div className={styles.footer}>
-        <div className={styles.footerSummaryRow} data-testid={`${testId}-summary-row`}>
-          <span className={styles.selectedCount} data-testid={`${testId}-selected-count`}>
-            {selectedCount} item{selectedCount === 1 ? "" : "s"} selected
-          </span>
-          <label className={styles.alwaysAddLabel} data-testid={`${testId}-always-add-label`}>
-            <input
-              type="checkbox"
-              className={styles.checkbox}
-              checked={isRemembered}
-              onChange={(event) => setIsRemembered(event.target.checked)}
-              data-testid={`${testId}-always-add-checkbox`}
-            />
-            <span>Always Add These Items If Available</span>
-          </label>
-        </div>
+        <span className={styles.selectedCount} data-testid={`${testId}-selected-count`}>
+          {selectedCount} item{selectedCount === 1 ? "" : "s"} selected
+        </span>
+        <label className={styles.remember} data-testid={`${testId}-always-add-label`}>
+          <input
+            type="checkbox"
+            className={styles.checkbox}
+            checked={isRemembered}
+            onChange={(event) => setIsRemembered(event.target.checked)}
+            data-testid={`${testId}-always-add-checkbox`}
+          />
+          Always Add These Items If Available
+        </label>
         <div className={styles.footerActions}>
           <button
             type="button"

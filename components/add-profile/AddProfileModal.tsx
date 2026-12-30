@@ -4,8 +4,8 @@ import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
+  ChevronRight,
   ClipboardPaste,
   FileText,
   FileUp,
@@ -14,17 +14,13 @@ import {
   Trash2,
   UploadCloud,
   UserPlus,
-  X,
   type LucideIcon,
 } from "lucide-react";
-import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
-import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { apiJson } from "@/lib/client/api";
 import { prepareUpload, uploadBiodataDocument } from "@/lib/client/uploads";
 import { errorMessage } from "@/lib/errors";
-import { PROFILE_TYPE_SELECTION_LABELS } from "@/lib/seeker/default-profile-images";
 import {
   acceptAttribute,
   formatUploadFileSize,
@@ -34,7 +30,9 @@ import { generateUUID } from "@/lib/utils/uuid";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { SeekerProfileType } from "@/types/seeker";
 import { BulkImportPanel } from "./BulkImportPanel";
-import styles from "./AddProfileModal.module.css";
+import { ProfileTypeField } from "./ProfileTypeField";
+import { StepHeader } from "./StepHeader";
+import styles from "./AddProfile.module.css";
 
 export type AddProfileModalStep = "root" | "single" | "paste" | "single-file" | "bulk";
 
@@ -57,51 +55,49 @@ const STEPS: Record<
 > = {
   root: {
     title: "Add Profile",
-    subtitle: "Choose whether to add one profile or import multiple profiles at once.",
+    subtitle: "One profile, or many at once?",
   },
   single: {
     title: "Add Single Profile",
-    subtitle: "Select how you want to create this profile.",
+    subtitle: "How would you like to add the details?",
     previous: "root",
   },
   paste: {
     title: "Paste Biodata Text",
-    subtitle: "Paste biodata text to automatically extract details and review in Edit Bio-Data.",
+    subtitle: "We read the details from the text, and you check them afterwards.",
     previous: "single",
   },
   "single-file": {
     title: "Add by Image / PDF / Docs",
-    subtitle: "Upload one biodata image, PDF, or Word (.docx) file to extract details.",
+    subtitle: "We read the details from the file, and you check them afterwards.",
     previous: "single",
   },
   bulk: {
-    title: "Add Multiple Profiles (Bulk Import)",
-    subtitle:
-      "Upload Excel, PDF, Word documents, or multiple biodata images. All imported records start as Draft.",
+    title: "Add Multiple Profiles",
+    subtitle: "Every profile starts as a draft that only shows once you have checked it.",
     previous: "root",
   },
 };
 
-interface ChoiceCardProps {
+interface ChoiceProps {
   icon: LucideIcon;
   title: string;
   description: string;
-  action: string;
   testId: string;
   onClick: () => void;
 }
 
-function ChoiceCard({ icon: Icon, title, description, action, testId, onClick }: ChoiceCardProps) {
+function Choice({ icon: Icon, title, description, testId, onClick }: ChoiceProps) {
   return (
-    <button type="button" className={styles.choiceCard} data-testid={testId} onClick={onClick}>
-      <div className={styles.choiceIconBox}>
-        <Icon size={21} aria-hidden="true" />
-      </div>
-      <div className={styles.choiceTitle}>{title}</div>
-      <div className={styles.choiceDescription}>{description}</div>
-      <span className={styles.choiceMeta}>
-        {action} <ArrowRight size={13} aria-hidden="true" />
+    <button type="button" className={styles.choice} data-testid={testId} onClick={onClick}>
+      <span className={styles.choiceIcon}>
+        <Icon size={22} aria-hidden="true" />
       </span>
+      <span className={styles.choiceText}>
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </span>
+      <ChevronRight size={20} className={styles.choiceArrow} aria-hidden="true" />
     </button>
   );
 }
@@ -142,7 +138,6 @@ function OpenAddProfileModal({
 
   const [step, setStep] = useState(initialStep);
   const [profileType, setProfileType] = useState<SeekerProfileType | null>(null);
-  const [isPickingType, setIsPickingType] = useState(true);
   const [pastedText, setPastedText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -213,59 +208,25 @@ function OpenAddProfileModal({
     }
   };
 
-  const typeSelection =
-    profileType && !isPickingType ? (
-      <div className={styles.selectedDirectionBar} data-testid="modal-selected-direction">
-        <div className={styles.selectedDirectionMeta}>
-          <DefaultProfileImage
-            profileType={profileType}
-            src={profileType === "BRIDE" ? initialBrideImageUrl : initialGroomImageUrl}
-            alt={PROFILE_TYPE_SELECTION_LABELS[profileType]}
-            className={styles.directionThumb}
-            imgClassName={styles.directionImg}
-            fallbackLabel={PROFILE_TYPE_SELECTION_LABELS[profileType]}
-          />
-          <div className={styles.directionTextWrap}>
-            <span className={styles.directionTitle}>
-              {PROFILE_TYPE_SELECTION_LABELS[profileType]}
-            </span>
-            <span className={styles.directionSub}>Selected Profile Type</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          className={styles.changeBtn}
-          disabled={isSending}
-          onClick={() => setIsPickingType(true)}
-        >
-          Change
-        </button>
-      </div>
-    ) : (
-      <div className={styles.directionSection}>
-        <div className={styles.stepLabel}>
-          <span>
-            Step 1: Select Bride or Groom <span style={{ color: "var(--destructive)" }}>*</span>
-          </span>
-        </div>
-        <ProfileTypeSelector
-          selectedType={profileType}
-          disabled={isSending}
-          brideImageUrl={initialBrideImageUrl}
-          groomImageUrl={initialGroomImageUrl}
-          testIdPrefix="modal-direction"
-          onSelect={(type) => {
-            requestIdRef.current = null;
-            setProfileType(type);
-            setIsPickingType(false);
-            setError("");
-          }}
-        />
-      </div>
-    );
+  const typeField = (
+    <ProfileTypeField
+      label="Step 1: Select Bride or Groom"
+      value={profileType}
+      disabled={isSending}
+      brideImageUrl={initialBrideImageUrl}
+      groomImageUrl={initialGroomImageUrl}
+      testIdPrefix="modal-direction"
+      selectedTestId="modal-selected-direction"
+      onChange={(type) => {
+        requestIdRef.current = null;
+        setProfileType(type);
+        setError("");
+      }}
+    />
+  );
 
   const footer = (testId: string, label: string, isReady: boolean) => (
-    <div className={styles.footer}>
+    <footer className={styles.footer}>
       <button
         type="button"
         className={styles.cancelBtn}
@@ -281,88 +242,45 @@ function OpenAddProfileModal({
         data-testid={testId}
         onClick={() => void createProfile()}
       >
-        {isSending ? (
-          <>
-            <Spinner size={15} />
-            Extracting...
-          </>
-        ) : (
-          <>
-            {label}
-            <ArrowRight size={15} aria-hidden="true" />
-          </>
-        )}
+        {isSending ? "Extracting..." : label}
+        {isSending ? <Spinner size={16} /> : <ArrowRight size={16} aria-hidden="true" />}
       </button>
-    </div>
+    </footer>
   );
 
   const content = (
     <>
-      <div className={styles.header}>
-        <div className={styles.headerLeft}>
-          {previous && (
-            <button
-              type="button"
-              className={styles.iconActionBtn}
-              disabled={isBusy}
-              aria-label="Go back"
-              data-testid="add-profile-modal-back"
-              onClick={() => goTo(previous)}
-            >
-              <ArrowLeft size={16} aria-hidden="true" />
-            </button>
-          )}
-          <div className={styles.headerTitleGroup}>
-            <h2 className={styles.title} id="add-profile-modal-title">
-              {step === "root" && isPrivateMode ? "Add Private Profile" : title}
-            </h2>
-            <p className={styles.subtitle}>{subtitle}</p>
-          </div>
-        </div>
-        {!inline && (
-          <button
-            type="button"
-            className={styles.iconActionBtn}
-            disabled={isBusy}
-            aria-label="Close Add Profile popup"
-            data-testid="add-profile-modal-close"
-            onClick={onClose}
-          >
-            <X size={17} aria-hidden="true" />
-          </button>
-        )}
-      </div>
+      <StepHeader
+        titleId="add-profile-modal-title"
+        title={step === "root" && isPrivateMode ? "Add Private Profile" : title}
+        subtitle={subtitle}
+        isBusy={isBusy}
+        onBack={previous && (() => goTo(previous))}
+        onClose={inline ? undefined : onClose}
+        progress={
+          step === "paste" || step === "single-file"
+            ? {
+                parts: ["Bride or Groom", step === "paste" ? "Text" : "File", "Check"],
+                current: profileType ? 1 : 0,
+              }
+            : undefined
+        }
+      />
 
-      <div className={styles.body}>
-        {error && (
-          <div className={styles.errorBanner} role="alert">
-            <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {progress && (
-          <div className={styles.statusBanner} role="status">
-            <Spinner size={16} />
-            <span>{progress}</span>
-          </div>
-        )}
-
+      <div className={styles.body} key={step}>
         {step === "root" && (
-          <div className={styles.choiceGridTwo}>
-            <ChoiceCard
+          <div className={styles.choices}>
+            <Choice
               icon={UserPlus}
               title="Add Single Profile"
-              description="Add one Bride or Groom profile by pasting biodata text, uploading a single file, or entering details manually."
-              action="Continue"
+              description="Paste a biodata, upload one file, or fill in the details yourself."
               testId="add-profile-option-single"
               onClick={() => goTo("single")}
             />
-            <ChoiceCard
+            <Choice
               icon={Layers}
               title="Add Multiple Profiles"
-              description="Bulk import Excel, PDF, Word documents, or multiple biodata images. Profiles are created sequentially as Drafts for review."
-              action="Open Bulk Import"
+              description="Bring in Excel, PDF and Word files or photos together, and check each profile."
               testId="add-profile-option-bulk"
               onClick={() => goTo("bulk")}
             />
@@ -370,28 +288,25 @@ function OpenAddProfileModal({
         )}
 
         {step === "single" && (
-          <div className={styles.choiceGridThree}>
-            <ChoiceCard
+          <div className={styles.choices}>
+            <Choice
               icon={ClipboardPaste}
               title="Paste Text"
-              description="Paste biodata text from WhatsApp, email, or notes to extract details automatically."
-              action="Paste Biodata"
+              description="Copy a biodata from WhatsApp, email or notes, and we fill in the details."
               testId="add-single-option-paste"
               onClick={() => goTo("paste")}
             />
-            <ChoiceCard
+            <Choice
               icon={FileUp}
               title="Add by Image/PDF/Docs"
-              description="Upload one image (JPG/PNG/WEBP), PDF (digital or scanned), or Word (.docx) file."
-              action="Upload File"
+              description="Upload one photo, PDF (scanned ones too) or Word file (.docx)."
               testId="add-single-option-file"
               onClick={() => goTo("single-file")}
             />
-            <ChoiceCard
+            <Choice
               icon={PenSquare}
               title="Add Manually"
-              description="Use the existing manual Add Profile form to enter Bride or Groom details directly."
-              action="Enter Manually"
+              description="Start with the name and the date of birth, and fill in the rest yourself."
               testId="add-single-option-manual"
               onClick={enterManually}
             />
@@ -400,11 +315,11 @@ function OpenAddProfileModal({
 
         {step === "paste" && (
           <>
-            {typeSelection}
+            {typeField}
             {profileType && (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+              <div className={styles.stepPart}>
                 <label className={styles.stepLabel} htmlFor="paste-biodata-textarea">
-                  <span>Step 2: Paste Biodata Text</span>
+                  Step 2: Paste Biodata Text
                 </label>
                 <textarea
                   id="paste-biodata-textarea"
@@ -422,23 +337,19 @@ function OpenAddProfileModal({
                   }}
                 />
                 <p className={styles.helperText}>
-                  A name or date of birth that cannot be found in the text can be added in Edit
-                  Bio-Data, where you review the profile next.
+                  Something missing in the text? You can add it on the next page.
                 </p>
               </div>
             )}
-            {footer("paste-biodata-continue-btn", "Continue", pastedText.trim() !== "")}
           </>
         )}
 
         {step === "single-file" && (
           <>
-            {typeSelection}
+            {typeField}
             {profileType && (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-                <div className={styles.stepLabel}>
-                  <span>Step 2: Upload One Biodata File</span>
-                </div>
+              <div className={styles.stepPart}>
+                <h3 className={styles.stepLabel}>Step 2: Upload One Biodata File</h3>
 
                 {!file ? (
                   <div
@@ -473,11 +384,22 @@ function OpenAddProfileModal({
                         e.target.value = "";
                       }}
                     />
-                    <UploadCloud size={30} color="var(--primary)" aria-hidden="true" />
-                    <h4 className={styles.dropTitle}>Drop a single biodata file here</h4>
+                    <span className={styles.dropIcon}>
+                      <UploadCloud size={26} aria-hidden="true" />
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.dropButton}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      Choose a file
+                    </button>
                     <p className={styles.dropHint}>
-                      Supports JPG, JPEG, PNG, WEBP, PDF (digital or scanned), and Word (.docx).
-                      Photos can be up to 15 MB, and documents up to 4 MB.
+                      or drop it here. Photos (JPG, PNG, WEBP) up to 15 MB, PDF and Word (.docx) up
+                      to 4 MB.
                     </p>
                   </div>
                 ) : (
@@ -490,11 +412,9 @@ function OpenAddProfileModal({
                           <FileText size={24} aria-hidden="true" />
                         </div>
                       )}
-                      <div style={{ minWidth: 0 }}>
-                        <div className={styles.fileNameText}>{file.name}</div>
-                        <div className={styles.fileSubText}>
-                          {formatUploadFileSize(file.size)} · {file.type || "Document"}
-                        </div>
+                      <div className={styles.fileText}>
+                        <strong>{file.name}</strong>
+                        <span>{formatUploadFileSize(file.size)}</span>
                       </div>
                     </div>
                     <button
@@ -510,23 +430,42 @@ function OpenAddProfileModal({
                 )}
 
                 <p className={styles.helperText}>
-                  Uploaded source files are stored privately and never exposed in public profile
-                  feeds. Details that cannot be found in the file can be added in Edit Bio-Data.
+                  Other families never see this file. Something missing in it? You can add it on the
+                  next page.
                 </p>
               </div>
             )}
-            {footer("single-file-continue-btn", "Extract & Continue", file !== null)}
           </>
         )}
 
         {step === "bulk" && <BulkImportPanel unitSlug={unitSlug} onBusyChange={setIsImporting} />}
       </div>
+
+      {error && (
+        <div className={styles.errorBanner} role="alert">
+          <AlertCircle size={18} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {progress && (
+        <div className={styles.statusBanner} role="status">
+          <Spinner size={16} />
+          <span>{progress}</span>
+        </div>
+      )}
+      {step === "paste" &&
+        footer("paste-biodata-continue-btn", "Continue", pastedText.trim() !== "")}
+      {step === "single-file" &&
+        footer("single-file-continue-btn", "Extract & Continue", file !== null)}
     </>
   );
 
   if (inline) {
     return (
-      <div className={styles.inlineShell} data-testid="add-profile-hub">
+      <div
+        className={`${styles.page} ${step === "bulk" ? styles.pageWide : ""}`}
+        data-testid="add-profile-hub"
+      >
         {content}
       </div>
     );
@@ -536,7 +475,7 @@ function OpenAddProfileModal({
       labelledBy="add-profile-modal-title"
       onClose={onClose}
       isLocked={isBusy}
-      maxWidth={step === "bulk" ? 1120 : 720}
+      maxWidth={step === "bulk" ? 1060 : 580}
       testId="add-profile-modal"
     >
       {content}

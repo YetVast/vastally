@@ -137,7 +137,8 @@ export function MyProfilesClient({
                   <>
                     <Link
                       href={unitPaths(unitSlug).editBioData(profile.profileId)}
-                      className={`${styles.actionBtnPrimary} ${styles.actionBtnWide}`}
+                      className={styles.actionBtnPrimary}
+                      data-main
                     >
                       <Pencil size={14} aria-hidden="true" />
                       Edit Bio-Data
@@ -208,6 +209,7 @@ export function MyProfilesClient({
             <Link
               href={paths.editBioData(selectedProfile.profileId)}
               className={styles.actionBtnPrimary}
+              data-main
             >
               <Pencil size={14} aria-hidden="true" />
               Edit Bio-Data

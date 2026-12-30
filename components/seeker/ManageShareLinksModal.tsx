@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ShieldOff } from "lucide-react";
+import { Globe, Link2, Link2Off, UserRoundCheck } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { useNotification } from "@/components/ui/NotificationToast";
 import { errorMessage } from "@/lib/errors";
@@ -10,8 +11,9 @@ import { formatDateTime } from "@/lib/ui/format-date";
 import type { ProfileShareLinkSummaryDto } from "@/types/profile-share";
 import styles from "./ShareProfileModal.module.css";
 
-const kindOf = (link: ProfileShareLinkSummaryDto) =>
-  link.scope === "VIEW_SELECTED_PROFILE" ? "Authenticated + Selected Items" : "Anonymous + Notes";
+const asksToSignIn = (link: ProfileShareLinkSummaryDto) => link.scope === "VIEW_SELECTED_PROFILE";
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 interface ManageShareLinksModalProps {
   links: ProfileShareLinkSummaryDto[];
@@ -49,7 +51,7 @@ export function ManageShareLinksModal({
       await onRevoke(shareId);
       notify({
         type: "success",
-        message: shareId ? "Share link revoked." : "All active share links have been revoked.",
+        message: shareId ? "The link no longer works." : "Your links no longer work.",
       });
       setTarget(null);
       onRevoked(shareId);
@@ -63,77 +65,82 @@ export function ManageShareLinksModal({
   return (
     <>
       <Modal
-        title="Manage Share Links"
-        icon={<ShieldOff size={17} aria-hidden="true" />}
+        title="Links You Have Made"
+        icon={<Link2 size={18} aria-hidden="true" />}
         closeLabel="Close manage share links dialog"
         onClose={onClose}
-        maxWidth={520}
+        maxWidth={500}
         testId={`${testId}-manage-links-modal`}
       >
-        <div className={styles.manageBody}>
-          {links.length === 0 && (
-            <p className={styles.manageEmpty}>No active special share links.</p>
+        <div className={styles.scrollBody}>
+          {links.length === 0 ? (
+            <EmptyState icon={Link2} title="No links">
+              A link you make for this profile appears here, so that you can stop it.
+            </EmptyState>
+          ) : (
+            <ul className={styles.links}>
+              {links.map((link) => {
+                const Icon = asksToSignIn(link) ? UserRoundCheck : Globe;
+                return (
+                  <li
+                    key={link.shareId}
+                    className={styles.link}
+                    data-testid={`${testId}-link-row-${link.shareId}`}
+                  >
+                    <span className={styles.linkIcon} aria-hidden="true">
+                      <Icon size={20} />
+                    </span>
+                    <div className={styles.linkText}>
+                      <strong>
+                        {asksToSignIn(link) ? "For people who sign in" : "For anyone, with notes"}
+                      </strong>
+                      <span>
+                        Shows {counted(link.selectedItemCount, "item")},{" "}
+                        {counted(link.submissionCount, "note")} received
+                      </span>
+                      <span>Made {formatDateTime(link.createdAt)}</span>
+                      <span>
+                        {link.expiresAt
+                          ? `Works until ${formatDateTime(link.expiresAt)}`
+                          : "Works until you revoke it"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.revokeBtn}
+                      onClick={() => ask(link)}
+                      data-testid={`${testId}-revoke-single-${link.shareId}`}
+                    >
+                      Revoke
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-          {links.map((link) => (
-            <div
-              key={link.shareId}
-              className={styles.manageLinkCard}
-              data-testid={`${testId}-link-row-${link.shareId}`}
-            >
-              <div className={styles.manageLinkMeta}>
-                <div className={styles.manageLinkTop}>
-                  <span className={styles.manageScopeBadge}>{kindOf(link)}</span>
-                  <span className={styles.manageStatusBadge}>{link.status}</span>
-                </div>
-                <div className={styles.manageLinkSub}>
-                  <span>Created: {formatDateTime(link.createdAt)}</span>
-                  <span>
-                    Works until: {link.expiresAt ? formatDateTime(link.expiresAt) : "you revoke it"}
-                  </span>
-                  <span>
-                    Items: {link.selectedItemCount} · Notes: {link.submissionCount}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className={styles.revokeBtn}
-                onClick={() => ask(link)}
-                data-testid={`${testId}-revoke-single-${link.shareId}`}
-              >
-                <ShieldOff size={12} aria-hidden="true" />
-                <span>Revoke</span>
-              </button>
-            </div>
-          ))}
         </div>
 
-        <div className={styles.manageFooter}>
-          <button type="button" className={styles.closeBtn} onClick={onClose}>
-            Close
-          </button>
-          {links.length > 0 && (
+        {links.length > 1 && (
+          <div className={styles.actions}>
             <button
               type="button"
-              className={styles.revokeAllBtn}
+              className={styles.dangerBtn}
               onClick={() => ask("all")}
               data-testid={`${testId}-revoke-all-btn`}
             >
-              <ShieldOff size={13} aria-hidden="true" />
-              <span>Revoke All</span>
+              <Link2Off size={17} aria-hidden="true" />
+              Revoke All
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </Modal>
 
       <ConfirmModal
         open={target !== null}
-        title={target === "all" ? "Revoke All Special Share Links?" : "Revoke Share Link?"}
+        title={target === "all" ? "Revoke all links?" : "Revoke this link?"}
         message={`${
-          target === "all"
-            ? "All active special share links you created for this profile will immediately stop working."
-            : `This ${target ? kindOf(target) : ""} link will immediately stop working for anyone who tries to open it or submit notes.`
-        } Existing notes already submitted will remain in your Private Notes.`}
+          target === "all" ? "These links stop" : "This link stops"
+        } working at once, for everybody. Notes that people left for you stay.`}
         confirmLabel="Revoke"
         variant="danger"
         busy={isBusy}

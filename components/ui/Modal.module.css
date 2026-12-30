@@ -107,6 +107,12 @@
   overflow-wrap: anywhere;
 }
 
+.subtitle {
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
 .closeBtn {
   composes: secondary from "./controls.module.css";
   width: 34px;

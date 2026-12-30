@@ -471,9 +471,6 @@
   padding: 0.45rem 0.6rem;
 }
 
-.actionBtnWide {
-  flex-basis: 100%;
-}
 
 /* Non-clickable Contacted status indicator */
 .contactedStatusBadge {

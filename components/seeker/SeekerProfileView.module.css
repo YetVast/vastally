@@ -49,18 +49,51 @@
   justify-content: center;
 }
 
-/* Profile View modal: fixed header + single vertical scrolling body below */
+/* The profile window: the name stays at the top and the field for notes at the bottom, and what is
+   between them scrolls. */
 .cardModal {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
   border: none;
   border-radius: 0;
   box-shadow: none;
-  width: 100%;
-  flex: 1 1 auto;
+}
+
+.modalScrollBody {
+  flex: 1 1 0%;
   min-height: 0;
-  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  padding-bottom: 1.25rem;
+}
+
+.modalScrollBody > * {
+  flex: 0 0 auto;
+}
+
+.modalScrollBody > :not(.photosRow) {
+  animation: var(--animate-rise);
+}
+
+.modalScrollBody > :nth-child(3) {
+  animation-delay: 0.05s;
+}
+
+.modalScrollBody > :nth-child(n + 4) {
+  animation-delay: 0.1s;
+}
+
+.modalStaticFooter {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  width: 100%;
+  background-color: var(--card);
 }
 
 /* As a page: as long as its content, with the field for notes at the bottom of the screen. */
@@ -82,40 +115,6 @@
   bottom: 0;
 }
 
-/* Single vertical scroll container for everything below the fixed identity header.
-   Every direct child uses flex: 0 0 auto so sections NEVER compress or overlap. */
-.modalScrollBody {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  display: flex;
-  flex-direction: column;
-  background-color: var(--card);
-  padding-bottom: 1rem;
-}
-
-.modalScrollBody::-webkit-scrollbar {
-  display: none;
-}
-
-.modalStaticFooter {
-  flex: 0 0 auto;
-  width: 100%;
-  position: relative;
-  z-index: 20;
-  background-color: var(--card);
-}
-
-.modalScrollBody > * {
-  flex: 0 0 auto;
-}
-
 .identityRow {
   display: flex;
   align-items: center;
@@ -133,8 +132,9 @@
   border-bottom: none;
 }
 
+.identityRowCard .fullNameButton,
 .identityRowCard .fullName,
-.identityRowCard .fullNameButton {
+.identityRowModal .fullName {
   flex: 1 0 100%;
   font-size: 1.14rem;
   line-height: 1.25;
@@ -142,13 +142,21 @@
   color: var(--foreground);
 }
 
-.identityRowCard .identityMetaGroup {
+.identityRowModal .fullName {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.identityRowCard .identityMetaGroup,
+.identityRowModal .identityMetaGroup {
   gap: 0.4rem;
 }
 
-/* On a card these are one quiet line below the name. */
-.identityRowCard .profileTypeChip,
-.identityRowCard .birthBadge,
+/* On a card and in the window these are one quiet line below the name. */
+.identityRow:not(.identityRowCompactOnly) .profileTypeChip,
+.identityRow:not(.identityRowCompactOnly) .birthBadge,
 .age {
   padding: 0;
   border: none;
@@ -159,33 +167,25 @@
   color: var(--muted-foreground);
 }
 
-.identityRowCard .profileTypeChip {
+.identityRow:not(.identityRowCompactOnly) .profileTypeChip {
   color: var(--primary);
 }
 
 .age::before,
-.identityRowCard .profileTypeChip::before {
+.identityRowCard .profileTypeChip::before,
+.identityRowModal .profileTypeChip::before {
   content: "·";
   margin-right: 0.4rem;
   color: var(--muted-foreground);
 }
 
 .identityRowModal {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  align-items: flex-start;
   min-height: 70px;
-  flex: 0 0 auto;
-  position: relative;
-  z-index: 20;
-  background-color: var(--card);
-  border-bottom: 1px solid var(--border);
-  padding-top: max(0.75rem, env(safe-area-inset-top));
-}
-
-.identityRowSticky {
-  position: relative;
-  z-index: 20;
-  flex: 0 0 auto;
-  background-color: var(--card);
-  border-bottom: 1px solid var(--border);
+  padding: max(1.1rem, env(safe-area-inset-top)) 1.35rem 0.95rem;
 }
 
 .identityRowClickable {
@@ -225,13 +225,6 @@
   gap: 0.45rem;
   min-width: 0;
   flex: 1 1 auto;
-}
-
-.identityRightCol {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-shrink: 0;
 }
 
 .titleOnlyAvatar {
@@ -379,38 +372,37 @@
   flex-shrink: 0;
 }
 
-.identityCloseBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--secondary);
-  color: var(--foreground);
-  font-family: inherit;
-  cursor: pointer;
+.closeBtn {
+  composes: secondary from "../ui/controls.module.css";
   flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
 }
 
-.identityCloseBtn:hover {
-  border-color: var(--brand-border);
-  color: var(--primary);
+.closeBtn svg,
+.lightboxClose svg {
+  transition: rotate 0.35s var(--ease-spring);
 }
 
-/* ROW 2 — PHOTO CAROUSEL (strictly non-shrinking flex item) */
+.closeBtn:hover svg,
+.lightboxClose:hover svg {
+  rotate: 90deg;
+}
+
+/* The photos of the window: at its top on phones, and all along its left side on computers. */
 .photosRow {
   position: relative;
   flex: 0 0 auto;
   width: 100%;
-  border-bottom: 1px solid var(--border);
-  background-color: var(--muted);
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow: clip;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--glow) 24%, transparent), transparent 62%),
+    linear-gradient(160deg, var(--secondary), var(--muted));
+  animation: var(--animate-fade);
 }
 
 /* The photo fills the top of a card; the badges lie on it. */
@@ -470,8 +462,7 @@
 }
 
 .photosRowModalDefault {
-  padding: 0.85rem 1rem 0.7rem;
-  background-color: var(--muted);
+  padding: 1.6rem 1rem 1.2rem;
 }
 
 .defaultPhotoButtonCard {
@@ -529,14 +520,12 @@
 }
 
 .defaultPhotoFrameModal {
-  width: 180px;
-  height: 180px;
-  aspect-ratio: 1 / 1;
-  border-radius: var(--radius-xl);
-  border: 1.5px solid var(--border);
-  background-color: var(--card);
-  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
+  width: 160px;
+  aspect-ratio: 1;
+  border: 5px solid var(--card);
+  border-radius: 50%;
+  box-shadow: var(--shadow-md);
 }
 
 .defaultPhotoImg {
@@ -563,7 +552,27 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--muted);
+  overflow: hidden;
+}
+
+/* Around a photo that does not fill the window lies a blurred copy of it. */
+.carouselBackdrop {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(26px) saturate(1.15);
+  opacity: 0.6;
+  animation: var(--animate-fade);
+}
+
+.carouselModal .carouselImageButton {
+  cursor: zoom-in;
+}
+
+.carouselModal .carouselImg {
+  animation: var(--animate-photo);
 }
 
 .carouselImageButton {
@@ -633,31 +642,29 @@
 .carouselArrowBtn {
   position: absolute;
   top: 50%;
-  transform: translateY(-50%);
-  width: 38px;
-  height: 38px;
+  margin-top: -20px;
+  width: 40px;
+  height: 40px;
   border-radius: 9999px;
-  border: 1px solid var(--border);
-  background-color: rgba(16, 11, 22, 0.65);
+  border: none;
+  background-color: rgb(20 8 34 / 0.5);
+  backdrop-filter: blur(4px);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 5;
-  transition: background-color 0.15s ease;
 }
 
 .carouselArrowBtn:hover {
-  background-color: color-mix(in srgb, var(--primary) 90%, transparent);
+  background-color: rgb(20 8 34 / 0.78);
 }
 
 /* On a card the arrows keep out of the way until somebody points at it. */
 .photosRowCard .carouselArrowBtn {
   width: 34px;
   height: 34px;
-  border-color: transparent;
-  background-color: rgb(20 8 34 / 0.5);
 }
 
 @media (hover: hover) {
@@ -687,66 +694,73 @@
   z-index: 5;
 }
 
-/* ROW 3 — OPTIONS ROW (Notes permanently pinned at extreme right across desktop & mobile) */
+/* The main button takes a row of its own, or two share one; the quiet ones share the next. */
+.actionsRowCard,
 .optionsRowModal {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   flex-wrap: wrap;
+  gap: 0.45rem 0.3rem;
+}
+
+.actionsRowCard {
+  margin-top: auto;
+  padding: 1rem 1.1rem 0.85rem;
+  cursor: default;
+}
+
+.optionsRowModal {
   gap: 0.5rem;
   min-height: 60px;
-  padding: 0.72rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background-color: var(--card);
+  padding: 1.1rem 1.35rem 0.4rem;
 }
 
-.contactInlinePanel {
-  flex: 0 0 auto;
-  width: 100%;
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background-color: var(--background);
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.optionsLeftGroup {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.45rem;
+:where(.actionsRowCard, .optionsRowModal) > * {
   flex: 1 1 auto;
-  min-width: 0;
 }
 
-.optionBtn {
+.actionsRowCard > [data-main],
+.optionsRowModal > [data-main] {
+  flex-basis: 100%;
+}
+
+.optionsRowModal > [data-main] {
+  min-height: 46px;
+  font-size: 0.92rem;
+}
+
+.optionsRowModal:has(> [data-main] ~ [data-main]) > [data-main] {
+  flex-basis: calc(50% - 0.25rem);
+}
+
+.optionBtnMain {
+  composes: primary from "../ui/controls.module.css";
+}
+
+.optionBtnSecond {
   composes: secondary from "../ui/controls.module.css";
-  gap: 0.35rem;
-  min-height: 36px;
-  padding: 0.44rem 0.82rem;
-  font-size: 0.82rem;
-  flex-shrink: 0;
 }
 
-.optionBtnActive {
-  border-color: var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
+.optionBtnQuiet {
+  composes: quiet from "../ui/controls.module.css";
+  gap: 0.38rem;
+  min-height: 40px;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.83rem;
 }
 
-.optionBtnActive:hover {
-  color: var(--primary-foreground);
+/* Phone numbers and email addresses, below the button that shows them. */
+.contactInlinePanel {
+  margin: 0.6rem 1.35rem 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--secondary);
 }
 
-.optionBtnShare {
-  flex: 0 0 auto;
-  margin-left: auto;
-  align-self: center;
+.contactInlinePanel .detailItemRow {
+  align-items: center;
+  border-color: var(--brand-border);
 }
 
 /* What a family wants to know first, one short line each. */
@@ -777,38 +791,20 @@
   white-space: nowrap;
 }
 
-/* The main button takes a row of its own, the others share the next one. */
-.actionsRowCard {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.3rem;
-  margin-top: auto;
-  padding: 1rem 1.1rem 0.85rem;
-  cursor: default;
+.cardModal .keyFacts {
+  gap: 0.6rem;
+  margin: 1.1rem 1.35rem 0;
+  font-size: 0.93rem;
 }
 
-:where(.actionsRowCard) > * {
-  flex: 1 1 auto;
+.cardModal .keyFacts span {
+  white-space: normal;
 }
 
-.optionBtnQuiet {
-  composes: quiet from "../ui/controls.module.css";
-  gap: 0.38rem;
-  min-height: 40px;
-  padding: 0.4rem 0.6rem;
-  font-size: 0.83rem;
-}
-
-/* EXPANDABLE SECTIONS (strictly normal document flow, never overlapping) */
+/* What opens and closes: all details, each group of them, and the notes. */
 .sectionBlock {
-  position: relative;
-  flex: 0 0 auto;
-  width: 100%;
-  height: auto;
-  overflow: visible;
-  border-bottom: 1px solid var(--border);
-  background-color: var(--card);
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--border);
 }
 
 .detailsToggle {
@@ -816,102 +812,72 @@
   min-height: 50px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.72rem 1rem;
+  gap: 0.6rem;
+  padding: 0.95rem 1.35rem 0.7rem;
   border: none;
-  background-color: transparent;
+  background: none;
   color: var(--foreground);
   font-family: inherit;
-  font-size: 0.88rem;
-  font-weight: 600;
-  cursor: pointer;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   text-align: left;
-  transition: background-color 0.15s ease;
+  cursor: pointer;
 }
 
 .detailsToggle:hover {
-  background-color: var(--secondary);
-}
-
-.detailsToggleLeft {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.detailsCountBadge {
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--muted-foreground);
-}
-
-.contactEmptyStack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.65rem;
-}
-
-.modalBioStack {
-  display: flex;
-  flex-direction: column;
-  padding: 0.65rem 1rem;
-  gap: 0.5rem;
-  background-color: var(--background);
-  border-top: 1px solid var(--border);
-}
-
-.bioAccordion {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--card);
-  overflow: hidden;
-}
-
-.bioAccordionToggle {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.6rem 0.85rem;
-  border: none;
-  background-color: transparent;
-  color: var(--foreground);
-  font-family: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.bioAccordionToggle:hover {
-  background-color: var(--secondary);
-}
-
-.bioAccordionBody {
-  padding: 0.65rem 0.85rem 0.8rem;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.detailsSectionTitle {
-  font-size: 0.76rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--primary);
-  margin: 0;
+}
+
+.detailsToggle:focus-visible {
+  outline-offset: -3px;
+}
+
+.detailsToggleIcon {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.detailsToggleArrow {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted-foreground);
+  transition: rotate 0.3s var(--ease-out);
+}
+
+.detailsToggle[aria-expanded="true"] .detailsToggleArrow {
+  rotate: 180deg;
+}
+
+.detailsGroups {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.15rem 1.35rem 0;
+  animation: var(--animate-drop);
+}
+
+.detailsGroup {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--background);
+}
+
+.detailsToggleInner {
+  min-height: 44px;
+  padding: 0.7rem 1rem;
+  font-size: 0.9rem;
+}
+
+.detailsGroupBody {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0 1rem 0.65rem;
+  animation: var(--animate-drop);
 }
 
 /* CONSISTENT 30% KEY / 70% VALUE ALIGNMENT */
 .detailsList {
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
 }
 
 .detailItemRow {
@@ -919,9 +885,10 @@
   grid-template-columns: minmax(0, 30%) minmax(0, 70%);
   align-items: start;
   gap: 0.5rem;
-  font-size: 0.84rem;
-  padding: 0.34rem 0;
-  border-bottom: 1px dashed var(--border);
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.88rem;
+  line-height: 1.45;
 }
 
 .detailItemRow:last-child {
@@ -930,78 +897,90 @@
 
 .detailLabel {
   color: var(--muted-foreground);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-  padding-right: 0.25rem;
+  overflow-wrap: break-word;
 }
 
 .detailValue {
-  margin: 0;
-  color: var(--foreground);
-  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--foreground);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.structuredCard {
-  padding: 0.45rem 0.7rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: var(--muted);
+/* One job or degree after the other. */
+.structuredCard + .structuredCard {
+  padding-top: 0.35rem;
+  border-top: 2px solid var(--border);
 }
 
 .noDetailsNote {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
   color: var(--muted-foreground);
 }
 
 .expandedFooter {
-  border-top: 1px solid var(--border);
-  background-color: var(--muted);
+  animation: var(--animate-drop);
 }
 
-/* FULL-SCREEN PHOTO PREVIEW — Matches photo-enabled 85dvh modal (~5dvh top / ~10dvh bottom) */
+.expandedFooter > .noDetailsNote {
+  padding: 0.15rem 1.35rem 0.5rem;
+}
+
+/* One photo as large as the screen allows, on a dark ground in both themes. */
 .lightboxBackdrop {
   position: fixed;
   inset: 0;
   z-index: 130;
-  background-color: rgba(16, 11, 22, 0.9);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  padding:
-    max(5vh, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(10vh, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
-  padding:
-    max(5dvh, env(safe-area-inset-top))
-    max(1rem, env(safe-area-inset-right))
-    max(10dvh, env(safe-area-inset-bottom))
-    max(1rem, env(safe-area-inset-left));
   overflow: hidden;
-  box-sizing: border-box;
+  background-color: rgb(12 5 20 / 0.94);
+  animation: var(--animate-fade);
+  cursor: default;
 }
 
 .lightboxFullscreen {
-  width: min(100%, 780px);
-  min-height: 85vh;
-  min-height: 85dvh;
-  height: 85vh;
-  height: 85dvh;
-  max-height: calc(
-    100dvh - max(5dvh, env(safe-area-inset-top)) - max(10dvh, env(safe-area-inset-bottom))
-  );
   display: flex;
   flex-direction: column;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  min-height: 85vh;
+  min-height: 85dvh;
+  color: #ffffff;
+}
+
+.lightboxHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: max(0.9rem, env(safe-area-inset-top)) 1.1rem 0.9rem;
+}
+
+.lightboxClose {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: rgb(255 255 255 / 0.14);
+  color: inherit;
+  cursor: pointer;
+}
+
+.lightboxClose:hover {
+  background-color: rgb(255 255 255 / 0.26);
 }
 
 .lightboxBodyFullscreen {
@@ -1011,9 +990,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.75rem;
-  background-color: #100b16;
-  overflow: auto;
+  padding: 0 0.5rem max(1rem, env(safe-area-inset-bottom));
 }
 
 .lightboxImgFullscreen {
@@ -1021,62 +998,85 @@
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-sm);
+  animation: var(--animate-photo);
 }
 
-@media (max-width: 640px) {
-  .lightboxBackdrop {
-    padding:
-      max(5dvh, env(safe-area-inset-top))
-      max(0.5rem, env(safe-area-inset-right))
-      max(10dvh, env(safe-area-inset-bottom))
-      max(0.5rem, env(safe-area-inset-left));
+.lightboxBodyFullscreen .carouselArrowBtn {
+  width: 48px;
+  height: 48px;
+  margin-top: -24px;
+  background-color: rgb(255 255 255 / 0.16);
+}
+
+@media (min-width: 900px) {
+  /* The photos leave the part that scrolls: what they are placed against is the whole window. */
+  .cardModal {
+    padding-left: 43%;
   }
 
-  .lightboxFullscreen {
-    width: 100%;
-    min-height: 85vh;
-    min-height: 85dvh;
-    height: 85vh;
-    height: 85dvh;
-    border-radius: var(--radius-lg);
+  .cardModal .photosRow {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 43%;
+    height: auto;
+    min-height: 0;
+    padding: 0;
   }
 
+  .cardModal .defaultPhotoFrameModal {
+    width: 62%;
+  }
+
+  /* On a page, which is longer than the screen, the photo stays in view. */
+  .cardPage .photosRow {
+    align-items: flex-start;
+  }
+
+  .cardPage .carouselModal,
+  .cardPage .defaultPhotoWrapModal {
+    position: sticky;
+    top: 0;
+    height: 100%;
+    max-height: min(100dvh, 46rem);
+  }
+}
+
+@media (max-width: 899px) {
   .photosRowModalWithPhotos {
-    min-height: 500px;
-    height: 500px;
+    height: min(500px, 48dvh);
+    min-height: 0;
   }
 
-  .defaultPhotoFrameModal {
-    width: 140px;
-    height: 140px;
-  }
-
-  .optionsRowModal {
-    padding: 0.7rem 0.85rem;
+  /* Leaves room for the badges above the portrait. */
+  .cardModal .photosRowModalDefault {
+    padding-top: 3.1rem;
   }
 }
 
 @media (max-width: 480px) {
   .identityRowModal {
-    padding: 0.68rem 0.75rem;
+    padding: 0.95rem 1rem 0.75rem;
   }
 
-  .fullName,
-  .fullNameButton {
-    font-size: 0.95rem;
+  .identityRowModal .fullName {
+    font-size: 1.25rem;
   }
 
+  .optionsRowModal,
+  .detailsToggle:not(.detailsToggleInner),
+  .detailsGroups,
+  .expandedFooter > .noDetailsNote {
+    padding-inline: 1rem;
+  }
+
+  .contactInlinePanel,
+  .cardModal .keyFacts {
+    margin-inline: 1rem;
+  }
+
+  /* Wide enough for "Qualification". */
   .detailItemRow {
-    grid-template-columns: minmax(0, 30%) minmax(0, 70%);
-    gap: 0.4rem;
-  }
-
-  .optionsRowModal {
-    gap: 0.45rem;
-  }
-
-  .optionsLeftGroup {
-    min-width: 0;
-    flex: 1 1 auto;
+    grid-template-columns: minmax(6.3rem, 30%) minmax(0, 1fr);
+    font-size: 0.85rem;
   }
 }

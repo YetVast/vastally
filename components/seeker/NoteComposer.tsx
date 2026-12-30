@@ -102,12 +102,7 @@ function NoteForm({
           aria-label="Send note"
           data-testid={`${testIdPrefix}-send-btn`}
         >
-          {isSending ? (
-            <Spinner size={14} />
-          ) : (
-            <Send size={14} aria-hidden="true" />
-          )}
-          <span>Send</span>
+          {isSending ? <Spinner size={18} /> : <Send size={18} aria-hidden="true" />}
         </button>
       </form>
       {hint && <p className={styles.composerHint}>{hint}</p>}

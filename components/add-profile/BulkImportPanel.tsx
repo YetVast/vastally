@@ -7,7 +7,6 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  Info,
   RotateCcw,
   Trash2,
   UploadCloud,
@@ -31,6 +30,7 @@ import type {
   BulkImportFileOutcome,
   BulkProcessingState,
 } from "@/types/seeker";
+import frame from "./AddProfile.module.css";
 import styles from "./BulkImportPanel.module.css";
 import { ImportedDrafts } from "./ImportedDrafts";
 
@@ -56,17 +56,17 @@ const STATE_BADGES = {
   EXTRACTING: {
     label: "Extracting",
     color: styles.badgeWorking,
-    icon: <Spinner size={12} />,
+    icon: <Spinner size={14} />,
   },
   DRAFT_CREATED: {
     label: "Draft Created",
     color: styles.badgeSuccess,
-    icon: <CheckCircle2 size={12} aria-hidden="true" />,
+    icon: <CheckCircle2 size={14} aria-hidden="true" />,
   },
   FAILED: {
     label: "Failed",
     color: styles.badgeFailed,
-    icon: <AlertCircle size={12} aria-hidden="true" />,
+    icon: <AlertCircle size={14} aria-hidden="true" />,
   },
 };
 
@@ -182,16 +182,16 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
   };
 
   const queued = queue.filter((item) => item.state === "QUEUED");
-  const failures = queue.filter((item) => item.state === "FAILED");
-  const finishedCount =
-    failures.length + queue.filter((item) => item.state === "DRAFT_CREATED").length;
+  const finishedCount = queue.filter(
+    (item) => item.state === "FAILED" || item.state === "DRAFT_CREATED"
+  ).length;
   const progressPercent = queue.length ? Math.round((finishedCount / queue.length) * 100) : 0;
   const retry = (id: string) => importFiles(queue.filter((item) => item.id === id));
 
   return (
     <div className={styles.container} data-testid="bulk-import-panel">
       <div
-        className={`${styles.dropZone} ${isDragging ? styles.dropZoneDragging : ""}`}
+        className={`${frame.dropZone} ${isDragging ? frame.dropZoneDragging : ""}`}
         onDragOver={(e) => {
           e.preventDefault();
           if (!isImporting) setIsDragging(true);
@@ -208,7 +208,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
           ref={fileInputRef}
           type="file"
           multiple
-          className={styles.hiddenInput}
+          className={frame.hiddenInput}
           accept={acceptAttribute("bulk")}
           disabled={isImporting}
           data-testid="bulk-file-input"
@@ -218,24 +218,17 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
             e.target.value = "";
           }}
         />
-        <UploadCloud size={32} color="var(--primary)" aria-hidden="true" />
-        <h3 className={styles.dropTitle}>Upload Multiple Biodata Files</h3>
-        <p className={styles.dropSubtitle}>
-          Drop Excel workbooks, PDFs, Word documents, or multiple biodata images here. Each
-          identified candidate is extracted sequentially and saved as an individual Draft profile
-          for your review. Bride/Groom selection is automatic where detectable. Documents can be up
-          to 4 MB each, and photos up to 15 MB.
+        <span className={frame.dropIcon}>
+          <UploadCloud size={26} aria-hidden="true" />
+        </span>
+        <h3 className={frame.stepLabel}>Upload Multiple Biodata Files</h3>
+        <p className={frame.dropHint}>
+          Drop them here or choose them. We find every Bride and Groom in them. Excel, PDF and Word
+          files can be up to 4 MB each, and photos up to 15 MB.
         </p>
-        <div className={styles.formatBadges} aria-label="Supported formats">
-          {[".xlsx", ".pdf", ".docx", ".jpg / .jpeg", ".png", ".webp"].map((format) => (
-            <span key={format} className={styles.formatPill}>
-              {format}
-            </span>
-          ))}
-        </div>
         <button
           type="button"
-          className={styles.browseBtn}
+          className={styles.primaryBtn}
           disabled={isImporting}
           onClick={(e) => {
             e.stopPropagation();
@@ -244,18 +237,23 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
         >
           Select Files
         </button>
+        <ul className={styles.formats} aria-label="Supported formats">
+          {[".xlsx", ".pdf", ".docx", ".jpg", ".png", ".webp"].map((format) => (
+            <li key={format}>{format}</li>
+          ))}
+        </ul>
       </div>
 
       {batchError && (
         <div className={styles.errorBanner} role="alert">
-          <AlertCircle size={16} aria-hidden="true" />
+          <AlertCircle size={18} aria-hidden="true" />
           <span>{batchError}</span>
         </div>
       )}
 
       {batchNotice && (
         <div className={styles.noticeBanner} role="status">
-          <Info size={16} color="var(--primary)" aria-hidden="true" />
+          <CheckCircle2 size={18} aria-hidden="true" />
           <span>{batchNotice}</span>
         </div>
       )}
@@ -263,9 +261,12 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
       {queue.length > 0 && (
         <section className={styles.queueSection} aria-label="Upload queue">
           <div className={styles.queueHeader}>
-            <h4 className={styles.queueTitle}>
-              Selected Files ({queue.length} / {MAX_BULK_IMPORT_FILES})
-            </h4>
+            <h3 className={frame.stepLabel}>
+              Selected Files{" "}
+              <span className={styles.quietCount}>
+                {queue.length} of at most {MAX_BULK_IMPORT_FILES}
+              </span>
+            </h3>
             <div className={styles.queueActions}>
               <button
                 type="button"
@@ -275,22 +276,24 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
               >
                 Clear List
               </button>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                disabled={isImporting || queued.length === 0}
-                data-testid="bulk-start-import-btn"
-                onClick={() => void importFiles(queued)}
-              >
-                {isImporting ? (
-                  <>
-                    <Spinner size={14} />
-                    Processing...
-                  </>
-                ) : (
-                  <>Start Import ({queued.length} queued)</>
-                )}
-              </button>
+              {(isImporting || queued.length > 0) && (
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={isImporting}
+                  data-testid="bulk-start-import-btn"
+                  onClick={() => void importFiles(queued)}
+                >
+                  {isImporting ? (
+                    <>
+                      <Spinner size={16} />
+                      Processing...
+                    </>
+                  ) : (
+                    `Start Import (${queued.length})`
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -305,24 +308,24 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
             </div>
           )}
 
-          <div className={styles.queueList}>
+          <ul className={styles.rows}>
             {queue.map(({ id, file, kind, state, createdCount, error, warnings }) => {
               const Icon = KIND_ICONS[kind];
               const badge = STATE_BADGES[state];
               return (
-                <div key={id} className={styles.queueRow} data-testid={`bulk-queue-row-${file.name}`}>
-                  <div className={styles.queueFileInfo}>
-                    <Icon size={18} color="var(--primary)" aria-hidden="true" />
-                    <div style={{ minWidth: 0 }}>
-                      <div className={styles.queueFileName}>{file.name}</div>
-                      <div className={styles.queueFileMeta}>
-                        {formatUploadFileSize(file.size)}
-                        {createdCount > 0 && ` · ${count(createdCount, "Draft")} created`}
-                      </div>
-                    </div>
+                <li key={id} className={styles.row} data-testid={`bulk-queue-row-${file.name}`}>
+                  <span className={styles.rowIcon}>
+                    <Icon size={20} aria-hidden="true" />
+                  </span>
+                  <div className={frame.fileText}>
+                    <strong>{file.name}</strong>
+                    <span>
+                      {formatUploadFileSize(file.size)}
+                      {createdCount > 0 && ` · ${count(createdCount, "Draft")} created`}
+                    </span>
                   </div>
 
-                  <div className={styles.queueRowRight}>
+                  <div className={styles.rowRight}>
                     <span className={`${styles.badge} ${badge.color}`}>
                       {badge.icon}
                       {badge.label}
@@ -334,7 +337,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
                         disabled={isImporting}
                         onClick={() => void retry(id)}
                       >
-                        <RotateCcw size={12} aria-hidden="true" />
+                        <RotateCcw size={14} aria-hidden="true" />
                         Retry
                       </button>
                     )}
@@ -347,7 +350,7 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
                         setQueue((current) => current.filter((other) => other.id !== id))
                       }
                     >
-                      <Trash2 size={14} aria-hidden="true" />
+                      <Trash2 size={16} aria-hidden="true" />
                     </button>
                   </div>
 
@@ -361,22 +364,19 @@ export function BulkImportPanel({ unitSlug, onBusyChange }: BulkImportPanelProps
                       {warning}
                     </div>
                   ))}
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </section>
       )}
 
       <ImportedDrafts
         unitSlug={unitSlug}
         drafts={drafts.data?.drafts ?? []}
-        failures={failures.map(({ id, file, error = "" }) => ({ id, fileName: file.name, error }))}
         isLoading={drafts.isLoading}
         error={drafts.error}
-        isImporting={isImporting}
         onRefresh={() => void drafts.reload()}
-        onRetry={(id) => void retry(id)}
       />
     </div>
   );

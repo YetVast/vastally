@@ -107,7 +107,7 @@ export function Modal({
                   {title}
                 </h2>
               </div>
-              {subtitle}
+              {subtitle && <div className={styles.subtitle}>{subtitle}</div>}
             </div>
             <button
               type="button"

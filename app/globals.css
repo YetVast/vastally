@@ -193,6 +193,13 @@ input[type="radio"] {
   }
 }
 
+@keyframes vmv-photo {
+  from {
+    opacity: 0;
+    scale: 1.03;
+  }
+}
+
 @keyframes vmv-shimmer {
   from {
     background-position: 160% 0;

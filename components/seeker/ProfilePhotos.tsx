@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { useBodyScrollLock } from "@/lib/ui/useBodyScrollLock";
@@ -65,16 +66,10 @@ interface ProfilePhotosProps {
   isWindow: boolean;
   /** On a card a click on the photo opens the profile; in the window it enlarges the photo. */
   onOpenProfile?: () => void;
-  renderFullscreenHeader: (close: () => void) => ReactNode;
 }
 
 /** The candidate's photos one at a time, or the default portrait when there are none. */
-export function ProfilePhotos({
-  profile,
-  isWindow,
-  onOpenProfile,
-  renderFullscreenHeader,
-}: ProfilePhotosProps) {
+export function ProfilePhotos({ profile, isWindow, onOpenProfile }: ProfilePhotosProps) {
   const { photos } = profile;
   const count = photos.length;
   const [position, setPosition] = useState(0);
@@ -82,6 +77,7 @@ export function ProfilePhotos({
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [isFullscreen, setIsFullscreen] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
   useBodyScrollLock(isFullscreen);
   useEscapeKey(isFullscreen, () => setIsFullscreen(false));
 
@@ -89,6 +85,21 @@ export function ProfilePhotos({
   const photo = photos[index];
   const attempt = photo ? (attempts[photo.fileId] ?? 0) : 0;
   const move = (step: 1 | -1) => setPosition((index + step + count) % count);
+  /** On a phone the photos also change with a swipe to the side. */
+  const swipe = {
+    onTouchStart: ({ touches }: React.TouchEvent) => {
+      touchStart.current =
+        touches.length === 1 ? { x: touches[0].clientX, y: touches[0].clientY } : null;
+    },
+    onTouchEnd: ({ changedTouches }: React.TouchEvent) => {
+      const from = touchStart.current;
+      touchStart.current = null;
+      if (!from || count < 2) return;
+      const x = changedTouches[0].clientX - from.x;
+      const y = changedTouches[0].clientY - from.y;
+      if (Math.abs(x) > 40 && Math.abs(x) > 1.5 * Math.abs(y)) move(x < 0 ? 1 : -1);
+    },
+  };
 
   // A photo from the browser's cache can be complete before React listens for its load event.
   useEffect(() => {
@@ -168,7 +179,18 @@ export function ProfilePhotos({
         data-testid="photo-carousel"
         role="region"
         aria-label={`${profile.fullName} photos (${index + 1} of ${count})`}
+        {...swipe}
       >
+        {/* The photo is never cut in the window; a blurred copy of it fills the sides. */}
+        {isWindow && isLoaded && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={withRetry(previewUrl, attempt)}
+            alt=""
+            aria-hidden="true"
+            className={styles.carouselBackdrop}
+          />
+        )}
         {hasFailed ? (
           <div className={styles.photoErrorState} data-testid="photos-error-state" role="alert">
             <AlertCircle size={24} aria-hidden="true" />
@@ -239,13 +261,25 @@ export function ProfilePhotos({
           }}
         >
           <div className={styles.lightboxFullscreen} onClick={(event) => event.stopPropagation()}>
-            {renderFullscreenHeader(() => setIsFullscreen(false))}
-            <div className={styles.lightboxBodyFullscreen}>
+            <div className={styles.lightboxHeader}>
+              <strong>{profile.fullName}</strong>
+              <button
+                type="button"
+                className={styles.lightboxClose}
+                onClick={() => setIsFullscreen(false)}
+                aria-label="Close photo preview"
+                data-testid="fullscreen-photo-close"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+            <div className={styles.lightboxBodyFullscreen} {...swipe}>
               {hasFailed ? (
                 <ImageIcon size={40} color="var(--muted-foreground)" aria-hidden="true" />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  key={fileId}
                   src={withRetry(previewUrl, attempt)}
                   alt={originalFileName}
                   className={styles.lightboxImgFullscreen}

@@ -1,314 +1,238 @@
-/* Large Square Multi-File Upload & Preview Component — Pure CSS Modules + VMV Design Tokens */
+/* A square to add photos and files, in one row with those that are already there. */
 
 .container {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.squareShell {
-  width: 300px;
-  height: 300px;
-  max-width: 100%;
-  border: 2px dashed var(--brand-border);
-  border-radius: var(--radius-xl);
-  background-color: var(--muted);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-sizing: border-box;
-  position: relative;
-}
-
-.squareShellDisabled {
-  opacity: 0.75;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
 }
 
 .hiddenInput {
   display: none;
 }
 
-.uploadTriggerArea {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  padding: 1rem;
-  border: none;
-  background-color: transparent;
-  color: var(--foreground);
-  font-family: inherit;
-  cursor: pointer;
+.previewRail {
   display: flex;
+  align-items: stretch;
+  gap: 0.8rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+
+.squareShell {
+  display: flex;
+  flex: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
+  width: 300px;
+  height: 300px;
+  max-width: 100%;
+  padding: 1.1rem;
+  border: 2px dashed var(--brand-border);
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--secondary) 55%, transparent);
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 0.84rem;
+  line-height: 1.45;
   text-align: center;
-  transition: background-color 0.15s ease;
+  cursor: pointer;
+  transition: var(--transition-control);
 }
 
-.uploadTriggerArea:hover:not(:disabled) {
+.squareShell strong {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.squareShell:hover:not(:disabled),
+.squareShellActive {
+  border-color: var(--primary);
   background-color: var(--secondary);
 }
 
-.uploadTriggerArea:disabled {
+.squareShell:active:not(:disabled) {
+  scale: 0.985;
+}
+
+.squareShell:disabled {
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
-.uploadIconCircle {
-  width: 52px;
-  height: 52px;
+.squareShellSmall {
+  width: 150px;
+  height: 240px;
+}
+
+.uploadIcon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin-bottom: 0.25rem;
   border-radius: 50%;
-  background-color: var(--secondary);
+  background-color: var(--card);
   color: var(--primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--brand-border);
+  box-shadow: var(--shadow-sm);
 }
 
-.uploadTriggerTitle {
-  font-size: 0.94rem;
+.capacity {
   font-weight: 700;
-  color: var(--foreground);
+  color: var(--primary);
 }
 
-.uploadTriggerMeta {
-  font-size: 0.74rem;
+.rules {
+  display: grid;
+  align-content: center;
+  gap: 0.9rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  list-style: none;
+  font-size: 0.9rem;
+  line-height: 1.45;
   color: var(--muted-foreground);
-  line-height: 1.4;
 }
 
-.capacityBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.73rem;
-  font-weight: 700;
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
-}
-
-.capacityBadgeFull {
-  color: var(--warning);
-  border-color: var(--warning);
-}
-
-/* Preview area when files are uploaded (horizontal scrolling, NO automatic scrolling) */
-.previewHeaderBar {
+.rules li {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  padding: 0.5rem 0.65rem;
-  border-bottom: 1px solid var(--border);
-  background-color: var(--card);
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.rules svg {
   flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: var(--primary);
 }
 
-.previewCountText {
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.addMoreBtn {
-  composes: primary from "../ui/controls.module.css";
-  gap: 0.3rem;
-  padding: 0.28rem 0.58rem;
-  font-size: 0.73rem;
-}
-
-.previewRail {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
+.tile {
+  position: relative;
   display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 0.6rem;
-  padding: 0.65rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-behavior: auto;
-  box-sizing: border-box;
-}
-
-.previewTile {
-  flex: 0 0 210px;
-  height: 100%;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  display: flex;
+  flex: none;
   flex-direction: column;
+  width: 180px;
+  height: 240px;
+  margin: 0;
   overflow: hidden;
-  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  scroll-snap-align: start;
+  animation: var(--animate-rise);
 }
 
-.tileMediaBtn {
+.tileMedia {
+  display: grid;
   flex: 1 1 auto;
+  place-items: center;
   min-height: 0;
-  width: 100%;
   padding: 0;
   border: none;
-  background-color: var(--background);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  overflow: hidden;
-  color: var(--muted-foreground);
+  background-color: var(--muted);
+  color: var(--primary);
+  cursor: zoom-in;
 }
 
-.tileImg {
+.tileMedia img {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  display: block;
+  min-height: 0;
+  object-fit: cover;
+  object-position: top center;
+  transition: scale 0.4s var(--ease-out);
 }
 
-.tilePdfLabel {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--primary);
+.tileMedia:hover img {
+  scale: 1.04;
 }
 
-.tileFooter {
-  padding: 0.35rem 0.45rem;
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.3rem;
-  background-color: var(--card);
+.tile figcaption {
   flex-shrink: 0;
-}
-
-.tileName {
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--foreground);
+  padding: 0.5rem 0.75rem;
   overflow: hidden;
+  background-color: var(--card);
+  font-size: 0.8rem;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
-.tileIconBtn {
+.tileDelete {
   composes: secondary from "../ui/controls.module.css";
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-}
-
-.tileDeleteBtn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
   color: var(--destructive);
 }
 
-.previewFooterMeta {
-  padding: 0.35rem 0.65rem;
-  border-top: 1px solid var(--border);
-  background-color: var(--card);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
-  font-size: 0.7rem;
+.note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
   color: var(--muted-foreground);
-  flex-shrink: 0;
-}
-
-.confirmDeleteBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  padding: 0.65rem 0.85rem;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
-  font-size: 0.82rem;
-  color: var(--foreground);
-}
-
-.confirmActions {
-  display: inline-flex;
-  gap: 0.45rem;
-}
-
-.actionBtn {
-  composes: secondary from "../ui/controls.module.css";
-  gap: 0.3rem;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.78rem;
-}
-
-.confirmDeleteBtn {
-  composes: danger from "../ui/controls.module.css";
-  gap: 0.3rem;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.78rem;
-}
-
-.constraintsNote {
-  font-size: 0.78rem;
-  color: var(--muted-foreground);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.4rem;
 }
 
 .statusBanner {
-  padding: 0.7rem 0.9rem;
-  border-radius: var(--radius-md);
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  font-size: 0.84rem;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
   font-weight: 600;
+  line-height: 1.45;
+  animation: var(--animate-drop);
 }
 
-.statusProgress {
-  border: 1px solid var(--brand-border);
-  background-color: var(--secondary);
-  color: var(--primary);
+.statusBanner svg {
+  flex-shrink: 0;
 }
 
 .statusSuccess {
-  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
   background-color: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
 }
 
 .statusError {
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
   color: var(--destructive);
 }
 
+/* The window that shows one file in full */
+.previewMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.actionBtn {
+  composes: secondary from "../ui/controls.module.css";
+  gap: 0.35rem;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.84rem;
+}
+
 .modalBody {
-  padding: 0.85rem;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0.85rem;
   overflow: auto;
   background-color: var(--background);
 }
 
 .modalBodyPdf {
-  padding: 0;
   height: 70vh;
+  padding: 0;
 }
 
 .previewPdfFrame {
@@ -321,21 +245,33 @@
   max-width: 100%;
   max-height: 72vh;
   object-fit: contain;
+  border-radius: var(--radius-md);
 }
 
-@media (max-width: 420px) {
-  .squareShell {
+@media (max-width: 640px) {
+  .previewRail:has(> .rules) {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+
+  .rules {
+    gap: 0.6rem;
+    padding: 0.25rem 0.1rem;
+    font-size: 0.86rem;
+  }
+
+  .squareShell:not(.squareShellSmall) {
     width: 100%;
-    height: auto;
-    aspect-ratio: 1 / 1;
+    height: 220px;
   }
 }
 
-.previewMeta {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  font-size: 0.76rem;
-  color: var(--muted-foreground);
+@media (max-width: 420px) {
+  .squareShellSmall {
+    width: 128px;
+  }
+
+  .tile {
+    width: 160px;
+  }
 }

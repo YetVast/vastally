@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const profile = {
+  birthYearMonthKey: "",
   profileId: "ASHA1998",
   fullName: "Asha Rao",
   candidateIdentity: "BRIDE",

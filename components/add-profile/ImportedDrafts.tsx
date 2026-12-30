@@ -2,245 +2,155 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Pencil, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { AlertCircle, FileSearch, Pencil, RefreshCw, Search } from "lucide-react";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
-import { formatProfileStatusLabel } from "@/lib/seeker/status";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { BulkImportDraftRowDto, ImportExtractionStatus } from "@/types/seeker";
+import frame from "./AddProfile.module.css";
 import styles from "./BulkImportPanel.module.css";
-
-export interface FailedImport {
-  id: string;
-  fileName: string;
-  error: string;
-}
 
 interface ImportedDraftsProps {
   unitSlug: string;
   drafts: BulkImportDraftRowDto[];
-  failures: FailedImport[];
   isLoading: boolean;
   error: string;
-  /** While files are being imported, nothing can be retried. */
-  isImporting: boolean;
   onRefresh: () => void;
-  onRetry: (id: string) => void;
 }
 
-function ExtractionBadge({ status }: { status: ImportExtractionStatus }) {
-  const [color, label] = {
-    SUCCESS: [styles.badgeSuccess, "Success"],
-    PARTIAL: [styles.badgePartial, "Partial"],
-    FAILED: [styles.badgeFailed, "Failed"],
-  }[status];
-  return <span className={`${styles.badge} ${color}`}>{label}</span>;
-}
+const EXTRACTION: Record<ImportExtractionStatus, { label: string; color: string }> = {
+  SUCCESS: { label: "Details found", color: styles.badgeSuccess },
+  PARTIAL: { label: "Some details missing", color: styles.badgePartial },
+  FAILED: { label: "No details found", color: styles.badgeFailed },
+};
 
-/** Imported profiles that nobody has reviewed yet, and the files that could not be imported. */
+/** Imported profiles that nobody has checked yet. Files that failed stay in the list of files. */
 export function ImportedDrafts({
   unitSlug,
   drafts,
-  failures,
   isLoading,
   error,
-  isImporting,
   onRefresh,
-  onRetry,
 }: ImportedDraftsProps) {
   const [query, setQuery] = useState("");
   const [extraction, setExtraction] = useState<"" | ImportExtractionStatus>("");
 
   const search = query.trim().toLowerCase();
-  const matches = (status: ImportExtractionStatus, texts: string[]) =>
-    (!extraction || extraction === status) &&
-    texts.some((text) => text.toLowerCase().includes(search));
-  const shownDrafts = drafts.filter((draft) =>
-    matches(draft.extractionStatus, [
-      draft.profileName,
-      draft.profileId,
-      draft.profileTypeLabel,
-      draft.sourceFileName,
-      draft.dateOfBirth,
-    ])
+  const shown = drafts.filter(
+    (draft) =>
+      (!extraction || extraction === draft.extractionStatus) &&
+      [
+        draft.profileName,
+        draft.profileId,
+        draft.profileTypeLabel,
+        draft.sourceFileName,
+        draft.dateOfBirth,
+      ].some((text) => text.toLowerCase().includes(search))
   );
-  const shownFailures = failures.filter((failure) =>
-    matches("FAILED", [failure.fileName, failure.error])
-  );
-
-  const reviewLink = (draft: BulkImportDraftRowDto) => (
-    <Link
-      href={`${unitPaths(unitSlug).editBioData(draft.profileId)}?from=bulk-import`}
-      className={styles.reviewLink}
-    >
-      <Pencil size={13} aria-hidden="true" />
-      Review / Edit
-    </Link>
-  );
-  const statusBadge = (draft: BulkImportDraftRowDto) => (
-    <span className={`${styles.badge} ${styles.badgeDraft}`}>
-      {formatProfileStatusLabel(draft.status)}
-    </span>
-  );
-  const missingName = (draft: BulkImportDraftRowDto) =>
-    !draft.hasActualName && <span className={styles.tempIdNote}>Name missing</span>;
 
   return (
-    <section className={styles.resultsSection} aria-label="Imported draft profiles">
-      <div className={styles.resultsHeaderRow}>
-        <h3 className={styles.resultsTitle}>Draft Profiles Awaiting Review ({drafts.length})</h3>
-      </div>
-
-      <div className={styles.toolbar}>
-        <div className={styles.searchInputWrap}>
-          <Search size={14} className={styles.searchIcon} aria-hidden="true" />
-          <input
-            type="search"
-            className={styles.searchInput}
-            placeholder="Search by name, temp ID, type, DOB, or filename..."
-            aria-label="Search imported draft profiles"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-
-        <select
-          className={styles.filterSelect}
-          aria-label="Filter by extraction status"
-          value={extraction}
-          onChange={(e) => setExtraction(e.target.value as "" | ImportExtractionStatus)}
-        >
-          <option value="">All Extraction Results</option>
-          <option value="SUCCESS">Success</option>
-          <option value="PARTIAL">Partial</option>
-          <option value="FAILED">Failed</option>
-        </select>
-
+    <section className={styles.drafts} aria-label="Imported draft profiles">
+      <div className={styles.queueHeader}>
+        <h3 className={frame.stepLabel}>
+          Draft Profiles Awaiting Review <span className={styles.quietCount}>{drafts.length}</span>
+        </h3>
         <button
           type="button"
-          className={styles.iconBtn}
+          className={styles.refreshBtn}
           disabled={isLoading}
           aria-label="Refresh draft profiles"
           onClick={onRefresh}
         >
-          <RefreshCw size={14} aria-hidden="true" />
+          <RefreshCw size={15} aria-hidden="true" />
           Refresh
         </button>
       </div>
 
+      {drafts.length > 0 && (
+        <div className={styles.toolbar}>
+          <label className={styles.search}>
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Name, date of birth or file"
+              aria-label="Search imported draft profiles"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <select
+            className={styles.filterSelect}
+            aria-label="Filter by extraction status"
+            value={extraction}
+            onChange={(e) => setExtraction(e.target.value as "" | ImportExtractionStatus)}
+          >
+            <option value="">All drafts</option>
+            {Object.entries(EXTRACTION).map(([status, { label }]) => (
+              <option key={status} value={status}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {error && (
         <div className={styles.errorBanner} role="alert">
-          <AlertCircle size={15} aria-hidden="true" />
+          <AlertCircle size={18} aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
       {isLoading ? (
-        <div className={styles.emptyCard}>
-          <Spinner size={16} /> Loading draft profiles...
-        </div>
-      ) : shownDrafts.length + shownFailures.length === 0 ? (
-        <div className={styles.emptyCard}>
-          No Draft profiles found. Upload files above to extract and create Draft profiles for
-          review. Already-created Drafts stay saved here even if you close this dialog.
-        </div>
+        <p className={styles.loading}>
+          <Spinner size={18} /> Loading draft profiles...
+        </p>
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon={FileSearch}
+          title={drafts.length > 0 ? "No draft matches your search" : "No drafts yet"}
+        >
+          {drafts.length > 0
+            ? "Try another name, or show all drafts."
+            : "Profiles from your files appear here and wait until you have checked them."}
+        </EmptyState>
       ) : (
-        <>
-          <div className={styles.tableContainer}>
-            <table className={styles.table} data-testid="bulk-import-results-table">
-              <thead>
-                <tr>
-                  <th>S.No</th>
-                  <th>Profile Name</th>
-                  <th>Profile Type</th>
-                  <th>Date of Birth</th>
-                  <th>Source</th>
-                  <th>Extraction</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shownDrafts.map((draft, index) => (
-                  <tr key={draft.profileId}>
-                    <td>{index + 1}</td>
-                    <td className={styles.nameCell}>
-                      <span>{draft.profileName}</span>
-                      {missingName(draft)}
-                    </td>
-                    <td>
-                      <span className={styles.typePill}>{draft.profileTypeLabel}</span>
-                    </td>
-                    <td className={styles.dobCell}>{draft.dateOfBirth}</td>
-                    <td className={styles.sourceCell}>{draft.sourceFileName}</td>
-                    <td>
-                      <ExtractionBadge status={draft.extractionStatus} />
-                    </td>
-                    <td>{statusBadge(draft)}</td>
-                    <td>{reviewLink(draft)}</td>
-                  </tr>
-                ))}
-                {shownFailures.map((failure, index) => (
-                  <tr key={failure.id}>
-                    <td>{shownDrafts.length + index + 1}</td>
-                    <td className={styles.nameCell} style={{ color: "var(--destructive)" }}>
-                      Extraction failed
-                    </td>
-                    <td>
-                      <span className={styles.typePill}>Unknown</span>
-                    </td>
-                    <td className={styles.dobCell}>Not Available</td>
-                    <td className={styles.sourceCell} title={failure.error}>
-                      <div>{failure.fileName}</div>
-                      <div style={{ fontSize: "0.72rem", color: "var(--destructive)" }}>
-                        {failure.error}
-                      </div>
-                    </td>
-                    <td>
-                      <ExtractionBadge status="FAILED" />
-                    </td>
-                    <td>
-                      <span className={`${styles.badge} ${styles.badgeFailed}`}>Not Created</span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={styles.retryBtn}
-                        disabled={isImporting}
-                        onClick={() => onRetry(failure.id)}
-                      >
-                        <RotateCcw size={12} aria-hidden="true" />
-                        Retry
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* The table does not fit on a phone. Failed files are in the list of files above. */}
-          <div className={styles.mobileCardList} data-testid="bulk-import-mobile-cards">
-            {shownDrafts.map((draft, index) => (
-              <article key={draft.profileId} className={styles.mobileCard}>
-                <div className={styles.mobileCardTop}>
-                  <span className={styles.nameCell}>
-                    {index + 1}. {draft.profileName}
+        <ul className={styles.rows} data-testid="bulk-import-drafts">
+          {shown.map((draft) => {
+            const { label, color } = EXTRACTION[draft.extractionStatus];
+            return (
+              <li key={draft.profileId} className={styles.row}>
+                <DefaultProfileImage
+                  profileType={draft.profileTypeLabel}
+                  alt=""
+                  className={styles.draftPicture}
+                  fallbackLabel="?"
+                  loading="lazy"
+                />
+                <div className={frame.fileText}>
+                  <strong>{draft.profileName}</strong>
+                  <span>
+                    {[draft.profileTypeLabel, draft.dateOfBirth, draft.sourceFileName].join(" · ")}
                   </span>
-                  {statusBadge(draft)}
                 </div>
-                <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                  <span className={styles.typePill}>{draft.profileTypeLabel}</span>
-                  <ExtractionBadge status={draft.extractionStatus} />
-                  {missingName(draft)}
+                <div className={styles.rowRight}>
+                  {!draft.hasActualName && (
+                    <span className={`${styles.badge} ${styles.badgePartial}`}>Name missing</span>
+                  )}
+                  <span className={`${styles.badge} ${color}`}>{label}</span>
+                  <Link
+                    href={`${unitPaths(unitSlug).editBioData(draft.profileId)}?from=bulk-import`}
+                    className={styles.reviewLink}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                    Review / Edit
+                  </Link>
                 </div>
-                <div className={styles.mobileCardMeta}>
-                  DOB: {draft.dateOfBirth} · Source: {draft.sourceFileName}
-                </div>
-                <div>{reviewLink(draft)}</div>
-              </article>
-            ))}
-          </div>
-        </>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </section>
   );

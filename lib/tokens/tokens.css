@@ -70,6 +70,7 @@
   --animate-pop: vmv-pop 0.32s var(--ease-spring) backwards;
   --animate-drop: vmv-drop 0.24s var(--ease-out) backwards;
   --animate-sheet: vmv-sheet 0.38s var(--ease-out) backwards;
+  --animate-photo: vmv-photo 0.4s var(--ease-out) backwards;
   --animate-shimmer: vmv-shimmer 1.5s ease-in-out infinite;
 }
 

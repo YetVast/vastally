@@ -277,7 +277,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     return res;
   }
 
-  it("uses fixed 85dvh modal dimensions with/without photos and auto-expands All Details when no photos", () => {
+  it("keeps the window 85dvh high with and without photos, and starts with All Details open", () => {
     const modalCss = fs.readFileSync(
       path.join(process.cwd(), "components/seeker/ProfileViewModal.module.css"),
       "utf-8"
@@ -321,7 +321,7 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
     expect(fIdx).toBeGreaterThan(eIdx);
     expect(edIdx).toBeGreaterThan(fIdx);
 
-    // With photos: preserves existing default collapsed All Details behavior
+    // The photos stand beside or above the details, so these are open with photos as well.
     const withPhotoAdminHtml = renderToStaticMarkup(
       React.createElement(ProfileViewModal, {
         profile: SAMPLE_WITH_PHOTOS,
@@ -330,8 +330,8 @@ describe("VMV Profile Modal Sizing, Photo Navigation, Search/Filter UI, Sharing 
       })
     );
     expect(withPhotoAdminHtml).toContain('data-has-photos="true"');
-    expect(withPhotoAdminHtml).toContain('aria-expanded="false" data-testid="profile-more-details-toggle"');
-    expect(withPhotoAdminHtml).not.toContain('data-testid="profile-view-details-panel"');
+    expect(withPhotoAdminHtml).toContain('aria-expanded="true" data-testid="profile-more-details-toggle"');
+    expect(withPhotoAdminHtml).toContain('data-testid="profile-view-details-panel"');
   });
 
   it("enforces photo navigation hierarchy: cards open Profile View, Photo View only inside modal", () => {

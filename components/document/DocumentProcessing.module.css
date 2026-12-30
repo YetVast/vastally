@@ -1,64 +1,7 @@
-.removeButton {
-  background: none;
-  border: none;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  padding: 0.4rem;
-  border-radius: var(--radius-sm);
-  transition: color 0.15s ease;
-}
+/* Checking and correcting a biodata: its sections as cards, rows that can be moved, a bar to
+   save that stays in view, and the finished document. */
 
-.removeButton:hover {
-  color: var(--destructive);
-}
-
-/* Review Editor Styles — Pure CSS Modules + VMV Design Tokens */
-.editorCard {
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 1.75rem;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-  overflow: visible;
-}
-
-.editorCard *,
-.editorCard *::before,
-.editorCard *::after {
-  box-sizing: border-box;
-}
-
-.editorTitle {
-  font-size: 1.4rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  margin: 0 0 0.35rem 0;
-  color: var(--foreground);
-}
-
-.editorSubtitle {
-  font-size: 0.875rem;
-  color: var(--muted-foreground);
-  margin: 0;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.editorForm {
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.section {
+.editor {
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -66,478 +9,302 @@
   min-width: 0;
 }
 
-.sectionTitle {
-  font-size: 1.08rem;
-  font-weight: 700;
-  color: var(--foreground);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  border-bottom: 1px solid var(--brand-border);
-  padding-bottom: 0.55rem;
+.editor *,
+.editor *::before,
+.editor *::after {
+  box-sizing: border-box;
 }
 
-.formGrid {
+.card,
+.jsonBox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.1rem;
+  padding: 1.35rem 1.5rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  scroll-margin-top: calc(var(--header-height) + 1rem);
+  animation: var(--animate-rise);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 40px;
+}
+
+.cardIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background-color: var(--secondary);
+  color: var(--primary);
+}
+
+.cardTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+/* Fields */
+.basicGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.formGrid,
+.birthControls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem 1rem;
-  width: 100%;
-  min-width: 0;
+}
+
+.birth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
 }
 
 .formGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 0.38rem;
-  min-width: 0;
-  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.4rem;
 }
 
 .fieldLabel {
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 650;
 }
 
-.fieldErrorText {
+.requiredMark {
   color: var(--destructive);
-  font-size: 0.8rem;
-  font-weight: 500;
-  margin-top: 0.1rem;
-}
-
-.emptySectionHint {
-  color: var(--muted-foreground);
-  font-size: 0.85rem;
-  margin: 0;
-  line-height: 1.45;
-}
-
-.quickSectionActionsRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  width: 100%;
-  padding-top: 0.25rem;
-}
-
-.quickSectionActionButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  min-height: 36px;
-  padding: 0.42rem 0.72rem;
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.2;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.quickSectionActionButton:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--primary) 12%, transparent);
-  border-color: var(--primary);
-}
-
-.quickSectionActionButtonActive {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-
-.quickSectionActionButtonActive:hover:not(:disabled) {
-  background-color: var(--primary);
-  opacity: 0.92;
-}
-
-.provenanceBadge {
-  font-size: 0.7rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.provenanceExtracted {
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
-}
-
-.provenanceModified {
-  background-color: color-mix(in srgb, var(--warning) 14%, transparent);
-  color: var(--warning);
-}
-
-.provenanceEntered {
-  background-color: color-mix(in srgb, var(--success) 12%, transparent);
-  color: var(--success);
-}
-
-.provenanceUncertain {
-  background-color: color-mix(in srgb, var(--warning) 16%, transparent);
-  color: var(--warning);
 }
 
 .input {
   width: 100%;
-  max-width: 100%;
   min-width: 0;
-  min-height: 40px;
-  box-sizing: border-box;
-  padding: 0.55rem 0.8rem;
+  min-height: 46px;
+  padding: 0.6rem 0.9rem;
   border: 1px solid var(--input);
   border-radius: var(--radius-md);
   background-color: var(--background);
   color: var(--foreground);
   font-family: inherit;
-  font-size: 0.9rem;
-  line-height: 1.4;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  scroll-margin-top: calc(var(--header-height) + 3rem);
 }
 
-.input:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
+textarea.input {
+  display: block;
+  field-sizing: content;
+  max-height: 14rem;
+  resize: vertical;
 }
 
-.select {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  box-sizing: border-box;
-  padding: 0.55rem 0.8rem;
-  border: 1px solid var(--input);
-  border-radius: var(--radius-md);
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: inherit;
-  font-size: 0.9rem;
-  line-height: 1.4;
-  cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+@supports (field-sizing: content) {
+  textarea.input {
+    resize: none;
+  }
 }
 
-.select:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 16%, transparent);
+.input[aria-invalid="true"] {
+  border-color: var(--destructive);
 }
 
-/* Repeatable items (Education & Employment) */
-.repeatableList {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.repeatableCard {
-  background-color: var(--secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 0.95rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  position: relative;
-  min-width: 0;
-}
-
-.repeatableCardInner {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.repeatableCardHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.repeatableIndex {
+.fieldErrorText {
   font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--primary);
-}
-
-.addItemButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.48rem 0.9rem;
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px dashed var(--primary);
-  border-radius: var(--radius-md);
-  font-family: inherit;
-  font-size: 0.825rem;
   font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.addItemButton:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
-}
-
-.addItemButton:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-/* Candidate names prompt modal / banner */
-.candidateNamesBanner {
-  background-color: var(--secondary);
-  border: 1px solid var(--brand-border);
-  border-radius: var(--radius-md);
-  padding: 1rem 1.15rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.candidateNamesTitle {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--primary);
-}
-
-.candidateNamesBanner p {
-  margin: 0 0 0.5rem;
-  font-size: 0.825rem;
-  color: var(--foreground);
-}
-
-.candidatePills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.candidatePill {
-  padding: 0.35rem 0.75rem;
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-sm);
-  background-color: var(--card);
-  color: var(--foreground);
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.candidatePillActive {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-/* Missing Name Alert */
-.missingNameAlert {
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-  border-radius: var(--radius-md);
-  padding: 0.9rem 1.15rem;
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
   color: var(--destructive);
-  font-size: 0.88rem;
-  font-weight: 600;
+  animation: var(--animate-drop);
 }
 
-/* JSON Inspector Drawer */
-.jsonInspectorBox {
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  min-width: 0;
-}
-
-.jsonInspectorHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.jsonViewer {
-  background-color: #17121c;
-  color: #f4f1f6;
-  padding: 1rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  max-height: 400px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+.hint {
   margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
 }
 
-/* Actions Footer */
-.footerActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.75rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--border);
+.hint strong {
+  font-weight: 650;
+  color: var(--foreground);
 }
 
+.badge {
+  flex-shrink: 0;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.badgeRead {
+  background-color: var(--secondary);
+  color: var(--primary);
+}
+
+.badgeUncertain {
+  background-color: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+}
+
+/* Buttons */
 .primaryButton {
   composes: primary from "../ui/controls.module.css";
-  gap: 0.5rem;
-  min-height: 42px;
-  padding: 0.65rem 1.35rem;
-  font-size: 0.92rem;
+  min-height: 46px;
+  padding: 0.65rem 1.4rem;
+  font-size: 0.95rem;
 }
 
 .secondaryButton {
   composes: secondary from "../ui/controls.module.css";
-  gap: 0.45rem;
+  min-height: 46px;
+  padding: 0.65rem 1.15rem;
+  font-size: 0.95rem;
+}
+
+.smallButton {
+  composes: secondary from "../ui/controls.module.css";
+  gap: 0.35rem;
+  min-height: 38px;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.86rem;
+}
+
+.addButton {
+  composes: secondary from "../ui/controls.module.css";
+  gap: 0.35rem;
   min-height: 40px;
-  padding: 0.55rem 1.05rem;
+  padding: 0.45rem 1rem;
+  border-radius: var(--radius-full);
   font-size: 0.88rem;
 }
 
-/* Dynamic Label-Value Rows & Date/Time Pickers */
-.dynamicRowList {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  width: 100%;
-  min-width: 0;
+.iconButton {
+  composes: quiet from "../ui/controls.module.css";
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
 }
 
-/* Clean Matrimonial Biodata Document Preview */
-.previewDocument {
-  background-color: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-  min-width: 0;
+.jsonButton {
+  composes: quiet from "../ui/controls.module.css";
+  align-self: flex-end;
+  min-height: 34px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.8rem;
 }
 
-.previewBanner {
-  border-bottom: 2px solid var(--primary);
-  padding-bottom: 0.9rem;
+.chips {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
-.previewKicker {
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.chip {
+  composes: quiet from "../ui/controls.module.css";
+  gap: 0.35rem;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
+  border-radius: var(--radius-full);
+  background-color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.chip[aria-expanded="true"],
+.chip[aria-pressed="true"] {
+  background-color: var(--secondary);
   color: var(--primary);
 }
 
-.previewCandidateName {
-  font-size: 1.65rem;
-  font-weight: 800;
-  margin: 0;
-  color: var(--foreground);
-  overflow-wrap: anywhere;
-}
-
-.previewRows {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.previewRow {
-  display: grid;
-  grid-template-columns: minmax(0, 30%) minmax(0, 70%);
-  gap: 0.65rem;
-  padding: 0.65rem 0.25rem;
-  border-bottom: 1px solid var(--border);
-  align-items: baseline;
-}
-
-.previewRow:last-child {
-  border-bottom: none;
-}
-
-.previewLabel {
-  font-size: 0.875rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.previewValue {
-  margin: 0;
+/* A name that is missing, or several to choose from */
+.missingNameAlert,
+.namesBanner {
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius-lg);
   font-size: 0.92rem;
-  color: var(--foreground);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  animation: var(--animate-drop);
 }
 
-/* Drag-and-Drop Sortable Rows & Handle Context Menu */
+.missingNameAlert {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.missingNameAlert svg {
+  flex-shrink: 0;
+}
+
+.namesBanner {
+  display: grid;
+  gap: 0.6rem;
+  border: 1px solid var(--brand-border);
+  background-color: var(--card);
+}
+
+.namesBanner p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+/* Rows that can be moved */
+.dynamicRowList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+}
+
+.recordList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+}
+
 .sortableItemWrapper {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 0.65rem;
-  width: 100%;
+  gap: 0.35rem;
   min-width: 0;
-  background-color: var(--card);
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 0.75rem;
-  transition: box-shadow 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
 .sortableItemDragging {
-  opacity: 0.45;
-  border: 1px dashed var(--primary);
-  background-color: var(--secondary);
+  opacity: 0.4;
 }
 
 .sortableOverlay {
-  background-color: var(--card);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-md);
-  padding: 0.75rem;
-  box-shadow: var(--shadow-md);
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  font-size: 0.9rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-md);
+  background-color: var(--card);
+  box-shadow: var(--shadow-md);
+  font-size: 0.92rem;
   font-weight: 600;
   cursor: grabbing;
 }
@@ -550,35 +317,20 @@
 .dragHandleAnchor {
   position: relative;
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
 }
 
 .dragHandleButton {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--secondary);
-  color: var(--muted-foreground);
+  composes: quiet from "../ui/controls.module.css";
+  width: 34px;
+  height: 46px;
   cursor: grab;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.dragHandleButton:hover,
-.dragHandleButton:focus-visible {
+.dragHandleButton[aria-expanded="true"] {
+  background-color: var(--secondary);
   color: var(--primary);
-  border-color: var(--primary);
-  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
-  outline: none;
 }
 
 .dragHandleButton:active {
@@ -590,30 +342,31 @@
   top: calc(100% + 4px);
   left: 0;
   z-index: 60;
-  min-width: 156px;
-  background-color: var(--card);
+  display: grid;
+  gap: 0.15rem;
+  min-width: 172px;
+  padding: 0.35rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  background-color: var(--card);
   box-shadow: var(--shadow-md);
-  padding: 0.3rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
+  transform-origin: top left;
+  animation: var(--animate-pop);
 }
 
 .handleMenuItem {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.5rem 0.65rem;
+  gap: 0.6rem;
+  min-height: 42px;
+  padding: 0.5rem 0.75rem;
   border: none;
   border-radius: var(--radius-sm);
-  background: transparent;
+  background: none;
   color: var(--foreground);
   font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 500;
+  font-size: 0.9rem;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
 }
@@ -629,239 +382,326 @@
 
 .handleMenuItemDanger {
   color: var(--destructive);
-  font-weight: 600;
 }
 
-.handleMenuItemDanger:hover {
+.handleMenuItemDanger:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
 
 .fieldPairGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.35rem 0.6rem;
   align-items: start;
-  width: 100%;
-  min-width: 0;
 }
 
-/* Contact Action Links (Phone & WhatsApp) */
+/* The name of a row reads as text, and turns into a field for whoever wants to change it. */
+.labelInput:not(:placeholder-shown, :focus) {
+  border-color: transparent;
+  background-color: transparent;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.labelInput:not(:placeholder-shown, :focus):hover {
+  border-color: var(--input);
+}
+
+.record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 1rem 1.1rem 1.15rem;
+  border-radius: var(--radius-lg);
+  background-color: var(--muted);
+}
+
+.recordName {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+/* Lines of a file that belong to no known field */
+.unreadLines {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1rem 1.1rem;
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+
+.unreadLines > strong {
+  font-size: 0.88rem;
+  color: var(--warning);
+}
+
+.unreadLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.55rem 0.6rem 0.55rem 0.9rem;
+  border-radius: var(--radius-md);
+  background-color: var(--card);
+}
+
+.unreadLine p {
+  flex: 1 1 14rem;
+  margin: 0;
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.unreadLine p span {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+/* Links to call, message or email somebody */
 .contactValueWithActions {
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
   gap: 0.5rem;
-  width: 100%;
   min-width: 0;
 }
 
 .contactActionsGroup {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
   flex-shrink: 0;
+  gap: 0.35rem;
 }
 
 .contactActionLink {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9999px;
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--primary);
-  text-decoration: none;
+  composes: secondary from "../ui/controls.module.css";
   flex-shrink: 0;
-  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.contactActionLink:hover {
-  transform: translateY(-1px);
-  background-color: color-mix(in srgb, var(--primary) 12%, transparent);
-  border-color: var(--primary);
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  color: var(--primary);
 }
 
 .contactActionWhatsapp {
+  border-color: rgb(18 140 126 / 0.35);
+  background-color: rgb(37 211 102 / 0.12);
   color: #128c7e;
-  border-color: rgba(18, 140, 126, 0.35);
-  background-color: rgba(37, 211, 102, 0.12);
 }
 
-.contactActionWhatsapp:hover {
-  background-color: rgba(37, 211, 102, 0.22);
-  border-color: #128c7e;
-}
-
-.previewSectionBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.previewSectionHeading {
-  font-size: 0.95rem;
-  font-weight: 800;
-  color: var(--primary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--brand-border);
-  padding-bottom: 0.35rem;
+/* What the program works with, for whoever looks for a mistake */
+.jsonBox pre {
+  max-height: 400px;
   margin: 0;
-}
-
-.previewStructuredList {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.previewStructuredCard {
-  padding: 0.65rem 0.85rem;
-  background-color: var(--secondary);
+  padding: 1rem;
+  overflow: auto;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  background-color: #17121c;
+  color: #f4f1f6;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.previewCardLine {
-  font-size: 0.85rem;
+/* Stays in view, however long the biodata is */
+.saveBar {
+  position: sticky;
+  bottom: calc(var(--bottom-bar-height) + 0.75rem);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem 0.7rem 0.7rem 1.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: var(--shadow-md);
+}
+
+.saveHint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.35;
   color: var(--muted-foreground);
 }
 
-.requiredMark {
-  color: var(--destructive);
-}
-
-.unreadLines {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-  font-size: 0.9rem;
-}
-
-.unreadLines > strong {
-  font-size: 0.85rem;
-  color: var(--warning);
-}
-
-.unreadLineActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-/* The name, profile type and birth, which every biodata has */
-.fixedFieldsStack {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.fixedBirthBox {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.85rem 0.95rem;
+/* The finished document */
+.previewDocument {
+  overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--background);
+  border-radius: var(--radius-xl);
+  background-color: var(--card);
+  box-shadow: var(--shadow-sm);
+  animation: var(--animate-rise);
 }
 
-.fixedBirthHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+.previewBanner {
+  padding: 2rem 2.2rem 1.8rem;
+  background: linear-gradient(
+    120deg,
+    var(--primary),
+    color-mix(in oklab, var(--primary) 60%, var(--glow))
+  );
+  color: var(--primary-foreground);
 }
 
-.fixedBirthFormatted {
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  font-weight: 700;
+.previewBanner span {
+  font-size: 0.88rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.previewBanner h1 {
+  margin: 0.2rem 0 0;
+  font-size: clamp(1.5rem, 4.5vw, 2.1rem);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.previewSection {
+  padding: 1.5rem 2.2rem 0;
+}
+
+.previewSection:last-child {
+  padding-bottom: 1.9rem;
+}
+
+.previewHeading {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 750;
   color: var(--primary);
-  background-color: var(--secondary);
-  border: 1px solid var(--brand-border);
-  padding: 0.16rem 0.5rem;
-  border-radius: var(--radius-sm);
 }
 
-.fixedBirthControls {
+.previewRows {
+  margin: 0;
+}
+
+.previewRow {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
+  grid-template-columns: minmax(6.3rem, 30%) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: baseline;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
 }
 
-.uploadSlotAfterFixed {
-  padding-top: 0.35rem;
+.previewRow:last-child {
+  border-bottom: none;
 }
 
-/* Tablet breakpoint */
+.previewLabel {
+  font-size: 0.9rem;
+  color: var(--muted-foreground);
+}
+
+.previewValue {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.previewCards {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.previewCard {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--muted);
+}
+
+.previewCard span {
+  font-size: 0.9rem;
+  color: var(--muted-foreground);
+}
+
 @media (max-width: 900px) {
-  .editorCard {
-    padding: 1.4rem;
-    gap: 1.5rem;
+  .card {
+    padding: 1.2rem 1.25rem 1.3rem;
   }
 }
 
-/* Mobile breakpoint */
 @media (max-width: 640px) {
-  .editorCard {
-    padding: 1.1rem;
-    gap: 1.35rem;
-  }
-.formGrid,
-.fieldPairGrid,
-.fixedBirthControls {
-    grid-template-columns: 1fr;
+  .card {
+    padding: 1.05rem 1rem 1.15rem;
   }
 
-  .contactValueWithActions {
-    flex-wrap: wrap;
+  .basicGrid,
+  .formGrid,
+  .fieldPairGrid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .sortableItemWrapper {
-    padding: 0.65rem;
-    gap: 0.55rem;
+  .birthControls {
+    gap: 0.7rem;
+  }
+
+  .birthControls .input {
+    padding-inline: 0.7rem;
+  }
+
+  /* Each row is a small label with its field below, as in any other form. */
+  .fieldPairGrid {
+    gap: 0.2rem;
+  }
+
+  .labelInput {
+    min-height: 38px;
+    font-size: 0.88rem;
+  }
+
+  .labelInput:not(:placeholder-shown, :focus) {
+    padding-inline: 0.15rem;
   }
 
   .dragHandleButton {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
+    height: 38px;
   }
 
-  .footerActions {
-    justify-content: stretch;
+  .dynamicRowList {
+    gap: 0.35rem;
   }
 
-  .footerActions > button {
-    flex: 1 1 calc(50% - 0.4rem);
+  .record {
+    padding: 0.8rem 0.85rem 0.95rem;
   }
 
-  .quickSectionActionsRow {
-    gap: 0.45rem;
-  }
-
-  .quickSectionActionButton {
-    flex: 1 1 calc(50% - 0.25rem);
-    min-height: 38px;
-  }
-
-  .previewDocument {
-    padding: 1.15rem;
-  }
-
-  .previewRow {
-    grid-template-columns: minmax(0, 30%) minmax(0, 70%);
+  .saveBar {
+    flex-wrap: wrap;
     gap: 0.5rem;
+    padding: 0.55rem;
+  }
+
+  .saveHint {
+    flex-basis: 100%;
+    padding: 0.1rem 0.45rem 0;
+    font-size: 0.82rem;
+  }
+
+  .saveHint:empty {
+    display: none;
+  }
+
+  .saveBar > button {
+    flex: 1 1 auto;
+  }
+
+  .previewBanner {
+    padding: 1.5rem 1.2rem 1.3rem;
+  }
+
+  .previewSection {
+    padding: 1.2rem 1.2rem 0;
   }
 }

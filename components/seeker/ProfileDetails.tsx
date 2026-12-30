@@ -1,7 +1,15 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  ChevronDown,
+  GraduationCap,
+  ListChecks,
+  UserRound,
+  UsersRound,
+  type LucideIcon,
+} from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
 import type { CandidateProfileCardDto } from "@/types/alliance";
 import styles from "./SeekerProfileView.module.css";
@@ -45,6 +53,7 @@ export function ContactDetails({ profile }: { profile: CandidateProfileCardDto }
 
 interface Section {
   title: string;
+  icon: LucideIcon;
   count: number;
   content: ReactNode;
 }
@@ -54,11 +63,13 @@ function listSections(profile: CandidateProfileCardDto): Section[] {
   return [
     {
       title: "Candidate Details",
+      icon: UserRound,
       count: candidateDetails.length,
       content: <DetailRows rows={candidateDetails} />,
     },
     {
       title: "Employment Details",
+      icon: BriefcaseBusiness,
       count: employment.length,
       content: (
         <DetailCards
@@ -76,11 +87,13 @@ function listSections(profile: CandidateProfileCardDto): Section[] {
     },
     {
       title: "Family Details",
+      icon: UsersRound,
       count: familyDetails.length,
       content: <DetailRows rows={familyDetails} />,
     },
     {
       title: "Education Details",
+      icon: GraduationCap,
       count: education.length,
       content: (
         <DetailCards
@@ -102,30 +115,28 @@ function listSections(profile: CandidateProfileCardDto): Section[] {
 }
 
 interface DisclosureProps {
-  label: ReactNode;
-  badge?: ReactNode;
+  icon: LucideIcon;
+  label: string;
   isOpen: boolean;
   onToggle: () => void;
-  className?: string;
-  iconSize?: number;
+  /** One of several below another one, and therefore smaller. */
+  isInner?: boolean;
   testId?: string;
 }
 
 /** A row that opens and closes what is below it. */
 export function DisclosureButton({
+  icon: Icon,
   label,
-  badge,
   isOpen,
   onToggle,
-  className = styles.detailsToggle,
-  iconSize = 16,
+  isInner = false,
   testId,
 }: DisclosureProps) {
-  const Icon = isOpen ? ChevronDown : ChevronRight;
   return (
     <button
       type="button"
-      className={className}
+      className={`${styles.detailsToggle} ${isInner ? styles.detailsToggleInner : ""}`}
       aria-expanded={isOpen}
       onClick={(event) => {
         event.stopPropagation();
@@ -133,56 +144,46 @@ export function DisclosureButton({
       }}
       data-testid={testId}
     >
-      <span className={styles.detailsToggleLeft}>
-        <Icon size={iconSize} aria-hidden="true" />
-        {label}
-      </span>
-      {badge !== undefined && <span className={styles.detailsCountBadge}>{badge}</span>}
+      <Icon size={isInner ? 16 : 18} className={styles.detailsToggleIcon} aria-hidden="true" />
+      <span>{label}</span>
+      <ChevronDown size={18} className={styles.detailsToggleArrow} aria-hidden="true" />
     </button>
   );
 }
 
-function CollapsibleSection({ title, count, content }: Section) {
+function CollapsibleSection({ title, icon, content }: Section) {
   const [isOpen, setIsOpen] = useState(true);
   return (
-    <div className={styles.bioAccordion}>
+    <div className={styles.detailsGroup}>
       <DisclosureButton
-        label={<span className={styles.detailsSectionTitle}>{title}</span>}
-        badge={`${count} item${count === 1 ? "" : "s"}`}
+        icon={icon}
+        label={title}
         isOpen={isOpen}
         onToggle={() => setIsOpen(!isOpen)}
-        className={styles.bioAccordionToggle}
-        iconSize={15}
+        isInner
       />
-      {isOpen && <div className={styles.bioAccordionBody}>{content}</div>}
+      {isOpen && <div className={styles.detailsGroupBody}>{content}</div>}
     </div>
   );
 }
 
-interface AllDetailsProps {
-  profile: CandidateProfileCardDto;
-  defaultOpen: boolean;
-}
-
 /** "All Details": the biodata without the contact details, in the order a family reads it. */
-export function AllDetails({ profile, defaultOpen }: AllDetailsProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+export function AllDetails({ profile }: { profile: CandidateProfileCardDto }) {
+  const [isOpen, setIsOpen] = useState(true);
   const sections = listSections(profile);
   return (
     <div className={styles.sectionBlock} data-testid="profile-view-row-details">
       <DisclosureButton
-        label={<span>All Details</span>}
-        badge={sections.reduce((total, section) => total + section.count, 0)}
+        icon={ListChecks}
+        label="All Details"
         isOpen={isOpen}
         onToggle={() => setIsOpen(!isOpen)}
         testId="profile-more-details-toggle"
       />
       {isOpen && (
-        <div className={styles.modalBioStack} data-testid="profile-view-details-panel">
+        <div className={styles.detailsGroups} data-testid="profile-view-details-panel">
           {sections.length === 0 && (
-            <p className={styles.noDetailsNote}>
-              No additional biodata details have been added yet.
-            </p>
+            <p className={styles.noDetailsNote}>There are no more details to show.</p>
           )}
           {sections.map((section) => (
             <CollapsibleSection key={section.title} {...section} />

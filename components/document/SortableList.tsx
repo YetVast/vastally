@@ -40,7 +40,7 @@ export function RowMenu({ isFirst, isLast, onMove, onDelete }: RowMenuProps) {
         disabled={isFirst}
         onClick={() => onMove(-1)}
       >
-        <ArrowUp size={14} /> Move Up
+        <ArrowUp size={16} /> Move Up
       </button>
       <button
         type="button"
@@ -49,7 +49,7 @@ export function RowMenu({ isFirst, isLast, onMove, onDelete }: RowMenuProps) {
         disabled={isLast}
         onClick={() => onMove(1)}
       >
-        <ArrowDown size={14} /> Move Down
+        <ArrowDown size={16} /> Move Down
       </button>
       <button
         type="button"
@@ -57,7 +57,7 @@ export function RowMenu({ isFirst, isLast, onMove, onDelete }: RowMenuProps) {
         className={`${styles.handleMenuItem} ${styles.handleMenuItemDanger}`}
         onClick={onDelete}
       >
-        <Trash2 size={14} /> Delete
+        <Trash2 size={16} /> Delete
       </button>
     </div>
   );
@@ -88,7 +88,7 @@ function SortableRow(props: SortableRowProps) {
         <button
           type="button"
           className={styles.dragHandleButton}
-          title="Long-press & drag to reorder, or click for Delete menu"
+          title="Drag to move this, or click for more"
           {...attributes}
           {...listeners}
           aria-label="Drag to reorder or click for options"

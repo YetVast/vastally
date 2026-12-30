@@ -1,263 +1,215 @@
+/* Ticking what a link shows. */
+
 .dialog {
-  height: min(85dvh, 720px);
-}
-
-.profileMetaRow {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-}
-
-.profileName {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-
-.profileDob {
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-}
-
-.statusChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 0.14rem 0.45rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: var(--secondary);
-  color: var(--primary);
+  height: min(85dvh, 760px);
 }
 
 .body {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 1rem 1.2rem;
   display: flex;
+  flex: 1 1 0%;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 1.1rem;
+  min-height: 0;
+  padding: 0 1.35rem 1.2rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
-.body::-webkit-scrollbar {
-  display: none;
-}
-
-/* Prevent flexbox from compressing cards/sections with overflow:hidden inside the scroll body */
 .body > * {
   flex: 0 0 auto;
 }
 
 .emptyNotice {
   margin: 0;
-  font-size: 0.88rem;
-  color: var(--muted-foreground);
+  padding: 2.5rem 1rem;
   text-align: center;
-  padding: 2rem 1rem;
+  color: var(--muted-foreground);
 }
 
-.sectionCard {
-  flex: 0 0 auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background-color: var(--background);
-}
-
+/* Stays at the top while its rows scroll by. */
 .sectionHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.6rem 0.85rem;
-  background-color: var(--muted);
-  border-bottom: 1px solid var(--border);
-}
-
-.sectionCheckLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+  gap: 0.75rem;
+  padding: 0.9rem 0.75rem 0.6rem;
+  background-color: var(--card);
   cursor: pointer;
-  min-width: 0;
-  user-select: none;
 }
 
-.sectionTitle {
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: var(--foreground);
+.sectionHeader h3 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 750;
 }
 
-.sectionCount {
-  font-size: 0.74rem;
-  font-weight: 700;
+.sectionHeader span {
+  font-size: 0.82rem;
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 
 .checkbox {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--primary);
-  cursor: pointer;
   flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
 }
 
 .itemList {
-  list-style: none;
+  display: grid;
+  gap: 0.3rem;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
-.itemRow {
-  border-bottom: 1px solid var(--border);
-}
-
-.itemRow:last-child {
-  border-bottom: none;
-}
-
-.itemCheckLabel {
+.item {
   display: flex;
-  align-items: flex-start;
-  gap: 0.6rem;
-  padding: 0.55rem 0.85rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
   cursor: pointer;
+  transition: background-color 0.2s ease;
 }
 
-.itemCheckLabel:hover {
-  background-color: var(--card);
+.item:hover {
+  background-color: var(--muted);
 }
 
-.itemContent {
+.item:has(input:checked) {
+  background-color: var(--secondary);
+}
+
+.itemText {
   display: grid;
-  grid-template-columns: minmax(0, 38%) minmax(0, 62%);
-  gap: 0.5rem;
   flex: 1 1 auto;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: baseline;
   min-width: 0;
-  font-size: 0.82rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
-.itemLabel {
+.itemText > span {
   color: var(--muted-foreground);
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
-.itemValue {
-  color: var(--foreground);
-  font-weight: 500;
-  overflow-wrap: anywhere;
+.itemText strong {
+  font-weight: 600;
 }
 
 .photoGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 0.65rem;
-  padding: 0.8rem;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 0.7rem;
 }
 
-.photoTile {
+.photo {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  border: 2px solid var(--border);
-  border-radius: var(--radius-md);
+  aspect-ratio: 4 / 5;
   overflow: hidden;
-  background-color: var(--card);
+  border-radius: var(--radius-lg);
+  background-color: var(--muted);
   cursor: pointer;
 }
 
-.photoTileSelected {
+.photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  transition: scale 0.35s var(--ease-out);
+}
+
+.photo:hover img {
+  scale: 1.04;
+}
+
+/* The photo itself is what gets pressed; its box stays there for the keyboard. */
+.photo input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid transparent;
+  border-radius: inherit;
+  transition: border-color 0.2s ease;
+}
+
+.photo:has(input:checked)::after {
   border-color: var(--primary);
 }
 
-.photoCheckboxWrap {
+.photo:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.photoTick {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border-radius: var(--radius-sm);
-  background-color: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  top: 0.55rem;
+  right: 0.55rem;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background-color: rgb(0 0 0 / 0.3);
+  color: transparent;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.photoThumb {
-  width: 100%;
-  height: 112px;
-  object-fit: cover;
-  display: block;
-}
-
-.photoCaption {
-  padding: 0.3rem 0.45rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--foreground);
-  text-align: center;
-  border-top: 1px solid var(--border);
+.photo:has(input:checked) .photoTick {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .footer {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.8rem 1.2rem max(0.8rem, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background-color: var(--card);
+  display: grid;
   flex-shrink: 0;
-}
-
-.footerSummaryRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem 0.85rem;
-  flex-wrap: wrap;
-  width: 100%;
+  gap: 0.75rem;
+  padding: 0.9rem 1.35rem 1rem;
+  border-top: 1px solid var(--border);
 }
 
 .selectedCount {
-  font-size: 0.84rem;
+  font-size: 0.92rem;
   font-weight: 700;
   color: var(--primary);
-  white-space: nowrap;
 }
 
-.alwaysAddLabel {
-  display: inline-flex;
+.remember {
+  display: flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.8rem;
+  gap: 0.65rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  color: var(--foreground);
   cursor: pointer;
-  user-select: none;
-  line-height: 1.25;
 }
 
 .footerActions {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.55rem;
-  width: 100%;
+  gap: 0.6rem;
 }
 
 .cancelBtn {
@@ -270,24 +222,20 @@
 
 .cancelBtn,
 .applyBtn {
-  min-height: 38px;
-  padding: 0.48rem 1.05rem;
-  font-size: 0.85rem;
+  flex: 1 1 0;
+  min-height: 48px;
+  padding: 0.6rem 1rem;
+  font-size: 0.95rem;
 }
 
 @media (max-width: 480px) {
-  .itemContent {
-    grid-template-columns: 1fr;
-    gap: 0.15rem;
+  .itemText {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
 
-  .footer {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .footerActions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .photoGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
   }
 }

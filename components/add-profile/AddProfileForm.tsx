@@ -7,18 +7,12 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
-  ChevronDown,
-  ShieldCheck,
-  User,
 } from "lucide-react";
 import { ContactActionLinks } from "@/components/document/ContactActionLinks";
-import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
-import { ProfileTypeSelector } from "@/components/seeker/ProfileTypeSelector";
 import { Spinner } from "@/components/ui/Spinner";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { ApiError, apiJson } from "@/lib/client/api";
 import { errorMessage } from "@/lib/errors";
-import { PROFILE_TYPE_SELECTION_LABELS } from "@/lib/seeker/default-profile-images";
 import {
   getBirthDateBounds,
   to24HourFrom12HourParts,
@@ -29,6 +23,9 @@ import { generateUUID } from "@/lib/utils/uuid";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { SeekerProfileType } from "@/types/seeker";
 import type { VastSessionUser } from "@/types/user";
+import { ProfileTypeField } from "./ProfileTypeField";
+import { StepHeader } from "./StepHeader";
+import frame from "./AddProfile.module.css";
 import styles from "./AddProfileForm.module.css";
 
 interface AddProfileFormProps {
@@ -40,6 +37,8 @@ interface AddProfileFormProps {
   initialTypePickerOpen?: boolean;
   unitSlug: string;
   isPrivateMode?: boolean;
+  /** Back to the other ways to add a profile. */
+  onBack?: () => void;
 }
 
 const twoDigits = (value: number) => String(value).padStart(2, "0");
@@ -49,18 +48,15 @@ const MINUTES = Array.from({ length: 60 }, (_, index) => twoDigits(index));
 const INTRODUCTION = {
   private: {
     title: "Add Private Profile",
-    badge: "Private Profile — Visible Only to You",
-    text: "This manually entered profile is strictly private to your account inside Saved Profiles. Neither other Seekers nor UnitAdmins can see it.",
+    text: "Only you can see this profile. It is kept in your Saved section.",
   },
   admin: {
     title: "Add Profile as UnitAdmin",
-    badge: "UnitAdmin Session",
-    text: "Choose whether you are adding a Bride or Groom profile, enter their initial details and email address, then continue to bio-data editing.",
+    text: "Start with the name and the date of birth. The biodata comes next.",
   },
   member: {
     title: "Add Profile",
-    badge: "Personal Account",
-    text: "Choose whether you are adding a Bride or Groom profile, enter the initial details below, and continue to bio-data editing.",
+    text: "Start with the name and the date of birth. The biodata comes next.",
   },
 };
 
@@ -75,7 +71,7 @@ const EMPTY = {
   seekerEmail: "",
 };
 
-const Required = () => <span className={styles.requiredMark}>*</span>;
+const Required = () => <span className={frame.requiredMark}>*</span>;
 
 function TextField(props: {
   id: string;
@@ -132,6 +128,7 @@ export function AddProfileForm({
   initialTypePickerOpen,
   unitSlug,
   isPrivateMode = false,
+  onBack,
 }: AddProfileFormProps) {
   const router = useRouter();
   const paths = unitPaths(unitSlug);
@@ -139,9 +136,6 @@ export function AddProfileForm({
   const introduction = INTRODUCTION[isPrivateMode ? "private" : isAdmin ? "admin" : "member"];
 
   const [profileType, setProfileType] = useState(initialProfileType);
-  const [isTypePickerOpen, setIsTypePickerOpen] = useState(
-    initialTypePickerOpen ?? !initialProfileType
-  );
   const [fields, setFields] = useState(EMPTY);
   const [errors, setErrors] = useState<AddProfileValidationErrors>({});
   const [submitError, setSubmitError] = useState("");
@@ -168,7 +162,6 @@ export function AddProfileForm({
 
   const chooseType = (type: SeekerProfileType) => {
     setProfileType(type);
-    setIsTypePickerOpen(false);
     setErrors((current) => ({ ...current, profileType: undefined }));
     idempotencyKey.current = "";
   };
@@ -253,93 +246,36 @@ export function AddProfileForm({
   );
 
   return (
-    <div className={styles.pageContainer}>
-      <div className={styles.headerCard}>
-        <span className={styles.rolePill}>
-          {isAdmin ? <ShieldCheck size={14} /> : <User size={14} />}
-          {introduction.badge}
-        </span>
-        <h1 className={styles.pageTitle}>{introduction.title}</h1>
-        <p className={styles.pageSubtitle}>{introduction.text}</p>
+    <div className={frame.page}>
+      <StepHeader
+        title={introduction.title}
+        subtitle={introduction.text}
+        onBack={onBack}
+        isBusy={isSubmitting}
+        progress={{
+          parts: ["Bride or Groom", "First details", "Biodata"],
+          current: profileType ? 1 : 0,
+        }}
+      />
+
+      <div className={frame.body}>
+        <ProfileTypeField
+          label="Choose Profile Type"
+          value={profileType}
+          isInitiallyOpen={initialTypePickerOpen}
+          disabled={isSubmitting}
+          brideImageUrl={initialBrideImageUrl}
+          groomImageUrl={initialGroomImageUrl}
+          error={errors.profileType}
+          testIdPrefix="manual-direction"
+          selectedTestId="selected-profile-type-bar"
+          onChange={chooseType}
+        />
       </div>
 
-      <section className={styles.sectionCard} aria-labelledby="profile-type-heading">
-        <div>
-          <h2 id="profile-type-heading" className={styles.sectionHeading}>
-            Choose Profile Type <Required />
-          </h2>
-          {(!profileType || isTypePickerOpen) && (
-            <p className={styles.sectionHint}>
-              Select whether this profile is for a Bride or a Groom before entering details.
-            </p>
-          )}
-        </div>
-
-        {profileType && !isTypePickerOpen ? (
-          <div className={styles.compactSelectionRow} data-testid="selected-profile-type-bar">
-            <div className={styles.compactSelectionInfo}>
-              <DefaultProfileImage
-                profileType={profileType}
-                src={profileType === "BRIDE" ? initialBrideImageUrl : initialGroomImageUrl}
-                alt={PROFILE_TYPE_SELECTION_LABELS[profileType]}
-                className={styles.compactThumb}
-                imgClassName={styles.customImage}
-                fallbackLabel={PROFILE_TYPE_SELECTION_LABELS[profileType]}
-              />
-              <div className={styles.compactText}>
-                <span className={styles.compactSubLabel}>Selected Profile Type</span>
-                <span className={styles.compactLabel}>
-                  {PROFILE_TYPE_SELECTION_LABELS[profileType]}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className={styles.switchTypeBtn}
-              disabled={isSubmitting}
-              onClick={() => setIsTypePickerOpen(true)}
-            >
-              Change
-              <ChevronDown size={15} />
-            </button>
-          </div>
-        ) : (
-          <ProfileTypeSelector
-            selectedType={profileType}
-            disabled={isSubmitting}
-            brideImageUrl={initialBrideImageUrl}
-            groomImageUrl={initialGroomImageUrl}
-            ariaLabel="Profile type selection"
-            testIdPrefix="manual-direction"
-            onSelect={chooseType}
-          />
-        )}
-        {errors.profileType && (
-          <div className={styles.fieldError} role="alert">
-            {errors.profileType}
-          </div>
-        )}
-      </section>
-
       {profileType && (
-        <form onSubmit={submit} noValidate className={styles.sectionCard} aria-busy={isSubmitting}>
-          <div>
-            <h2 className={styles.sectionHeading}>{person}’s Initial Details</h2>
-            <p className={styles.sectionHint}>
-              Name and date of birth are required, and help us notice duplicates.
-            </p>
-          </div>
-
-          {!isAdmin && (
-            <div className={styles.ownershipSummaryBox}>
-              <strong>Profile Owner (Signed-in Account):</strong>
-              <span>
-                {currentUser.displayName || currentUser.yvUserId}
-                {currentUser.email ? ` (${currentUser.email})` : ""} · Account ID:{" "}
-                <code>{currentUser.yvUserId}</code>
-              </span>
-            </div>
-          )}
+        <form onSubmit={submit} noValidate className={styles.form} aria-busy={isSubmitting}>
+          <h3 className={frame.stepLabel}>{person}’s Initial Details</h3>
 
           {duplicate && (
             <div className={styles.duplicateBox} role="alert">
@@ -361,17 +297,14 @@ export function AddProfileForm({
                 </Link>
               ) : (
                 <div className={styles.duplicateContactRow}>
-                  <strong>Contact UnitAdmin:</strong>
+                  <strong>Please ask your bureau</strong>
                   {duplicate.adminPhone ? (
                     <>
                       <span>{duplicate.adminPhone}</span>
                       <ContactActionLinks value={duplicate.adminPhone} label="UnitAdmin Contact" />
                     </>
                   ) : (
-                    <span>
-                      Please contact the UnitAdmin (no UnitAdmin contact phone number has been
-                      configured yet).
-                    </span>
+                    <span>The UnitAdmin can help you with it.</span>
                   )}
                 </div>
               )}
@@ -380,7 +313,7 @@ export function AddProfileForm({
 
           {submitError && (
             <div className={styles.alertError} role="alert">
-              <AlertCircle size={18} />
+              <AlertCircle size={18} aria-hidden="true" />
               <span>{submitError}</span>
             </div>
           )}
@@ -410,9 +343,7 @@ export function AddProfileForm({
             />
 
             <fieldset
-              className={`${styles.fullWidth} ${styles.dateTimeFieldset} ${
-                birthError ? styles.dateTimeFieldsetError : ""
-              }`}
+              className={`${styles.fullWidth} ${styles.dateTimeFieldset}`}
               aria-describedby={`add-profile-datetime-${birthError ? "error" : "hint"}`}
             >
               <legend className={styles.dateTimeLegend}>
@@ -488,7 +419,7 @@ export function AddProfileForm({
                 type="email"
                 autoComplete="email"
                 placeholder="name@example.com"
-                hint={`Identifies the ${person.toLowerCase()}’s account owner separately from your admin creator account (${currentUser.yvUserId}).`}
+                hint={`Of the ${person.toLowerCase()} or the family. Your own account stays separate.`}
                 error={errors.seekerEmail}
                 disabled={isSubmitting}
                 value={fields.seekerEmail}
@@ -497,21 +428,18 @@ export function AddProfileForm({
             )}
           </div>
 
-          <div className={styles.footerRow}>
-            <button type="submit" className={styles.submitBtn} disabled={isSubmitting}>
-              {isSubmitting ? (
-                <>
-                  <Spinner size={17} />
-                  Creating Profile...
-                </>
-              ) : (
-                <>
-                  Create &amp; Continue to Edit Bio-Data
-                  <ArrowRight size={17} />
-                </>
-              )}
-            </button>
-          </div>
+          {!isAdmin && (
+            <p className={frame.helperText}>
+              This profile will belong to your account,{" "}
+              {currentUser.displayName || currentUser.yvUserId}
+              {currentUser.email ? ` (${currentUser.email})` : ""}.
+            </p>
+          )}
+
+          <button type="submit" className={styles.submitBtn} disabled={isSubmitting}>
+            {isSubmitting ? "Creating Profile..." : "Create & Continue to Edit Bio-Data"}
+            {isSubmitting ? <Spinner size={17} /> : <ArrowRight size={17} aria-hidden="true" />}
+          </button>
         </form>
       )}
     </div>

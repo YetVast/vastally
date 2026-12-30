@@ -6,22 +6,27 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
+  ChevronDown,
   CheckCircle2,
-  ShieldCheck,
-  User,
 } from "lucide-react";
 import { BiodataReviewEditor } from "@/components/document/BiodataReviewEditor";
 import { SquareFileUploader } from "@/components/biodata/SquareFileUploader";
+import { DefaultProfileImage } from "@/components/seeker/DefaultProfileImage";
 import { useLoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { Modal } from "@/components/ui/Modal";
 import { isUnitAdminRole } from "@/lib/auth/role-utils";
 import { apiJson } from "@/lib/client/api";
 import { prepareUpload } from "@/lib/client/uploads";
 import { errorMessage } from "@/lib/errors";
-import { MAX_SEEKER_TOTAL_BYTES, MAX_SEEKER_UPLOAD_FILES } from "@/lib/seeker/file-validation";
+import {
+  isImageUpload,
+  MAX_SEEKER_TOTAL_BYTES,
+  MAX_SEEKER_UPLOAD_FILES,
+} from "@/lib/seeker/file-validation";
 import { getProfileTerminology } from "@/lib/seeker/terminology";
 import { isDraftSeekerProfile, isPrivateSeekerProfile } from "@/lib/seeker/profile";
 import { formatProfileStatusLabel } from "@/lib/seeker/status";
+import { useCloseOnOutsideClick } from "@/lib/ui/useDismiss";
 import { unitPaths } from "@/lib/vmv/unit-paths";
 import type { StructuredBiodata } from "@/types/biodata";
 import type {
@@ -111,6 +116,11 @@ export function EditSeekerBiodataClient({
   const [uploadSuccess, setUploadSuccess] = useState("");
   const [uploadError, setUploadError] = useState("");
 
+  const [areFactsOpen, setAreFactsOpen] = useState(false);
+  const factsRef = useCloseOnOutsideClick<HTMLDetailsElement>(areFactsOpen, () =>
+    setAreFactsOpen(false)
+  );
+
   const terminology = getProfileTerminology(selectedProfileType);
   const candidateEndpoint = `${paths.api}/seekers/${encodeURIComponent(seeker.seekerUniqueId)}`;
   const filesEndpoint = `${candidateEndpoint}/files`;
@@ -178,21 +188,12 @@ export function EditSeekerBiodataClient({
             setSelectedProfileType(data.seeker.profileType);
           }
           // Show success modal STRICTLY after backend confirms persistence
-          const { biodataTitle } = getProfileTerminology(data.seeker.profileType);
-          const finalLabel = formatProfileStatusLabel(data.seeker.status);
-          const destinationLabel = isPrivateProfile
-            ? "Saved Profiles"
-            : openedFromBulkImport
-              ? "Bulk Import Drafts"
-              : isAdmin
-                ? "UnitAdmin Dashboard"
-                : "My Profile";
           setSuccessModalMessage(
             isPrivateProfile
-              ? `${biodataTitle} saved privately. Closing this message will return to Saved Profiles.`
+              ? "Only you can see it. You find it under Saved."
               : wasDraftBeforeSave
-                ? `${biodataTitle} reviewed and saved. Status transitioned from Draft to ${finalLabel} (existing profile ID ${data.seeker.seekerUniqueId} updated). Closing this message will take you to ${destinationLabel}.`
-                : `${biodataTitle} saved successfully. Closing this message will take you to ${destinationLabel}.`
+                ? `It is no longer a draft. It is now marked “${formatProfileStatusLabel(data.seeker.status)}”.`
+                : "Your changes are in the profile."
           );
         },
         {
@@ -286,7 +287,7 @@ export function EditSeekerBiodataClient({
         );
         applyServerFileSummary(data);
         setUploadSuccess(
-          `File deleted. Upload capacity updated (${data.uploadCount} / ${MAX_SEEKER_UPLOAD_FILES}).`
+          "File deleted."
         );
       },
       {
@@ -310,52 +311,74 @@ export function EditSeekerBiodataClient({
     />
   );
 
+  const photo = uploadedFiles.find((file) => isImageUpload(file.mimeType));
+  const wasAddedByBureau =
+    seeker.creationSource === "ADMIN" || seeker.creationSource === "UNIT_ADMIN";
+
   return (
     <div className={styles.pageWrapper}>
-      {/* Top context bar (Back to Bride/Groom Profile button completely removed for Seekers) */}
-      <div className={styles.contextBar}>
-        <div className={styles.contextInfo}>
-          <div className={styles.contextBadgesRow}>
+      {(openedFromBulkImport || isAdmin) && (
+        <nav className={styles.backLinks} aria-label="Back">
+          {openedFromBulkImport && (
+            <Link href={bulkImportHref} className={styles.backLink}>
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to Bulk Import
+            </Link>
+          )}
+          {isAdmin && (
+            <Link href={paths.home} className={styles.backLink}>
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to UnitAdmin Dashboard
+            </Link>
+          )}
+        </nav>
+      )}
+
+      <header className={styles.header}>
+        <DefaultProfileImage
+          profileType={selectedProfileType}
+          src={photo?.previewUrl}
+          alt=""
+          className={styles.picture}
+          fallbackLabel="?"
+        />
+        <div className={styles.headerText}>
+          <h1>{seeker.biodata.fullName.trim() || terminology.previewUnnamedLabel}</h1>
+          <div className={styles.headerFacts}>
             <span className={styles.profileBadge}>
-              {isAdmin ? <ShieldCheck size={13} /> : <User size={13} />}
               {isPrivateProfile
                 ? `Private ${terminology.profileBadge}`
                 : isDraftProfile
                   ? `Draft · ${terminology.profileBadge}`
                   : terminology.profileBadge}
             </span>
-            <code className={styles.profileIdCode}>{seeker.seekerUniqueId}</code>
-          </div>
-          <div className={styles.ownerLine}>
-            Owner:{" "}
-            <strong>
-              {seeker.ownerEmail || seeker.ownerUserId || "Not linked"}
-            </strong>
-            {(seeker.creationSource === "ADMIN" ||
-              seeker.creationSource === "UNIT_ADMIN") && (
-              <>
-                {" "}
-                · Added by UnitAdmin (<strong>{seeker.createdBy}</strong>)
-              </>
-            )}
+            <details
+              ref={factsRef}
+              className={styles.facts}
+              open={areFactsOpen}
+              onToggle={(event) => setAreFactsOpen(event.currentTarget.open)}
+            >
+              <summary>
+                ID and owner <ChevronDown size={15} aria-hidden="true" />
+              </summary>
+              <dl>
+                <dt>Profile ID</dt>
+                <dd>
+                  <code>{seeker.seekerUniqueId}</code>
+                </dd>
+                <dt>Owner</dt>
+                <dd>{seeker.ownerEmail || seeker.ownerUserId || "Not linked"}</dd>
+                {wasAddedByBureau && (
+                  <>
+                    <dt>Added by UnitAdmin</dt>
+                    <dd>{seeker.createdBy}</dd>
+                  </>
+                )}
+              </dl>
+            </details>
           </div>
         </div>
-
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          {openedFromBulkImport && (
-            <Link href={bulkImportHref} className={styles.backLink}>
-              <ArrowLeft size={15} />
-              Back to Bulk Import
-            </Link>
-          )}
-          {isAdmin && (
-            <Link href={paths.home} className={styles.backLink}>
-              <ArrowLeft size={15} />
-              Back to UnitAdmin Dashboard
-            </Link>
-          )}
-        </div>
-      </div>
+      </header>
 
       {isDraftProfile && (
         <div
@@ -363,30 +386,23 @@ export function EditSeekerBiodataClient({
           className={`${styles.statusBanner} ${styles.statusWarning}`}
           data-testid="draft-review-banner"
         >
-          <AlertCircle size={18} className={styles.statusIcon} />
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", fontWeight: 500 }}>
-            <strong>Draft Profile — Review Required Before Submission</strong>
-            <span>
-              {missingFields.length > 0
-                ? `Missing or unconfirmed fields: ${missingFields.join(", ")}. `
-                : ""}
+          <AlertCircle size={20} aria-hidden="true" />
+          <div>
+            <strong>Please check this draft, then save it</strong>
+            {missingFields.length > 0 && <p>Missing or not certain: {missingFields.join(", ")}.</p>}
+            <p>
               {isPrivateProfile
-                ? "Saving updates this existing record privately."
-                : "Saving updates this existing record (no duplicate created) and moves status from Draft to Not Verified."}
-            </span>
-            {importWarnings.length > 0 && (
-              <span style={{ fontSize: "0.82rem" }}>{importWarnings.join(" ")}</span>
-            )}
+                ? "Only you see this profile, also after you save it."
+                : "Nobody else sees it until you save it. Then its status is Not Verified."}
+            </p>
+            {importWarnings.length > 0 && <p>{importWarnings.join(" ")}</p>}
           </div>
         </div>
       )}
 
       {saveError && (
-        <div
-          role="alert"
-          className={`${styles.statusBanner} ${styles.statusError}`}
-        >
-          <AlertCircle size={18} className={styles.statusIcon} />
+        <div role="alert" className={`${styles.statusBanner} ${styles.statusError}`}>
+          <AlertCircle size={20} aria-hidden="true" />
           <span>{saveError}</span>
         </div>
       )}
@@ -412,7 +428,7 @@ export function EditSeekerBiodataClient({
           testId="save-success-modal"
         >
           <div className={styles.successModalIcon} aria-hidden="true">
-            <CheckCircle2 size={28} />
+            <CheckCircle2 size={34} />
           </div>
           <h2 id="save-success-modal-title" className={styles.successModalTitle}>
             Profile Saved

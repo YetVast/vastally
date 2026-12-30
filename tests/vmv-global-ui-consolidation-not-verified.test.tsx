@@ -157,7 +157,6 @@ describe("VMV Global UI Consolidation, Shared ProfileViewModal & NOT_VERIFIED Mi
       React.createElement(ProfileViewModal, {
         profile: SAMPLE_PROFILE,
         onClose: () => {},
-        defaultDetailsOpen: true,
       })
     );
     const headings = ["Candidate", "Employment", "Family", "Education"].map((title) =>

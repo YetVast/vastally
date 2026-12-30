@@ -1,13 +1,12 @@
-/* Edit Bio-Data Page Wrapper — Pure CSS Modules + VMV Design Tokens */
+/* The page to edit a profile: who it is, what is still to check, and the biodata itself. */
 
 .pageWrapper {
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  box-sizing: border-box;
+  gap: 1rem;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
 }
 
 .pageWrapper *,
@@ -16,152 +15,213 @@
   box-sizing: border-box;
 }
 
-.contextBar {
+.backLinks {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 0.85rem 1.25rem;
-  padding: 1rem 1.25rem;
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-}
-
-.contextInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.contextBadgesRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.profileBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.22rem 0.68rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  background-color: var(--secondary);
-  color: var(--primary);
-  border: 1px solid var(--brand-border);
-  white-space: nowrap;
-}
-
-.profileIdCode {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  padding: 0.2rem 0.55rem;
-  background-color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.ownerLine {
-  font-size: 0.85rem;
-  color: var(--muted-foreground);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.ownerLine strong {
-  color: var(--foreground);
+  gap: 0.4rem;
 }
 
 .backLink {
-  composes: secondary from "../ui/controls.module.css";
-  gap: 0.45rem;
-  padding: 0.55rem 0.95rem;
-  font-size: 0.85rem;
+  composes: quiet from "../ui/controls.module.css";
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.9rem;
+}
+
+.header {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding-left: 0.35rem;
+  animation: var(--animate-rise);
+}
+
+.picture {
+  flex-shrink: 0;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--brand-border);
+}
+
+.headerText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.headerFacts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
+}
+
+.headerText h1 {
+  margin: 0 0 0.2rem;
+  font-size: clamp(1.35rem, 4vw, 1.75rem);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.profileBadge {
+  display: inline-block;
+  padding: 0.2rem 0.75rem;
+  border-radius: var(--radius-full);
+  background-color: var(--secondary);
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.facts summary {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 34px;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-full);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  list-style: none;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.facts summary::-webkit-details-marker {
+  display: none;
+}
+
+.facts summary:hover,
+.facts[open] summary {
+  background-color: var(--secondary);
+  color: var(--primary);
+}
+
+.facts summary svg {
+  transition: rotate 0.25s var(--ease-out);
+}
+
+.facts[open] summary svg {
+  rotate: 180deg;
+}
+
+.facts dl {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  left: 0;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 2.5rem));
+  margin: 0;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+  box-shadow: var(--shadow-md);
+  font-size: 0.9rem;
+  transform-origin: top left;
+  animation: var(--animate-pop);
+}
+
+.facts dt {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.facts dd {
+  margin: 0 0 0.7rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.facts dd:last-child {
+  margin-bottom: 0;
+}
+
+.facts code {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
 }
 
 .statusBanner {
-  padding: 0.85rem 1.1rem;
-  border-radius: var(--radius-md);
   display: flex;
   align-items: flex-start;
-  gap: 0.65rem;
-  font-size: 0.88rem;
-  font-weight: 600;
-  line-height: 1.45;
+  gap: 0.75rem;
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius-lg);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  animation: var(--animate-drop);
+}
+
+.statusBanner > svg {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.statusBanner p {
+  margin: 0.15rem 0 0;
+  color: var(--foreground);
 }
 
 .statusError {
-  border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
+  background-color: color-mix(in srgb, var(--destructive) 9%, transparent);
   color: var(--destructive);
+  font-weight: 600;
 }
 
 .statusWarning {
-  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
-  background-color: color-mix(in srgb, var(--warning) 8%, transparent);
+  background-color: color-mix(in srgb, var(--warning) 10%, transparent);
   color: var(--warning);
 }
 
-.statusIcon {
-  flex-shrink: 0;
-  margin-top: 1px;
+/* After saving */
+.successModal {
+  align-items: center;
+  text-align: center;
 }
-
-@media (max-width: 640px) {
-  .contextBar {
-    padding: 0.9rem 1rem;
-    align-items: stretch;
-  }
-
-  .backLink {
-    width: 100%;
-  }
-}
-
-/* Save Success Modal */
 
 .successModalIcon {
-  width: 52px;
-  height: 52px;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   background-color: color-mix(in srgb, var(--success) 14%, transparent);
   color: var(--success);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  animation: var(--animate-pop);
+  animation-delay: 0.12s;
 }
 
 .successModalTitle {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.3rem;
   font-weight: 800;
-  color: var(--foreground);
 }
 
 .successModalMessage {
   margin: 0;
-  font-size: 0.9rem;
-  color: var(--muted-foreground);
+  font-size: 0.95rem;
   line-height: 1.5;
+  color: var(--muted-foreground);
 }
 
 .successModalButton {
   composes: primary from "../ui/controls.module.css";
+  width: 100%;
+  min-height: 48px;
   margin-top: 0.35rem;
-  padding: 0.65rem 1.4rem;
-  font-size: 0.9rem;
+  font-size: 0.95rem;
 }
 
-.successModal {
-  align-items: center;
-  text-align: center;
+@media (max-width: 640px) {
+  .picture {
+    width: 56px;
+    height: 56px;
+  }
 }

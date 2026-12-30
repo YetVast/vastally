@@ -107,7 +107,7 @@ export function SharedProfileClient({
         onContactOptionClick={canContact ? () => setIsAsking(true) : undefined}
         actions={
           editHref && (
-            <Link href={editHref} className={styles.editActionLink}>
+            <Link href={editHref} className={styles.editActionLink} data-main>
               <Pencil size={14} aria-hidden="true" />
               <span>Edit Profile</span>
             </Link>
@@ -176,7 +176,6 @@ export function ShareLinkProfileClient({
         variant="page"
         showContactOption={hasSelectedContacts}
         defaultContactOpen={hasSelectedContacts}
-        defaultDetailsOpen
         showNotesSection={allowNotes}
         expandedFooter={
           <p className={styles.notesNotice} data-testid="anonymous-notes-privacy-notice">

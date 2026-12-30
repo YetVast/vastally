@@ -63,6 +63,7 @@ export function ProfileViewModal({
       data-testid={testId}
       data-viewer-role={viewerRole}
       data-has-photos={hasPhotos}
+      data-is-typing={height !== null || undefined}
       onClick={onClose}
     >
       <div

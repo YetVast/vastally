@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ArrowLeft, Send } from "lucide-react";
+import { ArrowLeft, Check } from "lucide-react";
+import { Spinner } from "@/components/ui/Spinner";
 import { listFilledSections } from "@/lib/document-processing/mapping/biodataSections";
 import { getProfileTerminology, isGenderEntry } from "@/lib/seeker/terminology";
 import type { StructuredBiodata } from "@/types/biodata";
@@ -11,8 +12,8 @@ import styles from "./DocumentProcessing.module.css";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className={styles.previewSectionBlock} aria-label={title}>
-      <h4 className={styles.previewSectionHeading}>{title}</h4>
+    <section className={styles.previewSection} aria-label={title}>
+      <h2 className={styles.previewHeading}>{title}</h2>
       {children}
     </section>
   );
@@ -55,14 +56,12 @@ function CardsSection(props: {
   if (props.cards.length === 0) return null;
   return (
     <Section title={props.title}>
-      <div className={styles.previewStructuredList}>
+      <div className={styles.previewCards}>
         {props.cards.map(({ id, title, lines }) => (
-          <div key={id} className={styles.previewStructuredCard}>
+          <div key={id} className={styles.previewCard}>
             <strong>{title}</strong>
             {lines.filter(Boolean).map((line) => (
-              <div key={line} className={styles.previewCardLine}>
-                {line}
-              </div>
+              <span key={line}>{line}</span>
             ))}
           </div>
         ))}
@@ -97,18 +96,11 @@ export function BiodataPreview({
   const { candidateDetails, employment, familyDetails, education, contactDetails } =
     listFilledSections(biodata);
   return (
-    <div className={styles.editorCard} data-testid="biodata-preview">
-      <div>
-        <h2 className={styles.editorTitle}>Biodata Preview</h2>
-        <p className={styles.editorSubtitle}>
-          Review the formatted {terminology.biodataLabel} before submitting.
-        </p>
-      </div>
-
+    <div className={styles.editor} data-testid="biodata-preview">
       <article className={styles.previewDocument} aria-label={terminology.previewAriaLabel}>
         <header className={styles.previewBanner}>
-          <span className={styles.previewKicker}>{terminology.biodataTitle}</span>
-          <h3 className={styles.previewCandidateName}>{name || terminology.previewUnnamedLabel}</h3>
+          <span>{terminology.biodataTitle}</span>
+          <h1>{name || terminology.previewUnnamedLabel}</h1>
         </header>
         <RowsSection
           title={terminology.detailsHeading}
@@ -134,14 +126,15 @@ export function BiodataPreview({
         <RowsSection title="Contact Details" rows={contactDetails} withContactLinks />
       </article>
 
-      <div className={styles.footerActions}>
+      <div className={styles.saveBar}>
+        <span className={styles.saveHint}>This is how the finished biodata reads.</span>
         <button
           type="button"
           className={styles.secondaryButton}
           disabled={isSubmitting}
           onClick={onBackToEdit}
         >
-          <ArrowLeft size={16} /> Back to Edit
+          <ArrowLeft size={17} aria-hidden="true" /> Back to Edit
         </button>
         <button
           type="button"
@@ -149,8 +142,8 @@ export function BiodataPreview({
           disabled={isSubmitting || !name}
           onClick={onSubmit}
         >
-          <Send size={16} />
-          {isSubmitting ? "Submitting..." : submitLabel}
+          {isSubmitting ? <Spinner size={17} /> : <Check size={17} aria-hidden="true" />}
+          {isSubmitting ? "Saving..." : submitLabel}
         </button>
       </div>
     </div>

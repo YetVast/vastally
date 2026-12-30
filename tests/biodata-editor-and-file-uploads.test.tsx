@@ -424,7 +424,6 @@ describe("VMV Biodata Editor UI, Bride/Groom Terminology & GitHub File Uploads",
     const previewHtml = preview(legacyBride.biodata, "BRIDE");
     expect(previewHtml).toContain("Bride Bio-Data");
     expect(previewHtml).toContain("Bride Details");
-    expect(previewHtml).toContain("Bride bio-data");
     expect(previewHtml).not.toContain(">Gender<");
     expect(preview(groom.biodata, "GROOM")).toContain("Groom Details");
 
